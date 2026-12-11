@@ -68,7 +68,7 @@ async function getRates() {
   return { ...Object.fromEntries(WORK_ITEMS.map(w => [w.key, w.rate])), ...(s?.values || {}) };
 }
 async function getPrefs() {
-  return { contingency: 10, vat: 0, dayRate: 220, ...((await db.get('settings', 'prefs'))?.values || {}) };
+  return { contingency: 10, dayRate: 220, ...((await db.get('settings', 'prefs'))?.values || {}), vat: 0 };
 }
 
 // ---------- data loading ----------
@@ -736,7 +736,7 @@ async function tabReport(P, el) {
   el.innerHTML = `<p>Make a PDF to send to builders or keep on file. It opens a print view: tap <b>Print / Save PDF</b>, then on iPhone pinch out on the preview (or tap Share) to save or send the PDF.</p>
   ${readinessHtml(P)}
   <div class="cards">
-    <a class="card hero" href="#/p/${P.p.id}/print/sow"><b>Schedule of works report</b><div class="muted">The full professional report: cost estimate with contingency and VAT, programme and Gantt timeline, spend by month for your funding, costs by trade and room, priorities, risks and photos.</div></a>
+    <a class="card hero" href="#/p/${P.p.id}/print/sow"><b>Schedule of works report</b><div class="muted">The full professional report: cost estimate with contingency, programme and Gantt timeline, spend by month for your funding, costs by trade and room, priorities, risks and photos.</div></a>
     <a class="card" href="#/p/${P.p.id}/print/builder"><b>Builder pack</b><div class="muted">Rooms and sizes, floor plans, schedule of works <i>without prices</i>, utility locations, before photos. For getting quotes.</div></a>
     <a class="card" href="#/p/${P.p.id}/print/owner"><b>Owner report</b><div class="muted">Everything, with costs, contingency, budget check, checklist issues and compliance.</div></a>
     <a class="card" href="#/p/${P.p.id}/print/after"><b>Before and after</b><div class="muted">Side-by-side photos room by room. For the refinance valuer, the lender or your records.</div></a>
@@ -799,7 +799,7 @@ async function renderPrint(P, mode) {
     <table class="wt"><thead><tr><th>Room</th><th>Floor</th><th>L × W × H (m)</th><th>Floor m²</th><th>Walls m²</th></tr></thead><tbody>
     ${P.rooms.filter(r => r.type !== 'external').map(r => { const d = dims(r); return `<tr><td>${esc(r.name)}</td><td>${esc(r.floor)}</td><td>${d.has ? `${f2(d.L)} × ${f2(d.W)} × ${f2(d.H)}` : '—'}</td><td>${d.has ? f1(d.floor) : '—'}</td><td>${d.has ? f1(d.walls) : '—'}</td></tr>`; }).join('')}</tbody></table>
     <h2>Schedule of works</h2>
-    ${!prices ? '<p class="small">Please price each line and return. Quantities are measured on site and approximate: verify before ordering. Include VAT status, start date and duration.</p>' : ''}
+    ${!prices ? '<p class="small">Please price each line and return. Quantities are measured on site and approximate: verify before ordering. Prices should include VAT if you charge it. Please include your start date and duration.</p>' : ''}
     ${P.works.some(w => !w.roomId) ? `<h3>Whole house</h3>${wTable(P.works.filter(w => !w.roomId), null)}` : ''}
     ${P.rooms.map(r => { const ws = P.works.filter(w => w.roomId === r.id); const ph = roomPhotos(r, ['before', 'viewing']).slice(-4);
       if (!ws.length && !ph.length && !r.notes) return '';
@@ -807,7 +807,7 @@ async function renderPrint(P, mode) {
       return `<section class="room-sec"><h3>${esc(r.name)} <small>${d.has ? `${f2(d.L)} × ${f2(d.W)} m · ${f1(d.floor)} m²` : ''}</small></h3>
       ${r.notes ? `<p class="small">${esc(r.notes)}</p>` : ''}${wTable(ws, r)}
       ${ph.length ? `<div class="pgrid">${ph.map(p => `<img src="${photoUrl(p, true)}">`).join('')}</div>` : ''}</section>`; }).join('')}
-    ${prices ? `<table class="wt tot"><tr><td>Subtotal</td><td>${gbp(t.sub)}</td></tr><tr><td>Contingency ${prefs.contingency}%</td><td>${gbp(t.cont)}</td></tr><tr><th>Total</th><th>${gbp(t.total)}</th></tr></table>` : `<table class="wt tot"><tr><th>Total (ex VAT)</th><td class="blank"></td></tr><tr><th>VAT</th><td class="blank"></td></tr><tr><th>Total</th><td class="blank"></td></tr></table>`}
+    ${prices ? `<table class="wt tot"><tr><td>Subtotal</td><td>${gbp(t.sub)}</td></tr><tr><td>Contingency ${prefs.contingency}%</td><td>${gbp(t.cont)}</td></tr><tr><th>Total</th><th>${gbp(t.total)}</th></tr></table>` : `<table class="wt tot"><tr><th>Total (including any VAT)</th><td class="blank"></td></tr></table>`}
     <h2>Utilities and services</h2>
     <table class="wt"><thead><tr><th>Item</th><th>Location</th><th>Details</th></tr></thead><tbody>
     ${UTILITY_TYPES.map(ut => { const u = P.utils.find(x => x.type === ut.key); if (!u || !(u.location || u.roomId || u.reading || u.serial || u.model)) return ''; const rn = P.rooms.find(r => r.id === u.roomId)?.name;
@@ -839,8 +839,7 @@ async function renderSettings() {
   <h3>Works</h3>
   <form id="sf" class="form">
     <label>Contingency %<input name="contingency" inputmode="decimal" value="${esc(prefs.contingency)}"></label>
-    <div class="row2"><label>VAT on works % (0 if builders not VAT registered)<input name="vat" inputmode="decimal" value="${esc(prefs.vat)}"></label>
-    <label>Labour £ per trade-day (sets the timeline)<input name="dayRate" inputmode="decimal" value="${esc(prefs.dayRate)}"></label></div>
+    <label>Labour £ per trade-day (sets the timeline)<input name="dayRate" inputmode="decimal" value="${esc(prefs.dayRate)}"></label>
     <h4>Default rates (£)</h4>
     ${WORK_ITEMS.filter(w => w.key !== 'custom').map(w => `<label class="rate"><span>${esc(w.desc)} <small>/${w.unit}</small></span><input name="r_${w.key}" inputmode="decimal" value="${esc(rates[w.key])}"></label>`).join('')}
     <p class="hint">New rates apply to items you add from now on. Existing items keep their own rate.</p>
@@ -851,7 +850,7 @@ async function renderSettings() {
     const fd = Object.fromEntries(new FormData(e.currentTarget));
     const vals = {}; for (const [k, v] of Object.entries(fd)) if (k.startsWith('r_')) vals[k.slice(2)] = num(v);
     await db.put('settings', { id: 'rates', values: vals });
-    await db.put('settings', { id: 'prefs', values: { contingency: num(fd.contingency), vat: num(fd.vat), dayRate: num(fd.dayRate) || 220 } });
+    await db.put('settings', { id: 'prefs', values: { contingency: num(fd.contingency), dayRate: num(fd.dayRate) || 220 } });
     toast('Saved');
   };
   document.getElementById('exp').onclick = async () => {
@@ -938,7 +937,7 @@ function programme(P, prefs) {
   const active = ph.filter(x => x.days);
   const end = active.reduce((m, x) => (x.lagEnd || x.end) > m ? (x.lagEnd || x.end) : m, start);
   let wd = 0; for (let d = new Date(start); d <= end; d.setDate(d.getDate() + 1)) if (isWork(d)) wd++;
-  // spend by month: each phase's cost spread evenly over its working days, with contingency and VAT
+  // spend by month: each phase's cost spread evenly over its working days, with contingency
   const months = {};
   for (const x of active) {
     const days = []; for (let d = new Date(x.start); d <= x.end; d.setDate(d.getDate() + 1)) if (isWork(d)) days.push(d.toISOString().slice(0, 7));
@@ -1002,7 +1001,7 @@ async function renderSow(P, rates, prefs) {
   const byTrade = {};
   for (const w of P.works) { const v = line(w); byPrio[w.priority || 'essential'] += v; byTrade[w.trade || 'General'] = (byTrade[w.trade || 'General'] || 0) + v; }
   const issues = Object.entries(P.p.checks || {}).filter(([, c]) => c.s === 'issue');
-  const vatTxt = num(prefs.vat) ? `incl. ${prefs.vat}% VAT` : 'ex VAT';
+  
   const ready = readiness(P).filter(x => x[0] !== 'g');
   const prioChip = w => { const k = w.priority || 'essential'; return `<span class="chip ${k}">${PRIORITIES.find(p => p[0] === k)[1]}</span>`; };
   const table = (ws) => `<table class="wt sow"><thead><tr><th>Item</th><th>Priority</th><th class="n">Qty</th><th>Unit</th><th class="n">Rate</th><th class="n">Total</th></tr></thead><tbody>
@@ -1018,7 +1017,7 @@ async function renderSow(P, rates, prefs) {
       <p>Prepared ${dmy(new Date().toISOString())} · Version ${new Date().toISOString().slice(0, 10).replace(/-/g, '')}${P.p.price ? ` · Purchase price ${gbp(P.p.price)}` : ''}</p></header>
     ${ready.length ? `<div class="callout a noprint-not"><b>Estimate gaps:</b> ${ready.map(x => esc(x[1])).join('; ')}.</div>` : ''}
     <div class="kpis">
-      <div class="kpi"><span>${gbp(t.total)}</span>Total estimate (${vatTxt}, ${prefs.contingency}% contingency)</div>
+      <div class="kpi"><span>${gbp(t.total)}</span>Total estimate (incl. ${prefs.contingency}% contingency)</div>
       ${budget ? `<div class="kpi ${varRag}"><span>${t.total > budget ? '+' : '−'}${gbp(Math.abs(t.total - budget))}</span>${t.total > budget ? 'Over' : 'Under'} budget of ${gbp(budget)}</div>` : ''}
       <div class="kpi"><span>${prog.weeks || 0} weeks</span>${prog.phases.length ? `${dshort(prog.start)} to ${dmy(prog.end)}` : 'No programme yet'}</div>
       <div class="kpi"><span>${gia ? gbp(t.total / gia) : '—'}</span>per m² internal (${f1(gia)} m²)</div>
@@ -1032,9 +1031,8 @@ async function renderSow(P, rates, prefs) {
       <table class="wt"><tbody>
         <tr><td>Works (${P.works.length} items)</td><td class="n">${gbp(t.sub)}</td></tr>
         <tr><td>Contingency ${prefs.contingency}%</td><td class="n">${gbp(t.cont)}</td></tr>
-        ${num(prefs.vat) ? `<tr><td>VAT ${prefs.vat}%</td><td class="n">${gbp(t.vat)}</td></tr>` : ''}
         <tr class="tot"><th>Total estimate</th><th class="n">${gbp(t.total)}</th></tr>
-        <tr><td colspan="2" class="sub">By priority (before contingency${num(prefs.vat) ? ' and VAT' : ''})</td></tr>
+        <tr><td colspan="2" class="sub">By priority (before contingency)</td></tr>
         ${PRIORITIES.map(([k, l]) => `<tr><td><span class="chip ${k}">${l}</span></td><td class="n">${gbp(byPrio[k])}</td></tr>`).join('')}
       </tbody></table>
     </div>
@@ -1046,7 +1044,7 @@ async function renderSow(P, rates, prefs) {
     ${ganttHtml(prog)}
     <table class="wt"><thead><tr><th>Phase</th><th>Start</th><th>Finish</th><th class="n">Days</th><th>Trades</th><th class="n">Cost</th></tr></thead><tbody>
     ${prog.phases.map(x => `<tr><td>${esc(x.label)}${x.lag ? `<br><small>+ ${x.lag} days ${x.lagLabel}</small>` : ''}</td><td>${dshort(x.start)}</td><td>${dshort(x.end)}</td><td class="n">${x.days}</td><td>${Object.keys(x.trades).map(esc).join(', ')}</td><td class="n">${gbp(x.cost)}</td></tr>`).join('')}</tbody></table>
-    <h3>Spend by month (with contingency${num(prefs.vat) ? ' and VAT' : ''})</h3>
+    <h3>Spend by month (with contingency)</h3>
     <p class="small">For bridge drawdowns and cash planning. Assumes trades are paid as work is done.</p>
     <table class="wt"><thead><tr><th>Month</th><th class="n">Spend</th><th class="n">Cumulative</th></tr></thead><tbody>
     ${(() => { let c = 0; return Object.keys(prog.months).sort().map(m => { c += prog.months[m]; return `<tr><td>${monthName(m)}</td><td class="n">${gbp(prog.months[m])}</td><td class="n">${gbp(c)}</td></tr>`; }).join(''); })()}</tbody></table>` : ''}
@@ -1059,7 +1057,7 @@ async function renderSow(P, rates, prefs) {
     ${issues.length ? `<table class="wt"><thead><tr><th>RAG</th><th>Issue</th><th>Note</th></tr></thead><tbody>${issues.map(([k, c]) => `<tr><td><span class="chip red">Red</span></td><td>${esc(k.split('|')[1])}<br><small>${esc(k.split('|')[0])}</small></td><td>${esc(c.note || '')}</td></tr>`).join('')}</tbody></table>` : '<p class="small">No issues flagged on the viewing checklist.</p>'}
     <h2>5. Assumptions and exclusions</h2>
     <ul class="small">
-      <li>Prices are planning estimates from Point Property Management's guide rates for Liverpool, ${num(prefs.vat) ? `including VAT at ${prefs.vat}%` : 'excluding VAT'}, and must be replaced by contractor quotations.</li>
+      <li>Prices are planning estimates from Point Property Management's guide rates for Liverpool and must be replaced by contractor quotations. Figures are the total payable: where a contractor is VAT registered, their quote should include VAT, as it cannot be reclaimed.</li>
       <li>A ${prefs.contingency}% contingency covers hidden defects. Structural works, asbestos removal, drainage and party wall matters are excluded unless listed.</li>
       <li>Building Control notification for rewiring, boiler and window replacement to be provided by competent-person scheme installers.</li>
       <li>Electrical (EICR), gas safety and EPC certificates to be issued on completion. Smoke and CO alarms to current regulations.</li>
