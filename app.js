@@ -1162,7 +1162,8 @@ function renderSyncBox() {
     box.innerHTML = `<p class="hint">Sign in to back up every property and photo automatically and see them on other devices. The phone keeps working offline; changes upload when there's signal.</p>
     <form id="authf" class="form"><label>Email<input name="email" type="email" autocomplete="username" required></label>
     <label>Password<input name="password" type="password" autocomplete="current-password" minlength="8" required></label>
-    <div class="btnrow"><button class="btn primary" name="act" value="in">Sign in</button><button class="btn" name="act" value="up">Create account</button></div></form>
+    <div class="btnrow"><button class="btn primary" name="act" value="in">Sign in</button></div></form>
+    <p class="hint">Use your Lettfolio login. Sync is limited to approved accounts.</p>
     <p id="autherr" class="bad"></p>`;
     const f = document.getElementById('authf');
     f.onsubmit = async e => {

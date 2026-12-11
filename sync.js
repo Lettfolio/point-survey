@@ -67,7 +67,7 @@ async function push() {
   for (const it of items) {
     let row;
     if (it.deleted) {
-      row = { store: it.store, id: it.id, property_id: null, data: null, deleted: true };
+      row = { owner: me, store: it.store, id: it.id, property_id: null, data: null, deleted: true };
       if (it.store === 'photos') {
         await api(`/storage/v1/object/${BUCKET}`, { method: 'DELETE', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ prefixes: [`${me}/${it.id}.jpg`, `${me}/${it.id}_t.jpg`] }) }).catch(() => {});
       }
@@ -79,7 +79,7 @@ async function push() {
         if (x.thumb instanceof Blob) await upload(`${me}/${x.id}_t.jpg`, x.thumb);
         x.uploaded = true; await db.put('photos', x, { sync: true });
       }
-      row = { store: it.store, id: it.id, property_id: x.propertyId || null, data: strip(it.store, x), deleted: false };
+      row = { owner: me, store: it.store, id: it.id, property_id: x.propertyId || null, data: strip(it.store, x), deleted: false };
     }
     await api('/rest/v1/ps_records?on_conflict=owner,store,id', { method: 'POST', headers: { 'Content-Type': 'application/json', Prefer: 'resolution=merge-duplicates,return=minimal' }, body: JSON.stringify(row) });
     await db.unqueue(it.key, it.at);
@@ -133,7 +133,7 @@ export async function syncNow() {
     changed = await pull();
     state.lastSync = new Date().toISOString();
     await db.put('settings', { id: 'lastSync', at: state.lastSync });
-  } catch (e) { state.error = e.message || String(e); }
+  } catch (e) { const m = e.message || String(e); state.error = /^(401|403)|row-level security|42501/.test(m) ? 'This account is not approved for sync, or the sign-in expired. Sign out and in again.' : m; }
   state.running = false; state.pending = (await db.outbox()).length; emit();
   if (changed) window.dispatchEvent(new Event('sync-changed'));
   if (again) { again = false; setTimeout(syncNow, 500); }
