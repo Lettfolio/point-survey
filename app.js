@@ -68,7 +68,7 @@ async function getRates() {
   return { ...Object.fromEntries(WORK_ITEMS.map(w => [w.key, w.rate])), ...(s?.values || {}) };
 }
 async function getPrefs() {
-  return { contingency: 10, ...((await db.get('settings', 'prefs'))?.values || {}) };
+  return { contingency: 10, vat: 0, dayRate: 220, ...((await db.get('settings', 'prefs'))?.values || {}) };
 }
 
 // ---------- data loading ----------
@@ -78,6 +78,7 @@ async function loadProp(pid) {
   if (!p) return null;
   rooms.sort((a, b) => (a.order ?? 0) - (b.order ?? 0));
   photos.sort((a, b) => a.created.localeCompare(b.created));
+  works.sort((a, b) => (a.created || a.id).localeCompare(b.created || b.id));
   return { p, rooms, photos, utils, works };
 }
 function workQty(w, room) {
@@ -93,7 +94,8 @@ function worksTotals(P, prefs) {
     sub += t; if (w.status === 'done') done += t;
   }
   const cont = sub * (num(prefs.contingency) / 100);
-  return { sub, cont, total: sub + cont, done };
+  const vat = (sub + cont) * (num(prefs.vat) / 100);
+  return { sub, cont, vat, total: sub + cont + vat, done };
 }
 function missingPrompts(room, photos, stage = 'viewing') {
   const have = new Set(photos.filter(p => p.roomId === room.id && p.stage === stage).map(p => p.prompt));
@@ -166,6 +168,8 @@ async function renderPropForm(p) {
     <label>Works budget £<input name="budget" inputmode="decimal" value="${esc(p.budget || '')}"></label></div>
     <div class="row2"><label>Viewing date<input type="date" name="viewDate" value="${esc(p.viewDate || '')}"></label>
     <label>Agent / contact<input name="agent" value="${esc(p.agent || '')}"></label></div>
+    <div class="row2"><label>Completion date<input type="date" name="completion" value="${esc(p.completion || '')}"></label>
+    <label>Works start date<input type="date" name="worksStart" value="${esc(p.worksStart || '')}"></label></div>
     <label>Notes<textarea name="notes" rows="3">${esc(p.notes)}</textarea></label>
     ${isNew ? `<label class="check"><input type="checkbox" name="preset" checked> Start with typical terrace rooms (hall, 2 receptions, kitchen, landing, 2 bedrooms, bathroom, exterior)</label>` : ''}
     <button class="btn primary block">${isNew ? 'Create' : 'Save'}</button>
@@ -387,8 +391,12 @@ function worksList(ws, room, rates, showRoom) {
       <div class="wsub">
         <label>Qty<input inputmode="decimal" data-f="qty" value="${w.qtyMode === 'auto' ? f2(q) : esc(w.qty)}" ${w.qtyMode === 'auto' ? 'title="Auto from room size. Edit to override."' : ''}></label><span>${esc(w.unit)}${w.qtyMode === 'auto' ? ' <i>auto</i>' : ''}</span>
         <label>@ £<input inputmode="decimal" data-f="rate" value="${esc(w.rate)}"></label>
-        <select data-f="status">${['planned', 'quoted', 'done'].map(s => `<option ${w.status === s ? 'selected' : ''}>${s}</option>`).join('')}</select>
         <button class="x" data-del="${w.id}" aria-label="Remove">✕</button>
+      </div>
+      <div class="wsub">
+        <select data-f="status">${['planned', 'quoted', 'done'].map(s => `<option ${w.status === s ? 'selected' : ''}>${s}</option>`).join('')}</select>
+        <select data-f="priority" class="prio ${w.priority || 'essential'}">${PRIORITIES.map(([k, l]) => `<option value="${k}" ${(w.priority || 'essential') === k ? 'selected' : ''}>${l}</option>`).join('')}</select>
+        <select data-f="phase">${PHASES.map(ph => `<option value="${ph.k}" ${phaseOf(w) === ph.k ? 'selected' : ''}>${ph.short}</option>`).join('')}</select>
       </div></div>`;
   }).join('')}</div>`;
 }
@@ -408,10 +416,11 @@ function bindWorks(P, ws, room, rates, container, roomOf) {
     await db.del('works', id); render();
   };
 }
+let workSeq = 0;
 async function addWork(P, key, roomId, rates, extra = {}) {
   const t = ITEM[key];
   const auto = ['floor', 'walls', 'wc', 'perim'].includes(t.q);
-  await db.put('works', { id: uid(), propertyId: P.p.id, roomId, key, desc: t.desc, unit: t.unit, qtyMode: auto ? 'auto' : 'manual', qty: 1, rate: rates[key], status: 'planned', trade: t.trade, ...extra });
+  await db.put('works', { id: uid(), created: new Date().toISOString() + String(++workSeq).padStart(4, '0'), propertyId: P.p.id, roomId, key, desc: t.desc, unit: t.unit, qtyMode: auto ? 'auto' : 'manual', qty: 1, rate: rates[key], status: 'planned', trade: t.trade, ...extra });
 }
 const STD = {
   hall: ['skimw', 'skimc', 'paint', 'lvt', 'skirting', 'light', 'alarm'],
@@ -459,7 +468,8 @@ async function tabWorks(P, el) {
   ${P.rooms.map(r => { const rw = P.works.filter(w => w.roomId === r.id); const st = rw.reduce((s, w) => s + workQty(w, r) * num(w.rate), 0);
     return `<h3><a href="#/p/${P.p.id}/r/${r.id}">${esc(r.name)}</a> <small class="muted">${gbp(st)}</small></h3><div data-room="${r.id}">${worksList(rw, r, rates)}</div>`; }).join('')}
   ${Object.keys(byTrade).length ? `<h3>By trade</h3><div class="kv">${Object.entries(byTrade).sort((a, b) => b[1] - a[1]).map(([k, v]) => `<div><span>${esc(k)}</span>${gbp(v)}</div>`).join('')}</div>` : ''}
-  <a class="btn block" href="#/p/${P.p.id}/report">Export schedule for builders ›</a>`;
+  ${P.works.length ? programmeHtml(P, prefs, roomById) : ''}
+  <a class="btn primary block" href="#/p/${P.p.id}/print/sow">Schedule of works report (PDF) ›</a>`;
   const g = document.getElementById('genall');
   if (g) g.onclick = async () => {
     const haveH = new Set(P.works.filter(w => !w.roomId).map(w => w.key));
@@ -724,7 +734,9 @@ function photoRuler(photos, room, form) {
 // ---------- report ----------
 async function tabReport(P, el) {
   el.innerHTML = `<p>Make a PDF to send to builders or keep on file. It opens a print view: tap <b>Print / Save PDF</b>, then on iPhone pinch out on the preview (or tap Share) to save or send the PDF.</p>
+  ${readinessHtml(P)}
   <div class="cards">
+    <a class="card hero" href="#/p/${P.p.id}/print/sow"><b>Schedule of works report</b><div class="muted">The full professional report: cost estimate with contingency and VAT, programme and Gantt timeline, spend by month for your funding, costs by trade and room, priorities, risks and photos.</div></a>
     <a class="card" href="#/p/${P.p.id}/print/builder"><b>Builder pack</b><div class="muted">Rooms and sizes, floor plans, schedule of works <i>without prices</i>, utility locations, before photos. For getting quotes.</div></a>
     <a class="card" href="#/p/${P.p.id}/print/owner"><b>Owner report</b><div class="muted">Everything, with costs, contingency, budget check, checklist issues and compliance.</div></a>
     <a class="card" href="#/p/${P.p.id}/print/after"><b>Before and after</b><div class="muted">Side-by-side photos room by room. For the refinance valuer, the lender or your records.</div></a>
@@ -761,6 +773,7 @@ async function renderPrint(P, mode) {
   const t = worksTotals(P, prefs);
   const floorsUsed = FLOORS.filter(f => f !== 'External' && P.rooms.some(r => r.floor === f));
   const gia = P.rooms.filter(r => r.floor !== 'External').reduce((s, r) => s + dims(r).floor, 0);
+  if (mode === 'sow') return renderSow(P, rates, prefs);
   const title = { builder: 'Schedule of works: builder pack', owner: 'Property survey and works report', after: 'Before and after' }[mode];
   const roomPhotos = (r, stages) => P.photos.filter(p => p.roomId === r.id && stages.includes(p.stage));
   const wTable = (ws, room) => ws.length ? `<table class="wt"><thead><tr><th>Item</th><th>Qty</th><th>Unit</th>${prices ? '<th>Rate</th><th>Total</th>' : '<th>Price</th>'}</tr></thead><tbody>
@@ -826,6 +839,8 @@ async function renderSettings() {
   <h3>Works</h3>
   <form id="sf" class="form">
     <label>Contingency %<input name="contingency" inputmode="decimal" value="${esc(prefs.contingency)}"></label>
+    <div class="row2"><label>VAT on works % (0 if builders not VAT registered)<input name="vat" inputmode="decimal" value="${esc(prefs.vat)}"></label>
+    <label>Labour £ per trade-day (sets the timeline)<input name="dayRate" inputmode="decimal" value="${esc(prefs.dayRate)}"></label></div>
     <h4>Default rates (£)</h4>
     ${WORK_ITEMS.filter(w => w.key !== 'custom').map(w => `<label class="rate"><span>${esc(w.desc)} <small>/${w.unit}</small></span><input name="r_${w.key}" inputmode="decimal" value="${esc(rates[w.key])}"></label>`).join('')}
     <p class="hint">New rates apply to items you add from now on. Existing items keep their own rate.</p>
@@ -836,7 +851,7 @@ async function renderSettings() {
     const fd = Object.fromEntries(new FormData(e.currentTarget));
     const vals = {}; for (const [k, v] of Object.entries(fd)) if (k.startsWith('r_')) vals[k.slice(2)] = num(v);
     await db.put('settings', { id: 'rates', values: vals });
-    await db.put('settings', { id: 'prefs', values: { contingency: num(fd.contingency) } });
+    await db.put('settings', { id: 'prefs', values: { contingency: num(fd.contingency), vat: num(fd.vat), dayRate: num(fd.dayRate) || 220 } });
     toast('Saved');
   };
   document.getElementById('exp').onclick = async () => {
@@ -864,6 +879,199 @@ async function renderSettings() {
 }
 const b64 = blob => new Promise(r => { const f = new FileReader(); f.onload = () => r(f.result); f.readAsDataURL(blob); });
 function unb64(d) { const [h, b] = d.split(','); const bin = atob(b); const u = new Uint8Array(bin.length); for (let i = 0; i < bin.length; i++) u[i] = bin.charCodeAt(i); return new Blob([u], { type: h.match(/:(.*?);/)[1] }); }
+
+// ---------- programme, timeline and schedule of works report ----------
+const PRIORITIES = [['essential', 'Essential'], ['recommended', 'Recommended'], ['optional', 'Optional']];
+const PHASES = [
+  { k: 'strip', short: '1 Strip-out', label: 'Strip-out and clearance' },
+  { k: 'first', short: '2 First fix', label: 'First fix: electrics, heating, damp, windows, floors' },
+  { k: 'plaster', short: '3 Plastering', label: 'Plastering', lag: 3, lagLabel: 'drying time' },
+  { k: 'second', short: '4 Second fix', label: 'Second fix: kitchen, bathroom, joinery, radiators' },
+  { k: 'decor', short: '5 Decorating', label: 'Decorating' },
+  { k: 'floor', short: '6 Flooring', label: 'Flooring' },
+  { k: 'handover', short: '7 Handover', label: 'Certificates, clean and handover', min: 2 },
+  { k: 'external', short: 'External', label: 'External works (runs alongside)', parallel: true },
+];
+const PHASE_OF = { strip: 'strip', clear: 'strip', skip: 'strip', roof: 'external', gutters: 'external', yard: 'external', frontdoor: 'external', backdoor: 'external',
+  damp: 'first', subfloor: 'first', rewire: 'first', cu: 'first', ch: 'first', boiler: 'first', socket: 'first', light: 'first', alarm: 'first', fan: 'first', loftins: 'first', window: 'first',
+  hackoff: 'plaster', skimw: 'plaster', skimc: 'plaster', ceilpb: 'plaster', kitchen: 'second', bathroom: 'second', tiling: 'second', door: 'second', skirting: 'second', rad: 'second',
+  paint: 'decor', carpet: 'floor', lvt: 'floor', eicr: 'handover', gsc: 'handover', epc: 'handover', clean: 'handover', custom: 'second' };
+// share of an item's price that is labour on site (drives duration)
+const LAB = { kitchen: .3, bathroom: .4, window: .3, frontdoor: .25, backdoor: .25, door: .4, carpet: .25, lvt: .35, boiler: .35, rad: .4, cu: .5, clear: .8, skip: 0, epc: 0, eicr: 0, gsc: 0, clean: .9 };
+const phaseOf = w => w.phase || PHASE_OF[w.key] || 'second';
+const HOLIDAYS = new Set(['2026-12-25', '2026-12-28', '2027-01-01', '2027-03-26', '2027-03-29', '2027-05-03', '2027-05-31', '2027-08-30', '2027-12-27', '2027-12-28']);
+const isWork = d => d.getDay() % 6 !== 0 && !HOLIDAYS.has(d.toISOString().slice(0, 10));
+function addWorkDays(date, n) { const d = new Date(date); let k = 0; while (k < n) { d.setDate(d.getDate() + 1); if (isWork(d)) k++; } return d; }
+function nextWorkDay(date) { const d = new Date(date); while (!isWork(d)) d.setDate(d.getDate() + 1); return d; }
+function defaultStart(p) {
+  if (p.worksStart) return new Date(p.worksStart + 'T12:00:00');
+  if (p.completion) return addWorkDays(new Date(p.completion + 'T12:00:00'), 3);
+  return addWorkDays(new Date(), 10);
+}
+function programme(P, prefs) {
+  const roomById = Object.fromEntries(P.rooms.map(r => [r.id, r]));
+  const dayRate = num(prefs.dayRate) || 220;
+  const cf = 1 + num(prefs.contingency) / 100, vf = 1 + num(prefs.vat) / 100;
+  const ph = PHASES.map(x => ({ ...x, cost: 0, trades: {} }));
+  const byK = Object.fromEntries(ph.map(x => [x.k, x]));
+  for (const w of P.works) {
+    const t = workQty(w, roomById[w.roomId]) * num(w.rate);
+    const x = byK[phaseOf(w)] || byK.second; x.cost += t;
+    const tr = x.trades[w.trade || 'General'] ||= { cost: 0, lab: 0 };
+    tr.cost += t; tr.lab += t * (LAB[w.key] ?? 0.6);
+  }
+  for (const x of ph) {
+    x.days = Math.max(0, ...Object.values(x.trades).map(tr => tr.cost > 0 ? Math.max(1, Math.ceil(tr.lab / dayRate)) : 0));
+    if (x.cost > 0 && x.min) x.days = Math.max(x.days, x.min);
+  }
+  const start = nextWorkDay(defaultStart(P.p));
+  let cursor = new Date(start); cursor.setDate(cursor.getDate() - 1);
+  let firstStart = null;
+  for (const x of ph.filter(x => !x.parallel && x.days)) {
+    x.start = addWorkDays(cursor, 1);
+    x.end = addWorkDays(cursor, x.days); cursor = new Date(x.end);
+    if (x.k === 'first') firstStart = x.start;
+    if (x.lag) { x.lagEnd = addWorkDays(cursor, x.lag); cursor = new Date(x.lagEnd); }
+  }
+  const ext = byK.external;
+  if (ext.days) { ext.start = firstStart || start; ext.end = addWorkDays(new Date(ext.start.getTime() - 864e5), ext.days); }
+  const active = ph.filter(x => x.days);
+  const end = active.reduce((m, x) => (x.lagEnd || x.end) > m ? (x.lagEnd || x.end) : m, start);
+  let wd = 0; for (let d = new Date(start); d <= end; d.setDate(d.getDate() + 1)) if (isWork(d)) wd++;
+  // spend by month: each phase's cost spread evenly over its working days, with contingency and VAT
+  const months = {};
+  for (const x of active) {
+    const days = []; for (let d = new Date(x.start); d <= x.end; d.setDate(d.getDate() + 1)) if (isWork(d)) days.push(d.toISOString().slice(0, 7));
+    for (const m of days) months[m] = (months[m] || 0) + x.cost * cf * vf / days.length;
+  }
+  return { phases: active, start, end, workDays: wd, weeks: Math.ceil(wd / 5), months };
+}
+const dshort = d => d.toLocaleDateString('en-GB', { day: 'numeric', month: 'short' });
+const monthName = m => new Date(m + '-15').toLocaleDateString('en-GB', { month: 'long', year: 'numeric' });
+function ganttHtml(prog) {
+  if (!prog.phases.length) return '';
+  const wk0 = new Date(prog.start); wk0.setDate(wk0.getDate() - ((wk0.getDay() + 6) % 7));
+  const weeks = []; for (let d = new Date(wk0); d <= prog.end; d.setDate(d.getDate() + 7)) weeks.push(new Date(d));
+  const cell = (x, w) => { const we = new Date(w); we.setDate(we.getDate() + 6);
+    if (x.start <= we && x.end >= w) return 'on';
+    if (x.lagEnd && x.end < we && x.lagEnd >= w) return 'lag';
+    return ''; };
+  return `<div class="gantt"><table><thead><tr><th>Phase</th>${weeks.map((w, i) => `<th>W${i + 1}<br><small>${dshort(w)}</small></th>`).join('')}</tr></thead><tbody>
+  ${prog.phases.map(x => `<tr><td><b>${esc(x.short)}</b><br><small>${x.days} day${x.days > 1 ? 's' : ''}${x.lag ? ` + ${x.lag} ${x.lagLabel}` : ''}</small></td>${weeks.map(w => `<td class="${cell(x, w)} ${x.parallel ? 'par' : ''}"></td>`).join('')}</tr>`).join('')}
+  </tbody></table></div>`;
+}
+function programmeHtml(P, prefs) {
+  const prog = programme(P, prefs);
+  if (!prog.phases.length) return '';
+  return `<h3>Programme</h3><p class="hint">Estimated from labour content at ${gbp(prefs.dayRate)} per trade-day, with trades in the same phase working alongside each other. Starts ${dmy(prog.start)} (set the works start date in the property details). Change an item's phase with its phase menu.</p>
+  <div class="kv"><div><span>Start</span>${dmy(prog.start)}</div><div><span>Finish</span>${dmy(prog.end)}</div><div><span>Duration</span>${prog.workDays} working days (~${prog.weeks} weeks)</div></div>
+  ${ganttHtml(prog)}`;
+}
+function readiness(P) {
+  const out = [];
+  const inside = P.rooms.filter(r => r.type !== 'external');
+  const unsized = inside.filter(r => !dims(r).has);
+  const noPhoto = P.rooms.filter(r => !P.photos.some(p => p.roomId === r.id));
+  const zero = P.works.filter(w => !num(w.rate));
+  const roomsNoWorks = inside.filter(r => !P.works.some(w => w.roomId === r.id));
+  out.push(P.works.length ? ['g', `${P.works.length} works items`] : ['r', 'No works items yet: use Works → Generate a full schedule']);
+  out.push(unsized.length ? ['a', `${unsized.length} room(s) not measured, so area-based quantities are missing: ${unsized.map(r => r.name).join(', ')}`] : ['g', 'All rooms measured']);
+  out.push(noPhoto.length ? ['a', `No photos yet for ${noPhoto.map(r => r.name).join(', ')}`] : ['g', 'Every room has photos']);
+  if (roomsNoWorks.length) out.push(['a', `No works listed for ${roomsNoWorks.map(r => r.name).join(', ')} (fine if nothing is needed)`]);
+  if (zero.length) out.push(['r', `${zero.length} item(s) have no price`]);
+  out.push(P.p.worksStart || P.p.completion ? ['g', 'Start date set'] : ['a', 'No completion or works start date: the timeline assumes two weeks from today']);
+  out.push(P.p.budget ? ['g', 'Budget set'] : ['a', 'No works budget set, so the report can\'t show variance']);
+  return out;
+}
+function readinessHtml(P) {
+  const r = readiness(P);
+  const reds = r.filter(x => x[0] === 'r').length, ambers = r.filter(x => x[0] === 'a').length;
+  return `<h3>Report readiness ${reds ? '<span class="rag r">Not ready</span>' : ambers ? '<span class="rag a">Usable, gaps below</span>' : '<span class="rag g">Ready</span>'}</h3>
+  <ul class="ready">${r.map(([c, t]) => `<li class="${c}">${esc(t)}</li>`).join('')}</ul>`;
+}
+
+async function renderSow(P, rates, prefs) {
+  const t = worksTotals(P, prefs), prog = programme(P, prefs);
+  const roomById = Object.fromEntries(P.rooms.map(r => [r.id, r]));
+  const line = w => workQty(w, roomById[w.roomId]) * num(w.rate);
+  const gia = P.rooms.filter(r => r.floor !== 'External').reduce((s, r) => s + dims(r).floor, 0);
+  const budget = num(P.p.budget);
+  const cf = 1 + num(prefs.contingency) / 100, vf = 1 + num(prefs.vat) / 100;
+  const varRag = !budget ? '' : t.total <= budget * 0.95 ? 'g' : t.total <= budget ? 'a' : 'r';
+  const byPrio = Object.fromEntries(PRIORITIES.map(([k]) => [k, 0]));
+  const byTrade = {};
+  for (const w of P.works) { const v = line(w); byPrio[w.priority || 'essential'] += v; byTrade[w.trade || 'General'] = (byTrade[w.trade || 'General'] || 0) + v; }
+  const issues = Object.entries(P.p.checks || {}).filter(([, c]) => c.s === 'issue');
+  const vatTxt = num(prefs.vat) ? `incl. ${prefs.vat}% VAT` : 'ex VAT';
+  const ready = readiness(P).filter(x => x[0] !== 'g');
+  const prioChip = w => { const k = w.priority || 'essential'; return `<span class="chip ${k}">${PRIORITIES.find(p => p[0] === k)[1]}</span>`; };
+  const table = (ws) => `<table class="wt sow"><thead><tr><th>Item</th><th>Priority</th><th class="n">Qty</th><th>Unit</th><th class="n">Rate</th><th class="n">Total</th></tr></thead><tbody>
+    ${ws.map(w => `<tr><td>${esc(w.desc)}${w.status === 'done' ? ' <small class="okc">✓ done</small>' : w.status === 'quoted' ? ' <small>(quoted)</small>' : ''}</td><td>${prioChip(w)}</td><td class="n">${f2(workQty(w, roomById[w.roomId]))}</td><td>${esc(w.unit)}</td><td class="n">${gbp(w.rate)}</td><td class="n">${gbp(line(w))}</td></tr>`).join('')}</tbody></table>`;
+  const roomSections = [
+    ...(P.works.some(w => !w.roomId) ? [{ name: 'Whole house', ws: P.works.filter(w => !w.roomId), r: null }] : []),
+    ...P.rooms.map(r => ({ name: r.name, r, ws: P.works.filter(w => w.roomId === r.id) })).filter(x => x.ws.length)];
+  const photosFor = r => r ? P.photos.filter(p => p.roomId === r.id && (p.stage === 'before' || p.stage === 'viewing')).slice(-3) : [];
+  $app.innerHTML = `<div class="noprint printbar"><a class="btn" href="#/p/${P.p.id}/report">‹ Back</a><button class="btn primary" id="doprint">Print / Save PDF</button></div>
+  <article class="print sowr">
+    <header class="phead"><div class="brand">POINT PROPERTY MANAGEMENT LTD</div><h1>Schedule of works and cost estimate</h1>
+      <p class="addr">${esc(P.p.address)}${P.p.postcode ? ', ' + esc(P.p.postcode) : ''}</p>
+      <p>Prepared ${dmy(new Date().toISOString())} · Version ${new Date().toISOString().slice(0, 10).replace(/-/g, '')}${P.p.price ? ` · Purchase price ${gbp(P.p.price)}` : ''}</p></header>
+    ${ready.length ? `<div class="callout a noprint-not"><b>Estimate gaps:</b> ${ready.map(x => esc(x[1])).join('; ')}.</div>` : ''}
+    <div class="kpis">
+      <div class="kpi"><span>${gbp(t.total)}</span>Total estimate (${vatTxt}, ${prefs.contingency}% contingency)</div>
+      ${budget ? `<div class="kpi ${varRag}"><span>${t.total > budget ? '+' : '−'}${gbp(Math.abs(t.total - budget))}</span>${t.total > budget ? 'Over' : 'Under'} budget of ${gbp(budget)}</div>` : ''}
+      <div class="kpi"><span>${prog.weeks || 0} weeks</span>${prog.phases.length ? `${dshort(prog.start)} to ${dmy(prog.end)}` : 'No programme yet'}</div>
+      <div class="kpi"><span>${gia ? gbp(t.total / gia) : '—'}</span>per m² internal (${f1(gia)} m²)</div>
+      <div class="kpi"><span>${gbp(byPrio.essential * cf * vf)}</span>Essential works only</div>
+      <div class="kpi ${issues.length ? 'r' : 'g'}"><span>${issues.length}</span>Issues flagged at viewing</div>
+    </div>
+    <h2>1. Cost summary</h2>
+    <div class="two">
+      <table class="wt"><thead><tr><th>Trade</th><th class="n">Cost</th><th class="n">Share</th></tr></thead><tbody>
+      ${Object.entries(byTrade).sort((a, b) => b[1] - a[1]).map(([k, v]) => `<tr><td>${esc(k)}</td><td class="n">${gbp(v)}</td><td class="n">${t.sub ? Math.round(v / t.sub * 100) : 0}%</td></tr>`).join('')}</tbody></table>
+      <table class="wt"><tbody>
+        <tr><td>Works (${P.works.length} items)</td><td class="n">${gbp(t.sub)}</td></tr>
+        <tr><td>Contingency ${prefs.contingency}%</td><td class="n">${gbp(t.cont)}</td></tr>
+        ${num(prefs.vat) ? `<tr><td>VAT ${prefs.vat}%</td><td class="n">${gbp(t.vat)}</td></tr>` : ''}
+        <tr class="tot"><th>Total estimate</th><th class="n">${gbp(t.total)}</th></tr>
+        <tr><td colspan="2" class="sub">By priority (before contingency${num(prefs.vat) ? ' and VAT' : ''})</td></tr>
+        ${PRIORITIES.map(([k, l]) => `<tr><td><span class="chip ${k}">${l}</span></td><td class="n">${gbp(byPrio[k])}</td></tr>`).join('')}
+      </tbody></table>
+    </div>
+    <h3>By room</h3>
+    <table class="wt"><thead><tr><th>Room</th><th>Size</th><th class="n">Items</th><th class="n">Cost</th></tr></thead><tbody>
+    ${roomSections.map(x => { const d = x.r ? dims(x.r) : null; return `<tr><td>${esc(x.name)}</td><td>${d && d.has ? `${f2(d.L)} × ${f2(d.W)} m · ${f1(d.floor)} m²` : ''}</td><td class="n">${x.ws.length}</td><td class="n">${gbp(x.ws.reduce((s, w) => s + line(w), 0))}</td></tr>`; }).join('')}</tbody></table>
+    ${prog.phases.length ? `<h2>2. Programme</h2>
+    <p class="small">Working days, Monday to Friday, excluding bank holidays. Durations estimated from the labour content of each phase at ${gbp(prefs.dayRate)} per trade-day; trades within a phase work alongside each other. Confirm with the contractor's programme.</p>
+    ${ganttHtml(prog)}
+    <table class="wt"><thead><tr><th>Phase</th><th>Start</th><th>Finish</th><th class="n">Days</th><th>Trades</th><th class="n">Cost</th></tr></thead><tbody>
+    ${prog.phases.map(x => `<tr><td>${esc(x.label)}${x.lag ? `<br><small>+ ${x.lag} days ${x.lagLabel}</small>` : ''}</td><td>${dshort(x.start)}</td><td>${dshort(x.end)}</td><td class="n">${x.days}</td><td>${Object.keys(x.trades).map(esc).join(', ')}</td><td class="n">${gbp(x.cost)}</td></tr>`).join('')}</tbody></table>
+    <h3>Spend by month (with contingency${num(prefs.vat) ? ' and VAT' : ''})</h3>
+    <p class="small">For bridge drawdowns and cash planning. Assumes trades are paid as work is done.</p>
+    <table class="wt"><thead><tr><th>Month</th><th class="n">Spend</th><th class="n">Cumulative</th></tr></thead><tbody>
+    ${(() => { let c = 0; return Object.keys(prog.months).sort().map(m => { c += prog.months[m]; return `<tr><td>${monthName(m)}</td><td class="n">${gbp(prog.months[m])}</td><td class="n">${gbp(c)}</td></tr>`; }).join(''); })()}</tbody></table>` : ''}
+    <h2 class="pbb">3. Detailed schedule of works</h2>
+    <p class="small">Quantities measured on site and approximate; contractors to verify before ordering. Rates are estimates unless marked quoted.</p>
+    ${roomSections.map(x => { const ph = photosFor(x.r), d = x.r ? dims(x.r) : null; return `<section class="room-sec"><h3>${esc(x.name)} <small>${d && d.has ? `${f2(d.L)} × ${f2(d.W)} × ${f2(d.H)} m` : ''}</small><span class="rtot">${gbp(x.ws.reduce((s, w) => s + line(w), 0))}</span></h3>
+      ${x.r?.notes ? `<p class="small"><b>Condition:</b> ${esc(x.r.notes)}</p>` : ''}${table(x.ws)}
+      ${ph.length ? `<div class="pgrid three">${ph.map(p => `<img src="${photoUrl(p, true)}">`).join('')}</div>` : ''}</section>`; }).join('')}
+    <h2 class="pbb">4. Risks and issues</h2>
+    ${issues.length ? `<table class="wt"><thead><tr><th>RAG</th><th>Issue</th><th>Note</th></tr></thead><tbody>${issues.map(([k, c]) => `<tr><td><span class="chip red">Red</span></td><td>${esc(k.split('|')[1])}<br><small>${esc(k.split('|')[0])}</small></td><td>${esc(c.note || '')}</td></tr>`).join('')}</tbody></table>` : '<p class="small">No issues flagged on the viewing checklist.</p>'}
+    <h2>5. Assumptions and exclusions</h2>
+    <ul class="small">
+      <li>Prices are planning estimates from Point Property Management's guide rates for Liverpool, ${num(prefs.vat) ? `including VAT at ${prefs.vat}%` : 'excluding VAT'}, and must be replaced by contractor quotations.</li>
+      <li>A ${prefs.contingency}% contingency covers hidden defects. Structural works, asbestos removal, drainage and party wall matters are excluded unless listed.</li>
+      <li>Building Control notification for rewiring, boiler and window replacement to be provided by competent-person scheme installers.</li>
+      <li>Electrical (EICR), gas safety and EPC certificates to be issued on completion. Smoke and CO alarms to current regulations.</li>
+      <li>Programme assumes vacant possession, materials available, and no major hold-ups between trades.</li>
+    </ul>
+    <footer class="pfoot">Point Property Management Ltd · Schedule of works · ${esc(P.p.address)} · Internal estimate, not a contract</footer>
+  </article>`;
+  document.getElementById('doprint').onclick = async () => {
+    await Promise.all([...document.querySelectorAll('.print img')].map(i => i.complete ? 0 : new Promise(r => { i.onload = i.onerror = r; })));
+    window.print();
+  };
+}
 
 // ---------- boot ----------
 if ('serviceWorker' in navigator) navigator.serviceWorker.register('./sw.js').catch(() => {});
