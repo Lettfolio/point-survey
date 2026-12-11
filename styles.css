@@ -209,3 +209,5 @@ select.prio.essential { color: var(--bad); } select.prio.recommended { color: va
 .pfoot { margin-top: 24px; border-top: 1px solid var(--line); padding-top: 6px; font-size: 10px; color: var(--muted); text-align: center; }
 @media print { .pbb { break-before: page; } .gantt { overflow: visible; } .sowr .phead, .gantt td.on, .wt tr.tot th, .chip, .kpi { -webkit-print-color-adjust: exact; print-color-adjust: exact; } }
 @media (max-width: 520px) { .kpis { grid-template-columns: 1fr 1fr; } .two { grid-template-columns: 1fr; } }
+a.block-link { display: block; text-decoration: none; color: var(--text); margin-bottom: 10px; font-size: .9rem; }
+@media print { .noprint { display: none !important; } }

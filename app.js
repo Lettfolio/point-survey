@@ -12,43 +12,69 @@ const num = v => { const n = parseFloat(String(v).replace(/[^0-9.\-]/g, '')); re
 const gbp = n => '£' + Math.round(n).toLocaleString('en-GB');
 const f1 = n => (Math.round(n * 10) / 10).toLocaleString('en-GB');
 const f2 = n => (Math.round(n * 100) / 100).toFixed(2);
-const today = () => new Date().toISOString().slice(0, 10);
+const ymd = d => `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
+const today = () => ymd(new Date());
 const dmy = iso => iso ? new Date(iso).toLocaleDateString('en-GB', { day: 'numeric', month: 'short', year: 'numeric' }) : '';
+const sizeTxt = d => d.lw ? `${f2(d.L)} × ${f2(d.W)} m · ${f1(d.floor)} m²` : `${f1(d.floor)} m² (irregular)`;
 function toast(msg) {
   const t = document.createElement('div'); t.className = 'toast'; t.textContent = msg;
   document.body.appendChild(t); setTimeout(() => t.remove(), 2200);
 }
+// metres: accept "3,65" as 3.65; anything unparseable counts as 0
+const dnum = v => { const n = parseFloat(String(v ?? '').trim().replace(',', '.')); return isFinite(n) && n > 0 ? n : 0; };
 export function dims(r) {
-  const L = num(r.length), W = num(r.width), H = num(r.height) || 2.4;
-  const floor = r.areaOverride ? num(r.areaOverride) : L * W;
-  const perim = 2 * (L + W);
+  const L = dnum(r.length), W = dnum(r.width), H = dnum(r.height) || 2.4;
+  const ov = dnum(r.areaOverride);
+  const floor = ov || L * W;
+  const perim = L && W ? 2 * (L + W) : floor ? 4 * Math.sqrt(floor) : 0;
   const walls = perim * H * 0.85;
-  return { L, W, H, floor, perim, walls, wc: walls + floor, has: (L > 0 && W > 0) || num(r.areaOverride) > 0 };
+  return { L, W, H, floor, perim, walls, wc: walls + floor, has: (L > 0 && W > 0) || ov > 0, lw: L > 0 && W > 0, big: L > 15 || W > 15 || H > 5 };
 }
 
 // photo blobs -> object URLs (cached)
 const urlCache = new Map();
 function photoUrl(p, full) {
   const k = p.id + (full ? 'f' : 't');
-  if (!urlCache.has(k)) urlCache.set(k, URL.createObjectURL(full ? p.blob : (p.thumb || p.blob)));
+  const b = full ? p.blob : (p.thumb || p.blob);
+  if (!(b instanceof Blob)) return '';
+  if (!urlCache.has(k)) urlCache.set(k, URL.createObjectURL(b));
   return urlCache.get(k);
 }
-async function shrink(file, max, q) {
-  let src;
-  try { src = await createImageBitmap(file); }
-  catch { src = await new Promise((res, rej) => { const i = new Image(); i.onload = () => res(i); i.onerror = rej; i.src = URL.createObjectURL(file); }); }
+const toBlob = (c, q) => new Promise((res, rej) => c.toBlob(b => b ? res(b) : rej(new Error('Could not encode image')), 'image/jpeg', q));
+function scaled(src, max) {
   const w = src.width, h = src.height, s = Math.min(1, max / Math.max(w, h));
   const c = document.createElement('canvas'); c.width = Math.round(w * s); c.height = Math.round(h * s);
   c.getContext('2d').drawImage(src, 0, 0, c.width, c.height);
-  return new Promise(res => c.toBlob(res, 'image/jpeg', q));
+  return c;
+}
+// Decode once (respecting EXIF rotation), then make the full image and the thumbnail from it.
+async function decode(file) {
+  try { return await createImageBitmap(file, { imageOrientation: 'from-image' }); }
+  catch {
+    const url = URL.createObjectURL(file);
+    try { return await new Promise((res, rej) => { const i = new Image(); i.onload = () => res(i); i.onerror = () => rej(new Error('Could not read this photo')); i.src = url; }); }
+    finally { setTimeout(() => URL.revokeObjectURL(url), 1000); }
+  }
+}
+async function shrink(file, max, q) {
+  const src = await decode(file);
+  try { return await toBlob(scaled(src, max), q); } finally { src.close?.(); }
 }
 async function savePhotoFiles(files, meta) {
   let n = 0;
-  for (const f of files) {
-    const blob = await shrink(f, 1800, 0.82);
-    const thumb = await shrink(f, 360, 0.7);
-    await db.put('photos', { id: uid(), created: new Date().toISOString(), caption: '', ...meta, blob, thumb });
-    n++;
+  try {
+    for (const f of files) {
+      const src = await decode(f);
+      let full;
+      try { full = scaled(src, 1800); } finally { src.close?.(); }
+      const blob = await toBlob(full, 0.82);
+      const thumb = await toBlob(scaled(full, 360), 0.7);
+      full.width = full.height = 0;
+      await db.put('photos', { id: uid(), created: new Date().toISOString(), caption: '', ...meta, blob, thumb });
+      n++;
+    }
+  } catch (e) {
+    alert(`Saved ${n} of ${files.length} photo(s). Problem: ${e.message || e}. If storage is full, back up and delete an old property.`);
   }
   return n;
 }
@@ -57,7 +83,8 @@ function pickPhotos({ camera = true, multiple = false } = {}) {
     const i = document.createElement('input'); i.type = 'file'; i.accept = 'image/*';
     if (camera) i.capture = 'environment';
     if (multiple) i.multiple = true;
-    i.onchange = () => res([...i.files]);
+    i.style.display = 'none'; document.body.appendChild(i);
+    i.onchange = () => { res([...i.files]); i.remove(); };
     i.click();
   });
 }
@@ -68,7 +95,7 @@ async function getRates() {
   return { ...Object.fromEntries(WORK_ITEMS.map(w => [w.key, w.rate])), ...(s?.values || {}) };
 }
 async function getPrefs() {
-  return { contingency: 10, dayRate: 220, ...((await db.get('settings', 'prefs'))?.values || {}), vat: 0 };
+  return { contingency: 10, dayRate: 220, company: 'Point Property Management Ltd', preparer: '', contact: '', ...((await db.get('settings', 'prefs'))?.values || {}), vat: 0 };
 }
 
 // ---------- data loading ----------
@@ -115,16 +142,16 @@ async function render() {
 async function route() {
   const parts = location.hash.replace(/^#\/?/, '').split('/').filter(Boolean);
   try {
-    if (!parts.length) return renderHome();
-    if (parts[0] === 'new') return renderPropForm();
-    if (parts[0] === 'settings') return renderSettings();
+    if (!parts.length) return await renderHome();
+    if (parts[0] === 'new') return await renderPropForm();
+    if (parts[0] === 'settings') return await renderSettings();
     if (parts[0] === 'p') {
       const P = await loadProp(parts[1]);
       if (!P) { location.hash = '#/'; return; }
-      if (parts[2] === 'r') return renderRoom(P, parts[3]);
-      if (parts[2] === 'edit') return renderPropForm(P.p);
-      if (parts[2] === 'print') return renderPrint(P, parts[3] || 'builder');
-      return renderProp(P, parts[2] || 'overview');
+      if (parts[2] === 'r') return await renderRoom(P, parts[3]);
+      if (parts[2] === 'edit') return await renderPropForm(P.p);
+      if (parts[2] === 'print') return await renderPrint(P, parts[3] || 'builder');
+      return await renderProp(P, parts[2] || 'overview');
     }
     renderHome();
   } catch (e) { console.error(e); $app.innerHTML = `<div class="pad"><h2>Something went wrong</h2><pre>${esc(e.stack || e)}</pre><a class="btn" href="#/">Home</a></div>`; }
@@ -138,8 +165,11 @@ function topbar(title, back, right = '') {
 async function renderHome() {
   const props = (await db.all('properties')).sort((a, b) => b.created.localeCompare(a.created));
   const photos = await db.all('photos');
+  const last = (await db.get('settings', 'lastBackup'))?.at;
+  const stale = photos.length && (!last || Date.now() - new Date(last) > 3 * 864e5);
   $app.innerHTML = topbar('Point Survey', null, `<a class="icon-btn" href="#/settings" aria-label="Settings">⚙︎</a>`) + `
   <main class="pad">
+    ${stale ? `<a class="callout a block-link" href="#/settings"><b>Back up your photos.</b> ${last ? 'Last backup ' + dmy(last) : 'No backup yet'}. Everything lives only on this phone.</a>` : ''}
     ${props.length ? '' : `<div class="empty"><p><b>No properties yet.</b></p><p>Add one before a viewing. Everything is saved on this phone and works without signal.</p></div>`}
     <div class="cards">
     ${props.map(p => {
@@ -150,7 +180,7 @@ async function renderHome() {
     }).join('')}
     </div>
     <a class="btn primary block" href="#/new">+ New property</a>
-    ${isStandalone() ? '' : `<p class="hint">Tip: in Safari tap Share, then <b>Add to Home Screen</b>. It then opens full screen, works offline, and iOS keeps its data safely.</p>`}
+    ${isStandalone() ? '' : `<p class="hint"><b>Install first:</b> in Safari tap Share, then <b>Add to Home Screen</b>, and only use it from the Home Screen icon. The installed app keeps its own data, separate from Safari, so anything entered here in Safari won't appear in it.</p>`}
   </main>`;
 }
 const statusLabel = s => ({ viewing: 'Viewing', offer: 'Offer made', bought: 'Bought', works: 'Works', let: 'Let', passed: 'Passed' }[s] || s);
@@ -254,7 +284,7 @@ async function tabRooms(P, el) {
     const last = P.photos.filter(p => p.roomId === r.id).slice(-1)[0];
     return `<a class="card room" href="#/p/${P.p.id}/r/${r.id}">
       ${last ? `<img src="${photoUrl(last)}" alt="">` : `<div class="ph">📷</div>`}
-      <div><b>${esc(r.name)}</b><div class="muted">${d.has ? `${f2(d.L)} × ${f2(d.W)} m · ${f1(d.floor)} m²` : '<span class="warn">Not measured</span>'}</div>
+      <div><b>${esc(r.name)}</b><div class="muted">${d.has ? sizeTxt(d) : '<span class="warn">Not measured</span>'}</div>
       <div class="muted">${pc} photo${pc === 1 ? '' : 's'}${miss.length ? ` · <span class="warn">${miss.length} to take</span>` : ' · <span class="okc">✓ photos</span>'}</div></div></a>`;
   }).join('')}</div>`).join('')}
   <form id="addroom" class="form inline">
@@ -336,8 +366,8 @@ async function renderRoom(P, rid) {
   const form = document.getElementById('rf');
   const showDims = () => {
     const x = Object.fromEntries(new FormData(form)); const dd = dims(x);
-    let warn = '';
-    if (isBed && dd.has) warn = dd.floor < ROOM_MIN.single ? `<span class="bad">Below ${ROOM_MIN.single} m² minimum for a bedroom</span>` : dd.floor < ROOM_MIN.double ? `<span class="warn">Single bedroom size (under ${ROOM_MIN.double} m² for a double)</span>` : `<span class="okc">Double bedroom size</span>`;
+    let warn = dd.big ? `<span class="bad">Check the units: sizes are in metres (e.g. 3.65), and this looks too big.</span>` : '';
+    if (!warn && isBed && dd.has) warn = dd.floor < ROOM_MIN.single ? `<span class="bad">Below ${ROOM_MIN.single} m² minimum for a bedroom</span>` : dd.floor < ROOM_MIN.double ? `<span class="warn">Single bedroom size (under ${ROOM_MIN.double} m² for a double)</span>` : `<span class="okc">Double bedroom size</span>`;
     document.getElementById('dimout').innerHTML = dd.has ? `<b>${f1(dd.floor)} m²</b> (${Math.round(dd.floor * 10.764)} ft²) · walls ${f1(dd.walls)} m² · perimeter ${f1(dd.perim)} m ${warn ? '<br>' + warn : ''}` : '<span class="muted">Enter length and width in metres (e.g. 3.65)</span>';
   };
   showDims();
@@ -346,7 +376,7 @@ async function renderRoom(P, rid) {
     const x = Object.fromEntries(new FormData(form));
     Object.assign(r, x); await db.put('rooms', r);
     document.querySelector('.top h1').textContent = r.name;
-    document.getElementById('rworks').innerHTML = worksList(rw, r, rates);
+    const rwEl = document.getElementById('rworks'); if (rwEl) rwEl.innerHTML = worksList(rw, r, rates);
     toast('Saved');
   };
   document.getElementById('delroom').onclick = async () => {
@@ -751,7 +781,7 @@ async function tabReport(P, el) {
     for (const w of P.works) { const q = workQty(w, roomById[w.roomId]); rows.push([roomById[w.roomId]?.name || 'Whole house', w.desc, f2(q), w.unit, w.rate, Math.round(q * num(w.rate)), w.trade, w.status]); }
     const t = worksTotals(P, prefs); rows.push([], ['', 'Subtotal', '', '', '', Math.round(t.sub)], ['', `Contingency ${prefs.contingency}%`, '', '', '', Math.round(t.cont)], ['', 'Total', '', '', '', Math.round(t.total)]);
     const csv = rows.map(r => r.map(v => `"${String(v ?? '').replace(/"/g, '""')}"`).join(',')).join('\n');
-    downloadFile(new Blob([csv], { type: 'text/csv' }), `${slug(P.p.address)}-works.csv`);
+    downloadFile(new Blob(['\ufeff' + csv], { type: 'text/csv' }), `${slug(P.p.address)}-works.csv`);
   };
   document.getElementById('summ').onclick = async () => {
     const t = worksTotals(P, prefs);
@@ -760,6 +790,8 @@ async function tabReport(P, el) {
     try { await navigator.clipboard.writeText(txt); toast('Copied'); } catch { modal(`<textarea rows="10" style="width:100%">${esc(txt)}</textarea>`); }
   };
 }
+const qtyTxt = (w, q) => ['each', 'item'].includes(w.unit) ? String(Math.round(q * 100) / 100) : f2(q);
+const rateTxt = r => num(r) % 1 ? '£' + num(r).toFixed(2) : gbp(r);
 const slug = s => String(s).toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '');
 async function downloadFile(blob, name) {
   const file = new File([blob], name, { type: blob.type });
@@ -777,7 +809,7 @@ async function renderPrint(P, mode) {
   const title = { builder: 'Schedule of works: builder pack', owner: 'Property survey and works report', after: 'Before and after' }[mode];
   const roomPhotos = (r, stages) => P.photos.filter(p => p.roomId === r.id && stages.includes(p.stage));
   const wTable = (ws, room) => ws.length ? `<table class="wt"><thead><tr><th>Item</th><th>Qty</th><th>Unit</th>${prices ? '<th>Rate</th><th>Total</th>' : '<th>Price</th>'}</tr></thead><tbody>
-    ${ws.map(w => { const q = workQty(w, room); return `<tr><td>${esc(w.desc)}</td><td>${f2(q)}</td><td>${esc(w.unit)}</td>${prices ? `<td>${gbp(w.rate)}</td><td>${gbp(q * num(w.rate))}</td>` : '<td class="blank"></td>'}</tr>`; }).join('')}</tbody></table>` : '';
+    ${ws.map(w => { const q = workQty(w, room); return `<tr><td>${esc(w.desc)}</td><td>${qtyTxt(w, q)}</td><td>${esc(w.unit)}</td>${prices ? `<td>${rateTxt(w.rate)}</td><td>${gbp(q * num(w.rate))}</td>` : '<td class="blank"></td>'}</tr>`; }).join('')}</tbody></table>` : '';
   let body = '';
   if (mode === 'after') {
     body = P.rooms.map(r => {
@@ -797,14 +829,14 @@ async function renderPrint(P, mode) {
     <div class="plans">${floorsUsed.map(f => { const rs = P.rooms.filter(r => r.floor === f); autoPlace(rs); return `<figure>${planSvg(rs)}<figcaption>${f} floor · ${f1(rs.reduce((s, r) => s + dims(r).floor, 0))} m²</figcaption></figure>`; }).join('')}</div>
     <h2>Rooms</h2>
     <table class="wt"><thead><tr><th>Room</th><th>Floor</th><th>L × W × H (m)</th><th>Floor m²</th><th>Walls m²</th></tr></thead><tbody>
-    ${P.rooms.filter(r => r.type !== 'external').map(r => { const d = dims(r); return `<tr><td>${esc(r.name)}</td><td>${esc(r.floor)}</td><td>${d.has ? `${f2(d.L)} × ${f2(d.W)} × ${f2(d.H)}` : '—'}</td><td>${d.has ? f1(d.floor) : '—'}</td><td>${d.has ? f1(d.walls) : '—'}</td></tr>`; }).join('')}</tbody></table>
+    ${P.rooms.filter(r => r.type !== 'external').map(r => { const d = dims(r); return `<tr><td>${esc(r.name)}</td><td>${esc(r.floor)}</td><td>${d.lw ? `${f2(d.L)} × ${f2(d.W)} × ${f2(d.H)}` : '—'}</td><td>${d.has ? f1(d.floor) : '—'}</td><td>${d.has ? f1(d.walls) : '—'}</td></tr>`; }).join('')}</tbody></table>
     <h2>Schedule of works</h2>
     ${!prices ? '<p class="small">Please price each line and return. Quantities are measured on site and approximate: verify before ordering. Prices should include VAT if you charge it. Please include your start date and duration.</p>' : ''}
     ${P.works.some(w => !w.roomId) ? `<h3>Whole house</h3>${wTable(P.works.filter(w => !w.roomId), null)}` : ''}
     ${P.rooms.map(r => { const ws = P.works.filter(w => w.roomId === r.id); const ph = roomPhotos(r, ['before', 'viewing']).slice(-4);
       if (!ws.length && !ph.length && !r.notes) return '';
       const d = dims(r);
-      return `<section class="room-sec"><h3>${esc(r.name)} <small>${d.has ? `${f2(d.L)} × ${f2(d.W)} m · ${f1(d.floor)} m²` : ''}</small></h3>
+      return `<section class="room-sec"><h3>${esc(r.name)} <small>${d.has ? sizeTxt(d) : ''}</small></h3>
       ${r.notes ? `<p class="small">${esc(r.notes)}</p>` : ''}${wTable(ws, r)}
       ${ph.length ? `<div class="pgrid">${ph.map(p => `<img src="${photoUrl(p, true)}">`).join('')}</div>` : ''}</section>`; }).join('')}
     ${prices ? `<table class="wt tot"><tr><td>Subtotal</td><td>${gbp(t.sub)}</td></tr><tr><td>Contingency ${prefs.contingency}%</td><td>${gbp(t.cont)}</td></tr><tr><th>Total</th><th>${gbp(t.total)}</th></tr></table>` : `<table class="wt tot"><tr><th>Total (including any VAT)</th><td class="blank"></td></tr></table>`}
@@ -817,12 +849,14 @@ async function renderPrint(P, mode) {
   }
   $app.innerHTML = `<div class="noprint printbar"><a class="btn" href="#/p/${P.p.id}/report">‹ Back</a><button class="btn primary" id="doprint">Print / Save PDF</button></div>
   <article class="print">
-    <header class="phead"><div class="brand">POINT PROPERTY MANAGEMENT</div><h1>${esc(P.p.address)}${P.p.postcode ? ', ' + esc(P.p.postcode) : ''}</h1><p>${title} · ${dmy(new Date().toISOString())}</p></header>
+    <header class="phead"><div class="brand">${esc(prefs.company).toUpperCase()}</div><h1>${esc(P.p.address)}${P.p.postcode ? ', ' + esc(P.p.postcode) : ''}</h1><p>${title} · ${dmy(new Date().toISOString())}</p></header>
     ${body}
   </article>`;
   document.getElementById('doprint').onclick = async () => {
     await Promise.all([...document.querySelectorAll('.print img')].map(i => i.complete ? 0 : new Promise(r => { i.onload = i.onerror = r; })));
+    const old = document.title; document.title = `${P.p.address} - ${document.querySelector('.phead h1').textContent}`;
     window.print();
+    setTimeout(() => { document.title = old; }, 1000);
   };
 }
 
@@ -838,6 +872,11 @@ async function renderSettings() {
   <div class="btnrow"><button class="btn primary" id="exp">Back up everything</button><button class="btn" id="imp">Restore from backup</button></div>
   <h3>Works</h3>
   <form id="sf" class="form">
+    <h4>Report branding</h4>
+    <label>Company name<input name="company" value="${esc(prefs.company)}"></label>
+    <div class="row2"><label>Prepared by<input name="preparer" value="${esc(prefs.preparer)}"></label>
+    <label>Contact (phone / email)<input name="contact" value="${esc(prefs.contact)}"></label></div>
+    <h4>Estimating</h4>
     <label>Contingency %<input name="contingency" inputmode="decimal" value="${esc(prefs.contingency)}"></label>
     <label>Labour £ per trade-day (sets the timeline)<input name="dayRate" inputmode="decimal" value="${esc(prefs.dayRate)}"></label>
     <h4>Default rates (£)</h4>
@@ -850,16 +889,33 @@ async function renderSettings() {
     const fd = Object.fromEntries(new FormData(e.currentTarget));
     const vals = {}; for (const [k, v] of Object.entries(fd)) if (k.startsWith('r_')) vals[k.slice(2)] = num(v);
     await db.put('settings', { id: 'rates', values: vals });
-    await db.put('settings', { id: 'prefs', values: { contingency: num(fd.contingency), dayRate: num(fd.dayRate) || 220 } });
+    await db.put('settings', { id: 'prefs', values: { contingency: num(fd.contingency), dayRate: num(fd.dayRate) || 220, company: fd.company || 'Point Property Management Ltd', preparer: fd.preparer, contact: fd.contact } });
     toast('Saved');
   };
-  document.getElementById('exp').onclick = async () => {
-    toast('Preparing backup…');
-    const out = { app: 'point-survey', version: 1, exported: new Date().toISOString() };
-    for (const s of ['properties', 'rooms', 'utilities', 'works', 'settings']) out[s] = await db.all(s);
-    const photos = await db.all('photos');
-    out.photos = await Promise.all(photos.map(async p => ({ ...p, blob: await b64(p.blob), thumb: p.thumb ? await b64(p.thumb) : null })));
-    downloadFile(new Blob([JSON.stringify(out)], { type: 'application/json' }), `point-survey-backup-${today()}.json`);
+  document.getElementById('exp').onclick = async e => {
+    const btn = e.currentTarget; btn.disabled = true; btn.textContent = 'Preparing backup…';
+    try {
+      const parts = [`{"app":"point-survey","version":1,"exported":${JSON.stringify(new Date().toISOString())}`];
+      for (const s of ['properties', 'rooms', 'utilities', 'works', 'settings']) parts.push(`,${JSON.stringify(s)}:${JSON.stringify(await db.all(s))}`);
+      parts.push(',"photos":[');
+      const photos = await db.all('photos');
+      // one photo at a time so memory stays low
+      for (let i = 0; i < photos.length; i++) {
+        const p = photos[i];
+        parts.push((i ? ',' : '') + JSON.stringify({ ...p, blob: p.blob instanceof Blob ? await b64(p.blob) : null, thumb: p.thumb instanceof Blob ? await b64(p.thumb) : null }));
+        if (i % 10 === 9) btn.textContent = `Preparing backup… ${i + 1}/${photos.length}`;
+      }
+      parts.push(']}');
+      const blob = new Blob(parts, { type: 'application/json' });
+      const name = `point-survey-backup-${today()}.json`;
+      await db.put('settings', { id: 'lastBackup', at: new Date().toISOString() });
+      btn.textContent = 'Back up everything'; btn.disabled = false;
+      const ready = modal(`<h3>Backup ready</h3><p>${photos.length} photos, ${(blob.size / 1048576).toFixed(1)} MB. Tap Share, then <b>Save to Files</b> (iCloud Drive) or email it to yourself.</p><button class="btn primary block" id="shareb">Share backup</button>`);
+      ready.querySelector('#shareb').onclick = () => { downloadFile(blob, name); ready.close(); };
+    } catch (err) {
+      btn.textContent = 'Back up everything'; btn.disabled = false;
+      alert('Backup failed: ' + (err.message || err));
+    }
   };
   document.getElementById('imp').onclick = () => {
     const i = document.createElement('input'); i.type = 'file'; i.accept = '.json,application/json';
@@ -869,7 +925,7 @@ async function renderSettings() {
         if (data.app !== 'point-survey') throw new Error('Not a Point Survey backup');
         if (!confirm('Restore? Items in the backup replace the same items on this phone. Nothing else is deleted.')) return;
         for (const s of ['properties', 'rooms', 'utilities', 'works', 'settings']) for (const x of data[s] || []) await db.put(s, x);
-        for (const p of data.photos || []) await db.put('photos', { ...p, blob: unb64(p.blob), thumb: p.thumb ? unb64(p.thumb) : null });
+        for (const p of data.photos || []) if (p.blob) await db.put('photos', { ...p, blob: unb64(p.blob), thumb: p.thumb ? unb64(p.thumb) : null });
         toast('Restored'); location.hash = '#/';
       } catch (e) { alert('Restore failed: ' + e.message); }
     };
@@ -899,7 +955,8 @@ const PHASE_OF = { strip: 'strip', clear: 'strip', skip: 'strip', roof: 'externa
 const LAB = { kitchen: .3, bathroom: .4, window: .3, frontdoor: .25, backdoor: .25, door: .4, carpet: .25, lvt: .35, boiler: .35, rad: .4, cu: .5, clear: .8, skip: 0, epc: 0, eicr: 0, gsc: 0, clean: .9 };
 const phaseOf = w => w.phase || PHASE_OF[w.key] || 'second';
 const HOLIDAYS = new Set(['2026-12-25', '2026-12-28', '2027-01-01', '2027-03-26', '2027-03-29', '2027-05-03', '2027-05-31', '2027-08-30', '2027-12-27', '2027-12-28']);
-const isWork = d => d.getDay() % 6 !== 0 && !HOLIDAYS.has(d.toISOString().slice(0, 10));
+// weekends, bank holidays and a Christmas shutdown (24 Dec to 2 Jan)
+const isWork = d => { const k = ymd(d), md = k.slice(5); return d.getDay() % 6 !== 0 && !HOLIDAYS.has(k) && !(md >= '12-24' || md <= '01-02'); };
 function addWorkDays(date, n) { const d = new Date(date); let k = 0; while (k < n) { d.setDate(d.getDate() + 1); if (isWork(d)) k++; } return d; }
 function nextWorkDay(date) { const d = new Date(date); while (!isWork(d)) d.setDate(d.getDate() + 1); return d; }
 function defaultStart(p) {
@@ -940,7 +997,7 @@ function programme(P, prefs) {
   // spend by month: each phase's cost spread evenly over its working days, with contingency
   const months = {};
   for (const x of active) {
-    const days = []; for (let d = new Date(x.start); d <= x.end; d.setDate(d.getDate() + 1)) if (isWork(d)) days.push(d.toISOString().slice(0, 7));
+    const days = []; for (let d = new Date(x.start); d <= x.end; d.setDate(d.getDate() + 1)) if (isWork(d)) days.push(ymd(d).slice(0, 7));
     for (const m of days) months[m] = (months[m] || 0) + x.cost * cf * vf / days.length;
   }
   return { phases: active, start, end, workDays: wd, weeks: Math.ceil(wd / 5), months };
@@ -1005,17 +1062,17 @@ async function renderSow(P, rates, prefs) {
   const ready = readiness(P).filter(x => x[0] !== 'g');
   const prioChip = w => { const k = w.priority || 'essential'; return `<span class="chip ${k}">${PRIORITIES.find(p => p[0] === k)[1]}</span>`; };
   const table = (ws) => `<table class="wt sow"><thead><tr><th>Item</th><th>Priority</th><th class="n">Qty</th><th>Unit</th><th class="n">Rate</th><th class="n">Total</th></tr></thead><tbody>
-    ${ws.map(w => `<tr><td>${esc(w.desc)}${w.status === 'done' ? ' <small class="okc">✓ done</small>' : w.status === 'quoted' ? ' <small>(quoted)</small>' : ''}</td><td>${prioChip(w)}</td><td class="n">${f2(workQty(w, roomById[w.roomId]))}</td><td>${esc(w.unit)}</td><td class="n">${gbp(w.rate)}</td><td class="n">${gbp(line(w))}</td></tr>`).join('')}</tbody></table>`;
+    ${ws.map(w => `<tr><td>${esc(w.desc)}${w.status === 'done' ? ' <small class="okc">✓ done</small>' : w.status === 'quoted' ? ' <small>(quoted)</small>' : ''}</td><td>${prioChip(w)}</td><td class="n">${qtyTxt(w, workQty(w, roomById[w.roomId]))}</td><td>${esc(w.unit)}</td><td class="n">${rateTxt(w.rate)}</td><td class="n">${gbp(line(w))}</td></tr>`).join('')}</tbody></table>`;
   const roomSections = [
     ...(P.works.some(w => !w.roomId) ? [{ name: 'Whole house', ws: P.works.filter(w => !w.roomId), r: null }] : []),
     ...P.rooms.map(r => ({ name: r.name, r, ws: P.works.filter(w => w.roomId === r.id) })).filter(x => x.ws.length)];
   const photosFor = r => r ? P.photos.filter(p => p.roomId === r.id && (p.stage === 'before' || p.stage === 'viewing')).slice(-3) : [];
   $app.innerHTML = `<div class="noprint printbar"><a class="btn" href="#/p/${P.p.id}/report">‹ Back</a><button class="btn primary" id="doprint">Print / Save PDF</button></div>
   <article class="print sowr">
-    <header class="phead"><div class="brand">POINT PROPERTY MANAGEMENT LTD</div><h1>Schedule of works and cost estimate</h1>
+    <header class="phead"><div class="brand">${esc(prefs.company).toUpperCase()}</div><h1>Schedule of works and cost estimate</h1>
       <p class="addr">${esc(P.p.address)}${P.p.postcode ? ', ' + esc(P.p.postcode) : ''}</p>
-      <p>Prepared ${dmy(new Date().toISOString())} · Version ${new Date().toISOString().slice(0, 10).replace(/-/g, '')}${P.p.price ? ` · Purchase price ${gbp(P.p.price)}` : ''}</p></header>
-    ${ready.length ? `<div class="callout a noprint-not"><b>Estimate gaps:</b> ${ready.map(x => esc(x[1])).join('; ')}.</div>` : ''}
+      <p>Prepared ${dmy(new Date().toISOString())}${P.p.price ? ` · Purchase price ${gbp(P.p.price)}` : ''}</p></header>
+    ${ready.length ? `<div class="callout a noprint"><b>Estimate gaps:</b> ${ready.map(x => esc(x[1])).join('; ')}.</div>` : ''}
     <div class="kpis">
       <div class="kpi"><span>${gbp(t.total)}</span>Total estimate (incl. ${prefs.contingency}% contingency)</div>
       ${budget ? `<div class="kpi ${varRag}"><span>${t.total > budget ? '+' : '−'}${gbp(Math.abs(t.total - budget))}</span>${t.total > budget ? 'Over' : 'Under'} budget of ${gbp(budget)}</div>` : ''}
@@ -1038,7 +1095,7 @@ async function renderSow(P, rates, prefs) {
     </div>
     <h3>By room</h3>
     <table class="wt"><thead><tr><th>Room</th><th>Size</th><th class="n">Items</th><th class="n">Cost</th></tr></thead><tbody>
-    ${roomSections.map(x => { const d = x.r ? dims(x.r) : null; return `<tr><td>${esc(x.name)}</td><td>${d && d.has ? `${f2(d.L)} × ${f2(d.W)} m · ${f1(d.floor)} m²` : ''}</td><td class="n">${x.ws.length}</td><td class="n">${gbp(x.ws.reduce((s, w) => s + line(w), 0))}</td></tr>`; }).join('')}</tbody></table>
+    ${roomSections.map(x => { const d = x.r ? dims(x.r) : null; return `<tr><td>${esc(x.name)}</td><td>${d && d.has ? sizeTxt(d) : ''}</td><td class="n">${x.ws.length}</td><td class="n">${gbp(x.ws.reduce((s, w) => s + line(w), 0))}</td></tr>`; }).join('')}</tbody></table>
     ${prog.phases.length ? `<h2>2. Programme</h2>
     <p class="small">Working days, Monday to Friday, excluding bank holidays. Durations estimated from the labour content of each phase at ${gbp(prefs.dayRate)} per trade-day; trades within a phase work alongside each other. Confirm with the contractor's programme.</p>
     ${ganttHtml(prog)}
@@ -1050,26 +1107,40 @@ async function renderSow(P, rates, prefs) {
     ${(() => { let c = 0; return Object.keys(prog.months).sort().map(m => { c += prog.months[m]; return `<tr><td>${monthName(m)}</td><td class="n">${gbp(prog.months[m])}</td><td class="n">${gbp(c)}</td></tr>`; }).join(''); })()}</tbody></table>` : ''}
     <h2 class="pbb">3. Detailed schedule of works</h2>
     <p class="small">Quantities measured on site and approximate; contractors to verify before ordering. Rates are estimates unless marked quoted.</p>
-    ${roomSections.map(x => { const ph = photosFor(x.r), d = x.r ? dims(x.r) : null; return `<section class="room-sec"><h3>${esc(x.name)} <small>${d && d.has ? `${f2(d.L)} × ${f2(d.W)} × ${f2(d.H)} m` : ''}</small><span class="rtot">${gbp(x.ws.reduce((s, w) => s + line(w), 0))}</span></h3>
+    ${roomSections.map(x => { const ph = photosFor(x.r), d = x.r ? dims(x.r) : null; return `<section class="room-sec"><h3>${esc(x.name)} <small>${d && d.lw ? `${f2(d.L)} × ${f2(d.W)} × ${f2(d.H)} m` : d && d.has ? f1(d.floor) + ' m²' : ''}</small><span class="rtot">${gbp(x.ws.reduce((s, w) => s + line(w), 0))}</span></h3>
       ${x.r?.notes ? `<p class="small"><b>Condition:</b> ${esc(x.r.notes)}</p>` : ''}${table(x.ws)}
       ${ph.length ? `<div class="pgrid three">${ph.map(p => `<img src="${photoUrl(p, true)}">`).join('')}</div>` : ''}</section>`; }).join('')}
     <h2 class="pbb">4. Risks and issues</h2>
-    ${issues.length ? `<table class="wt"><thead><tr><th>RAG</th><th>Issue</th><th>Note</th></tr></thead><tbody>${issues.map(([k, c]) => `<tr><td><span class="chip red">Red</span></td><td>${esc(k.split('|')[1])}<br><small>${esc(k.split('|')[0])}</small></td><td>${esc(c.note || '')}</td></tr>`).join('')}</tbody></table>` : '<p class="small">No issues flagged on the viewing checklist.</p>'}
+    ${issues.length ? `<table class="wt"><thead><tr><th>RAG</th><th>Issue</th><th>Note</th></tr></thead><tbody>${issues.map(([k, c]) => `<tr><td><span class="chip red">Issue</span></td><td>${esc(k.split('|')[1])}<br><small>${esc(k.split('|')[0])}</small></td><td>${esc(c.note || '')}</td></tr>`).join('')}</tbody></table>` : '<p class="small">No issues flagged on the viewing checklist.</p>'}
     <h2>5. Assumptions and exclusions</h2>
     <ul class="small">
-      <li>Prices are planning estimates from Point Property Management's guide rates for Liverpool and must be replaced by contractor quotations. Figures are the total payable: where a contractor is VAT registered, their quote should include VAT, as it cannot be reclaimed.</li>
+      <li>Prices are planning estimates from guide rates for Liverpool and must be replaced by contractor quotations. Figures are the total payable: where a contractor is VAT registered, their quote should include VAT, as it cannot be reclaimed.</li>
       <li>A ${prefs.contingency}% contingency covers hidden defects. Structural works, asbestos removal, drainage and party wall matters are excluded unless listed.</li>
       <li>Building Control notification for rewiring, boiler and window replacement to be provided by competent-person scheme installers.</li>
       <li>Electrical (EICR), gas safety and EPC certificates to be issued on completion. Smoke and CO alarms to current regulations.</li>
       <li>Programme assumes vacant possession, materials available, and no major hold-ups between trades.</li>
     </ul>
-    <footer class="pfoot">Point Property Management Ltd · Schedule of works · ${esc(P.p.address)} · Internal estimate, not a contract</footer>
+    <footer class="pfoot">${esc(prefs.company)}${prefs.preparer ? ' · Prepared by ' + esc(prefs.preparer) : ''}${prefs.contact ? ' · ' + esc(prefs.contact) : ''} · Schedule of works · ${esc(P.p.address)} · Internal estimate, not a contract</footer>
   </article>`;
   document.getElementById('doprint').onclick = async () => {
     await Promise.all([...document.querySelectorAll('.print img')].map(i => i.complete ? 0 : new Promise(r => { i.onload = i.onerror = r; })));
+    const old = document.title; document.title = `${P.p.address} - ${document.querySelector('.phead h1').textContent}`;
     window.print();
+    setTimeout(() => { document.title = old; }, 1000);
   };
 }
+
+// Save notes while typing (not only on blur), and flush when the app is hidden or the phone locks.
+const AUTOSAVE = '#rf input, #rf textarea, #qn, .util input:not([type=date]), .cnote';
+let saveTimer;
+document.addEventListener('input', e => {
+  if (!e.target.matches?.(AUTOSAVE)) return;
+  clearTimeout(saveTimer);
+  const t = e.target; saveTimer = setTimeout(() => { if (t.isConnected) t.dispatchEvent(new Event('change', { bubbles: true })); }, 800);
+});
+const flush = () => { const a = document.activeElement; if (a?.matches?.(AUTOSAVE)) { clearTimeout(saveTimer); a.dispatchEvent(new Event('change', { bubbles: true })); } };
+document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'hidden') flush(); });
+window.addEventListener('pagehide', flush);
 
 // ---------- boot ----------
 if ('serviceWorker' in navigator) navigator.serviceWorker.register('./sw.js').catch(() => {});
