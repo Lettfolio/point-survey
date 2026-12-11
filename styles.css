@@ -211,3 +211,5 @@ select.prio.essential { color: var(--bad); } select.prio.recommended { color: va
 @media (max-width: 520px) { .kpis { grid-template-columns: 1fr 1fr; } .two { grid-template-columns: 1fr; } }
 a.block-link { display: block; text-decoration: none; color: var(--text); margin-bottom: 10px; font-size: .9rem; }
 @media print { .noprint { display: none !important; } }
+.icon-btn.sync { font-size: .85rem; background: rgba(255,255,255,.15); border-radius: 8px; padding: 6px 8px; }
+.icon-btn.sync.err { background: #c8322f; }

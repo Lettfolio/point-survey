@@ -1,4 +1,5 @@
-import { db, uid } from './db.js';
+import { db, uid, setOnChange } from './db.js';
+import { syncConfigured, onSyncState, state as syncState, signIn, signUp, signOut, syncNow, scheduleSync, initSync } from './sync.js';
 import { ROOM_TYPES, TERRACE_PRESET, WORK_ITEMS, UTILITY_TYPES, VIEWING_CHECKS, COMPLIANCE, ROOM_MIN } from './data.js';
 
 const $app = document.getElementById('app');
@@ -166,8 +167,9 @@ async function renderHome() {
   const props = (await db.all('properties')).sort((a, b) => b.created.localeCompare(a.created));
   const photos = await db.all('photos');
   const last = (await db.get('settings', 'lastBackup'))?.at;
-  const stale = photos.length && (!last || Date.now() - new Date(last) > 3 * 864e5);
-  $app.innerHTML = topbar('Point Survey', null, `<a class="icon-btn" href="#/settings" aria-label="Settings">⚙︎</a>`) + `
+  const synced = syncState.user && syncState.lastSync && Date.now() - new Date(syncState.lastSync) < 3 * 864e5;
+  const stale = photos.length && !synced && (!last || Date.now() - new Date(last) > 3 * 864e5);
+  $app.innerHTML = topbar('Point Survey', null, `${syncBadge()}<a class="icon-btn" href="#/settings" aria-label="Settings">⚙︎</a>`) + `
   <main class="pad">
     ${stale ? `<a class="callout a block-link" href="#/settings"><b>Back up your photos.</b> ${last ? 'Last backup ' + dmy(last) : 'No backup yet'}. Everything lives only on this phone.</a>` : ''}
     ${props.length ? '' : `<div class="empty"><p><b>No properties yet.</b></p><p>Add one before a viewing. Everything is saved on this phone and works without signal.</p></div>`}
@@ -867,6 +869,8 @@ async function renderSettings() {
   try { const e = await navigator.storage.estimate(); est = `${(e.usage / 1048576).toFixed(1)} MB used`; } catch {}
   const persisted = await navigator.storage?.persisted?.().catch(() => false);
   $app.innerHTML = topbar('Settings', '#/') + `<main class="pad">
+  <h3>Cloud sync</h3>
+  <div id="syncbox"></div>
   <h3>Backup</h3>
   <p class="hint">Everything is stored on this phone only (${est}${persisted ? ', protected from clean-up' : ''}). Back up after each viewing: Share → Save to Files (iCloud Drive) or email it to yourself.</p>
   <div class="btnrow"><button class="btn primary" id="exp">Back up everything</button><button class="btn" id="imp">Restore from backup</button></div>
@@ -885,6 +889,7 @@ async function renderSettings() {
   </form>
   <h3>About</h3><p class="hint">Point Survey v1. Built for viewings and refurb tracking. Works offline once opened.</p>
   </main>`;
+  renderSyncBox();
   document.getElementById('sf').onchange = async e => {
     const fd = Object.fromEntries(new FormData(e.currentTarget));
     const vals = {}; for (const [k, v] of Object.entries(fd)) if (k.startsWith('r_')) vals[k.slice(2)] = num(v);
@@ -896,7 +901,7 @@ async function renderSettings() {
     const btn = e.currentTarget; btn.disabled = true; btn.textContent = 'Preparing backup…';
     try {
       const parts = [`{"app":"point-survey","version":1,"exported":${JSON.stringify(new Date().toISOString())}`];
-      for (const s of ['properties', 'rooms', 'utilities', 'works', 'settings']) parts.push(`,${JSON.stringify(s)}:${JSON.stringify(await db.all(s))}`);
+      for (const s of ['properties', 'rooms', 'utilities', 'works', 'settings']) parts.push(`,${JSON.stringify(s)}:${JSON.stringify((await db.all(s)).filter(x => s !== 'settings' || ['rates', 'prefs'].includes(x.id)))}`);
       parts.push(',"photos":[');
       const photos = await db.all('photos');
       // one photo at a time so memory stays low
@@ -924,7 +929,7 @@ async function renderSettings() {
         const data = JSON.parse(await i.files[0].text());
         if (data.app !== 'point-survey') throw new Error('Not a Point Survey backup');
         if (!confirm('Restore? Items in the backup replace the same items on this phone. Nothing else is deleted.')) return;
-        for (const s of ['properties', 'rooms', 'utilities', 'works', 'settings']) for (const x of data[s] || []) await db.put(s, x);
+        for (const s of ['properties', 'rooms', 'utilities', 'works', 'settings']) for (const x of data[s] || []) if (s !== 'settings' || ['rates', 'prefs'].includes(x.id)) await db.put(s, x);
         for (const p of data.photos || []) if (p.blob) await db.put('photos', { ...p, blob: unb64(p.blob), thumb: p.thumb ? unb64(p.thumb) : null });
         toast('Restored'); location.hash = '#/';
       } catch (e) { alert('Restore failed: ' + e.message); }
@@ -1142,7 +1147,58 @@ const flush = () => { const a = document.activeElement; if (a?.matches?.(AUTOSAV
 document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'hidden') flush(); });
 window.addEventListener('pagehide', flush);
 
+// ---------- cloud sync UI ----------
+function syncBadge() {
+  if (!syncConfigured() || !syncState.user) return '';
+  const s = syncState;
+  const icon = s.running ? '⟳' : s.error ? '⚠︎' : s.pending ? '☁︎' + s.pending : '☁︎✓';
+  return `<a class="icon-btn sync ${s.error ? 'err' : ''}" href="#/settings" aria-label="Sync status">${icon}</a>`;
+}
+function renderSyncBox() {
+  const box = document.getElementById('syncbox'); if (!box) return;
+  if (!syncConfigured()) { box.innerHTML = `<p class="hint">Cloud sync isn't switched on in this version yet.</p>`; return; }
+  const s = syncState;
+  if (!s.user) {
+    box.innerHTML = `<p class="hint">Sign in to back up every property and photo automatically and see them on other devices. The phone keeps working offline; changes upload when there's signal.</p>
+    <form id="authf" class="form"><label>Email<input name="email" type="email" autocomplete="username" required></label>
+    <label>Password<input name="password" type="password" autocomplete="current-password" minlength="8" required></label>
+    <div class="btnrow"><button class="btn primary" name="act" value="in">Sign in</button><button class="btn" name="act" value="up">Create account</button></div></form>
+    <p id="autherr" class="bad"></p>`;
+    const f = document.getElementById('authf');
+    f.onsubmit = async e => {
+      e.preventDefault();
+      const fd = Object.fromEntries(new FormData(f)); const act = e.submitter?.value || 'in';
+      const err = document.getElementById('autherr'); err.textContent = '';
+      try {
+        if (act === 'up') { const r = await signUp(fd.email.trim(), fd.password); if (r === 'confirm') { err.className = 'okc'; err.textContent = 'Account created. Open the confirmation email (any browser), then come back and sign in.'; return; } }
+        else await signIn(fd.email.trim(), fd.password);
+        renderSyncBox();
+      } catch (x) { err.className = 'bad'; err.textContent = x.message; }
+    };
+    return;
+  }
+  box.innerHTML = `<div class="kv">
+    <div><span>Signed in</span>${esc(s.user)}</div>
+    <div><span>Status</span>${s.running ? 'Syncing…' : s.error ? `<span class="bad">${esc(s.error)}</span>` : s.pending ? `${s.pending} change(s) waiting to upload` : '<span class="okc">Up to date</span>'}</div>
+    <div><span>Last sync</span>${s.lastSync ? new Date(s.lastSync).toLocaleString('en-GB', { dateStyle: 'medium', timeStyle: 'short' }) : 'Never'}</div></div>
+    <div class="btnrow"><button class="btn primary" id="syncnow">Sync now</button><button class="btn" id="signout">Sign out</button></div>`;
+  document.getElementById('syncnow').onclick = () => syncNow();
+  document.getElementById('signout').onclick = async () => { if (confirm('Sign out? Data stays on this phone; new changes upload when you sign in again.')) { await signOut(); renderSyncBox(); } };
+}
+onSyncState(() => {
+  renderSyncBox();
+  const b = document.querySelector('.icon-btn.sync'); if (b) b.outerHTML = syncBadge();
+});
+// pulled changes from another device: refresh, unless you're mid-typing
+window.addEventListener('sync-changed', () => {
+  const a = document.activeElement;
+  if (a && /INPUT|TEXTAREA|SELECT/.test(a.tagName)) { a.addEventListener('blur', () => setTimeout(render, 300), { once: true }); return; }
+  if (!document.querySelector('dialog[open]')) render();
+});
+setOnChange(() => scheduleSync());
+
 // ---------- boot ----------
 if ('serviceWorker' in navigator) navigator.serviceWorker.register('./sw.js').catch(() => {});
 navigator.storage?.persist?.().catch(() => {});
 render();
+initSync();

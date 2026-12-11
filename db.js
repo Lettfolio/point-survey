@@ -1,7 +1,10 @@
-// Tiny IndexedDB wrapper. All data stays on the device.
+// Tiny IndexedDB wrapper. Data is stored on the device first; changes are queued in
+// 'outbox' so cloud sync (sync.js) can push them when there is signal.
 const DB_NAME = 'point-survey';
-const DB_VER = 1;
+const DB_VER = 2;
 export const STORES = ['properties', 'rooms', 'photos', 'utilities', 'works', 'settings'];
+export const SYNCED = new Set(['properties', 'rooms', 'photos', 'utilities', 'works']);
+const SYNCED_SETTINGS = new Set(['rates', 'prefs']);
 let dbp;
 function open() {
   if (dbp) return dbp;
@@ -15,30 +18,62 @@ function open() {
           if (s !== 'properties' && s !== 'settings') os.createIndex('propertyId', 'propertyId');
         }
       }
+      if (!db.objectStoreNames.contains('outbox')) db.createObjectStore('outbox', { keyPath: 'key' });
     };
-    r.onsuccess = () => res(r.result);
+    r.onsuccess = () => {
+      const db = r.result;
+      // another tab/app version wants to upgrade: let it
+      db.onversionchange = () => { db.close(); dbp = null; };
+      res(db);
+    };
     r.onerror = () => rej(r.error);
+    r.onblocked = () => rej(new Error('Close other copies of the app and reopen'));
   });
   return dbp;
 }
-function tx(store, mode, fn) {
+function tx(stores, mode, fn) {
   return open().then(db => new Promise((res, rej) => {
-    const t = db.transaction(store, mode);
-    const os = t.objectStore(store);
+    const t = db.transaction(stores, mode);
     let out;
-    Promise.resolve(fn(os)).then(v => { out = v; });
+    Promise.resolve(fn(t)).then(v => { out = v; });
     t.oncomplete = () => res(out);
     t.onerror = () => rej(t.error);
     t.onabort = () => rej(t.error);
   }));
 }
 const req = r => new Promise((res, rej) => { r.onsuccess = () => res(r.result); r.onerror = () => rej(r.error); });
+const queued = (s, id) => SYNCED.has(s) || (s === 'settings' && SYNCED_SETTINGS.has(id));
+let onChange = () => {};
+export function setOnChange(fn) { onChange = fn; }
 export const db = {
-  get: (s, id) => tx(s, 'readonly', os => req(os.get(id))),
-  all: (s) => tx(s, 'readonly', os => req(os.getAll())),
-  byProp: (s, pid) => tx(s, 'readonly', os => req(os.index('propertyId').getAll(pid))),
-  put: (s, obj) => tx(s, 'readwrite', os => req(os.put(obj))),
-  del: (s, id) => tx(s, 'readwrite', os => req(os.delete(id))),
-  clear: (s) => tx(s, 'readwrite', os => req(os.clear())),
+  get: (s, id) => tx([s], 'readonly', t => req(t.objectStore(s).get(id))),
+  all: (s) => tx([s], 'readonly', t => req(t.objectStore(s).getAll())),
+  byProp: (s, pid) => tx([s], 'readonly', t => req(t.objectStore(s).index('propertyId').getAll(pid))),
+  count: (s, pid) => tx([s], 'readonly', t => req(pid ? t.objectStore(s).index('propertyId').count(pid) : t.objectStore(s).count())),
+  // opts.sync = true when the change came from the cloud (don't queue it again)
+  put: async (s, obj, opts = {}) => {
+    const q = !opts.sync && queued(s, obj.id);
+    if (q) obj.updatedAt = new Date().toISOString();
+    await tx(q ? [s, 'outbox'] : [s], 'readwrite', t => {
+      t.objectStore(s).put(obj);
+      if (q) t.objectStore('outbox').put({ key: s + ':' + obj.id, store: s, id: obj.id, deleted: false, at: obj.updatedAt });
+    });
+    if (q) onChange();
+  },
+  del: async (s, id, opts = {}) => {
+    const q = !opts.sync && queued(s, id);
+    await tx(q ? [s, 'outbox'] : [s], 'readwrite', t => {
+      t.objectStore(s).delete(id);
+      if (q) t.objectStore('outbox').put({ key: s + ':' + id, store: s, id, deleted: true, at: new Date().toISOString() });
+    });
+    if (q) onChange();
+  },
+  clear: (s) => tx([s], 'readwrite', t => req(t.objectStore(s).clear())),
+  outbox: () => tx(['outbox'], 'readonly', t => req(t.objectStore('outbox').getAll())),
+  unqueue: (key, at) => tx(['outbox'], 'readwrite', async t => {
+    const os = t.objectStore('outbox'); const cur = await req(os.get(key));
+    if (cur && cur.at === at) os.delete(key); // only if not changed again meanwhile
+  }),
+  queue: (s, id) => tx(['outbox'], 'readwrite', t => req(t.objectStore('outbox').put({ key: s + ':' + id, store: s, id, deleted: false, at: new Date().toISOString() }))),
 };
 export const uid = () => Date.now().toString(36) + Math.random().toString(36).slice(2, 8);
