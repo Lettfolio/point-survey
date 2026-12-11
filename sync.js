@@ -118,6 +118,7 @@ async function pull() {
       if (row.deleted) {
         if (pend && !pend.deleted) continue; // edited here since: keep it (it will be re-uploaded)
         if (local) { await db.del(row.store, row.id, { sync: true }); changed++; }
+        if (row.store === 'properties') for (const x of await db.byProp('scans', row.id).catch(() => [])) await db.del('scans', x.id).catch(() => {}); // local-only scan files
         continue;
       }
       const remoteAt = row.data?.updatedAt || '', localAt = local?.updatedAt || '';

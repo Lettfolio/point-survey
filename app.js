@@ -148,6 +148,7 @@ async function render() {
   window.scrollTo(0, same ? y : 0);
 }
 async function route() {
+  dispose3d();
   const parts = location.hash.replace(/^#\/?/, '').split('/').filter(Boolean);
   try {
     if (!parts.length) return await renderHome();
@@ -158,6 +159,8 @@ async function route() {
       if (!P) { location.hash = '#/'; return; }
       if (parts[2] === 'r') return await renderRoom(P, parts[3]);
       if (parts[2] === 'edit') return await renderPropForm(P.p);
+      if (parts[2] === '3d') return await render3d(P);
+      if (parts[2] === 'scan') return await render3d(P, parts[3]);
       if (parts[2] === 'print') return await renderPrint(P, parts[3] || 'builder');
       return await renderProp(P, parts[2] || 'overview');
     }
@@ -176,6 +179,7 @@ async function renderHome() {
   const last = (await db.get('settings', 'lastBackup'))?.at;
   const synced = syncState.user && syncState.lastSync && Date.now() - new Date(syncState.lastSync) < 3 * 864e5;
   const stale = photos.length && !synced && (!last || Date.now() - new Date(last) > 3 * 864e5);
+  setTimeout(() => { const d = document.getElementById('demo'); if (d) d.onclick = async () => { if (demoBusy) return; d.disabled = true; d.textContent = 'Building demo…'; try { const id = await loadDemo(); location.hash = `#/p/${id}`; } catch (e) { alert('Could not build the demo: ' + e.message); render(); } }; });
   $app.innerHTML = topbar('Point Survey', null, `${syncBadge()}<a class="icon-btn" href="#/settings" aria-label="Settings">⚙︎</a>`) + `
   <main class="pad">
     ${stale ? `<a class="callout a block-link" href="#/settings"><b>Back up your photos.</b> ${last ? 'Last backup ' + dmy(last) : 'No backup yet'}. Everything lives only on this phone.</a>` : ''}
@@ -189,6 +193,7 @@ async function renderHome() {
     }).join('')}
     </div>
     <a class="btn primary block" href="#/new">+ New property</a>
+    ${props.some(p => p.demo || String(p.address || '').startsWith('DEMO ')) ? '' : `<button class="btn block" id="demo" ${demoBusy ? 'disabled' : ''}>${demoBusy ? 'Building demo…' : 'Load a demo property to explore'}</button>`}
     ${isStandalone() ? '' : `<p class="hint"><b>Install first:</b> in Safari tap Share, then <b>Add to Home Screen</b>, and only use it from the Home Screen icon. The installed app keeps its own data, separate from Safari, so anything entered here in Safari won't appear in it.</p>`}
   </main>`;
 }
@@ -230,7 +235,7 @@ async function renderPropForm(p) {
   const d = document.getElementById('delp');
   if (d) d.onclick = async () => {
     if (!confirm('Delete this property, its rooms, photos and works? This cannot be undone.')) return;
-    for (const s of ['rooms', 'photos', 'utilities', 'works', 'snags']) for (const x of await db.byProp(s, p.id)) await db.del(s, x.id);
+    for (const s of ['rooms', 'photos', 'utilities', 'works', 'snags', 'scans']) { let xs = []; try { xs = await db.byProp(s, p.id); } catch {} for (const x of xs) await db.del(s, x.id); }
     await db.del('properties', p.id); location.hash = '#/';
   };
 }
@@ -582,6 +587,8 @@ async function tabPlan(P, el) {
   </div>
   <p class="hint">Room-by-room total, not a measured gross internal area: it leaves out wall thickness, stairs and chimney breasts. Compare it with the EPC floor area. A big gap means a room is missing or mis-measured.</p>
   ${flags.length ? `<ul class="flags">${flags.join('')}</ul>` : ''}
+  <a class="btn primary block" href="#/p/${P.p.id}/3d">🧊 View in 3D</a>
+  <div id="scans"></div>
   <h3>Reference plans</h3>
   <p class="hint">Save the agent's floor plan, or a plan image from a LiDAR scanning app, here to compare.</p>
   <div class="thumbs">${planPhotos.map(p => `<img src="${photoUrl(p)}" data-view="${p.id}" alt="">`).join('')}</div>
@@ -589,6 +596,7 @@ async function tabPlan(P, el) {
   document.querySelectorAll('[data-floor]').forEach(b => b.onclick = () => { routeState.floor = b.dataset.floor; routeState.selRoom = null; render(); });
   document.getElementById('addplan').onclick = async () => { const f = await pickPhotos({ camera: false, multiple: true }); if (f.length) { await savePhotoFiles(f, { propertyId: P.p.id, roomId: null, stage: 'plan', prompt: '' }); render(); } };
   bindViewer(P);
+  scansHtml(P).then(h => { const el = document.getElementById('scans'); if (el && el.isConnected) { el.innerHTML = h; bindScans(P); } }).catch(() => {});
   const rot = document.getElementById('rot');
   if (rot) rot.onclick = async () => { const r = rooms.find(x => x.id === sel); [r.length, r.width] = [r.width, r.length]; await db.put('rooms', r); render(); };
   const svg = el.querySelector('svg.plan'); if (!svg) return;
@@ -882,7 +890,7 @@ async function renderSettings() {
   <h3>Cloud sync</h3>
   <div id="syncbox"></div>
   <h3>Backup</h3>
-  <p class="hint">Everything is stored on this phone only (${est}${persisted ? ', protected from clean-up' : ''}). Back up after each viewing: Share → Save to Files (iCloud Drive) or email it to yourself.</p>
+  <p class="hint">Everything is stored on this phone only (${est}${persisted ? ', protected from clean-up' : ''}). Back up after each viewing: Share → Save to Files (iCloud Drive) or email it to yourself. Attached 3D scan files aren't included, so keep the originals in the scanning app.</p>
   <div class="btnrow"><button class="btn primary" id="exp">Back up everything</button><button class="btn" id="imp">Restore from backup</button></div>
   <h3>Works</h3>
   <form id="sf" class="form">
@@ -1440,6 +1448,228 @@ async function renderSnagsPrint(P, prefs) {
   ${snags.map((s, i) => { const ph = P.photos.find(p => p.id === s.photoId); return `<tr><td>${i + 1}</td><td><span class="chip ${s.rag === 'r' ? 'essential' : s.rag === 'a' ? 'recommended' : 'optional'}">${{ r: 'Must fix', a: 'Fix soon', g: 'Cosmetic' }[s.rag]}</span></td><td>${esc(room(s.roomId))}</td><td>${esc(s.desc)}</td><td>${esc(s.trade || '')}</td><td>${s.status === 'fixed' ? 'Fixed, to check' : 'Open'}</td><td>${ph ? `<img class="snagimg" src="${photoUrl(ph, true)}">` : ''}</td></tr>`; }).join('')}</tbody></table>
   <footer class="pfoot">${esc(prefs.company)}${prefs.contact ? ' · ' + esc(prefs.contact) : ''} · Please confirm each item when complete</footer></article>`;
   document.getElementById('doprint').onclick = () => { const old = document.title; document.title = `${P.p.address} - Snagging list`; window.print(); setTimeout(() => { document.title = old; }, 1000); };
+}
+
+// ---------- demo property ----------
+function demoImage(room, prompt, o = {}) {
+  const c = document.createElement('canvas'); c.width = 1200; c.height = 900; const g = c.getContext('2d');
+  const poly = (pts, fill) => { g.beginPath(); pts.forEach(([x, y], i) => i ? g.lineTo(x, y) : g.moveTo(x, y)); g.closePath(); g.fillStyle = fill; g.fill(); };
+  const wall = o.wall || '#d9cfbf', shade = (hex, f) => { const n = parseInt(hex.slice(1), 16); const r = Math.min(255, (n >> 16) * f), gg = Math.min(255, ((n >> 8) & 255) * f), b = Math.min(255, (n & 255) * f); return `rgb(${r | 0},${gg | 0},${b | 0})`; };
+  poly([[0, 0], [1200, 0], [900, 200], [300, 200]], o.ceiling || '#efece6');
+  poly([[0, 0], [300, 200], [300, 620], [0, 900]], shade(wall, 0.85));
+  poly([[1200, 0], [900, 200], [900, 620], [1200, 900]], shade(wall, 0.92));
+  poly([[300, 200], [900, 200], [900, 620], [300, 620]], wall);
+  poly([[0, 900], [300, 620], [900, 620], [1200, 900]], o.floor || '#8a6f52');
+  if (o.window !== false) { g.fillStyle = '#ffffff'; g.fillRect(470, 270, 260, 210); g.fillStyle = o.after ? '#bfe3ff' : '#a9c4d6'; g.fillRect(482, 282, 236, 186); g.fillStyle = '#ffffff'; g.fillRect(596, 282, 8, 186); }
+  if (o.units) { g.fillStyle = o.after ? '#2f4d6e' : '#b89b6e'; g.fillRect(300, 520, 600, 100); g.fillStyle = '#e8e2d6'; g.fillRect(300, 505, 600, 18); }
+  if (o.bath) { g.fillStyle = '#f7f7f7'; g.fillRect(320, 540, 380, 80); g.fillStyle = '#e4e4e4'; g.fillRect(760, 520, 70, 100); }
+  if (o.damp) { const grd = g.createRadialGradient(150, 760, 10, 150, 760, 170); grd.addColorStop(0, 'rgba(110,80,40,.75)'); grd.addColorStop(1, 'rgba(110,80,40,0)'); g.fillStyle = grd; g.fillRect(0, 560, 330, 340); }
+  if (o.crack) { g.strokeStyle = '#6b5a45'; g.lineWidth = 4; g.beginPath(); g.moveTo(860, 220); g.lineTo(830, 300); g.lineTo(850, 360); g.lineTo(820, 440); g.stroke(); }
+  if (o.boiler) { g.fillStyle = '#f2f2f2'; g.fillRect(760, 260, 110, 170); g.fillStyle = '#ccc'; g.fillRect(790, 430, 8, 60); }
+  if (o.fusebox) { g.fillStyle = '#3d3d3d'; g.fillRect(520, 300, 160, 110); g.fillStyle = '#eee'; for (let i = 0; i < 6; i++) g.fillRect(532 + i * 24, 330, 16, 50); }
+  g.fillStyle = 'rgba(15,42,74,.88)'; g.fillRect(0, 820, 1200, 80);
+  g.fillStyle = '#fff'; g.font = '600 34px -apple-system, Helvetica, sans-serif'; g.fillText(`DEMO PHOTO · ${room} · ${prompt}${o.after ? ' · AFTER' : ''}`, 28, 872);
+  return c;
+}
+async function addDemoPhoto(pid, roomId, stage, prompt, room, o, extra = {}) {
+  const c = demoImage(room, prompt, o);
+  const blob = await toBlob(c, 0.8), thumb = await toBlob(scaled(c, 360), 0.7);
+  const id = uid();
+  await db.put('photos', { id, propertyId: pid, roomId, stage, prompt, caption: '', created: new Date().toISOString(), blob, thumb, ...extra });
+  return id;
+}
+let demoBusy = false;
+async function loadDemo() {
+  if (demoBusy) throw new Error('already building');
+  demoBusy = true;
+  const pid = uid();
+  try { await db.put('properties', { id: pid, demo: true, created: new Date().toISOString(), address: 'DEMO 23 Example Street', status: 'bought', checks: {}, compliance: {} }); return await buildDemo(pid); }
+  catch (e) { for (const s of ['rooms', 'photos', 'utilities', 'works', 'snags']) for (const x of await db.byProp(s, pid).catch(() => [])) await db.del(s, x.id).catch(() => {}); await db.del('properties', pid).catch(() => {}); throw e; }
+  finally { demoBusy = false; }
+}
+async function buildDemo(pid) {
+  const rates = await getRates();
+  const d = n => { const x = new Date(); x.setDate(x.getDate() + n); return ymd(x); };
+  const p = { id: pid, demo: true, created: new Date().toISOString(), address: 'DEMO 23 Example Street', postcode: 'L13 0XX', status: 'bought', price: 92000, budget: 40000,
+    viewDate: d(-20), completion: d(30), worksStart: d(33), agent: 'Demo Estates', notes: 'Demo property to show how the app works. Delete it from ✎ when done.',
+    quickNotes: 'Vacant 2 years. Neighbours at 21 helpful. Strong smell of damp in rear reception.', checks: {}, compliance: {} };
+  const ROOMS = [
+    ['Front reception', 'living', 'Ground', 3.6, 3.4, 2.6, 0, 0, { damp: false }],
+    ['Hall', 'hall', 'Ground', 1.0, 3.4, 2.6, 3.6, 0, { window: false, floor: '#6d5a45' }],
+    ['Rear reception', 'living', 'Ground', 3.6, 3.6, 2.6, 0, 3.4, { damp: true }],
+    ['Kitchen', 'kitchen', 'Ground', 2.6, 3.0, 2.5, 0, 7.0, { units: true, boiler: true, floor: '#9a9a9a' }],
+    ['Bedroom 1', 'bedroom', 'First', 4.6, 3.4, 2.5, 0, 0, { crack: true }],
+    ['Landing', 'landing', 'First', 1.2, 2.0, 2.5, 3.4, 3.4, { window: false }],
+    ['Bedroom 2', 'bedroom', 'First', 3.4, 3.6, 2.5, 0, 3.4, {}],
+    ['Bathroom', 'bathroom', 'First', 2.6, 2.4, 2.4, 0, 7.0, { bath: true, wall: '#e6e6e0', floor: '#b5b5b5' }],
+    ['Exterior and yard', 'external', 'External', '', '', '', null, null, { wall: '#b0583c', floor: '#7d7d7d', window: true }],
+  ];
+  const notes = { 'Rear reception': 'Rising damp to chimney breast, tide marks to 1 m. Artex ceiling.', 'Kitchen': 'Dated units, Worcester combi approx 2012, no extractor.', 'Bedroom 1': 'Hairline crack above window, probably settlement. Single glazed.', 'Bathroom': 'Avocado suite, mould on ceiling, no extractor.' };
+  const P = { p, rooms: [], works: [] };
+  let order = 0;
+  for (const [name, type, floor, L, W, H, px, py, look] of ROOMS) {
+    const r = { id: uid(), propertyId: pid, name, type, floor, length: L, width: W, height: H || 2.4, order: order++, notes: notes[name] || '', ...(px != null ? { px, py } : {}) };
+    await db.put('rooms', r); P.rooms.push(r);
+    for (const pr of ROOM_TYPES[type].prompts) await addDemoPhoto(pid, r.id, 'viewing', pr, name, look);
+    if (name === 'Front reception' || name === 'Kitchen') for (const pr of ROOM_TYPES[type].prompts.slice(0, 3)) await addDemoPhoto(pid, r.id, 'after', pr, name, { ...look, after: true, wall: '#eeeae4', floor: name === 'Kitchen' ? '#c9c3b8' : '#9c8f80', damp: false });
+  }
+  const R = n => P.rooms.find(r => r.name === n);
+  for (const k of HOUSE_STD) await addWork(P, k, null, rates);
+  P.works = await db.byProp('works', pid);
+  for (const r of P.rooms) { await addStandardPack(P, r, rates); }
+  await addWork(P, 'damp', R('Rear reception').id, rates); await addWork(P, 'hackoff', R('Rear reception').id, rates);
+  P.works = await db.byProp('works', pid);
+  for (const w of P.works) { if (['eicr', 'gsc', 'epc'].includes(w.key)) { w.priority = 'essential'; } if (w.key === 'carpet' && w.roomId === R('Bedroom 2').id) w.priority = 'optional'; if (['strip', 'clear', 'skip'].includes(w.key)) w.status = 'done'; if (['rewire', 'boiler'].includes(w.key)) w.status = 'quoted'; await db.put('works', w); }
+  const est = id => P.works.filter(w => (w.roomId || 'house') === id).reduce((t, w) => t + workQty(w, P.rooms.find(r => r.id === w.roomId)) * num(w.rate), 0);
+  const secs = ['house', ...P.rooms.filter(r => P.works.some(w => w.roomId === r.id)).map(r => r.id)];
+  const bA = { id: uid(), name: 'Demo Builder A', contact: '0151 000 0000', lump: 36500, weeks: 10, quote: {}, notes: 'Lump sum, excludes kitchen appliances. Not VAT registered.' };
+  const bB = { id: uid(), name: 'Demo Builder B', contact: 'builderb@example.com', weeks: 8, quote: Object.fromEntries(secs.map((id, i) => [id, Math.round(est(id) * (0.95 + (i % 3) * 0.1) / 10) * 10])), notes: 'Priced per room. Includes skips.' };
+  p.builders = [bA, bB]; p.contractor = bA.id; p.payments = [{ id: uid(), date: d(33), amount: 3000, desc: 'Deposit on start', builderId: bA.id }];
+  p.deal = { reservation: 0, pack: 0, gdv: 150000, rent: 950, running: 8 };
+  const ck = { 'Damp and timber|Rising damp tide marks': { s: 'issue', note: 'Rear reception chimney breast, about 1 m' }, 'Services|Consumer unit type (RCD? old fuse wire?)': { s: 'issue', note: 'Old rewireable fuse box, no RCD' }, 'Windows and doors|Window condition (uPVC / timber / single glazed)': { s: 'issue', note: 'Front bedroom single glazed' }, 'Structure|Roof line straight, no missing slates': { s: 'ok' }, 'Structure|Chimney stack and flashing sound': { s: 'ok' }, 'Lettability|Bedroom sizes OK': { s: 'ok' }, 'Legal and other|Selective licence area': { s: 'ok', note: 'Yes, licence needed' } };
+  p.checks = ck; p.compliance = { ins: { s: 'done', date: d(30) } };
+  await db.put('properties', p);
+  const U = (type, roomName, location, more = {}) => db.put('utilities', { id: pid + ':' + type, propertyId: pid, type, roomId: R(roomName)?.id || '', location, ...more });
+  await U('stopcock', 'Kitchen', 'Under the sink, behind the panel');
+  await U('gasmeter', 'Hall', 'Under the stairs', { serial: 'G4A 123456', reading: '04512', readingDate: d(-20) });
+  await U('elecmeter', 'Hall', 'Cupboard above front door', { serial: 'E10K 998877', reading: '33120', readingDate: d(-20) });
+  await U('cu', 'Hall', 'Cupboard above front door', { notes: 'Old rewireable fuses, no RCD' });
+  await U('boiler', 'Kitchen', 'Wall cupboard left of window', { model: 'Worcester Greenstar 24i', age: '2012' });
+  await U('loft', 'Landing', 'Hatch above landing');
+  await U('extstop', 'Exterior and yard', 'Pavement outside front door');
+  const boilerPh = await addDemoPhoto(pid, R('Kitchen').id, 'utility', 'Boiler', 'Kitchen', { boiler: true, window: false }, { utilityId: 'boiler' });
+  await addDemoPhoto(pid, R('Hall').id, 'utility', 'Consumer unit / fuse board', 'Hall', { fusebox: true, window: false }, { utilityId: 'cu' });
+  const sn = async (desc, roomName, rag, trade, status, look) => { const s = { id: uid(), propertyId: pid, desc, roomId: R(roomName)?.id || null, rag, trade, status, created: new Date().toISOString() };
+    if (look) s.photoId = await addDemoPhoto(pid, s.roomId, 'during', 'Snag', roomName, look, { snagId: s.id }); await db.put('snags', s); };
+  await sn('Plaster blown on chimney breast after damp course', 'Rear reception', 'r', 'Plasterer', 'open', { damp: true });
+  await sn('Extractor fan not connected to light switch', 'Bathroom', 'a', 'Electrician', 'fixed', { bath: true });
+  await sn('Paint missed behind door', 'Bedroom 2', 'g', 'Decorator', 'open');
+  void boilerPh;
+  return pid;
+}
+
+// ---------- 3D view ----------
+const LEVEL = { Basement: -1, Ground: 0, First: 1, Second: 2 };
+let v3 = null, v3token = 0;
+function disposeObj(o) {
+  o.traverse(x => {
+    x.geometry?.dispose?.();
+    for (const m of [].concat(x.material || [])) { for (const k in m) if (m[k] && m[k].isTexture) m[k].dispose(); m.dispose?.(); }
+  });
+}
+function dispose3d() {
+  v3token++;
+  if (!v3) return;
+  const s = v3; v3 = null;
+  s.alive = false; cancelAnimationFrame(s.raf); removeEventListener('resize', s.onResize);
+  try { s.controls?.dispose(); } catch {}
+  try { disposeObj(s.scene); } catch {}
+  for (const t of s.texCache?.values() || []) t.dispose();
+  for (const u of s.urls || []) URL.revokeObjectURL(u);
+  try { s.renderer.dispose(); s.renderer.forceContextLoss(); s.renderer.domElement.remove(); } catch {}
+}
+async function render3d(P, scanId) {
+  const my = v3token;
+  $app.innerHTML = `<div class="v3d"><header class="top"><a class="back" href="#/p/${P.p.id}/plan" aria-label="Back">‹</a><h1>${scanId ? '3D scan' : '3D view'} · ${esc(P.p.address)}</h1></header>
+    <div id="v3c"></div>
+    ${scanId ? '' : `<div class="v3bar"><div class="seg" id="v3f"><button data-f="all" class="on">All</button>${FLOORS.filter(f => f !== 'External' && P.rooms.some(r => r.floor === f && dims(r).has)).map(f => `<button data-f="${f}">${f}</button>`).join('')}</div>
+    <div class="btnrow"><button class="btn small" id="v3walls">Walls: low</button><button class="btn small" id="v3ph">Photos: on</button><button class="btn small" id="v3x">Stack floors</button></div></div>`}
+    <div id="v3sheet" class="v3sheet" hidden></div><p id="v3msg" class="v3msg">Loading 3D…</p></div>`;
+  let T;
+  try { T = await import('./vendor/three-bundle.js'); } catch (e) { const m = document.getElementById('v3msg'); if (m) m.textContent = 'Could not load the 3D engine. Open the app once with signal so it can be saved for offline use.'; return; }
+  const host = document.getElementById('v3c');
+  if (my !== v3token || !host || !host.isConnected) return;
+  const msg = t => { const m = document.getElementById('v3msg'); if (m) { m.textContent = t || ''; m.hidden = !t; } };
+  const W = () => host.clientWidth, H = () => host.clientHeight;
+  const renderer = new T.WebGLRenderer({ antialias: true }); renderer.setPixelRatio(Math.min(2, devicePixelRatio)); renderer.setSize(W(), H()); host.appendChild(renderer.domElement);
+  const scene = new T.Scene(); scene.background = new T.Color('#eef2f7');
+  const camera = new T.PerspectiveCamera(45, W() / H(), 0.1, 500);
+  const controls = new T.OrbitControls(camera, renderer.domElement); controls.enableDamping = true; controls.maxPolarAngle = Math.PI * 0.49;
+  scene.add(new T.HemisphereLight(0xffffff, 0x8899aa, 1.6)); const sun = new T.DirectionalLight(0xffffff, 1.4); sun.position.set(8, 15, 6); scene.add(sun);
+  const box = new T.Box3();
+  const S = v3 = { alive: true, raf: 0, renderer, scene, controls, texCache: new Map(), urls: [], onResize: null };
+  const loop = () => { if (!S.alive) return; controls.update(); renderer.render(scene, camera); S.raf = requestAnimationFrame(loop); };
+  const fit = () => { const s = box.getSize(new T.Vector3()), c = box.getCenter(new T.Vector3()); const r = Math.max(s.x, s.z, 4); camera.position.set(c.x + r * 0.9, c.y + r * 1.1, c.z + r * 1.3); controls.target.copy(c); controls.update(); };
+  S.onResize = () => { if (!S.alive || !W() || !H()) return; camera.aspect = W() / H(); camera.updateProjectionMatrix(); renderer.setSize(W(), H()); };
+  addEventListener('resize', S.onResize);
+  if (scanId) {
+    const sc = await db.get('scans', scanId).catch(() => null);
+    if (!S.alive) return;
+    if (!sc?.blob) { msg('This scan is no longer on this phone.'); return; }
+    const url = URL.createObjectURL(sc.blob); S.urls.push(url);
+    const gltf = await new Promise((res, rej) => new T.GLTFLoader().load(url, res, undefined, rej)).catch(e => null);
+    if (!S.alive) { if (gltf) disposeObj(gltf.scene); return; }
+    if (!gltf) { msg('Could not open this model.'); return; }
+    scene.add(gltf.scene); box.setFromObject(gltf.scene); fit(); msg(''); loop(); return;
+  }
+  const COL = { kitchen: '#f6e2b3', bathroom: '#bfe8df', bedroom: '#dcd0f3', hall: '#e4e4e4', landing: '#e4e4e4', living: '#cfe0f7', utility: '#e4e4e4', other: '#e4e4e4' };
+  const rooms = P.rooms.filter(r => r.floor !== 'External' && dims(r).has);
+  if (!rooms.length) { msg('Measure some rooms first: the 3D view is built from room sizes and the floor plan.'); return; }
+  // lay out rooms that have no plan position yet, for this view only (nothing is saved)
+  for (const f of FLOORS) { if (f === 'External') continue; const unplaced = rooms.filter(r => r.floor === f && r.px == null); let x = Math.max(0, ...rooms.filter(r => r.floor === f && r.px != null).map(r => r.px + (dims(r).L || Math.sqrt(dims(r).floor)))) + (unplaced.length ? 0.5 : 0); for (const r of unplaced) { r.px = x; r.py = 0; x += (dims(r).L || Math.sqrt(dims(r).floor)) + 0.3; } }
+  let wallMode = 'low', showPh = true, spread = 2.5, only = 'all';
+  const groups = []; const pickables = [];
+  const loader = new T.TextureLoader();
+  const cached = (k, make) => { if (!S.texCache.has(k)) S.texCache.set(k, make()); return S.texCache.get(k); };
+  const label = (text, sub) => { const tex = cached('l:' + text + sub, () => { const c = document.createElement('canvas'); c.width = 512; c.height = 160; const g = c.getContext('2d'); g.fillStyle = 'rgba(15,42,74,.85)'; g.beginPath(); g.roundRect(0, 0, 512, 160, 30); g.fill(); g.fillStyle = '#fff'; g.font = '700 54px -apple-system, sans-serif'; g.textAlign = 'center'; g.fillText(text.slice(0, 18), 256, 70); g.font = '40px -apple-system, sans-serif'; g.fillText(sub, 256, 128); return new T.CanvasTexture(c); }); const s = new T.Sprite(new T.SpriteMaterial({ map: tex, depthTest: false })); s.scale.set(1.6, 0.5, 1); s.renderOrder = 10; return s; };
+  const build = () => {
+    // textures are cached and freed on exit; geometries and materials are freed here
+    groups.forEach(g => { scene.remove(g); g.traverse(x => { x.geometry?.dispose(); for (const m of [].concat(x.material || [])) m.dispose(); }); }); groups.length = 0; pickables.length = 0; box.makeEmpty();
+    for (const r of rooms) {
+      if (only !== 'all' && r.floor !== only) continue;
+      const d = dims(r), lvl = LEVEL[r.floor] ?? 0, y0 = lvl * (2.9 + spread);
+      const L = d.L || Math.sqrt(d.floor), Wd = d.W || Math.sqrt(d.floor), h = wallMode === 'low' ? 1.0 : d.H;
+      const g = new T.Group(); g.position.set(r.px, y0, r.py);
+      const floor = new T.Mesh(new T.BoxGeometry(L, 0.08, Wd), new T.MeshStandardMaterial({ color: COL[r.type] || '#e4e4e4' })); floor.position.set(L / 2, 0, Wd / 2); floor.userData.room = r; g.add(floor); pickables.push(floor);
+      const wm = new T.MeshStandardMaterial({ color: '#ffffff', transparent: true, opacity: wallMode === 'low' ? 0.95 : 0.55 });
+      for (const [w, dd, x, z] of [[L, 0.08, L / 2, 0], [L, 0.08, L / 2, Wd], [0.08, Wd, 0, Wd / 2], [0.08, Wd, L, Wd / 2]]) { const m = new T.Mesh(new T.BoxGeometry(w, h, dd), wm); m.position.set(x, h / 2, z); g.add(m); }
+      const lb = label(r.name, `${f1(d.floor)} m²`); lb.position.set(L / 2, h + 0.5, Wd / 2); g.add(lb);
+      const ph = P.photos.filter(p => p.roomId === r.id && p.stage !== 'utility').slice(-1)[0];
+      if (showPh && ph?.thumb instanceof Blob) { const url = photoUrl(ph); if (url) { const tex = cached('p:' + ph.id, () => { const t = loader.load(url); t.colorSpace = T.SRGBColorSpace; return t; }); const pl = new T.Mesh(new T.PlaneGeometry(Math.min(L, Wd) * 0.7, Math.min(L, Wd) * 0.525), new T.MeshBasicMaterial({ map: tex, side: T.DoubleSide })); pl.rotation.x = -Math.PI / 2; pl.position.set(L / 2, 0.06, Wd / 2); pl.userData.room = r; g.add(pl); pickables.push(pl); } }
+      scene.add(g); groups.push(g); box.expandByObject(g);
+    }
+  };
+  build(); fit(); msg(''); loop();
+  const sheet = document.getElementById('v3sheet');
+  const ray = new T.Raycaster(), v = new T.Vector2(); let down;
+  renderer.domElement.addEventListener('pointerdown', e => { down = [e.clientX, e.clientY]; });
+  renderer.domElement.addEventListener('pointerup', e => {
+    if (!down || Math.hypot(e.clientX - down[0], e.clientY - down[1]) > 8) return;
+    const b = renderer.domElement.getBoundingClientRect(); v.set((e.clientX - b.left) / b.width * 2 - 1, -(e.clientY - b.top) / b.height * 2 + 1);
+    ray.setFromCamera(v, camera); const hit = ray.intersectObjects(pickables)[0]; if (!hit) { sheet.hidden = true; return; }
+    const r = hit.object.userData.room, d = dims(r), ps = P.photos.filter(p => p.roomId === r.id);
+    sheet.innerHTML = `<div class="v3sh"><b>${esc(r.name)}</b> <span class="muted">${sizeTxt(d)} · ${ps.length} photos</span><button class="x" id="v3close">✕</button></div>
+      <div class="thumbs">${ps.slice(-8).map(p => `<img src="${photoUrl(p)}" data-view="${p.id}">`).join('')}</div><a class="btn small primary" href="#/p/${P.p.id}/r/${r.id}">Open room</a>`;
+    sheet.hidden = false; bindViewer(P); document.getElementById('v3close').onclick = () => { sheet.hidden = true; };
+  });
+  document.querySelectorAll('#v3f [data-f]').forEach(b => b.onclick = () => { only = b.dataset.f; document.querySelectorAll('#v3f button').forEach(x => x.classList.toggle('on', x === b)); build(); fit(); });
+  document.getElementById('v3walls').onclick = e => { wallMode = wallMode === 'low' ? 'full' : 'low'; e.target.textContent = `Walls: ${wallMode}`; build(); };
+  document.getElementById('v3ph').onclick = e => { showPh = !showPh; e.target.textContent = `Photos: ${showPh ? 'on' : 'off'}`; build(); };
+  document.getElementById('v3x').onclick = e => { spread = spread ? 0 : 2.5; e.target.textContent = spread ? 'Stack floors' : 'Spread floors'; build(); fit(); };
+}
+
+// ---------- attached 3D scans ----------
+const scanUrls = new Map();
+const scanUrl = s => { if (!scanUrls.has(s.id)) scanUrls.set(s.id, URL.createObjectURL(s.blob)); return scanUrls.get(s.id); };
+async function scansHtml(P) {
+  const scans = await db.byProp('scans', P.p.id);
+  return `<h3>3D scans</h3><p class="hint">Scan a room or the whole house with a free LiDAR app (for example Scaniverse or Polycam on an iPhone Pro), export it as <b>GLB</b> or <b>USDZ</b>, and attach it here. GLB opens in the 3D viewer; USDZ opens in Apple's AR viewer so you can walk around it. Scans stay on this phone: they're too big to sync and aren't in backups, so keep the originals in the scanning app.</p>
+  ${scans.map(s => `<div class="card scan"><b>${esc(s.name)}</b> <span class="muted">${(s.blob.size / 1048576).toFixed(1)} MB · ${dmy(s.created)}</span>
+    <div class="btnrow">${/\.usdz$/i.test(s.name) ? `<a class="btn small primary" rel="ar" href="${scanUrl(s)}"><img src="icon-192.png" alt="" style="width:1px;height:1px">View in AR</a>` : `<a class="btn small primary" href="#/p/${P.p.id}/scan/${s.id}">View in 3D</a>`}<button class="btn small danger" data-scdel="${s.id}">Remove</button></div></div>`).join('')}
+  <button class="btn" id="addscan">+ Attach 3D scan</button>`;
+}
+function bindScans(P) {
+  const b = document.getElementById('addscan'); if (!b) return;
+  b.onclick = () => {
+    const i = document.createElement('input'); i.type = 'file'; i.accept = '.glb,.gltf,.usdz,model/gltf-binary,model/vnd.usdz+zip'; i.style.display = 'none'; document.body.appendChild(i);
+    i.onchange = async () => { const f = i.files[0]; i.remove(); if (!f) return; if (!/\.(glb|usdz)$/i.test(f.name)) { alert('Please choose a .glb or .usdz file'); return; }
+      const mb = f.size / 1048576, usdz = /\.usdz$/i.test(f.name);
+      if (!usdz && mb > 80 && !confirm(`This scan is ${mb.toFixed(0)} MB. Big GLB files can make the phone close the app when viewed in 3D. Export a lower-detail version if you can. Attach anyway?`)) return;
+      const blob = new Blob([f], { type: usdz ? 'model/vnd.usdz+zip' : 'model/gltf-binary' });
+      try { await db.put('scans', { id: uid(), propertyId: P.p.id, name: f.name, blob, created: new Date().toISOString() }); toast('Scan attached'); render(); } catch (e) { alert('Could not save the scan: ' + e.message); } };
+    i.click();
+  };
+  document.querySelectorAll('[data-scdel]').forEach(x => x.onclick = async () => { if (confirm('Remove this scan?')) { const u = scanUrls.get(x.dataset.scdel); if (u) { URL.revokeObjectURL(u); scanUrls.delete(x.dataset.scdel); } await db.del('scans', x.dataset.scdel); render(); } });
 }
 
 // ---------- cloud sync UI ----------

@@ -1,8 +1,8 @@
 // Tiny IndexedDB wrapper. Data is stored on the device first; changes are queued in
 // 'outbox' so cloud sync (sync.js) can push them when there is signal.
 const DB_NAME = 'point-survey';
-const DB_VER = 3;
-export const STORES = ['properties', 'rooms', 'photos', 'utilities', 'works', 'snags', 'settings'];
+const DB_VER = 4;
+export const STORES = ['properties', 'rooms', 'photos', 'utilities', 'works', 'snags', 'scans', 'settings'];
 export const SYNCED = new Set(['properties', 'rooms', 'photos', 'utilities', 'works', 'snags']);
 const SYNCED_SETTINGS = new Set(['rates', 'prefs']);
 let dbp;
