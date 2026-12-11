@@ -1,0 +1,107 @@
+// Templates: room types, photo prompts, works items, utilities, checklists.
+// Rates are rough Liverpool 2026 guide prices for planning only. Edit them in Settings.
+
+export const ROOM_TYPES = {
+  hall:     { label: 'Hall / stairs', prompts: ['From front door', 'Towards stairs', 'Ceiling and stairs underside', 'Floor'] },
+  living:   { label: 'Reception / living', prompts: ['Wide from doorway', 'Opposite corner', 'Window wall', 'Fireplace / chimney breast', 'Ceiling', 'Floor'] },
+  kitchen:  { label: 'Kitchen', prompts: ['Wide from doorway', 'Opposite corner', 'Worktops and units', 'Boiler / appliances', 'Ceiling', 'Floor'] },
+  bathroom: { label: 'Bathroom', prompts: ['Wide from doorway', 'Bath / shower', 'WC and basin', 'Window / extractor', 'Ceiling (mould?)', 'Floor'] },
+  bedroom:  { label: 'Bedroom', prompts: ['Wide from doorway', 'Opposite corner', 'Window wall', 'Ceiling', 'Floor'] },
+  landing:  { label: 'Landing', prompts: ['Wide view', 'Loft hatch', 'Ceiling'] },
+  utility:  { label: 'Utility / store', prompts: ['Wide view', 'Floor', 'Ceiling'] },
+  external: { label: 'External / yard', prompts: ['Front elevation', 'Rear elevation', 'Roof (front)', 'Roof (rear)', 'Gutters and downpipes', 'Yard / boundary walls'] },
+  other:    { label: 'Other', prompts: ['Wide view', 'Opposite corner'] },
+};
+
+// Typical Liverpool 2-up-2-down terrace starter layout.
+export const TERRACE_PRESET = [
+  ['Hall', 'hall', 'Ground'], ['Front reception', 'living', 'Ground'], ['Rear reception', 'living', 'Ground'],
+  ['Kitchen', 'kitchen', 'Ground'], ['Landing', 'landing', 'First'], ['Bedroom 1', 'bedroom', 'First'],
+  ['Bedroom 2', 'bedroom', 'First'], ['Bathroom', 'bathroom', 'First'], ['Exterior and yard', 'external', 'External'],
+];
+
+// q: how quantity is derived from room dims. floor=m² floor, walls=m² wall (less 15% openings), wc=walls+ceiling, perim=m, each=1
+export const WORK_ITEMS = [
+  // Room items
+  { key: 'strip',    desc: 'Strip out and clear',                      unit: 'm²', q: 'floor', rate: 10,   trade: 'Labour',     scope: 'room' },
+  { key: 'hackoff',  desc: 'Hack off and replaster walls',             unit: 'm²', q: 'walls', rate: 30,   trade: 'Plasterer',  scope: 'room' },
+  { key: 'skimw',    desc: 'Skim walls',                                unit: 'm²', q: 'walls', rate: 14,   trade: 'Plasterer',  scope: 'room' },
+  { key: 'ceilpb',   desc: 'Overboard and skim ceiling',               unit: 'm²', q: 'floor', rate: 32,   trade: 'Plasterer',  scope: 'room' },
+  { key: 'skimc',    desc: 'Skim ceiling',                              unit: 'm²', q: 'floor', rate: 15,   trade: 'Plasterer',  scope: 'room' },
+  { key: 'paint',    desc: 'Mist coat and paint walls and ceiling',    unit: 'm²', q: 'wc',    rate: 7,    trade: 'Decorator',  scope: 'room' },
+  { key: 'carpet',   desc: 'Carpet and underlay',                      unit: 'm²', q: 'floor', rate: 24,   trade: 'Flooring',   scope: 'room' },
+  { key: 'lvt',      desc: 'LVT / vinyl flooring',                     unit: 'm²', q: 'floor', rate: 32,   trade: 'Flooring',   scope: 'room' },
+  { key: 'subfloor', desc: 'Replace / repair floorboards',             unit: 'm²', q: 'floor', rate: 35,   trade: 'Joiner',     scope: 'room' },
+  { key: 'skirting', desc: 'Skirting and architrave',                  unit: 'm',  q: 'perim', rate: 14,   trade: 'Joiner',     scope: 'room' },
+  { key: 'door',     desc: 'Internal door, hung with furniture',       unit: 'each', q: 'each', rate: 220, trade: 'Joiner',     scope: 'room' },
+  { key: 'window',   desc: 'Replace uPVC double-glazed window',        unit: 'each', q: 'each', rate: 550, trade: 'Windows',    scope: 'room' },
+  { key: 'rad',      desc: 'Radiator with TRV',                        unit: 'each', q: 'each', rate: 280, trade: 'Heating',    scope: 'room' },
+  { key: 'socket',   desc: 'Additional double socket',                 unit: 'each', q: 'each', rate: 75,  trade: 'Electrician', scope: 'room' },
+  { key: 'light',    desc: 'Light point / LED downlights',             unit: 'each', q: 'each', rate: 65,  trade: 'Electrician', scope: 'room' },
+  { key: 'alarm',    desc: 'Mains interlinked smoke / heat alarm',     unit: 'each', q: 'each', rate: 70,  trade: 'Electrician', scope: 'room' },
+  { key: 'damp',     desc: 'Damp proof course injection and replaster', unit: 'm', q: 'perim', rate: 85,  trade: 'Damp',       scope: 'room' },
+  { key: 'kitchen',  desc: 'Kitchen supply and fit',                   unit: 'each', q: 'each', rate: 4500, trade: 'Kitchen',   scope: 'room' },
+  { key: 'bathroom', desc: 'Bathroom supply and fit',                  unit: 'each', q: 'each', rate: 3800, trade: 'Plumber',   scope: 'room' },
+  { key: 'tiling',   desc: 'Wall tiling',                              unit: 'm²', q: 'manual', rate: 45,  trade: 'Tiler',      scope: 'room' },
+  { key: 'fan',      desc: 'Extractor fan',                            unit: 'each', q: 'each', rate: 180, trade: 'Electrician', scope: 'room' },
+  { key: 'custom',   desc: 'Custom item',                              unit: 'item', q: 'each', rate: 0,   trade: '',           scope: 'any' },
+  // Whole house
+  { key: 'rewire',   desc: 'Full rewire including new consumer unit',  unit: 'item', q: 'each', rate: 4800, trade: 'Electrician', scope: 'house' },
+  { key: 'cu',       desc: 'New consumer unit only',                   unit: 'item', q: 'each', rate: 550,  trade: 'Electrician', scope: 'house' },
+  { key: 'boiler',   desc: 'Combi boiler supply and fit',              unit: 'item', q: 'each', rate: 2800, trade: 'Heating',     scope: 'house' },
+  { key: 'ch',       desc: 'Central heating pipework (full system)',   unit: 'item', q: 'each', rate: 2000, trade: 'Heating',     scope: 'house' },
+  { key: 'roof',     desc: 'Roof repairs (slates, flashing, ridge)',   unit: 'item', q: 'each', rate: 1500, trade: 'Roofer',      scope: 'house' },
+  { key: 'gutters',  desc: 'Gutters and downpipes',                    unit: 'item', q: 'each', rate: 600,  trade: 'Roofer',      scope: 'house' },
+  { key: 'frontdoor',desc: 'Composite front door',                     unit: 'item', q: 'each', rate: 1100, trade: 'Windows',     scope: 'house' },
+  { key: 'backdoor', desc: 'uPVC rear door',                           unit: 'item', q: 'each', rate: 750,  trade: 'Windows',     scope: 'house' },
+  { key: 'skip',     desc: 'Skips and waste removal',                  unit: 'each', q: 'each', rate: 320,  trade: 'Labour',      scope: 'house' },
+  { key: 'clear',    desc: 'House clearance',                          unit: 'item', q: 'each', rate: 600,  trade: 'Labour',      scope: 'house' },
+  { key: 'yard',     desc: 'Yard / boundary wall repairs',             unit: 'item', q: 'each', rate: 800,  trade: 'Builder',     scope: 'house' },
+  { key: 'loftins',  desc: 'Loft insulation to 270mm',                 unit: 'item', q: 'each', rate: 450,  trade: 'Labour',      scope: 'house' },
+  { key: 'eicr',     desc: 'EICR certificate',                         unit: 'item', q: 'each', rate: 150,  trade: 'Electrician', scope: 'house' },
+  { key: 'gsc',      desc: 'Gas safety certificate',                   unit: 'item', q: 'each', rate: 70,   trade: 'Heating',     scope: 'house' },
+  { key: 'epc',      desc: 'EPC',                                      unit: 'item', q: 'each', rate: 85,   trade: 'Assessor',    scope: 'house' },
+  { key: 'clean',    desc: 'Builders clean',                           unit: 'item', q: 'each', rate: 250,  trade: 'Cleaner',     scope: 'house' },
+];
+
+export const UTILITY_TYPES = [
+  { key: 'stopcock', label: 'Internal stopcock', meter: false },
+  { key: 'extstop',  label: 'External stop tap', meter: false },
+  { key: 'water',    label: 'Water meter', meter: true },
+  { key: 'gasmeter', label: 'Gas meter', meter: true },
+  { key: 'gasecv',   label: 'Gas emergency control valve', meter: false },
+  { key: 'elecmeter',label: 'Electricity meter', meter: true },
+  { key: 'cu',       label: 'Consumer unit / fuse board', meter: false },
+  { key: 'boiler',   label: 'Boiler', meter: false },
+  { key: 'hwc',      label: 'Hot water cylinder / tank', meter: false },
+  { key: 'loft',     label: 'Loft hatch', meter: false },
+  { key: 'drain',    label: 'Drains / manhole', meter: false },
+  { key: 'alarms',   label: 'Smoke / CO alarms', meter: false },
+];
+
+export const VIEWING_CHECKS = [
+  ['Structure', ['Roof line straight, no missing slates', 'Chimney stack and flashing sound', 'Cracks in brickwork / over openings', 'Pointing condition', 'Bowing walls or floors', 'Party walls / neighbours condition']],
+  ['Damp and timber', ['Rising damp tide marks', 'Penetrating damp / staining', 'Condensation and mould', 'Bouncy or rotten floors', 'Woodworm / dry rot signs', 'Airbricks clear']],
+  ['Services', ['Boiler age and make noted', 'Consumer unit type (RCD? old fuse wire?)', 'Lead or old galvanised pipework', 'Gas meter location', 'Water pressure at taps', 'Drains run freely']],
+  ['Windows and doors', ['Window condition (uPVC / timber / single glazed)', 'Front and rear door security', 'Fire escape windows in bedrooms']],
+  ['Lettability', ['Bedroom sizes OK', 'Bathroom location (upstairs?)', 'Kitchen space for appliances', 'Parking / street feel', 'Outside space', 'Broadband / mobile signal']],
+  ['Legal and other', ['Selective licence area', 'Rentcharge / ground rent', 'Council notices / works in default', 'Japanese knotweed', 'Asbestos suspects (artex, tiles, boards)', 'Signs of illegal occupation / squatting']],
+];
+
+export const COMPLIANCE = [
+  { key: 'gsc',   label: 'Gas safety certificate (annual)' },
+  { key: 'eicr',  label: 'EICR (every 5 years)' },
+  { key: 'epc',   label: 'EPC (E or above to let)' },
+  { key: 'alarms',label: 'Smoke alarm each storey, CO alarm by fixed combustion appliances' },
+  { key: 'licence', label: 'Selective licence applied / granted' },
+  { key: 'legionella', label: 'Legionella risk assessment' },
+  { key: 'damp',  label: 'Damp and mould: no hazards (HHSRS)' },
+  { key: 'fire',  label: 'Escape windows / fire doors where needed' },
+  { key: 'ins',   label: 'Landlord / unoccupied buildings insurance' },
+  { key: 'deposit', label: 'Deposit protection scheme ready' },
+  { key: 'ctax',  label: 'Council tax: empty / major repairs exemption applied' },
+  { key: 'h2r',   label: 'How to Rent guide / tenancy info pack' },
+];
+
+// Licensing minimum room sizes (England, HMO standards, often used as a guide for single lets)
+export const ROOM_MIN = { single: 6.51, double: 10.22 };

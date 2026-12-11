@@ -1,0 +1,871 @@
+import { db, uid } from './db.js';
+import { ROOM_TYPES, TERRACE_PRESET, WORK_ITEMS, UTILITY_TYPES, VIEWING_CHECKS, COMPLIANCE, ROOM_MIN } from './data.js';
+
+const $app = document.getElementById('app');
+const STAGES = [['viewing', 'Viewing'], ['before', 'Before'], ['during', 'During'], ['after', 'After']];
+const FLOORS = ['Ground', 'First', 'Second', 'Basement', 'External'];
+const ITEM = Object.fromEntries(WORK_ITEMS.map(w => [w.key, w]));
+
+// ---------- helpers ----------
+const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+const num = v => { const n = parseFloat(String(v).replace(/[^0-9.\-]/g, '')); return isFinite(n) ? n : 0; };
+const gbp = n => '£' + Math.round(n).toLocaleString('en-GB');
+const f1 = n => (Math.round(n * 10) / 10).toLocaleString('en-GB');
+const f2 = n => (Math.round(n * 100) / 100).toFixed(2);
+const today = () => new Date().toISOString().slice(0, 10);
+const dmy = iso => iso ? new Date(iso).toLocaleDateString('en-GB', { day: 'numeric', month: 'short', year: 'numeric' }) : '';
+function toast(msg) {
+  const t = document.createElement('div'); t.className = 'toast'; t.textContent = msg;
+  document.body.appendChild(t); setTimeout(() => t.remove(), 2200);
+}
+export function dims(r) {
+  const L = num(r.length), W = num(r.width), H = num(r.height) || 2.4;
+  const floor = r.areaOverride ? num(r.areaOverride) : L * W;
+  const perim = 2 * (L + W);
+  const walls = perim * H * 0.85;
+  return { L, W, H, floor, perim, walls, wc: walls + floor, has: (L > 0 && W > 0) || num(r.areaOverride) > 0 };
+}
+
+// photo blobs -> object URLs (cached)
+const urlCache = new Map();
+function photoUrl(p, full) {
+  const k = p.id + (full ? 'f' : 't');
+  if (!urlCache.has(k)) urlCache.set(k, URL.createObjectURL(full ? p.blob : (p.thumb || p.blob)));
+  return urlCache.get(k);
+}
+async function shrink(file, max, q) {
+  let src;
+  try { src = await createImageBitmap(file); }
+  catch { src = await new Promise((res, rej) => { const i = new Image(); i.onload = () => res(i); i.onerror = rej; i.src = URL.createObjectURL(file); }); }
+  const w = src.width, h = src.height, s = Math.min(1, max / Math.max(w, h));
+  const c = document.createElement('canvas'); c.width = Math.round(w * s); c.height = Math.round(h * s);
+  c.getContext('2d').drawImage(src, 0, 0, c.width, c.height);
+  return new Promise(res => c.toBlob(res, 'image/jpeg', q));
+}
+async function savePhotoFiles(files, meta) {
+  let n = 0;
+  for (const f of files) {
+    const blob = await shrink(f, 1800, 0.82);
+    const thumb = await shrink(f, 360, 0.7);
+    await db.put('photos', { id: uid(), created: new Date().toISOString(), caption: '', ...meta, blob, thumb });
+    n++;
+  }
+  return n;
+}
+function pickPhotos({ camera = true, multiple = false } = {}) {
+  return new Promise(res => {
+    const i = document.createElement('input'); i.type = 'file'; i.accept = 'image/*';
+    if (camera) i.capture = 'environment';
+    if (multiple) i.multiple = true;
+    i.onchange = () => res([...i.files]);
+    i.click();
+  });
+}
+
+// ---------- settings ----------
+async function getRates() {
+  const s = await db.get('settings', 'rates');
+  return { ...Object.fromEntries(WORK_ITEMS.map(w => [w.key, w.rate])), ...(s?.values || {}) };
+}
+async function getPrefs() {
+  return { contingency: 10, ...((await db.get('settings', 'prefs'))?.values || {}) };
+}
+
+// ---------- data loading ----------
+async function loadProp(pid) {
+  const [p, rooms, photos, utils, works] = await Promise.all([
+    db.get('properties', pid), db.byProp('rooms', pid), db.byProp('photos', pid), db.byProp('utilities', pid), db.byProp('works', pid)]);
+  if (!p) return null;
+  rooms.sort((a, b) => (a.order ?? 0) - (b.order ?? 0));
+  photos.sort((a, b) => a.created.localeCompare(b.created));
+  return { p, rooms, photos, utils, works };
+}
+function workQty(w, room) {
+  if (w.qtyMode !== 'auto' || !room) return num(w.qty);
+  const d = dims(room), q = ITEM[w.key]?.q;
+  return q === 'floor' ? d.floor : q === 'walls' ? d.walls : q === 'wc' ? d.wc : q === 'perim' ? d.perim : num(w.qty);
+}
+function worksTotals(P, prefs) {
+  const roomById = Object.fromEntries(P.rooms.map(r => [r.id, r]));
+  let sub = 0, done = 0;
+  for (const w of P.works) {
+    const t = workQty(w, roomById[w.roomId]) * num(w.rate);
+    sub += t; if (w.status === 'done') done += t;
+  }
+  const cont = sub * (num(prefs.contingency) / 100);
+  return { sub, cont, total: sub + cont, done };
+}
+function missingPrompts(room, photos, stage = 'viewing') {
+  const have = new Set(photos.filter(p => p.roomId === room.id && p.stage === stage).map(p => p.prompt));
+  return (ROOM_TYPES[room.type]?.prompts || []).filter(pr => !have.has(pr));
+}
+
+// ---------- router ----------
+window.addEventListener('hashchange', render);
+let routeState = {};
+let lastHash = null;
+async function render() {
+  const same = location.hash === lastHash, y = window.scrollY;
+  lastHash = location.hash;
+  await route();
+  window.scrollTo(0, same ? y : 0);
+}
+async function route() {
+  const parts = location.hash.replace(/^#\/?/, '').split('/').filter(Boolean);
+  try {
+    if (!parts.length) return renderHome();
+    if (parts[0] === 'new') return renderPropForm();
+    if (parts[0] === 'settings') return renderSettings();
+    if (parts[0] === 'p') {
+      const P = await loadProp(parts[1]);
+      if (!P) { location.hash = '#/'; return; }
+      if (parts[2] === 'r') return renderRoom(P, parts[3]);
+      if (parts[2] === 'edit') return renderPropForm(P.p);
+      if (parts[2] === 'print') return renderPrint(P, parts[3] || 'builder');
+      return renderProp(P, parts[2] || 'overview');
+    }
+    renderHome();
+  } catch (e) { console.error(e); $app.innerHTML = `<div class="pad"><h2>Something went wrong</h2><pre>${esc(e.stack || e)}</pre><a class="btn" href="#/">Home</a></div>`; }
+}
+
+function topbar(title, back, right = '') {
+  return `<header class="top">${back ? `<a class="back" href="${back}" aria-label="Back">‹</a>` : '<span class="logo">P</span>'}<h1>${esc(title)}</h1><div class="top-r">${right}</div></header>`;
+}
+
+// ---------- home ----------
+async function renderHome() {
+  const props = (await db.all('properties')).sort((a, b) => b.created.localeCompare(a.created));
+  const photos = await db.all('photos');
+  $app.innerHTML = topbar('Point Survey', null, `<a class="icon-btn" href="#/settings" aria-label="Settings">⚙︎</a>`) + `
+  <main class="pad">
+    ${props.length ? '' : `<div class="empty"><p><b>No properties yet.</b></p><p>Add one before a viewing. Everything is saved on this phone and works without signal.</p></div>`}
+    <div class="cards">
+    ${props.map(p => {
+      const pc = photos.filter(x => x.propertyId === p.id).length;
+      return `<a class="card prop" href="#/p/${p.id}">
+        <div class="prop-top"><b>${esc(p.address)}</b><span class="pill ${p.status}">${esc(statusLabel(p.status))}</span></div>
+        <div class="muted">${esc(p.postcode || '')} ${p.price ? ' · ' + gbp(p.price) : ''} · ${pc} photo${pc === 1 ? '' : 's'}</div></a>`;
+    }).join('')}
+    </div>
+    <a class="btn primary block" href="#/new">+ New property</a>
+    ${isStandalone() ? '' : `<p class="hint">Tip: in Safari tap Share, then <b>Add to Home Screen</b>. It then opens full screen, works offline, and iOS keeps its data safely.</p>`}
+  </main>`;
+}
+const statusLabel = s => ({ viewing: 'Viewing', offer: 'Offer made', bought: 'Bought', works: 'Works', let: 'Let', passed: 'Passed' }[s] || s);
+const isStandalone = () => matchMedia('(display-mode: standalone)').matches || navigator.standalone;
+
+// ---------- property form ----------
+async function renderPropForm(p) {
+  const isNew = !p; p = p || { status: 'viewing' };
+  $app.innerHTML = topbar(isNew ? 'New property' : 'Edit property', isNew ? '#/' : `#/p/${p.id}`) + `
+  <main class="pad"><form id="pf" class="form">
+    <label>Address<input name="address" required value="${esc(p.address)}" placeholder="e.g. 11 Example Road" autocomplete="off"></label>
+    <label>Postcode<input name="postcode" value="${esc(p.postcode)}" autocapitalize="characters"></label>
+    <label>Status<select name="status">${['viewing', 'offer', 'bought', 'works', 'let', 'passed'].map(s => `<option value="${s}" ${p.status === s ? 'selected' : ''}>${statusLabel(s)}</option>`).join('')}</select></label>
+    <div class="row2"><label>Asking / purchase price £<input name="price" inputmode="decimal" value="${esc(p.price || '')}"></label>
+    <label>Works budget £<input name="budget" inputmode="decimal" value="${esc(p.budget || '')}"></label></div>
+    <div class="row2"><label>Viewing date<input type="date" name="viewDate" value="${esc(p.viewDate || '')}"></label>
+    <label>Agent / contact<input name="agent" value="${esc(p.agent || '')}"></label></div>
+    <label>Notes<textarea name="notes" rows="3">${esc(p.notes)}</textarea></label>
+    ${isNew ? `<label class="check"><input type="checkbox" name="preset" checked> Start with typical terrace rooms (hall, 2 receptions, kitchen, landing, 2 bedrooms, bathroom, exterior)</label>` : ''}
+    <button class="btn primary block">${isNew ? 'Create' : 'Save'}</button>
+    ${isNew ? '' : `<button type="button" class="btn danger block" id="delp">Delete property and all its photos</button>`}
+  </form></main>`;
+  document.getElementById('pf').onsubmit = async e => {
+    e.preventDefault();
+    const fd = Object.fromEntries(new FormData(e.target));
+    const rec = { ...p, ...fd, price: num(fd.price) || '', budget: num(fd.budget) || '' };
+    delete rec.preset;
+    if (isNew) { rec.id = uid(); rec.created = new Date().toISOString(); rec.checks = {}; rec.compliance = {}; }
+    await db.put('properties', rec);
+    if (isNew && fd.preset) {
+      let i = 0;
+      for (const [name, type, floor] of TERRACE_PRESET) await db.put('rooms', { id: uid(), propertyId: rec.id, name, type, floor, height: 2.4, order: i++ });
+    }
+    location.hash = `#/p/${rec.id}`;
+  };
+  const d = document.getElementById('delp');
+  if (d) d.onclick = async () => {
+    if (!confirm('Delete this property, its rooms, photos and works? This cannot be undone.')) return;
+    for (const s of ['rooms', 'photos', 'utilities', 'works']) for (const x of await db.byProp(s, p.id)) await db.del(s, x.id);
+    await db.del('properties', p.id); location.hash = '#/';
+  };
+}
+
+// ---------- property view ----------
+const TABS = [['overview', 'Overview'], ['rooms', 'Rooms'], ['plan', 'Plan'], ['works', 'Works'], ['utilities', 'Utilities'], ['checks', 'Checks'], ['photos', 'Photos'], ['report', 'Report']];
+async function renderProp(P, tab) {
+  const nav = `<nav class="tabs">${TABS.map(([k, l]) => `<a href="#/p/${P.p.id}/${k}" class="${k === tab ? 'on' : ''}">${l}</a>`).join('')}</nav>`;
+  $app.innerHTML = topbar(P.p.address, '#/', `<a class="icon-btn" href="#/p/${P.p.id}/edit" aria-label="Edit">✎</a>`) + nav + `<main class="pad" id="tab"></main>`;
+  const el = document.getElementById('tab');
+  const fn = { overview: tabOverview, rooms: tabRooms, plan: tabPlan, works: tabWorks, utilities: tabUtilities, checks: tabChecks, photos: tabPhotos, report: tabReport }[tab] || tabOverview;
+  await fn(P, el);
+  const on = document.querySelector('.tabs .on'); if (on) on.scrollIntoView({ inline: 'center', block: 'nearest' });
+}
+
+async function tabOverview(P, el) {
+  const prefs = await getPrefs();
+  const t = worksTotals(P, prefs);
+  const gia = P.rooms.filter(r => r.floor !== 'External').reduce((s, r) => s + dims(r).floor, 0);
+  const missing = P.rooms.reduce((s, r) => s + missingPrompts(r, P.photos).length, 0);
+  const unsized = P.rooms.filter(r => r.type !== 'external' && !dims(r).has).length;
+  const utilDone = P.utils.filter(u => u.location).length;
+  const issues = Object.values(P.p.checks || {}).filter(c => c.s === 'issue').length;
+  const budget = num(P.p.budget);
+  const next = [];
+  if (missing) next.push(`<a href="#/p/${P.p.id}/rooms">${missing} viewing photo${missing > 1 ? 's' : ''} still to take</a>`);
+  if (unsized) next.push(`<a href="#/p/${P.p.id}/rooms">${unsized} room${unsized > 1 ? 's' : ''} not measured</a>`);
+  if (utilDone < 6) next.push(`<a href="#/p/${P.p.id}/utilities">Record where the stopcock, meters, fuse board and boiler are</a>`);
+  if (!P.works.length) next.push(`<a href="#/p/${P.p.id}/works">Build the schedule of works</a>`);
+  el.innerHTML = `
+  <div class="stats">
+    <div class="stat"><span>${P.rooms.length}</span>rooms</div>
+    <div class="stat"><span>${P.photos.length}</span>photos</div>
+    <div class="stat"><span>${f1(gia)}</span>m² internal<br><small>${Math.round(gia * 10.764)} ft²</small></div>
+    <div class="stat ${budget && t.total > budget ? 'bad' : ''}"><span>${gbp(t.total)}</span>works est.${budget ? `<br><small>budget ${gbp(budget)}</small>` : ''}</div>
+    <div class="stat ${issues ? 'bad' : ''}"><span>${issues}</span>issues flagged</div>
+    <div class="stat"><span>${utilDone}/${UTILITY_TYPES.length}</span>utilities found</div>
+  </div>
+  ${next.length ? `<h3>Still to do</h3><ul class="todo">${next.map(n => `<li>${n}</li>`).join('')}</ul>` : `<p class="ok">All the basics are captured.</p>`}
+  <div class="kv">
+    ${P.p.postcode ? `<div><span>Postcode</span>${esc(P.p.postcode)}</div>` : ''}
+    <div><span>Status</span>${statusLabel(P.p.status)}</div>
+    ${P.p.price ? `<div><span>Price</span>${gbp(P.p.price)}</div>` : ''}
+    ${P.p.viewDate ? `<div><span>Viewing</span>${dmy(P.p.viewDate)}</div>` : ''}
+    ${P.p.agent ? `<div><span>Agent</span>${esc(P.p.agent)}</div>` : ''}
+  </div>
+  ${P.p.notes ? `<p class="note">${esc(P.p.notes).replace(/\n/g, '<br>')}</p>` : ''}
+  <label class="form">Quick notes<textarea id="qn" rows="4" placeholder="Anything you notice: smells, neighbours, agent comments...">${esc(P.p.quickNotes || '')}</textarea></label>`;
+  const qn = document.getElementById('qn');
+  qn.onchange = async () => { P.p.quickNotes = qn.value; await db.put('properties', P.p); toast('Saved'); };
+}
+
+// ---------- rooms ----------
+async function tabRooms(P, el) {
+  const floors = [...new Set([...FLOORS.filter(f => P.rooms.some(r => r.floor === f)), ...P.rooms.map(r => r.floor)])];
+  el.innerHTML = `
+  <p class="hint">Tap a room to measure it, take the prompted photos and add works. Walk the house in order and the app tells you what's missing.</p>
+  ${floors.map(f => `<h3>${esc(f)}</h3><div class="cards">${P.rooms.filter(r => r.floor === f).map(r => {
+    const d = dims(r), miss = missingPrompts(r, P.photos), pc = P.photos.filter(p => p.roomId === r.id).length;
+    const last = P.photos.filter(p => p.roomId === r.id).slice(-1)[0];
+    return `<a class="card room" href="#/p/${P.p.id}/r/${r.id}">
+      ${last ? `<img src="${photoUrl(last)}" alt="">` : `<div class="ph">📷</div>`}
+      <div><b>${esc(r.name)}</b><div class="muted">${d.has ? `${f2(d.L)} × ${f2(d.W)} m · ${f1(d.floor)} m²` : '<span class="warn">Not measured</span>'}</div>
+      <div class="muted">${pc} photo${pc === 1 ? '' : 's'}${miss.length ? ` · <span class="warn">${miss.length} to take</span>` : ' · <span class="okc">✓ photos</span>'}</div></div></a>`;
+  }).join('')}</div>`).join('')}
+  <form id="addroom" class="form inline">
+    <input name="name" placeholder="New room name" required>
+    <select name="type">${Object.entries(ROOM_TYPES).map(([k, v]) => `<option value="${k}">${v.label}</option>`).join('')}</select>
+    <select name="floor">${FLOORS.map(f => `<option>${f}</option>`).join('')}</select>
+    <button class="btn primary">Add room</button>
+  </form>`;
+  document.getElementById('addroom').onsubmit = async e => {
+    e.preventDefault();
+    const fd = Object.fromEntries(new FormData(e.target));
+    const id = uid();
+    await db.put('rooms', { id, propertyId: P.p.id, ...fd, height: 2.4, order: P.rooms.length });
+    location.hash = `#/p/${P.p.id}/r/${id}`;
+  };
+}
+
+async function renderRoom(P, rid) {
+  const r = P.rooms.find(x => x.id === rid);
+  if (!r) { location.hash = `#/p/${P.p.id}/rooms`; return; }
+  const stage = routeState.stage || 'viewing';
+  const rates = await getRates();
+  const rp = P.photos.filter(p => p.roomId === r.id);
+  const sp = rp.filter(p => p.stage === stage);
+  const prompts = ROOM_TYPES[r.type]?.prompts || [];
+  const d = dims(r);
+  const isBed = r.type === 'bedroom';
+  const rw = P.works.filter(w => w.roomId === r.id);
+  const idx = P.rooms.indexOf(r), nextR = P.rooms[idx + 1];
+  $app.innerHTML = topbar(r.name, `#/p/${P.p.id}/rooms`, nextR ? `<a class="icon-btn txt" href="#/p/${P.p.id}/r/${nextR.id}">Next ›</a>` : '') + `
+  <main class="pad">
+    <section>
+      <h3>Measurements</h3>
+      <form id="rf" class="form">
+        <div class="row3">
+          <label>Length m<input name="length" inputmode="decimal" value="${esc(r.length || '')}"></label>
+          <label>Width m<input name="width" inputmode="decimal" value="${esc(r.width || '')}"></label>
+          <label>Height m<input name="height" inputmode="decimal" value="${esc(r.height || 2.4)}"></label>
+        </div>
+        <div class="dimout" id="dimout"></div>
+        <details><summary>More: name, type, floor, irregular area, windows, doors</summary>
+          <label>Name<input name="name" value="${esc(r.name)}"></label>
+          <div class="row2"><label>Type<select name="type">${Object.entries(ROOM_TYPES).map(([k, v]) => `<option value="${k}" ${r.type === k ? 'selected' : ''}>${v.label}</option>`).join('')}</select></label>
+          <label>Floor<select name="floor">${FLOORS.map(f => `<option ${r.floor === f ? 'selected' : ''}>${f}</option>`).join('')}</select></label></div>
+          <label>Irregular room: actual floor area m² (overrides L × W)<input name="areaOverride" inputmode="decimal" value="${esc(r.areaOverride || '')}"></label>
+          <div class="row3"><label>Windows<input name="windows" inputmode="numeric" value="${esc(r.windows || '')}"></label>
+          <label>Doors<input name="doors" inputmode="numeric" value="${esc(r.doors || '')}"></label>
+          <label>Radiators<input name="rads" inputmode="numeric" value="${esc(r.rads || '')}"></label></div>
+          <button type="button" class="btn danger small" id="delroom">Delete room</button>
+        </details>
+        <label>Condition notes<textarea name="notes" rows="2" placeholder="e.g. damp on chimney breast, artex ceiling, single glazed">${esc(r.notes || '')}</textarea></label>
+      </form>
+      <div class="btnrow"><button class="btn small" id="ruler">📐 Measure from a photo</button><button class="btn small" id="howto">How to measure fast</button></div>
+    </section>
+    <section>
+      <h3>Photos</h3>
+      <div class="seg">${STAGES.map(([k, l]) => `<button data-stage="${k}" class="${k === stage ? 'on' : ''}">${l} <small>${rp.filter(p => p.stage === k).length}</small></button>`).join('')}</div>
+      <div class="prompts">
+        ${prompts.map(pr => { const ph = sp.filter(p => p.prompt === pr); return `
+          <div class="prompt ${ph.length ? 'done' : ''}">
+            ${ph.length ? `<img src="${photoUrl(ph[ph.length - 1])}" data-view="${ph[ph.length - 1].id}" alt="">` : `<button class="shoot" data-prompt="${esc(pr)}">📷</button>`}
+            <span>${esc(pr)}${ph.length > 1 ? ` (${ph.length})` : ''}</span>
+            ${ph.length ? `<button class="re" data-prompt="${esc(pr)}" aria-label="Retake">+</button>` : ''}
+          </div>`; }).join('')}
+      </div>
+      <div class="thumbs">${sp.filter(p => !prompts.includes(p.prompt)).map(p => `<img src="${photoUrl(p)}" data-view="${p.id}" alt="">`).join('')}</div>
+      <div class="btnrow"><button class="btn" id="extra">📷 Extra photo</button><button class="btn" id="lib">🖼 From library</button></div>
+      ${stage !== 'viewing' && stage !== 'before' && rp.some(p => p.stage === 'before' || p.stage === 'viewing') && sp.length ? `<a class="btn small" href="#/p/${P.p.id}/photos" onclick="sessionStorage.cmpRoom='${r.id}'">Compare before / after</a>` : ''}
+    </section>
+    <section>
+      <h3>Works in this room</h3>
+      <div id="rworks">${worksList(rw, r, rates)}</div>
+      <div class="btnrow"><select id="addwork"><option value="">+ Add item…</option>${WORK_ITEMS.filter(w => w.scope !== 'house').map(w => `<option value="${w.key}">${esc(w.desc)} (${gbp(rates[w.key])}/${w.unit})</option>`).join('')}</select>
+      <button class="btn small" id="stdpack">Add standard refurb items</button></div>
+    </section>
+    ${nextR ? `<a class="btn primary block" href="#/p/${P.p.id}/r/${nextR.id}">Next room: ${esc(nextR.name)} ›</a>` : `<a class="btn primary block" href="#/p/${P.p.id}/utilities">Done with rooms: record utilities ›</a>`}
+  </main>`;
+
+  const form = document.getElementById('rf');
+  const showDims = () => {
+    const x = Object.fromEntries(new FormData(form)); const dd = dims(x);
+    let warn = '';
+    if (isBed && dd.has) warn = dd.floor < ROOM_MIN.single ? `<span class="bad">Below ${ROOM_MIN.single} m² minimum for a bedroom</span>` : dd.floor < ROOM_MIN.double ? `<span class="warn">Single bedroom size (under ${ROOM_MIN.double} m² for a double)</span>` : `<span class="okc">Double bedroom size</span>`;
+    document.getElementById('dimout').innerHTML = dd.has ? `<b>${f1(dd.floor)} m²</b> (${Math.round(dd.floor * 10.764)} ft²) · walls ${f1(dd.walls)} m² · perimeter ${f1(dd.perim)} m ${warn ? '<br>' + warn : ''}` : '<span class="muted">Enter length and width in metres (e.g. 3.65)</span>';
+  };
+  showDims();
+  form.oninput = showDims;
+  form.onchange = async () => {
+    const x = Object.fromEntries(new FormData(form));
+    Object.assign(r, x); await db.put('rooms', r);
+    document.querySelector('.top h1').textContent = r.name;
+    document.getElementById('rworks').innerHTML = worksList(rw, r, rates);
+    toast('Saved');
+  };
+  document.getElementById('delroom').onclick = async () => {
+    if (!confirm(`Delete ${r.name}, its photos and works?`)) return;
+    for (const p of rp) await db.del('photos', p.id);
+    for (const w of rw) await db.del('works', w.id);
+    await db.del('rooms', r.id); location.hash = `#/p/${P.p.id}/rooms`;
+  };
+  document.querySelectorAll('.seg button').forEach(b => b.onclick = () => { routeState.stage = b.dataset.stage; render(); });
+  const shoot = async (prompt, camera = true, multiple = false) => {
+    const files = await pickPhotos({ camera, multiple });
+    if (!files.length) return;
+    toast('Saving…');
+    await savePhotoFiles(files, { propertyId: P.p.id, roomId: r.id, stage, prompt: prompt || '' });
+    render();
+  };
+  document.querySelectorAll('[data-prompt]').forEach(b => b.onclick = () => shoot(b.dataset.prompt));
+  document.getElementById('extra').onclick = () => shoot('');
+  document.getElementById('lib').onclick = () => shoot('', false, true);
+  bindViewer(P);
+  bindWorks(P, rw, r, rates, () => document.getElementById('rworks'));
+  document.getElementById('addwork').onchange = async e => {
+    if (!e.target.value) return;
+    await addWork(P, e.target.value, r.id, rates); render();
+  };
+  document.getElementById('stdpack').onclick = async () => { const n = await addStandardPack(P, r, rates); toast(`${n} items added`); render(); };
+  document.getElementById('ruler').onclick = () => photoRuler(sp.length ? sp : rp, r, form);
+  document.getElementById('howto').onclick = () => modal(`<h3>Fastest way to measure</h3>
+    <p><b>Laser measure (best):</b> a £20–£40 Bluetooth-free laser gives ±2 mm. Wall to wall, type it in. About 15 seconds a room.</p>
+    <p><b>iPhone with LiDAR (Pro models):</b> open Apple's <b>Measure</b> app, point at one wall and drag to the other. It's accurate to a few cm in a clear room. Type the result in here.</p>
+    <p><b>Full floor plan scan:</b> a LiDAR floor plan app (for example magicplan or Polycam) can scan a whole room in under a minute. Save its plan image into the <b>Plan</b> tab as a reference and copy the sizes in.</p>
+    <p><b>From a photo:</b> use <b>Measure from a photo</b> and tap the edges of a door (a standard UK internal door is 762 × 1981 mm). It's a rough check, ±10%, best for things on the same wall as the door.</p>`);
+}
+
+// ---------- works ----------
+function worksList(ws, room, rates, showRoom) {
+  if (!ws.length) return `<p class="muted">No items yet.</p>`;
+  return `<div class="works">${ws.map(w => {
+    const q = workQty(w, room), t = q * num(w.rate);
+    return `<div class="witem ${w.status}" data-wid="${w.id}">
+      <div class="wmain"><input class="wdesc" value="${esc(w.desc)}" data-f="desc"><span class="wtot">${gbp(t)}</span></div>
+      <div class="wsub">
+        <label>Qty<input inputmode="decimal" data-f="qty" value="${w.qtyMode === 'auto' ? f2(q) : esc(w.qty)}" ${w.qtyMode === 'auto' ? 'title="Auto from room size. Edit to override."' : ''}></label><span>${esc(w.unit)}${w.qtyMode === 'auto' ? ' <i>auto</i>' : ''}</span>
+        <label>@ £<input inputmode="decimal" data-f="rate" value="${esc(w.rate)}"></label>
+        <select data-f="status">${['planned', 'quoted', 'done'].map(s => `<option ${w.status === s ? 'selected' : ''}>${s}</option>`).join('')}</select>
+        <button class="x" data-del="${w.id}" aria-label="Remove">✕</button>
+      </div></div>`;
+  }).join('')}</div>`;
+}
+function bindWorks(P, ws, room, rates, container, roomOf) {
+  const root = container();
+  root.onchange = async e => {
+    const row = e.target.closest('[data-wid]'); if (!row) return;
+    const w = ws.find(x => x.id === row.dataset.wid); const f = e.target.dataset.f;
+    if (f === 'qty') { w.qty = num(e.target.value); w.qtyMode = 'manual'; }
+    else if (f === 'rate') w.rate = num(e.target.value);
+    else w[f] = e.target.value;
+    await db.put('works', w);
+    if (f !== 'desc') render();
+  };
+  root.onclick = async e => {
+    const id = e.target.dataset?.del; if (!id) return;
+    await db.del('works', id); render();
+  };
+}
+async function addWork(P, key, roomId, rates, extra = {}) {
+  const t = ITEM[key];
+  const auto = ['floor', 'walls', 'wc', 'perim'].includes(t.q);
+  await db.put('works', { id: uid(), propertyId: P.p.id, roomId, key, desc: t.desc, unit: t.unit, qtyMode: auto ? 'auto' : 'manual', qty: 1, rate: rates[key], status: 'planned', trade: t.trade, ...extra });
+}
+const STD = {
+  hall: ['skimw', 'skimc', 'paint', 'lvt', 'skirting', 'light', 'alarm'],
+  living: ['skimw', 'skimc', 'paint', 'carpet', 'skirting', 'door', 'rad', ['socket', 2], 'light'],
+  kitchen: ['skimw', 'skimc', 'paint', 'lvt', 'skirting', 'door', 'kitchen', 'fan', 'alarm'],
+  bathroom: ['skimc', 'paint', 'lvt', 'door', 'bathroom', 'fan', 'tiling'],
+  bedroom: ['skimw', 'skimc', 'paint', 'carpet', 'skirting', 'door', 'rad', ['socket', 2], 'light'],
+  landing: ['skimw', 'skimc', 'paint', 'carpet', 'skirting', 'light', 'alarm'],
+  utility: ['skimw', 'paint', 'lvt'],
+  external: [],
+  other: ['skimw', 'paint'],
+};
+async function addStandardPack(P, r, rates) {
+  const have = new Set(P.works.filter(w => w.roomId === r.id).map(w => w.key));
+  let n = 0;
+  for (const it of STD[r.type] || []) {
+    const [k, q] = Array.isArray(it) ? it : [it, 1];
+    if (have.has(k)) continue;
+    await addWork(P, k, r.id, rates, k === 'tiling' ? { qty: 8 } : q > 1 ? { qty: q } : {}); n++;
+  }
+  return n;
+}
+const HOUSE_STD = ['rewire', 'boiler', 'ch', 'skip', 'clear', 'eicr', 'gsc', 'epc', 'clean'];
+
+async function tabWorks(P, el) {
+  const rates = await getRates(), prefs = await getPrefs();
+  const t = worksTotals(P, prefs);
+  const budget = num(P.p.budget);
+  const house = P.works.filter(w => !w.roomId);
+  const byTrade = {};
+  const roomById = Object.fromEntries(P.rooms.map(r => [r.id, r]));
+  for (const w of P.works) byTrade[w.trade || 'Other'] = (byTrade[w.trade || 'Other'] || 0) + workQty(w, roomById[w.roomId]) * num(w.rate);
+  el.innerHTML = `
+  <div class="stats">
+    <div class="stat"><span>${gbp(t.sub)}</span>items</div>
+    <div class="stat"><span>${gbp(t.cont)}</span>${prefs.contingency}% contingency</div>
+    <div class="stat ${budget && t.total > budget ? 'bad' : 'good'}"><span>${gbp(t.total)}</span>total${budget ? `<br><small>${t.total > budget ? 'over' : 'under'} budget by ${gbp(Math.abs(budget - t.total))}</small>` : ''}</div>
+    <div class="stat"><span>${gbp(t.done)}</span>done</div>
+  </div>
+  <p class="hint">Rates are rough Liverpool guide prices. Replace them with your builders' quotes (tap the £ figure), or change the defaults in Settings. Quantities marked <i>auto</i> come from the room sizes.</p>
+  <button class="btn ${P.works.length ? '' : 'primary'} block" id="genall">${P.works.length ? 'Add standard items to rooms that are missing them' : 'Generate a full schedule from the rooms'}</button>
+  <h3>Whole house</h3>
+  <div id="hw">${worksList(house, null, rates)}</div>
+  <div class="btnrow"><select id="addhouse"><option value="">+ Add whole-house item…</option>${WORK_ITEMS.filter(w => w.scope !== 'room').map(w => `<option value="${w.key}">${esc(w.desc)} (${gbp(rates[w.key])})</option>`).join('')}</select></div>
+  ${P.rooms.map(r => { const rw = P.works.filter(w => w.roomId === r.id); const st = rw.reduce((s, w) => s + workQty(w, r) * num(w.rate), 0);
+    return `<h3><a href="#/p/${P.p.id}/r/${r.id}">${esc(r.name)}</a> <small class="muted">${gbp(st)}</small></h3><div data-room="${r.id}">${worksList(rw, r, rates)}</div>`; }).join('')}
+  ${Object.keys(byTrade).length ? `<h3>By trade</h3><div class="kv">${Object.entries(byTrade).sort((a, b) => b[1] - a[1]).map(([k, v]) => `<div><span>${esc(k)}</span>${gbp(v)}</div>`).join('')}</div>` : ''}
+  <a class="btn block" href="#/p/${P.p.id}/report">Export schedule for builders ›</a>`;
+  const g = document.getElementById('genall');
+  if (g) g.onclick = async () => {
+    const haveH = new Set(P.works.filter(w => !w.roomId).map(w => w.key));
+    let n = 0;
+    for (const k of HOUSE_STD) if (!haveH.has(k)) { await addWork(P, k, null, rates); n++; }
+    for (const r of P.rooms) n += await addStandardPack(P, r, rates);
+    toast(`${n} items added. Delete what you don't need.`); render();
+  };
+  bindWorks(P, house, null, rates, () => document.getElementById('hw'));
+  for (const r of P.rooms) bindWorks(P, P.works.filter(w => w.roomId === r.id), r, rates, () => el.querySelector(`[data-room="${r.id}"]`));
+  document.getElementById('addhouse').onchange = async e => { if (e.target.value) { await addWork(P, e.target.value, null, rates); render(); } };
+}
+
+// ---------- floor plan ----------
+function autoPlace(rooms) {
+  let x = 0, y = 0, rowH = 0;
+  for (const r of rooms) {
+    const d = dims(r); const w = d.L || 3, h = d.W || 3;
+    if (r.px == null || r.py == null) {
+      if (x + w > 9) { x = 0; y += rowH + 0.3; rowH = 0; }
+      r.px = x; r.py = y; x += w + 0.3; rowH = Math.max(rowH, h);
+      db.put('rooms', r);
+    } else { x = Math.max(x, r.px + w + 0.3); }
+  }
+}
+function planSvg(rooms, { interactive = false, sel = null } = {}) {
+  let maxX = 6, maxY = 6;
+  for (const r of rooms) { const d = dims(r); maxX = Math.max(maxX, r.px + (d.L || 3)); maxY = Math.max(maxY, r.py + (d.W || 3)); }
+  const pad = 0.6, vb = `${-pad} ${-pad} ${maxX + pad * 2} ${maxY + pad * 2}`;
+  let grid = '';
+  for (let i = 0; i <= Math.ceil(maxX); i++) grid += `<line x1="${i}" y1="0" x2="${i}" y2="${Math.ceil(maxY)}"/>`;
+  for (let j = 0; j <= Math.ceil(maxY); j++) grid += `<line x1="0" y1="${j}" x2="${Math.ceil(maxX)}" y2="${j}"/>`;
+  return `<svg class="plan" viewBox="${vb}" xmlns="http://www.w3.org/2000/svg">
+    <g class="grid">${grid}</g>
+    ${rooms.map(r => { const d = dims(r); const w = d.L || 3, h = d.W || 3; const fs = Math.min(0.32, w / 7, h / 3.2);
+      return `<g class="proom ${d.has ? '' : 'nod'} ${sel === r.id ? 'sel' : ''} t-${r.type}" data-rid="${r.id}" transform="translate(${r.px} ${r.py})">
+        <rect width="${w}" height="${h}"/>
+        <text x="${w / 2}" y="${h / 2 - fs * 0.4}" font-size="${fs}">${esc(r.name)}</text>
+        <text x="${w / 2}" y="${h / 2 + fs * 0.9}" font-size="${fs * 0.8}" class="dim">${d.has ? `${f2(d.L)}×${f2(d.W)} · ${f1(d.floor)}m²` : 'not measured'}</text>
+      </g>`; }).join('')}
+    <g class="scale" transform="translate(0 ${maxY + pad * 0.6})"><line x1="0" y1="0" x2="1" y2="0"/><text x="1.1" y="0.1" font-size="0.25">1 m</text></g>
+  </svg>`;
+}
+async function tabPlan(P, el) {
+  const floorsUsed = FLOORS.filter(f => f !== 'External' && P.rooms.some(r => r.floor === f));
+  const floor = routeState.floor && floorsUsed.includes(routeState.floor) ? routeState.floor : floorsUsed[0];
+  const rooms = P.rooms.filter(r => r.floor === floor);
+  autoPlace(rooms);
+  const sel = routeState.selRoom;
+  const all = P.rooms.filter(r => r.floor !== 'External');
+  const gia = all.reduce((s, r) => s + dims(r).floor, 0);
+  const beds = P.rooms.filter(r => r.type === 'bedroom');
+  const flags = [];
+  for (const b of beds) { const a = dims(b).floor; if (!dims(b).has) continue; if (a < ROOM_MIN.single) flags.push(`<li class="bad">${esc(b.name)} is ${f1(a)} m², below the ${ROOM_MIN.single} m² minimum for sleeping.</li>`); else if (a < ROOM_MIN.double) flags.push(`<li class="warn">${esc(b.name)} is ${f1(a)} m²: single only (double needs ${ROOM_MIN.double} m²).</li>`); }
+  const unmeasured = all.filter(r => !dims(r).has);
+  if (unmeasured.length) flags.push(`<li class="warn">${unmeasured.length} room(s) not measured, so totals are low: ${unmeasured.map(r => esc(r.name)).join(', ')}.</li>`);
+  const kit = P.rooms.find(r => r.type === 'kitchen'); if (kit && dims(kit).has && dims(kit).floor < 7) flags.push(`<li class="warn">Kitchen is ${f1(dims(kit).floor)} m². Small for a family let; check space for fridge-freezer and washer.</li>`);
+  const bath = P.rooms.find(r => r.type === 'bathroom'); if (bath && bath.floor === 'Ground') flags.push(`<li class="warn">Ground-floor bathroom. Consider moving it upstairs (often worth it for family lets and valuation).</li>`);
+  const planPhotos = P.photos.filter(p => p.stage === 'plan');
+  el.innerHTML = `
+  <div class="seg">${floorsUsed.map(f => `<button data-floor="${f}" class="${f === floor ? 'on' : ''}">${f} <small>${f1(P.rooms.filter(r => r.floor === f).reduce((s, r) => s + dims(r).floor, 0))} m²</small></button>`).join('')}</div>
+  ${rooms.length ? `<div class="planwrap" id="pw">${planSvg(rooms, { interactive: true, sel })}</div>
+  <p class="hint">Drag rooms to arrange them. Tap a room to select it, then rotate or open it. Sizes come from the room measurements.</p>
+  ${sel && rooms.find(r => r.id === sel) ? `<div class="btnrow"><button class="btn small" id="rot">⟳ Rotate</button><a class="btn small" href="#/p/${P.p.id}/r/${sel}">Open room</a></div>` : ''}` : '<p class="muted">Add rooms first.</p>'}
+  <h3>Analysis</h3>
+  <div class="kv">
+    <div><span>Total internal floor area</span>${f1(gia)} m² (${Math.round(gia * 10.764)} ft²)</div>
+    ${floorsUsed.map(f => `<div><span>${f}</span>${f1(P.rooms.filter(r => r.floor === f).reduce((s, r) => s + dims(r).floor, 0))} m²</div>`).join('')}
+    <div><span>Bedrooms</span>${beds.length}</div>
+  </div>
+  <p class="hint">Room-by-room total, not a measured gross internal area: it leaves out wall thickness, stairs and chimney breasts. Compare it with the EPC floor area. A big gap means a room is missing or mis-measured.</p>
+  ${flags.length ? `<ul class="flags">${flags.join('')}</ul>` : ''}
+  <h3>Reference plans</h3>
+  <p class="hint">Save the agent's floor plan, or a plan image from a LiDAR scanning app, here to compare.</p>
+  <div class="thumbs">${planPhotos.map(p => `<img src="${photoUrl(p)}" data-view="${p.id}" alt="">`).join('')}</div>
+  <button class="btn" id="addplan">+ Add plan image</button>`;
+  document.querySelectorAll('[data-floor]').forEach(b => b.onclick = () => { routeState.floor = b.dataset.floor; routeState.selRoom = null; render(); });
+  document.getElementById('addplan').onclick = async () => { const f = await pickPhotos({ camera: false, multiple: true }); if (f.length) { await savePhotoFiles(f, { propertyId: P.p.id, roomId: null, stage: 'plan', prompt: '' }); render(); } };
+  bindViewer(P);
+  const rot = document.getElementById('rot');
+  if (rot) rot.onclick = async () => { const r = rooms.find(x => x.id === sel); [r.length, r.width] = [r.width, r.length]; await db.put('rooms', r); render(); };
+  const svg = el.querySelector('svg.plan'); if (!svg) return;
+  let drag = null;
+  const pt = e => { const p = svg.createSVGPoint(); p.x = e.clientX; p.y = e.clientY; return p.matrixTransform(svg.getScreenCTM().inverse()); };
+  svg.addEventListener('pointerdown', e => {
+    const g = e.target.closest('.proom'); if (!g) return;
+    const r = rooms.find(x => x.id === g.dataset.rid); const p = pt(e);
+    drag = { r, g, dx: p.x - r.px, dy: p.y - r.py, moved: false };
+    svg.setPointerCapture(e.pointerId); e.preventDefault();
+  });
+  svg.addEventListener('pointermove', e => {
+    if (!drag) return; const p = pt(e);
+    const nx = Math.round((p.x - drag.dx) * 20) / 20, ny = Math.round((p.y - drag.dy) * 20) / 20;
+    if (Math.abs(nx - drag.r.px) + Math.abs(ny - drag.r.py) > 0.02) drag.moved = true;
+    drag.r.px = nx; drag.r.py = ny; drag.g.setAttribute('transform', `translate(${nx} ${ny})`);
+  });
+  svg.addEventListener('pointerup', async () => {
+    if (!drag) return; const d = drag; drag = null;
+    if (d.moved) { await db.put('rooms', d.r); }
+    else { routeState.selRoom = routeState.selRoom === d.r.id ? null : d.r.id; render(); }
+  });
+}
+
+// ---------- utilities ----------
+async function tabUtilities(P, el) {
+  const byType = Object.fromEntries(P.utils.map(u => [u.type, u]));
+  el.innerHTML = `<p class="hint">Record where everything is, with a photo. Take meter readings on completion day and again when a tenant moves in.</p>
+  <div class="utils">${UTILITY_TYPES.map(t => { const u = byType[t.key] || {}; const ph = P.photos.filter(p => p.utilityId === t.key);
+    return `<div class="card util ${u.location ? 'done' : ''}" data-ut="${t.key}">
+      <div class="ut-head"><b>${t.label}</b>${u.location ? '<span class="okc">✓</span>' : ''}</div>
+      <div class="row2"><label>Room<select data-f="roomId"><option value="">—</option>${P.rooms.map(r => `<option value="${r.id}" ${u.roomId === r.id ? 'selected' : ''}>${esc(r.name)}</option>`).join('')}</select></label>
+      <label>Where exactly<input data-f="location" value="${esc(u.location || '')}" placeholder="e.g. under kitchen sink"></label></div>
+      ${t.meter ? `<div class="row3"><label>Serial no.<input data-f="serial" value="${esc(u.serial || '')}"></label><label>Reading<input data-f="reading" inputmode="decimal" value="${esc(u.reading || '')}"></label><label>Date<input type="date" data-f="readingDate" value="${esc(u.readingDate || '')}"></label></div>` : ''}
+      ${t.key === 'boiler' ? `<div class="row2"><label>Make / model<input data-f="model" value="${esc(u.model || '')}"></label><label>Age / year<input data-f="age" value="${esc(u.age || '')}"></label></div>` : ''}
+      <label>Notes<input data-f="notes" value="${esc(u.notes || '')}"></label>
+      <div class="thumbs">${ph.map(p => `<img src="${photoUrl(p)}" data-view="${p.id}" alt="">`).join('')}<button class="shoot sm" data-shoot="${t.key}">📷</button></div>
+    </div>`; }).join('')}</div>`;
+  el.onchange = async e => {
+    const card = e.target.closest('[data-ut]'); if (!card || !e.target.dataset.f) return;
+    const key = card.dataset.ut;
+    const u = byType[key] || (byType[key] = { id: P.p.id + ':' + key, propertyId: P.p.id, type: key });
+    u[e.target.dataset.f] = e.target.value;
+    if (e.target.dataset.f === 'reading' && !u.readingDate) { u.readingDate = today(); card.querySelector('[data-f="readingDate"]').value = u.readingDate; }
+    await db.put('utilities', u); card.classList.toggle('done', !!u.location); toast('Saved');
+  };
+  el.querySelectorAll('[data-shoot]').forEach(b => b.onclick = async () => {
+    const f = await pickPhotos(); if (!f.length) return;
+    const key = b.dataset.shoot, u = byType[key];
+    await savePhotoFiles(f, { propertyId: P.p.id, roomId: u?.roomId || null, utilityId: key, stage: 'utility', prompt: UTILITY_TYPES.find(t => t.key === key).label });
+    render();
+  });
+  bindViewer(P);
+}
+
+// ---------- checks ----------
+async function tabChecks(P, el) {
+  const checks = P.p.checks || (P.p.checks = {}), comp = P.p.compliance || (P.p.compliance = {});
+  el.innerHTML = `<h3>Viewing checklist</h3><p class="hint">Tap ✓ fine, ! issue, or – not applicable. Add a note for anything flagged.</p>
+  ${VIEWING_CHECKS.map(([grp, items]) => `<h4>${grp}</h4>${items.map(it => { const k = grp + '|' + it, c = checks[k] || {};
+    return `<div class="chk ${c.s || ''}" data-k="${esc(k)}"><span>${esc(it)}</span><div class="tri">${[['ok', '✓'], ['issue', '!'], ['na', '–']].map(([s, l]) => `<button data-s="${s}" class="${c.s === s ? 'on' : ''}">${l}</button>`).join('')}</div>
+    ${c.s === 'issue' || c.note ? `<input class="cnote" placeholder="Note" value="${esc(c.note || '')}">` : ''}</div>`; }).join('')}`).join('')}
+  <h3>Compliance (after purchase)</h3>
+  ${COMPLIANCE.map(c => { const v = comp[c.key] || {}; return `<div class="chk comp ${v.s || ''}" data-c="${c.key}"><span>${esc(c.label)}</span>
+    <div class="row2"><select data-f="s">${[['', 'To do'], ['done', 'Done'], ['na', 'N/A']].map(([s, l]) => `<option value="${s}" ${(v.s || '') === s ? 'selected' : ''}>${l}</option>`).join('')}</select>
+    <input type="date" data-f="date" value="${esc(v.date || '')}" title="Date done / expiry"></div></div>`; }).join('')}
+  <p class="hint">Use the date for the certificate date. This is a reminder list, not legal advice.</p>`;
+  el.onclick = async e => {
+    const b = e.target.closest('.tri button'); if (!b) return;
+    const k = b.closest('[data-k]').dataset.k; const c = checks[k] || (checks[k] = {});
+    c.s = c.s === b.dataset.s ? '' : b.dataset.s; await db.put('properties', P.p); render();
+  };
+  el.onchange = async e => {
+    const row = e.target.closest('[data-k]');
+    if (row && e.target.classList.contains('cnote')) { (checks[row.dataset.k] ||= {}).note = e.target.value; await db.put('properties', P.p); toast('Saved'); return; }
+    const cr = e.target.closest('[data-c]');
+    if (cr) { (comp[cr.dataset.c] ||= {})[e.target.dataset.f] = e.target.value; await db.put('properties', P.p); toast('Saved'); }
+  };
+}
+
+// ---------- photos ----------
+async function tabPhotos(P, el) {
+  const filt = routeState.pfilt || 'all';
+  const list = P.photos.filter(p => filt === 'all' || p.stage === filt);
+  const roomName = id => P.rooms.find(r => r.id === id)?.name || '';
+  const cmpRoom = sessionStorage.cmpRoom || '';
+  el.innerHTML = `
+  <h3>Before and after</h3>
+  <div class="row2"><select id="cmp"><option value="">Pick a room to compare…</option>${P.rooms.map(r => `<option value="${r.id}" ${cmpRoom === r.id ? 'selected' : ''}>${esc(r.name)}</option>`).join('')}</select></div>
+  <div id="cmpout"></div>
+  <h3>All photos (${P.photos.length})</h3>
+  <div class="seg">${[['all', 'All'], ...STAGES, ['utility', 'Utilities'], ['plan', 'Plans']].map(([k, l]) => `<button data-pf="${k}" class="${k === filt ? 'on' : ''}">${l}</button>`).join('')}</div>
+  <div class="gallery">${list.map(p => `<figure><img src="${photoUrl(p)}" data-view="${p.id}" alt=""><figcaption>${esc(roomName(p.roomId) || p.prompt)}${p.prompt && p.roomId ? ' · ' + esc(p.prompt) : ''}</figcaption></figure>`).join('') || '<p class="muted">None yet.</p>'}</div>`;
+  el.querySelectorAll('[data-pf]').forEach(b => b.onclick = () => { routeState.pfilt = b.dataset.pf; render(); });
+  const showCmp = rid => {
+    sessionStorage.cmpRoom = rid;
+    const out = document.getElementById('cmpout'); if (!rid) { out.innerHTML = ''; return; }
+    const ps = P.photos.filter(p => p.roomId === rid);
+    const before = ps.filter(p => p.stage === 'before' || p.stage === 'viewing'), after = ps.filter(p => p.stage === 'after');
+    const prompts = [...new Set([...before, ...after].map(p => p.prompt))];
+    out.innerHTML = prompts.map(pr => { const b = before.filter(p => p.prompt === pr).pop(), a = after.filter(p => p.prompt === pr).pop();
+      return `<div class="cmp"><div>${b ? `<img src="${photoUrl(b)}" data-view="${b.id}">` : '<div class="ph">no before</div>'}<small>Before</small></div><div>${a ? `<img src="${photoUrl(a)}" data-view="${a.id}">` : '<div class="ph">no after</div>'}<small>After</small></div><p>${esc(pr || 'Other')}</p></div>`; }).join('') || '<p class="muted">No photos for this room yet.</p>';
+    bindViewer(P);
+  };
+  document.getElementById('cmp').onchange = e => showCmp(e.target.value);
+  showCmp(cmpRoom);
+  bindViewer(P);
+}
+
+function bindViewer(P) {
+  document.querySelectorAll('img[data-view]').forEach(img => img.onclick = () => {
+    const p = P.photos.find(x => x.id === img.dataset.view); if (!p) return;
+    const m = modal(`<img class="full" src="${photoUrl(p, true)}"><div class="form">
+      <label>Caption<input id="cap" value="${esc(p.caption)}"></label>
+      <label>Stage<select id="stg">${[...STAGES, ['utility', 'Utility'], ['plan', 'Plan']].map(([k, l]) => `<option value="${k}" ${p.stage === k ? 'selected' : ''}>${l}</option>`).join('')}</select></label>
+      <p class="muted">${dmy(p.created)}</p>
+      <div class="btnrow"><button class="btn" id="share">Share</button><button class="btn danger" id="pdel">Delete</button></div></div>`, true);
+    let changed = false;
+    m.querySelector('#cap').onchange = async e => { p.caption = e.target.value; await db.put('photos', p); };
+    m.querySelector('#stg').onchange = async e => { p.stage = e.target.value; changed = true; await db.put('photos', p); };
+    m.querySelector('#pdel').onclick = async () => { if (confirm('Delete this photo?')) { await db.del('photos', p.id); m.remove(); render(); } };
+    m.querySelector('#share').onclick = async () => {
+      const file = new File([p.blob], `photo-${p.id}.jpg`, { type: 'image/jpeg' });
+      if (navigator.canShare?.({ files: [file] })) await navigator.share({ files: [file] }).catch(() => {});
+      else { const a = document.createElement('a'); a.href = photoUrl(p, true); a.download = file.name; a.click(); }
+    };
+    m.addEventListener('close', () => { if (changed) render(); }, { once: true });
+  });
+}
+function modal(html, wide) {
+  const d = document.createElement('dialog'); d.className = 'modal' + (wide ? ' wide' : '');
+  d.innerHTML = `<button class="mclose" aria-label="Close">✕</button>${html}`;
+  document.body.appendChild(d); d.showModal();
+  d.querySelector('.mclose').onclick = () => d.close();
+  d.addEventListener('close', () => d.remove());
+  return d;
+}
+
+// ---------- photo ruler ----------
+function photoRuler(photos, room, form) {
+  const REFS = [['Internal door width', 0.762], ['Internal door height', 1.981], ['Front door width', 0.838], ['Kitchen base unit width', 0.6], ['Standard brick (length)', 0.215], ['A4 sheet (long edge)', 0.297]];
+  const m = modal(`<h3>Measure from a photo</h3>
+  <p class="hint">1. Pick a photo. 2. Choose a reference you can see. 3. Tap both ends of the reference. 4. Tap both ends of what you want to measure. Works best for things on the same wall as the reference, photographed straight on. Rough guide only (about ±10%).</p>
+  <div class="row2"><select id="rref">${REFS.map(([l, v]) => `<option value="${v}">${l} (${Math.round(v * 1000)} mm)</option>`).join('')}<option value="c">Custom…</option></select>
+  <input id="rcust" inputmode="decimal" placeholder="Reference length m" hidden></div>
+  <div class="thumbs">${photos.map(p => `<img src="${photoUrl(p)}" data-rp="${p.id}">`).join('')}<button class="shoot sm" id="rnew">📷</button></div>
+  <div class="rwrap"><canvas id="rc"></canvas></div><p id="rmsg" class="dimout">Pick a photo.</p>
+  <div class="btnrow"><button class="btn small" id="rreset">Reset</button><button class="btn small" id="rL" disabled>Use as length</button><button class="btn small" id="rW" disabled>Use as width</button></div>`, true);
+  const c = m.querySelector('#rc'), ctx = c.getContext('2d'), msg = m.querySelector('#rmsg');
+  let img = null, pts = [], result = 0;
+  const refLen = () => m.querySelector('#rref').value === 'c' ? num(m.querySelector('#rcust').value) : num(m.querySelector('#rref').value);
+  m.querySelector('#rref').onchange = e => { m.querySelector('#rcust').hidden = e.target.value !== 'c'; };
+  const draw = () => {
+    if (!img) return; ctx.drawImage(img, 0, 0, c.width, c.height);
+    ctx.lineWidth = c.width / 250;
+    pts.forEach((p, i) => { ctx.fillStyle = i < 2 ? '#f5a623' : '#2ecc71'; ctx.beginPath(); ctx.arc(p.x, p.y, c.width / 90, 0, 7); ctx.fill(); });
+    [[0, 1, '#f5a623'], [2, 3, '#2ecc71']].forEach(([a, b, col]) => { if (pts[b]) { ctx.strokeStyle = col; ctx.beginPath(); ctx.moveTo(pts[a].x, pts[a].y); ctx.lineTo(pts[b].x, pts[b].y); ctx.stroke(); } });
+    const dist = (a, b) => Math.hypot(a.x - b.x, a.y - b.y);
+    if (pts.length < 2) msg.textContent = pts.length ? 'Tap the other end of the reference.' : 'Tap one end of the reference (orange).';
+    else if (pts.length < 4) msg.textContent = pts.length === 2 ? 'Now tap one end of what you want to measure (green).' : 'Tap the other end.';
+    else { result = dist(pts[2], pts[3]) / dist(pts[0], pts[1]) * refLen(); msg.innerHTML = `≈ <b>${f2(result)} m</b> (rough). Tap again to measure something else with the same reference.`; }
+    m.querySelector('#rL').disabled = m.querySelector('#rW').disabled = !(pts.length >= 4);
+  };
+  const load = async p => {
+    img = await createImageBitmap(p.blob).catch(() => null);
+    if (!img) { img = new Image(); img.src = photoUrl(p, true); await img.decode(); }
+    c.width = img.width; c.height = img.height; pts = []; draw();
+  };
+  m.querySelectorAll('[data-rp]').forEach(t => t.onclick = () => load(photos.find(p => p.id === t.dataset.rp)));
+  m.querySelector('#rnew').onclick = async () => { const f = await pickPhotos(); if (f[0]) { const blob = await shrink(f[0], 1800, 0.85); load({ blob, id: 'tmp' + uid() }); } };
+  c.onclick = e => {
+    if (!img) return; const b = c.getBoundingClientRect();
+    const p = { x: (e.clientX - b.left) * c.width / b.width, y: (e.clientY - b.top) * c.height / b.height };
+    if (pts.length >= 4) pts = pts.slice(0, 2);
+    pts.push(p); draw();
+  };
+  m.querySelector('#rreset').onclick = () => { pts = []; draw(); };
+  const use = name => { form.querySelector(`[name=${name}]`).value = f2(result); form.dispatchEvent(new Event('change')); form.dispatchEvent(new Event('input')); m.close(); };
+  m.querySelector('#rL').onclick = () => use('length');
+  m.querySelector('#rW').onclick = () => use('width');
+}
+
+// ---------- report ----------
+async function tabReport(P, el) {
+  el.innerHTML = `<p>Make a PDF to send to builders or keep on file. It opens a print view: tap <b>Print / Save PDF</b>, then on iPhone pinch out on the preview (or tap Share) to save or send the PDF.</p>
+  <div class="cards">
+    <a class="card" href="#/p/${P.p.id}/print/builder"><b>Builder pack</b><div class="muted">Rooms and sizes, floor plans, schedule of works <i>without prices</i>, utility locations, before photos. For getting quotes.</div></a>
+    <a class="card" href="#/p/${P.p.id}/print/owner"><b>Owner report</b><div class="muted">Everything, with costs, contingency, budget check, checklist issues and compliance.</div></a>
+    <a class="card" href="#/p/${P.p.id}/print/after"><b>Before and after</b><div class="muted">Side-by-side photos room by room. For the refinance valuer, the lender or your records.</div></a>
+  </div>
+  <h3>Send the data to your deal appraisal</h3>
+  <button class="btn" id="csv">Download works schedule (CSV for Excel)</button>
+  <button class="btn" id="summ">Copy summary text</button>`;
+  const rates = await getRates(), prefs = await getPrefs();
+  const roomById = Object.fromEntries(P.rooms.map(r => [r.id, r]));
+  document.getElementById('csv').onclick = () => {
+    const rows = [['Room', 'Item', 'Qty', 'Unit', 'Rate', 'Total', 'Trade', 'Status']];
+    for (const w of P.works) { const q = workQty(w, roomById[w.roomId]); rows.push([roomById[w.roomId]?.name || 'Whole house', w.desc, f2(q), w.unit, w.rate, Math.round(q * num(w.rate)), w.trade, w.status]); }
+    const t = worksTotals(P, prefs); rows.push([], ['', 'Subtotal', '', '', '', Math.round(t.sub)], ['', `Contingency ${prefs.contingency}%`, '', '', '', Math.round(t.cont)], ['', 'Total', '', '', '', Math.round(t.total)]);
+    const csv = rows.map(r => r.map(v => `"${String(v ?? '').replace(/"/g, '""')}"`).join(',')).join('\n');
+    downloadFile(new Blob([csv], { type: 'text/csv' }), `${slug(P.p.address)}-works.csv`);
+  };
+  document.getElementById('summ').onclick = async () => {
+    const t = worksTotals(P, prefs);
+    const gia = P.rooms.filter(r => r.floor !== 'External').reduce((s, r) => s + dims(r).floor, 0);
+    const txt = `${P.p.address} ${P.p.postcode || ''}\nRooms: ${P.rooms.filter(r => r.type !== 'external').map(r => `${r.name} ${dims(r).has ? f1(dims(r).floor) + 'm²' : '?'}`).join(', ')}\nInternal area (sum of rooms): ${f1(gia)} m²\nWorks estimate: ${gbp(t.sub)} + ${prefs.contingency}% contingency = ${gbp(t.total)}\nIssues: ${Object.entries(P.p.checks || {}).filter(([, c]) => c.s === 'issue').map(([k, c]) => k.split('|')[1] + (c.note ? ' (' + c.note + ')' : '')).join('; ') || 'none'}`;
+    try { await navigator.clipboard.writeText(txt); toast('Copied'); } catch { modal(`<textarea rows="10" style="width:100%">${esc(txt)}</textarea>`); }
+  };
+}
+const slug = s => String(s).toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '');
+async function downloadFile(blob, name) {
+  const file = new File([blob], name, { type: blob.type });
+  if (navigator.canShare?.({ files: [file] })) { try { await navigator.share({ files: [file] }); return; } catch (e) { if (e.name === 'AbortError') return; } }
+  const a = document.createElement('a'); a.href = URL.createObjectURL(blob); a.download = name; a.click();
+}
+
+async function renderPrint(P, mode) {
+  const rates = await getRates(), prefs = await getPrefs();
+  const prices = mode === 'owner';
+  const t = worksTotals(P, prefs);
+  const floorsUsed = FLOORS.filter(f => f !== 'External' && P.rooms.some(r => r.floor === f));
+  const gia = P.rooms.filter(r => r.floor !== 'External').reduce((s, r) => s + dims(r).floor, 0);
+  const title = { builder: 'Schedule of works: builder pack', owner: 'Property survey and works report', after: 'Before and after' }[mode];
+  const roomPhotos = (r, stages) => P.photos.filter(p => p.roomId === r.id && stages.includes(p.stage));
+  const wTable = (ws, room) => ws.length ? `<table class="wt"><thead><tr><th>Item</th><th>Qty</th><th>Unit</th>${prices ? '<th>Rate</th><th>Total</th>' : '<th>Price</th>'}</tr></thead><tbody>
+    ${ws.map(w => { const q = workQty(w, room); return `<tr><td>${esc(w.desc)}</td><td>${f2(q)}</td><td>${esc(w.unit)}</td>${prices ? `<td>${gbp(w.rate)}</td><td>${gbp(q * num(w.rate))}</td>` : '<td class="blank"></td>'}</tr>`; }).join('')}</tbody></table>` : '';
+  let body = '';
+  if (mode === 'after') {
+    body = P.rooms.map(r => {
+      const ps = P.photos.filter(p => p.roomId === r.id);
+      const before = ps.filter(p => p.stage === 'before' || p.stage === 'viewing'), after = ps.filter(p => p.stage === 'after');
+      const prompts = [...new Set(after.map(p => p.prompt))];
+      if (!after.length) return '';
+      return `<section class="pb"><h2>${esc(r.name)}</h2>${prompts.map(pr => { const b = before.filter(p => p.prompt === pr).pop(), a = after.filter(p => p.prompt === pr).pop();
+        return `<div class="cmp2"><figure>${b ? `<img src="${photoUrl(b, true)}">` : ''}<figcaption>Before${b ? ' · ' + dmy(b.created) : ''}</figcaption></figure><figure><img src="${photoUrl(a, true)}"><figcaption>After · ${dmy(a.created)}</figcaption></figure></div>`; }).join('')}</section>`;
+    }).join('') || '<p>No "after" photos yet. Take them in each room under the After tab.</p>';
+  } else {
+    const issues = Object.entries(P.p.checks || {}).filter(([, c]) => c.s === 'issue');
+    body = `
+    <div class="pstats"><div><b>${P.rooms.filter(r => r.type !== 'external').length}</b>rooms</div><div><b>${f1(gia)} m²</b>internal (sum of rooms)</div><div><b>${P.rooms.filter(r => r.type === 'bedroom').length}</b>bedrooms</div>${prices ? `<div><b>${gbp(t.total)}</b>works incl. ${prefs.contingency}% contingency</div>` : ''}</div>
+    ${prices && P.p.budget ? `<p class="${t.total > P.p.budget ? 'bad' : 'okc'}">Budget ${gbp(P.p.budget)}: estimate is ${t.total > P.p.budget ? 'over' : 'under'} by ${gbp(Math.abs(P.p.budget - t.total))}.</p>` : ''}
+    <h2>Floor plans</h2><p class="small">Schematic, built from room measurements. Not to scale for construction; check on site.</p>
+    <div class="plans">${floorsUsed.map(f => { const rs = P.rooms.filter(r => r.floor === f); autoPlace(rs); return `<figure>${planSvg(rs)}<figcaption>${f} floor · ${f1(rs.reduce((s, r) => s + dims(r).floor, 0))} m²</figcaption></figure>`; }).join('')}</div>
+    <h2>Rooms</h2>
+    <table class="wt"><thead><tr><th>Room</th><th>Floor</th><th>L × W × H (m)</th><th>Floor m²</th><th>Walls m²</th></tr></thead><tbody>
+    ${P.rooms.filter(r => r.type !== 'external').map(r => { const d = dims(r); return `<tr><td>${esc(r.name)}</td><td>${esc(r.floor)}</td><td>${d.has ? `${f2(d.L)} × ${f2(d.W)} × ${f2(d.H)}` : '—'}</td><td>${d.has ? f1(d.floor) : '—'}</td><td>${d.has ? f1(d.walls) : '—'}</td></tr>`; }).join('')}</tbody></table>
+    <h2>Schedule of works</h2>
+    ${!prices ? '<p class="small">Please price each line and return. Quantities are measured on site and approximate: verify before ordering. Include VAT status, start date and duration.</p>' : ''}
+    ${P.works.some(w => !w.roomId) ? `<h3>Whole house</h3>${wTable(P.works.filter(w => !w.roomId), null)}` : ''}
+    ${P.rooms.map(r => { const ws = P.works.filter(w => w.roomId === r.id); const ph = roomPhotos(r, ['before', 'viewing']).slice(-4);
+      if (!ws.length && !ph.length && !r.notes) return '';
+      const d = dims(r);
+      return `<section class="room-sec"><h3>${esc(r.name)} <small>${d.has ? `${f2(d.L)} × ${f2(d.W)} m · ${f1(d.floor)} m²` : ''}</small></h3>
+      ${r.notes ? `<p class="small">${esc(r.notes)}</p>` : ''}${wTable(ws, r)}
+      ${ph.length ? `<div class="pgrid">${ph.map(p => `<img src="${photoUrl(p, true)}">`).join('')}</div>` : ''}</section>`; }).join('')}
+    ${prices ? `<table class="wt tot"><tr><td>Subtotal</td><td>${gbp(t.sub)}</td></tr><tr><td>Contingency ${prefs.contingency}%</td><td>${gbp(t.cont)}</td></tr><tr><th>Total</th><th>${gbp(t.total)}</th></tr></table>` : `<table class="wt tot"><tr><th>Total (ex VAT)</th><td class="blank"></td></tr><tr><th>VAT</th><td class="blank"></td></tr><tr><th>Total</th><td class="blank"></td></tr></table>`}
+    <h2>Utilities and services</h2>
+    <table class="wt"><thead><tr><th>Item</th><th>Location</th><th>Details</th></tr></thead><tbody>
+    ${UTILITY_TYPES.map(ut => { const u = P.utils.find(x => x.type === ut.key); if (!u || !(u.location || u.roomId || u.reading || u.serial || u.model)) return ''; const rn = P.rooms.find(r => r.id === u.roomId)?.name;
+      return `<tr><td>${ut.label}</td><td>${esc([rn, u.location].filter(Boolean).join(': '))}</td><td>${esc([u.model, u.age, u.serial && 'Serial ' + u.serial, u.reading && `Reading ${u.reading} (${dmy(u.readingDate)})`, u.notes].filter(Boolean).join(' · '))}</td></tr>`; }).join('')}</tbody></table>
+    ${prices && issues.length ? `<h2>Issues flagged at viewing</h2><ul>${issues.map(([k, c]) => `<li><b>${esc(k.split('|')[1])}</b>${c.note ? ': ' + esc(c.note) : ''}</li>`).join('')}</ul>` : ''}
+    ${prices ? `<h2>Compliance</h2><table class="wt"><tbody>${COMPLIANCE.map(c => { const v = (P.p.compliance || {})[c.key] || {}; return `<tr><td>${esc(c.label)}</td><td>${v.s === 'done' ? 'Done' : v.s === 'na' ? 'N/A' : 'To do'}</td><td>${dmy(v.date)}</td></tr>`; }).join('')}</tbody></table>` : ''}`;
+  }
+  $app.innerHTML = `<div class="noprint printbar"><a class="btn" href="#/p/${P.p.id}/report">‹ Back</a><button class="btn primary" id="doprint">Print / Save PDF</button></div>
+  <article class="print">
+    <header class="phead"><div class="brand">POINT PROPERTY MANAGEMENT</div><h1>${esc(P.p.address)}${P.p.postcode ? ', ' + esc(P.p.postcode) : ''}</h1><p>${title} · ${dmy(new Date().toISOString())}</p></header>
+    ${body}
+  </article>`;
+  document.getElementById('doprint').onclick = async () => {
+    await Promise.all([...document.querySelectorAll('.print img')].map(i => i.complete ? 0 : new Promise(r => { i.onload = i.onerror = r; })));
+    window.print();
+  };
+}
+
+// ---------- settings ----------
+async function renderSettings() {
+  const rates = await getRates(), prefs = await getPrefs();
+  let est = '';
+  try { const e = await navigator.storage.estimate(); est = `${(e.usage / 1048576).toFixed(1)} MB used`; } catch {}
+  const persisted = await navigator.storage?.persisted?.().catch(() => false);
+  $app.innerHTML = topbar('Settings', '#/') + `<main class="pad">
+  <h3>Backup</h3>
+  <p class="hint">Everything is stored on this phone only (${est}${persisted ? ', protected from clean-up' : ''}). Back up after each viewing: Share → Save to Files (iCloud Drive) or email it to yourself.</p>
+  <div class="btnrow"><button class="btn primary" id="exp">Back up everything</button><button class="btn" id="imp">Restore from backup</button></div>
+  <h3>Works</h3>
+  <form id="sf" class="form">
+    <label>Contingency %<input name="contingency" inputmode="decimal" value="${esc(prefs.contingency)}"></label>
+    <h4>Default rates (£)</h4>
+    ${WORK_ITEMS.filter(w => w.key !== 'custom').map(w => `<label class="rate"><span>${esc(w.desc)} <small>/${w.unit}</small></span><input name="r_${w.key}" inputmode="decimal" value="${esc(rates[w.key])}"></label>`).join('')}
+    <p class="hint">New rates apply to items you add from now on. Existing items keep their own rate.</p>
+  </form>
+  <h3>About</h3><p class="hint">Point Survey v1. Built for viewings and refurb tracking. Works offline once opened.</p>
+  </main>`;
+  document.getElementById('sf').onchange = async e => {
+    const fd = Object.fromEntries(new FormData(e.currentTarget));
+    const vals = {}; for (const [k, v] of Object.entries(fd)) if (k.startsWith('r_')) vals[k.slice(2)] = num(v);
+    await db.put('settings', { id: 'rates', values: vals });
+    await db.put('settings', { id: 'prefs', values: { contingency: num(fd.contingency) } });
+    toast('Saved');
+  };
+  document.getElementById('exp').onclick = async () => {
+    toast('Preparing backup…');
+    const out = { app: 'point-survey', version: 1, exported: new Date().toISOString() };
+    for (const s of ['properties', 'rooms', 'utilities', 'works', 'settings']) out[s] = await db.all(s);
+    const photos = await db.all('photos');
+    out.photos = await Promise.all(photos.map(async p => ({ ...p, blob: await b64(p.blob), thumb: p.thumb ? await b64(p.thumb) : null })));
+    downloadFile(new Blob([JSON.stringify(out)], { type: 'application/json' }), `point-survey-backup-${today()}.json`);
+  };
+  document.getElementById('imp').onclick = () => {
+    const i = document.createElement('input'); i.type = 'file'; i.accept = '.json,application/json';
+    i.onchange = async () => {
+      try {
+        const data = JSON.parse(await i.files[0].text());
+        if (data.app !== 'point-survey') throw new Error('Not a Point Survey backup');
+        if (!confirm('Restore? Items in the backup replace the same items on this phone. Nothing else is deleted.')) return;
+        for (const s of ['properties', 'rooms', 'utilities', 'works', 'settings']) for (const x of data[s] || []) await db.put(s, x);
+        for (const p of data.photos || []) await db.put('photos', { ...p, blob: unb64(p.blob), thumb: p.thumb ? unb64(p.thumb) : null });
+        toast('Restored'); location.hash = '#/';
+      } catch (e) { alert('Restore failed: ' + e.message); }
+    };
+    i.click();
+  };
+}
+const b64 = blob => new Promise(r => { const f = new FileReader(); f.onload = () => r(f.result); f.readAsDataURL(blob); });
+function unb64(d) { const [h, b] = d.split(','); const bin = atob(b); const u = new Uint8Array(bin.length); for (let i = 0; i < bin.length; i++) u[i] = bin.charCodeAt(i); return new Blob([u], { type: h.match(/:(.*?);/)[1] }); }
+
+// ---------- boot ----------
+if ('serviceWorker' in navigator) navigator.serviceWorker.register('./sw.js').catch(() => {});
+navigator.storage?.persist?.().catch(() => {});
+render();
