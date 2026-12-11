@@ -40,31 +40,40 @@ async function token() {
   }
   return a;
 }
-async function api(path, opts = {}) {
+async function api(path, opts = {}, timeoutMs = 30000) {
   const a = await token(); if (!a) throw new Error('Not signed in');
-  const r = await fetch(`${URL_}${path}`, { ...opts, headers: { apikey: KEY, Authorization: `Bearer ${a.access}`, ...(opts.headers || {}) } });
-  if (!r.ok) { const t = await r.text().catch(() => ''); throw new Error(`${r.status} ${t.slice(0, 200)}`); }
-  return r;
+  const ac = new AbortController(); const timer = setTimeout(() => ac.abort(), timeoutMs);
+  try {
+    const r = await fetch(`${URL_}${path}`, { ...opts, signal: ac.signal, headers: { apikey: KEY, Authorization: `Bearer ${a.access}`, ...(opts.headers || {}) } });
+    if (!r.ok) { const t = await r.text().catch(() => ''); const e = new Error(`${r.status} ${t.slice(0, 200)}`); e.status = r.status; throw e; }
+    if (opts.blob) return await r.blob();
+    return r;
+  } catch (e) { if (e.name === 'AbortError') throw new Error('Connection timed out'); throw e; }
+  finally { clearTimeout(timer); }
 }
+const userKey = async k => `${k}:${(await getAuth())?.user?.id || 'none'}`;
 
 // first sign-in on a device: queue everything already on it
 async function seedOutbox() {
-  const done = await db.get('settings', 'seeded');
+  const seededKey = await userKey('seeded');
+  const done = await db.get('settings', seededKey);
   if (done) return;
   for (const s of SYNCED) for (const x of await db.all(s)) await db.queue(s, x.id);
   for (const id of ['rates', 'prefs']) if (await db.get('settings', id)) await db.queue('settings', id);
-  await db.put('settings', { id: 'seeded', at: new Date().toISOString() });
+  await db.put('settings', { id: seededKey, at: new Date().toISOString() });
 }
 
 // ---------- push ----------
-const strip = (s, x) => { if (s !== 'photos') return x; const { blob, thumb, ...rest } = x; return rest; };
+const strip = (s, x) => { if (s !== 'photos') return x; const { blob, thumb, uploaded, ...rest } = x; return rest; };
 async function upload(path, blob) {
-  await api(`/storage/v1/object/${BUCKET}/${path}`, { method: 'POST', headers: { 'Content-Type': blob.type || 'image/jpeg', 'x-upsert': 'true', 'cache-control': '31536000' }, body: blob });
+  await api(`/storage/v1/object/${BUCKET}/${path}`, { method: 'POST', headers: { 'Content-Type': blob.type || 'image/jpeg', 'x-upsert': 'true', 'cache-control': '31536000' }, body: blob }, 120000);
 }
 async function push() {
   const a = await getAuth(); const me = a.user.id;
   const items = await db.outbox();
+  let firstErr = null;
   for (const it of items) {
+   try {
     let row;
     if (it.deleted) {
       row = { owner: me, store: it.store, id: it.id, property_id: null, data: null, deleted: true };
@@ -77,44 +86,60 @@ async function push() {
       if (it.store === 'photos' && !x.uploaded && x.blob instanceof Blob) {
         await upload(`${me}/${x.id}.jpg`, x.blob);
         if (x.thumb instanceof Blob) await upload(`${me}/${x.id}_t.jpg`, x.thumb);
-        x.uploaded = true; await db.put('photos', x, { sync: true });
+        await db.patch('photos', x.id, { uploaded: true });
       }
       row = { owner: me, store: it.store, id: it.id, property_id: x.propertyId || null, data: strip(it.store, x), deleted: false };
     }
     await api('/rest/v1/ps_records?on_conflict=owner,store,id', { method: 'POST', headers: { 'Content-Type': 'application/json', Prefer: 'resolution=merge-duplicates,return=minimal' }, body: JSON.stringify(row) });
     await db.unqueue(it.key, it.at);
     state.pending = Math.max(0, state.pending - 1); emit();
+   } catch (e) { firstErr ||= e; if (/timed out|Failed to fetch|NetworkError|Load failed/i.test(e.message)) break; } // offline: stop; other errors: skip this item
   }
+  if (firstErr) throw firstErr;
 }
 
 // ---------- pull ----------
-async function download(path) { return (await api(`/storage/v1/object/authenticated/${BUCKET}/${path}`)).blob(); }
 async function pull() {
   const a = await getAuth(); const me = a.user.id;
-  const cursor = (await db.get('settings', 'syncCursor'))?.at || '1970-01-01T00:00:00Z';
-  const pending = new Set((await db.outbox()).map(o => o.key));
-  let last = cursor, changed = 0;
+  const cursorKey = await userKey('syncCursor');
+  const cursor = (await db.get('settings', cursorKey))?.at || '1970-01-01T00:00:00Z';
+  const pendingItems = Object.fromEntries((await db.outbox()).map(o => [o.key, o]));
+  // re-read a few seconds of overlap so rows committed late aren't missed (re-applying is harmless)
+  let last = cursor === '1970-01-01T00:00:00Z' ? cursor : new Date(new Date(cursor).getTime() - 5000).toISOString();
+  let maxSeen = cursor, changed = 0;
   for (;;) {
     const r = await api(`/rest/v1/ps_records?select=store,id,data,deleted,updated_at&updated_at=gt.${encodeURIComponent(last)}&order=updated_at.asc&limit=200`);
     const rows = await r.json();
     for (const row of rows) {
-      last = row.updated_at;
-      if (pending.has(row.store + ':' + row.id)) continue; // local edit waiting to go up wins
+      last = row.updated_at; if (row.updated_at > maxSeen) maxSeen = row.updated_at;
       if (row.store !== 'settings' && !SYNCED.has(row.store)) continue;
-      if (row.deleted) { await db.del(row.store, row.id, { sync: true }); changed++; continue; }
+      const key = row.store + ':' + row.id, pend = pendingItems[key];
       const local = await db.get(row.store, row.id);
-      if (local && (local.updatedAt || '') >= (row.data.updatedAt || '')) continue;
+      if (row.deleted) {
+        if (pend && !pend.deleted) continue; // edited here since: keep it (it will be re-uploaded)
+        if (local) { await db.del(row.store, row.id, { sync: true }); changed++; }
+        continue;
+      }
+      const remoteAt = row.data?.updatedAt || '', localAt = local?.updatedAt || '';
+      if (pend) {
+        // both sides changed: the later edit wins
+        if (pend.deleted || localAt >= remoteAt) continue;
+        await db.dropQueued(key);
+      } else if (local && localAt > remoteAt) { await db.queue(row.store, row.id); continue; } // ours is newer: send it back up
+      else if (local && localAt === remoteAt) continue;
       const rec = { ...row.data };
       if (row.store === 'photos') {
-        rec.blob = local?.blob || await download(`${me}/${row.id}.jpg`);
-        rec.thumb = local?.thumb || await download(`${me}/${row.id}_t.jpg`).catch(() => null);
+        try {
+          rec.blob = local?.blob || await api(`/storage/v1/object/authenticated/${BUCKET}/${me}/${row.id}.jpg`, { blob: true }, 120000);
+          rec.thumb = local?.thumb || await api(`/storage/v1/object/authenticated/${BUCKET}/${me}/${row.id}_t.jpg`, { blob: true }, 60000).catch(() => null);
+        } catch (e) { if (e.status === 400 || e.status === 404) continue; throw e; } // file missing on server: skip this photo
         rec.uploaded = true;
       }
       await db.put(row.store, rec, { sync: true }); changed++;
     }
-    await db.put('settings', { id: 'syncCursor', at: last });
     if (rows.length < 200) break;
   }
+  await db.put('settings', { id: cursorKey, at: maxSeen });
   return changed;
 }
 
@@ -129,8 +154,11 @@ export async function syncNow() {
   state.running = true; state.error = null; state.pending = (await db.outbox()).length; emit();
   let changed = 0;
   try {
-    await push();
+    let pushErr = null;
     changed = await pull();
+    try { await push(); } catch (e) { pushErr = e; }
+    changed += await pull().catch(() => 0);
+    if (pushErr) throw pushErr;
     state.lastSync = new Date().toISOString();
     await db.put('settings', { id: 'lastSync', at: state.lastSync });
   } catch (e) { const m = e.message || String(e); state.error = /^(401|403)|row-level security|42501/.test(m) ? 'This account is not approved for sync, or the sign-in expired. Sign out and in again.' : m; }

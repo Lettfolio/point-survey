@@ -213,3 +213,13 @@ a.block-link { display: block; text-decoration: none; color: var(--text); margin
 @media print { .noprint { display: none !important; } }
 .icon-btn.sync { font-size: .85rem; background: rgba(255,255,255,.15); border-radius: 8px; padding: 6px 8px; }
 .icon-btn.sync.err { background: #c8322f; }
+.swatch { width: 34px; height: 34px; border-radius: 50%; border: 2px solid #ccc; }
+.swatch.on { outline: 3px solid var(--navy); outline-offset: 2px; }
+.card.snag { display: flex; gap: 10px; border-left: 5px solid var(--warn); }
+.card.snag.r { border-left-color: var(--bad); } .card.snag.g { border-left-color: var(--ok); }
+.card.snag img { width: 72px; height: 72px; object-fit: cover; border-radius: 8px; flex: none; }
+.snag-b { flex: 1; min-width: 0; }
+.card.bq summary { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; color: var(--text); }
+.cmpq td.low { background: #dcf3e6; font-weight: 700; } .cmpq td.hi { color: var(--bad); }
+.snagimg { width: 90px; height: 68px; object-fit: cover; }
+details.card { margin: 10px 0; }

@@ -130,6 +130,13 @@ function missingPrompts(room, photos, stage = 'viewing') {
   return (ROOM_TYPES[room.type]?.prompts || []).filter(pr => !have.has(pr));
 }
 
+// Save only some fields of a property, re-reading it first so changes from another tab or device aren't overwritten.
+async function saveProp(P, keys) {
+  const cur = (await db.get('properties', P.p.id)) || P.p;
+  for (const k of keys) cur[k] = P.p[k];
+  await db.put('properties', cur); P.p = cur;
+}
+
 // ---------- router ----------
 window.addEventListener('hashchange', render);
 let routeState = {};
@@ -223,18 +230,18 @@ async function renderPropForm(p) {
   const d = document.getElementById('delp');
   if (d) d.onclick = async () => {
     if (!confirm('Delete this property, its rooms, photos and works? This cannot be undone.')) return;
-    for (const s of ['rooms', 'photos', 'utilities', 'works']) for (const x of await db.byProp(s, p.id)) await db.del(s, x.id);
+    for (const s of ['rooms', 'photos', 'utilities', 'works', 'snags']) for (const x of await db.byProp(s, p.id)) await db.del(s, x.id);
     await db.del('properties', p.id); location.hash = '#/';
   };
 }
 
 // ---------- property view ----------
-const TABS = [['overview', 'Overview'], ['rooms', 'Rooms'], ['plan', 'Plan'], ['works', 'Works'], ['utilities', 'Utilities'], ['checks', 'Checks'], ['photos', 'Photos'], ['report', 'Report']];
+const TABS = [['overview', 'Overview'], ['rooms', 'Rooms'], ['plan', 'Plan'], ['works', 'Works'], ['builders', 'Builders'], ['deal', 'Deal'], ['utilities', 'Utilities'], ['checks', 'Checks'], ['snags', 'Snags'], ['photos', 'Photos'], ['report', 'Report']];
 async function renderProp(P, tab) {
   const nav = `<nav class="tabs">${TABS.map(([k, l]) => `<a href="#/p/${P.p.id}/${k}" class="${k === tab ? 'on' : ''}">${l}</a>`).join('')}</nav>`;
   $app.innerHTML = topbar(P.p.address, '#/', `<a class="icon-btn" href="#/p/${P.p.id}/edit" aria-label="Edit">✎</a>`) + nav + `<main class="pad" id="tab"></main>`;
   const el = document.getElementById('tab');
-  const fn = { overview: tabOverview, rooms: tabRooms, plan: tabPlan, works: tabWorks, utilities: tabUtilities, checks: tabChecks, photos: tabPhotos, report: tabReport }[tab] || tabOverview;
+  const fn = { overview: tabOverview, rooms: tabRooms, plan: tabPlan, works: tabWorks, builders: tabBuilders, deal: tabDeal, snags: tabSnags, utilities: tabUtilities, checks: tabChecks, photos: tabPhotos, report: tabReport }[tab] || tabOverview;
   await fn(P, el);
   const on = document.querySelector('.tabs .on'); if (on) on.scrollIntoView({ inline: 'center', block: 'nearest' });
 }
@@ -273,7 +280,7 @@ async function tabOverview(P, el) {
   ${P.p.notes ? `<p class="note">${esc(P.p.notes).replace(/\n/g, '<br>')}</p>` : ''}
   <label class="form">Quick notes<textarea id="qn" rows="4" placeholder="Anything you notice: smells, neighbours, agent comments...">${esc(P.p.quickNotes || '')}</textarea></label>`;
   const qn = document.getElementById('qn');
-  qn.onchange = async () => { P.p.quickNotes = qn.value; await db.put('properties', P.p); toast('Saved'); };
+  qn.onchange = async () => { P.p.quickNotes = qn.value; await saveProp(P, ['quickNotes']); toast('Saved'); };
 }
 
 // ---------- rooms ----------
@@ -501,6 +508,7 @@ async function tabWorks(P, el) {
     return `<h3><a href="#/p/${P.p.id}/r/${r.id}">${esc(r.name)}</a> <small class="muted">${gbp(st)}</small></h3><div data-room="${r.id}">${worksList(rw, r, rates)}</div>`; }).join('')}
   ${Object.keys(byTrade).length ? `<h3>By trade</h3><div class="kv">${Object.entries(byTrade).sort((a, b) => b[1] - a[1]).map(([k, v]) => `<div><span>${esc(k)}</span>${gbp(v)}</div>`).join('')}</div>` : ''}
   ${P.works.length ? programmeHtml(P, prefs, roomById) : ''}
+  ${P.works.length && materials(P).length ? `<details class="card"><summary><b>Materials list</b> (from room sizes)</summary>${materialsHtml(P)}<p class="hint">Rough take-off for ordering and checking builder quotes. Allow for waste and confirm on site.</p></details>` : ''}
   <a class="btn primary block" href="#/p/${P.p.id}/print/sow">Schedule of works report (PDF) ›</a>`;
   const g = document.getElementById('genall');
   if (g) g.onclick = async () => {
@@ -651,13 +659,13 @@ async function tabChecks(P, el) {
   el.onclick = async e => {
     const b = e.target.closest('.tri button'); if (!b) return;
     const k = b.closest('[data-k]').dataset.k; const c = checks[k] || (checks[k] = {});
-    c.s = c.s === b.dataset.s ? '' : b.dataset.s; await db.put('properties', P.p); render();
+    c.s = c.s === b.dataset.s ? '' : b.dataset.s; await saveProp(P, ['checks']); render();
   };
   el.onchange = async e => {
     const row = e.target.closest('[data-k]');
-    if (row && e.target.classList.contains('cnote')) { (checks[row.dataset.k] ||= {}).note = e.target.value; await db.put('properties', P.p); toast('Saved'); return; }
+    if (row && e.target.classList.contains('cnote')) { (checks[row.dataset.k] ||= {}).note = e.target.value; await saveProp(P, ['checks']); toast('Saved'); return; }
     const cr = e.target.closest('[data-c]');
-    if (cr) { (comp[cr.dataset.c] ||= {})[e.target.dataset.f] = e.target.value; await db.put('properties', P.p); toast('Saved'); }
+    if (cr) { (comp[cr.dataset.c] ||= {})[e.target.dataset.f] = e.target.value; await saveProp(P, ['compliance']); toast('Saved'); }
   };
 }
 
@@ -697,7 +705,8 @@ function bindViewer(P) {
       <label>Caption<input id="cap" value="${esc(p.caption)}"></label>
       <label>Stage<select id="stg">${[...STAGES, ['utility', 'Utility'], ['plan', 'Plan']].map(([k, l]) => `<option value="${k}" ${p.stage === k ? 'selected' : ''}>${l}</option>`).join('')}</select></label>
       <p class="muted">${dmy(p.created)}</p>
-      <div class="btnrow"><button class="btn" id="share">Share</button><button class="btn danger" id="pdel">Delete</button></div></div>`, true);
+      <div class="btnrow"><button class="btn" id="mkup">✎ Mark up</button><button class="btn" id="share">Share</button><button class="btn danger" id="pdel">Delete</button></div></div>`, true);
+    m.querySelector('#mkup').onclick = () => { m.close(); markupPhoto(P, p); };
     let changed = false;
     m.querySelector('#cap').onchange = async e => { p.caption = e.target.value; await db.put('photos', p); };
     m.querySelector('#stg').onchange = async e => { p.stage = e.target.value; changed = true; await db.put('photos', p); };
@@ -808,6 +817,7 @@ async function renderPrint(P, mode) {
   const floorsUsed = FLOORS.filter(f => f !== 'External' && P.rooms.some(r => r.floor === f));
   const gia = P.rooms.filter(r => r.floor !== 'External').reduce((s, r) => s + dims(r).floor, 0);
   if (mode === 'sow') return renderSow(P, rates, prefs);
+  if (mode === 'snags') return renderSnagsPrint(P, prefs);
   const title = { builder: 'Schedule of works: builder pack', owner: 'Property survey and works report', after: 'Before and after' }[mode];
   const roomPhotos = (r, stages) => P.photos.filter(p => p.roomId === r.id && stages.includes(p.stage));
   const wTable = (ws, room) => ws.length ? `<table class="wt"><thead><tr><th>Item</th><th>Qty</th><th>Unit</th>${prices ? '<th>Rate</th><th>Total</th>' : '<th>Price</th>'}</tr></thead><tbody>
@@ -901,13 +911,13 @@ async function renderSettings() {
     const btn = e.currentTarget; btn.disabled = true; btn.textContent = 'Preparing backup…';
     try {
       const parts = [`{"app":"point-survey","version":1,"exported":${JSON.stringify(new Date().toISOString())}`];
-      for (const s of ['properties', 'rooms', 'utilities', 'works', 'settings']) parts.push(`,${JSON.stringify(s)}:${JSON.stringify((await db.all(s)).filter(x => s !== 'settings' || ['rates', 'prefs'].includes(x.id)))}`);
+      for (const s of ['properties', 'rooms', 'utilities', 'works', 'snags', 'settings']) parts.push(`,${JSON.stringify(s)}:${JSON.stringify((await db.all(s)).filter(x => s !== 'settings' || ['rates', 'prefs'].includes(x.id)))}`);
       parts.push(',"photos":[');
       const photos = await db.all('photos');
       // one photo at a time so memory stays low
       for (let i = 0; i < photos.length; i++) {
         const p = photos[i];
-        parts.push((i ? ',' : '') + JSON.stringify({ ...p, blob: p.blob instanceof Blob ? await b64(p.blob) : null, thumb: p.thumb instanceof Blob ? await b64(p.thumb) : null }));
+        parts.push((i ? ',' : '') + JSON.stringify({ ...p, uploaded: undefined, blob: p.blob instanceof Blob ? await b64(p.blob) : null, thumb: p.thumb instanceof Blob ? await b64(p.thumb) : null }));
         if (i % 10 === 9) btn.textContent = `Preparing backup… ${i + 1}/${photos.length}`;
       }
       parts.push(']}');
@@ -929,8 +939,8 @@ async function renderSettings() {
         const data = JSON.parse(await i.files[0].text());
         if (data.app !== 'point-survey') throw new Error('Not a Point Survey backup');
         if (!confirm('Restore? Items in the backup replace the same items on this phone. Nothing else is deleted.')) return;
-        for (const s of ['properties', 'rooms', 'utilities', 'works', 'settings']) for (const x of data[s] || []) if (s !== 'settings' || ['rates', 'prefs'].includes(x.id)) await db.put(s, x);
-        for (const p of data.photos || []) if (p.blob) await db.put('photos', { ...p, blob: unb64(p.blob), thumb: p.thumb ? unb64(p.thumb) : null });
+        for (const s of ['properties', 'rooms', 'utilities', 'works', 'snags', 'settings']) for (const x of data[s] || []) if (s !== 'settings' || ['rates', 'prefs'].includes(x.id)) await db.put(s, x, { keepStamp: true });
+        for (const p of data.photos || []) if (p.blob) { const { uploaded, ...rest } = p; await db.put('photos', { ...rest, blob: unb64(p.blob), thumb: p.thumb ? unb64(p.thumb) : null }, { keepStamp: true }); }
         toast('Restored'); location.hash = '#/';
       } catch (e) { alert('Restore failed: ' + e.message); }
     };
@@ -1115,6 +1125,7 @@ async function renderSow(P, rates, prefs) {
     ${roomSections.map(x => { const ph = photosFor(x.r), d = x.r ? dims(x.r) : null; return `<section class="room-sec"><h3>${esc(x.name)} <small>${d && d.lw ? `${f2(d.L)} × ${f2(d.W)} × ${f2(d.H)} m` : d && d.has ? f1(d.floor) + ' m²' : ''}</small><span class="rtot">${gbp(x.ws.reduce((s, w) => s + line(w), 0))}</span></h3>
       ${x.r?.notes ? `<p class="small"><b>Condition:</b> ${esc(x.r.notes)}</p>` : ''}${table(x.ws)}
       ${ph.length ? `<div class="pgrid three">${ph.map(p => `<img src="${photoUrl(p, true)}">`).join('')}</div>` : ''}</section>`; }).join('')}
+    ${materials(P).length ? `<h3>Materials estimate</h3><p class="small">Rough take-off from the measured rooms, including waste allowances.</p>${materialsHtml(P)}` : ''}
     <h2 class="pbb">4. Risks and issues</h2>
     ${issues.length ? `<table class="wt"><thead><tr><th>RAG</th><th>Issue</th><th>Note</th></tr></thead><tbody>${issues.map(([k, c]) => `<tr><td><span class="chip red">Issue</span></td><td>${esc(k.split('|')[1])}<br><small>${esc(k.split('|')[0])}</small></td><td>${esc(c.note || '')}</td></tr>`).join('')}</tbody></table>` : '<p class="small">No issues flagged on the viewing checklist.</p>'}
     <h2>5. Assumptions and exclusions</h2>
@@ -1146,6 +1157,290 @@ document.addEventListener('input', e => {
 const flush = () => { const a = document.activeElement; if (a?.matches?.(AUTOSAVE)) { clearTimeout(saveTimer); a.dispatchEvent(new Event('change', { bubbles: true })); } };
 document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'hidden') flush(); });
 window.addEventListener('pagehide', flush);
+
+// ---------- photo markup ----------
+function markupPhoto(P, p) {
+  const m = modal(`<h3>Mark up photo</h3>
+  <div class="seg mk-tools">${[['pen', '✎ Draw'], ['arrow', '➜ Arrow'], ['circle', '◯ Circle'], ['text', 'T Text']].map(([k, l], i) => `<button data-tool="${k}" class="${i === 1 ? 'on' : ''}">${l}</button>`).join('')}</div>
+  <div class="btnrow mk-cols">${['#e5322d', '#f5c518', '#ffffff', '#2f7de1'].map((c, i) => `<button class="swatch ${i ? '' : 'on'}" data-col="${c}" style="background:${c}" aria-label="Colour"></button>`).join('')}<button class="btn small" id="mkundo">Undo</button></div>
+  <div class="rwrap"><canvas id="mkc"></canvas></div>
+  <button class="btn primary block" id="mksave">Save as new photo</button>`, true);
+  const c = m.querySelector('#mkc'), ctx = c.getContext('2d');
+  let img, tool = 'arrow', col = '#e5322d', shapes = [], cur = null;
+  const lw = () => Math.max(4, c.width / 180);
+  const drawShape = s => {
+    ctx.strokeStyle = ctx.fillStyle = s.col; ctx.lineWidth = lw(); ctx.lineCap = ctx.lineJoin = 'round';
+    if (s.t === 'pen') { ctx.beginPath(); s.pts.forEach((q, i) => i ? ctx.lineTo(q.x, q.y) : ctx.moveTo(q.x, q.y)); ctx.stroke(); }
+    if (s.t === 'arrow') { const { a, b } = s; ctx.beginPath(); ctx.moveTo(a.x, a.y); ctx.lineTo(b.x, b.y); ctx.stroke();
+      const ang = Math.atan2(b.y - a.y, b.x - a.x), h = lw() * 4; ctx.beginPath(); ctx.moveTo(b.x, b.y);
+      ctx.lineTo(b.x - h * Math.cos(ang - 0.45), b.y - h * Math.sin(ang - 0.45)); ctx.lineTo(b.x - h * Math.cos(ang + 0.45), b.y - h * Math.sin(ang + 0.45)); ctx.closePath(); ctx.fill(); }
+    if (s.t === 'circle') { const { a, b } = s; ctx.beginPath(); ctx.ellipse((a.x + b.x) / 2, (a.y + b.y) / 2, Math.abs(b.x - a.x) / 2 || 1, Math.abs(b.y - a.y) / 2 || 1, 0, 0, 7); ctx.stroke(); }
+    if (s.t === 'text') { const fs = c.width / 22; ctx.font = `700 ${fs}px -apple-system, sans-serif`; ctx.lineWidth = fs / 6; ctx.strokeStyle = 'rgba(0,0,0,.75)'; ctx.strokeText(s.text, s.a.x, s.a.y); ctx.fillText(s.text, s.a.x, s.a.y); }
+  };
+  const redraw = () => { if (!img) return; ctx.drawImage(img, 0, 0, c.width, c.height); shapes.forEach(drawShape); if (cur) drawShape(cur); };
+  (async () => { img = await createImageBitmap(p.blob).catch(async () => { const i = new Image(); i.src = photoUrl(p, true); await i.decode(); return i; }); c.width = img.width; c.height = img.height; redraw(); })();
+  const pos = e => { const b = c.getBoundingClientRect(); return { x: (e.clientX - b.left) * c.width / b.width, y: (e.clientY - b.top) * c.height / b.height }; };
+  c.style.touchAction = 'none';
+  c.onpointerdown = e => {
+    e.preventDefault(); const a = pos(e);
+    if (tool === 'text') { const t = prompt('Label text'); if (t) { shapes.push({ t: 'text', col, a, text: t }); redraw(); } return; }
+    cur = tool === 'pen' ? { t: 'pen', col, pts: [a] } : { t: tool, col, a, b: a }; c.setPointerCapture(e.pointerId);
+  };
+  c.onpointermove = e => { if (!cur) return; const q = pos(e); if (cur.t === 'pen') cur.pts.push(q); else cur.b = q; redraw(); };
+  c.onpointerup = () => { if (cur) { shapes.push(cur); cur = null; redraw(); } };
+  m.querySelectorAll('[data-tool]').forEach(b => b.onclick = () => { tool = b.dataset.tool; m.querySelectorAll('[data-tool]').forEach(x => x.classList.toggle('on', x === b)); });
+  m.querySelectorAll('[data-col]').forEach(b => b.onclick = () => { col = b.dataset.col; m.querySelectorAll('[data-col]').forEach(x => x.classList.toggle('on', x === b)); });
+  m.querySelector('#mkundo').onclick = () => { shapes.pop(); redraw(); };
+  m.querySelector('#mksave').onclick = async () => {
+    if (!shapes.length) { m.close(); return; }
+    const blob = await toBlob(c, 0.85); const thumb = await toBlob(scaled(c, 360), 0.7);
+    const { id, blob: _b, thumb: _t, uploaded, updatedAt, ...meta } = p;
+    await db.put('photos', { ...meta, id: uid(), created: new Date().toISOString(), caption: p.caption ? p.caption + ' (marked up)' : 'Marked up', markedFrom: p.id, blob, thumb });
+    toast('Marked-up copy saved'); m.close(); render();
+  };
+}
+
+// ---------- materials ----------
+function materials(P) {
+  const roomById = Object.fromEntries(P.rooms.map(r => [r.id, r]));
+  const sum = keys => P.works.filter(w => keys.includes(w.key)).reduce((s, w) => s + workQty(w, roomById[w.roomId]), 0);
+  const out = [];
+  const add = (item, qty, unit, note) => { if (qty > 0) out.push({ item, qty, unit, note }); };
+  const paint = sum(['paint']);
+  if (paint) { const l = paint * 2 / 12; add('Emulsion (2 coats)', Math.ceil(l), 'litres', `≈ ${Math.ceil(l / 10)} × 10 L tubs; plus ${Math.ceil(paint / 12 / 10)} × 10 L for mist coat`); }
+  const skim = sum(['skimw', 'skimc', 'ceilpb']), hack = sum(['hackoff']);
+  add('Multi-finish plaster 25 kg', Math.ceil((skim + hack) / 10), 'bags', 'about 10 m² per bag at 2 mm');
+  add('Hardwall / bonding 25 kg', Math.ceil(hack / 3), 'bags', 'about 3 m² per bag at 11 mm');
+  add('Plasterboard 2400 × 1200 × 12.5 mm', Math.ceil(sum(['ceilpb']) * 1.1 / 2.88), 'sheets', 'ceilings, 10% waste');
+  const carpet = sum(['carpet']); add('Carpet', Math.ceil(carpet * 1.15), 'm²', '15% waste (4 m / 5 m roll widths)'); add('Underlay', Math.ceil(carpet * 1.1), 'm²', '');
+  const lvt = sum(['lvt']); add('LVT / vinyl', Math.ceil(lvt * 1.1), 'm²', `≈ ${Math.ceil(lvt * 1.1 / 2.2)} packs of 2.2 m²`);
+  const sk = sum(['skirting']); add('Skirting board', Math.ceil(sk * 1.1 / 4.2), 'lengths', '4.2 m lengths, 10% waste');
+  const doors = sum(['door']); add('Internal doors and lining sets', Math.round(doors), 'each', 'plus hinges, handles, latches'); add('Architrave', Math.ceil(doors) * 3, 'lengths', '3 × 4.2 m per door, both sides');
+  add('Wall tiles', Math.ceil(sum(['tiling']) * 1.1), 'm²', '10% waste; adhesive and grout');
+  add('DPC injection cream 1 L', Math.ceil(sum(['damp']) / 6), 'cartridges', 'about 6 m of single-brick wall each');
+  add('Radiators with TRVs', Math.round(sum(['rad'])), 'each', 'size to room heat loss');
+  add('Sockets / light fittings', Math.round(sum(['socket']) + sum(['light'])), 'each', '');
+  add('Interlinked smoke / heat alarms', Math.round(sum(['alarm'])), 'each', 'plus CO alarm by boiler');
+  return out;
+}
+function materialsHtml(P) {
+  const ms = materials(P); if (!ms.length) return '';
+  return `<table class="wt"><thead><tr><th>Material</th><th class="n">Qty</th><th>Unit</th><th>Notes</th></tr></thead><tbody>${ms.map(x => `<tr><td>${esc(x.item)}</td><td class="n">${x.qty}</td><td>${esc(x.unit)}</td><td class="small">${esc(x.note)}</td></tr>`).join('')}</tbody></table>`;
+}
+
+// ---------- snagging ----------
+async function tabSnags(P, el) {
+  const snags = (await db.byProp('snags', P.p.id)).sort((a, b) => a.created.localeCompare(b.created));
+  const room = id => P.rooms.find(r => r.id === id)?.name || 'General';
+  const group = st => snags.filter(s => (s.status || 'open') === st);
+  const card = s => { const ph = P.photos.find(p => p.id === s.photoId);
+    return `<div class="card snag ${s.rag}" data-sid="${s.id}">
+      ${ph ? `<img src="${photoUrl(ph)}" data-view="${ph.id}" alt="">` : ''}
+      <div class="snag-b"><b>${esc(s.desc)}</b><div class="muted">${esc(room(s.roomId))}${s.trade ? ' · ' + esc(s.trade) : ''} · ${dmy(s.created)}</div>
+      <div class="btnrow">${s.status === 'signed' ? `<span class="okc">Signed off ${dmy(s.signedAt)}</span>` : s.status === 'fixed' ? `<button class="btn small primary" data-act="sign">Sign off</button><button class="btn small" data-act="reopen">Reopen</button>` : `<button class="btn small primary" data-act="fixed">Mark fixed</button>`}<button class="x" data-act="del" aria-label="Delete">✕</button></div></div></div>`; };
+  el.innerHTML = `<p class="hint">Log defects during works and at handover. Red = must fix before letting, amber = fix soon, green = cosmetic.</p>
+  <form id="snf" class="form inline">
+    <input name="desc" placeholder="What's wrong? e.g. socket loose, paint missed behind door" required>
+    <div class="row2"><select name="roomId"><option value="">General</option>${P.rooms.map(r => `<option value="${r.id}">${esc(r.name)}</option>`).join('')}</select>
+    <select name="rag"><option value="r">Red: must fix</option><option value="a" selected>Amber: fix soon</option><option value="g">Green: cosmetic</option></select></div>
+    <input name="trade" placeholder="Trade (optional)" list="trades"><datalist id="trades">${[...new Set(WORK_ITEMS.map(w => w.trade).filter(Boolean))].map(t => `<option>${esc(t)}</option>`).join('')}</datalist>
+    <div class="btnrow"><button class="btn primary" name="act" value="photo">📷 Add with photo</button><button class="btn" name="act" value="nophoto">Add</button></div>
+  </form>
+  ${[['open', 'Open'], ['fixed', 'Fixed, awaiting sign-off'], ['signed', 'Signed off']].map(([k, l]) => group(k).length ? `<h3>${l} (${group(k).length})</h3><div class="cards">${group(k).map(card).join('')}</div>` : '').join('')}
+  ${snags.length ? `<a class="btn block" href="#/p/${P.p.id}/print/snags">Snagging list PDF for the builder ›</a>` : ''}`;
+  const f = document.getElementById('snf');
+  f.onsubmit = async e => {
+    e.preventDefault(); const fd = Object.fromEntries(new FormData(f));
+    const s = { id: uid(), propertyId: P.p.id, desc: fd.desc, roomId: fd.roomId || null, rag: fd.rag, trade: fd.trade, status: 'open', created: new Date().toISOString() };
+    if (e.submitter?.value === 'photo') {
+      const files = await pickPhotos();
+      if (files.length) { const before = new Set(P.photos.map(p => p.id)); await savePhotoFiles(files, { propertyId: P.p.id, roomId: s.roomId, stage: 'during', prompt: 'Snag', snagId: s.id });
+        const ph = (await db.byProp('photos', P.p.id)).find(p => !before.has(p.id) && p.snagId === s.id); if (ph) s.photoId = ph.id; }
+    }
+    await db.put('snags', s); render();
+  };
+  el.querySelectorAll('[data-act]').forEach(b => b.onclick = async () => {
+    const s = snags.find(x => x.id === b.closest('[data-sid]').dataset.sid), a = b.dataset.act;
+    if (a === 'del') { if (!confirm('Delete this snag?')) return; await db.del('snags', s.id); return render(); }
+    if (a === 'fixed') { s.status = 'fixed'; s.fixedAt = new Date().toISOString(); }
+    if (a === 'sign') { s.status = 'signed'; s.signedAt = new Date().toISOString(); }
+    if (a === 'reopen') { s.status = 'open'; }
+    await db.put('snags', s); render();
+  });
+  bindViewer(P);
+}
+
+// ---------- builders: quotes and payments ----------
+async function tabBuilders(P, el) {
+  const prefs = await getPrefs();
+  const roomById = Object.fromEntries(P.rooms.map(r => [r.id, r]));
+  const line = w => workQty(w, roomById[w.roomId]) * num(w.rate);
+  const sections = [{ id: 'house', name: 'Whole house' }, ...P.rooms.filter(r => P.works.some(w => w.roomId === r.id)).map(r => ({ id: r.id, name: r.name }))];
+  const est = Object.fromEntries(sections.map(s => [s.id, P.works.filter(w => (w.roomId || 'house') === s.id).reduce((t, w) => t + line(w), 0)]));
+  const B = P.p.builders || (P.p.builders = []);
+  const pays = P.p.payments || (P.p.payments = []);
+  const qTotal = b => builderTotal(P, b);
+  // complete = lump sum, or a price for every section with estimated work
+  const complete = b => !!num(b.lump) || sections.every(s => !est[s.id] || num(b.quote?.[s.id]));
+  const chosen = B.find(b => b.id === P.p.contractor);
+  const contract = chosen ? qTotal(chosen) : 0;
+  const paid = pays.reduce((t, x) => t + num(x.amount), 0);
+  const wt = worksTotals(P, prefs);
+  const donePct = wt.sub ? wt.done / wt.sub : 0, paidPct = contract ? paid / contract : 0;
+  const lows = {}; for (const s of sections) { const v = B.map(b => num(b.quote?.[s.id])).filter(Boolean); lows[s.id] = v.length ? Math.min(...v) : 0; }
+  const quoted = B.filter(b => qTotal(b));
+  const full = quoted.filter(complete);
+  const lowTot = full.length ? Math.min(...full.map(qTotal)) : 0;
+  el.innerHTML = `
+  <h3>Quotes</h3>
+  <p class="hint">Add each builder, then type their price per room (or one lump sum). Send them the Builder pack PDF from the Report tab first.</p>
+  ${B.map(b => `<details class="card bq" ${b.id === routeState.openB ? 'open' : ''} data-bid="${b.id}"><summary><b>${esc(b.name || 'Builder')}</b> ${b.id === P.p.contractor ? '<span class="pill let">Chosen</span>' : ''} <span class="muted">${qTotal(b) ? gbp(qTotal(b)) : 'no price yet'}</span></summary>
+    <div class="form"><div class="row2"><label>Name<input data-bf="name" value="${esc(b.name)}"></label><label>Phone / email<input data-bf="contact" value="${esc(b.contact || '')}"></label></div>
+    <div class="row2"><label>Lump sum £ (optional)<input data-bf="lump" inputmode="decimal" value="${esc(b.lump || '')}"></label><label>Duration (weeks)<input data-bf="weeks" inputmode="decimal" value="${esc(b.weeks || '')}"></label></div>
+    ${sections.map(s => `<label class="rate"><span>${esc(s.name)} <small class="muted">est. ${gbp(est[s.id])}</small></span><input data-bq="${s.id}" inputmode="decimal" value="${esc(b.quote?.[s.id] || '')}"></label>`).join('')}
+    <label>Notes (exclusions, VAT, start date)<textarea data-bf="notes" rows="2">${esc(b.notes || '')}</textarea></label>
+    <div class="btnrow"><button type="button" class="btn small primary" data-bact="choose">${b.id === P.p.contractor ? 'Chosen ✓' : 'Choose this builder'}</button><button type="button" class="btn small danger" data-bact="del">Remove</button></div></div></details>`).join('')}
+  <button class="btn" id="addb">+ Add builder</button>
+  ${quoted.length ? `<h3>Comparison</h3><div class="gantt"><table class="wt cmpq"><thead><tr><th>Section</th><th class="n">Our estimate</th>${B.map(b => `<th class="n">${esc(b.name || 'Builder')}</th>`).join('')}</tr></thead><tbody>
+    ${sections.map(s => `<tr><td>${esc(s.name)}</td><td class="n">${gbp(est[s.id])}</td>${B.map(b => { const v = num(b.quote?.[s.id]); return `<td class="n ${v && v === lows[s.id] && B.length > 1 ? 'low' : ''} ${v && est[s.id] && v > est[s.id] * 1.3 ? 'hi' : ''}">${v ? gbp(v) : '—'}</td>`; }).join('')}</tr>`).join('')}
+    <tr class="tot"><th>Total</th><th class="n">${gbp(wt.sub)}</th>${B.map(b => `<th class="n">${qTotal(b) ? gbp(qTotal(b)) : '—'}${num(b.lump) ? '<br><small>lump sum</small>' : qTotal(b) && !complete(b) ? '<br><small>partial</small>' : ''}</th>`).join('')}</tr>
+    <tr><td>Weeks</td><td class="n">${programme(P, prefs).weeks || '—'}</td>${B.map(b => `<td class="n">${esc(b.weeks || '—')}</td>`).join('')}</tr>
+    </tbody></table></div><p class="hint">Green = cheapest for that section. Red = more than 30% over our estimate: check what's included. ${lowTot ? `Lowest complete quote ${gbp(lowTot)}${wt.sub ? `, ${lowTot > wt.sub ? 'above' : 'below'} our estimate by ${gbp(Math.abs(lowTot - wt.sub))}` : ''}.` : 'No complete quote yet: a partial quote leaves some rooms unpriced.'}</p>` : ''}
+  <h3>Payments</h3>
+  ${chosen ? `<div class="stats">
+    <div class="stat"><span>${gbp(contract)}</span>contract sum (${esc(chosen.name)})</div>
+    <div class="stat"><span>${gbp(paid)}</span>paid (${Math.round(paidPct * 100)}%)</div>
+    <div class="stat"><span>${gbp(contract - paid)}</span>remaining</div>
+    <div class="stat ${paidPct > donePct + 0.1 ? 'bad' : 'good'}"><span>${Math.round(donePct * 100)}%</span>works marked done${paidPct > donePct + 0.1 ? '<br><small>paid ahead of work</small>' : ''}</div></div>` : '<p class="muted">Choose a builder above to track payments against their price.</p>'}
+  ${pays.length ? `<table class="wt"><thead><tr><th>Date</th><th>For</th><th class="n">Amount</th><th></th></tr></thead><tbody>${pays.slice().sort((a, b) => a.date.localeCompare(b.date)).map(x => `<tr><td>${dmy(x.date)}</td><td>${esc(x.desc)}<br><small class="muted">${esc(B.find(b => b.id === x.builderId)?.name || '')}</small></td><td class="n">${gbp(x.amount)}</td><td><button class="x" data-pdel="${x.id}">✕</button></td></tr>`).join('')}</tbody></table>` : ''}
+  <form id="payf" class="form inline"><div class="row2"><input type="date" name="date" value="${today()}" required><input name="amount" inputmode="decimal" placeholder="Amount £" required></div>
+    <input name="desc" placeholder="What for, e.g. first fix stage, materials deposit" required>
+    ${B.length ? `<select name="builderId">${B.map(b => `<option value="${b.id}" ${b.id === P.p.contractor ? 'selected' : ''}>${esc(b.name || 'Builder')}</option>`).join('')}</select>` : ''}
+    <button class="btn primary">Add payment</button></form>`;
+  const save = async () => { await saveProp(P, ['builders', 'payments', 'contractor']); };
+  document.getElementById('addb').onclick = async () => { const b = { id: uid(), name: `Builder ${B.length + 1}`, quote: {} }; B.push(b); routeState.openB = b.id; await save(); render(); };
+  el.querySelectorAll('details.bq').forEach(d => {
+    const b = B.find(x => x.id === d.dataset.bid);
+    d.addEventListener('toggle', () => { if (d.open) routeState.openB = b.id; });
+    d.onchange = async e => {
+      const t = e.target;
+      if (t.dataset.bf) b[t.dataset.bf] = ['lump', 'weeks'].includes(t.dataset.bf) ? num(t.value) || '' : t.value;
+      if (t.dataset.bq) (b.quote ||= {})[t.dataset.bq] = num(t.value) || '';
+      routeState.openB = b.id; await save(); render();
+    };
+    d.querySelectorAll('[data-bact]').forEach(btn => btn.onclick = async () => {
+      if (btn.dataset.bact === 'choose') P.p.contractor = b.id;
+      else { if (!confirm(`Remove ${b.name}?`)) return; P.p.builders = B.filter(x => x !== b); if (P.p.contractor === b.id) P.p.contractor = null; }
+      await save(); render();
+    });
+  });
+  document.getElementById('payf').onsubmit = async e => {
+    e.preventDefault(); const fd = Object.fromEntries(new FormData(e.target));
+    pays.push({ id: uid(), date: fd.date, amount: num(fd.amount), desc: fd.desc, builderId: fd.builderId || null }); await save(); render();
+  };
+  el.querySelectorAll('[data-pdel]').forEach(b => b.onclick = async () => { if (!confirm('Delete this payment?')) return; P.p.payments = pays.filter(x => x.id !== b.dataset.pdel); await save(); render(); });
+}
+
+function quoteSections(P) { return ['house', ...P.rooms.filter(r => P.works.some(w => w.roomId === r.id)).map(r => r.id)]; }
+function builderTotal(P, b) { return num(b.lump) || quoteSections(P).reduce((t, id) => t + num(b.quote?.[id]), 0); }
+// ---------- deal appraisal ----------
+const DEAL_DEFAULTS = { reservation: 0, pack: 0, sdltOverride: '', legal: 2000, survey: 700, holdMonth: 290, months: 6, bridgeLtv: 70, bridgeRate: 0.69, bridgeFee: 2, bridgeCosts: 1300, gdv: '', refiLtv: 75, refiRate: 6.44, refiCosts: 1000, rent: '', running: 8, insurance: 350, licence: 199, target: 25000, worksSource: 'estimate', worksManual: '' };
+// SDLT for a company buying residential property (higher rates: standard bands + 5% surcharge), England from April 2025.
+function sdltCompany(price) {
+  if (price < 40000) return 0;
+  const bands = [[125000, 0.05], [250000, 0.07], [925000, 0.10], [1500000, 0.15], [Infinity, 0.17]];
+  let tax = 0, lo = 0; for (const [hi, r] of bands) { if (price > lo) tax += (Math.min(price, hi) - lo) * r; lo = hi; }
+  return Math.floor(tax);
+}
+function appraise(d, price, works) {
+  const v = k => num(d[k]);
+  const sdltBase = price + v('reservation');
+  const sdlt = d.sdltOverride !== '' && d.sdltOverride != null ? v('sdltOverride') : sdltCompany(sdltBase);
+  const bridgeLoan = price * v('bridgeLtv') / 100;
+  const bridgeInterest = bridgeLoan * v('bridgeRate') / 100 * v('months');
+  const bridgeFee = bridgeLoan * v('bridgeFee') / 100;
+  const holding = v('holdMonth') * v('months');
+  const allIn = price + v('reservation') + v('pack') + sdlt + v('legal') + v('survey') + works + holding + bridgeFee + v('bridgeCosts') + bridgeInterest + v('refiCosts');
+  const refiLoan = v('gdv') * v('refiLtv') / 100;
+  const peak = allIn - bridgeInterest - v('refiCosts') - bridgeLoan;
+  const leftIn = allIn - refiLoan;
+  const rentY = v('rent') * 12, interest = refiLoan * v('refiRate') / 100;
+  const net = rentY - interest - rentY * v('running') / 100 - v('insurance') - v('licence');
+  return { sdlt, sdltBase, bridgeLoan, bridgeInterest, bridgeFee, holding, allIn, refiLoan, peak, leftIn, rentY, interest, net, roi: leftIn > 0 ? net / leftIn : Infinity, gross: allIn ? rentY / allIn : 0, stress: refiLoan * v('refiRate') / 100 * 1.25 / 12 };
+}
+async function tabDeal(P, el) {
+  const prefs = await getPrefs();
+  const d = { ...DEAL_DEFAULTS, ...(P.p.deal || {}) };
+  const t = worksTotals(P, prefs);
+  const B = P.p.builders || []; const chosen = B.find(b => b.id === P.p.contractor);
+  const contract = chosen ? builderTotal(P, chosen) : 0;
+  const works = d.worksSource === 'manual' ? num(d.worksManual) : d.worksSource === 'contract' && contract ? contract * (1 + num(prefs.contingency) / 100) : t.total;
+  const price = num(P.p.price);
+  const a = appraise(d, price, works);
+  // highest price that keeps cash left in at or under target
+  let maxOffer = 0;
+  if (num(d.gdv)) { let lo = 0, hi = num(d.gdv) * 1.5; for (let i = 0; i < 40; i++) { const mid = (lo + hi) / 2; if (appraise(d, mid, works).leftIn <= num(d.target)) lo = mid; else hi = mid; } maxOffer = Math.floor(lo / 500) * 500; }
+  const rag = !num(d.gdv) || !price ? '' : a.leftIn <= num(d.target) && a.net > 0 ? 'g' : a.leftIn <= num(d.target) * 1.5 && a.net > 0 ? 'a' : 'r';
+  const inp = (k, label, extra = '') => `<label>${label}<input data-d="${k}" inputmode="decimal" value="${esc(d[k])}" ${extra}></label>`;
+  el.innerHTML = `
+  ${price ? '' : `<p class="callout a">Add the asking or purchase price in the property details (✎) first.</p>`}
+  <div class="stats">
+    <div class="stat ${rag === 'g' ? 'good' : rag === 'r' ? 'bad' : ''}"><span>${rag ? { g: 'GO', a: 'MAYBE', r: 'NO' }[rag] : '—'}</span>vs £${num(d.target).toLocaleString('en-GB')} left-in target</div>
+    <div class="stat"><span>${gbp(a.allIn)}</span>all-in cost</div>
+    <div class="stat"><span>${gbp(a.peak)}</span>cash needed before refinance</div>
+    <div class="stat ${a.leftIn > num(d.target) ? 'bad' : 'good'}"><span>${gbp(a.leftIn)}</span>left in after refinance</div>
+    <div class="stat ${a.net < 0 ? 'bad' : ''}"><span>${gbp(a.net)}</span>net cash a year</div>
+    <div class="stat"><span>${a.leftIn > 0 ? (a.roi * 100).toFixed(1) + '%' : a.net > 0 ? 'All cash out' : '—'}</span>return on cash left in</div>
+    ${maxOffer ? `<div class="stat good"><span>${gbp(maxOffer)}</span>max price for target</div>` : ''}
+    <div class="stat"><span>${(a.gross * 100).toFixed(1)}%</span>gross yield on all-in</div>
+  </div>
+  ${num(d.rent) && a.refiLoan ? `<p class="hint">Lender stress test: rent needs to be at least ${gbp(a.stress)} a month (125% of interest at ${d.refiRate}%). ${num(d.rent) >= a.stress ? '<span class="okc">Passes.</span>' : '<span class="bad">Fails.</span>'}</p>` : ''}
+  <form id="dealf" class="form">
+    <h3>Purchase</h3>
+    <div class="row2"><label>Price £<input value="${price ? price.toLocaleString('en-GB') : ''}" disabled></label>${inp('reservation', 'Reservation fee £ (auction)')}</div>
+    <div class="row2">${inp('pack', 'Pack / other fees £')}${inp('sdltOverride', `SDLT £ (blank = auto ${gbp(sdltCompany(a.sdltBase))})`)}</div>
+    <div class="row2">${inp('legal', 'Legal and searches £')}${inp('survey', 'Survey £')}</div>
+    <h3>Works</h3>
+    <label>Works figure<select data-d="worksSource"><option value="estimate" ${d.worksSource === 'estimate' ? 'selected' : ''}>Schedule estimate incl. contingency (${gbp(t.total)})</option>${contract ? `<option value="contract" ${d.worksSource === 'contract' ? 'selected' : ''}>Chosen builder + contingency (${gbp(contract * (1 + num(prefs.contingency) / 100))})</option>` : ''}<option value="manual" ${d.worksSource === 'manual' ? 'selected' : ''}>Type my own</option></select></label>
+    ${d.worksSource === 'manual' ? inp('worksManual', 'Works £') : ''}
+    <div class="row2">${inp('months', 'Months to refinance')}${inp('holdMonth', 'Holding cost £/month')}</div>
+    <h3>Bridge</h3>
+    <div class="row3">${inp('bridgeLtv', 'LTV %')}${inp('bridgeRate', 'Rate %/month')}${inp('bridgeFee', 'Fee %')}</div>
+    ${inp('bridgeCosts', 'Bridge valuation, legal, admin £')}
+    <h3>Refinance and let</h3>
+    <div class="row2">${inp('gdv', 'End value £')}${inp('refiLtv', 'Refinance LTV %')}</div>
+    <div class="row2">${inp('refiRate', 'Mortgage rate %')}${inp('refiCosts', 'Refinance costs £')}</div>
+    <div class="row2">${inp('rent', 'Rent £/month')}${inp('running', 'Running costs % of rent')}</div>
+    <div class="row3">${inp('insurance', 'Insurance £/yr')}${inp('licence', 'Licence £/yr')}${inp('target', 'Left-in target £')}</div>
+  </form>
+  <div class="kv">
+    <div><span>SDLT (company rates on ${gbp(a.sdltBase)})</span>${gbp(a.sdlt)}</div>
+    <div><span>Works</span>${gbp(works)}</div>
+    <div><span>Bridge loan / fee / interest</span>${gbp(a.bridgeLoan)} / ${gbp(a.bridgeFee)} / ${gbp(a.bridgeInterest)}</div>
+    <div><span>Holding</span>${gbp(a.holding)}</div>
+    <div><span>Refinance loan</span>${gbp(a.refiLoan)}</div>
+    <div><span>Rent / interest a year</span>${gbp(a.rentY)} / ${gbp(a.interest)}</div>
+  </div>
+  <p class="hint">SDLT uses company higher rates (standard bands plus 5%) and ignores the 17% flat rate above £500k. Check with your solicitor. A planning tool, not advice.</p>`;
+  document.getElementById('dealf').onchange = async e => {
+    const k = e.target.dataset.d; if (!k) return;
+    P.p.deal = { ...(P.p.deal || {}), [k]: k === 'worksSource' ? e.target.value : (e.target.value === '' ? '' : num(e.target.value)) };
+    await saveProp(P, ['deal']); render();
+  };
+}
+
+// ---------- snagging list PDF ----------
+async function renderSnagsPrint(P, prefs) {
+  const snags = (await db.byProp('snags', P.p.id)).sort((a, b) => (a.rag + a.created).localeCompare(b.rag + b.created)).filter(s => s.status !== 'signed');
+  const order = { r: 0, a: 1, g: 2 }; snags.sort((a, b) => order[a.rag] - order[b.rag]);
+  const room = id => P.rooms.find(r => r.id === id)?.name || 'General';
+  $app.innerHTML = `<div class="noprint printbar"><a class="btn" href="#/p/${P.p.id}/snags">‹ Back</a><button class="btn primary" id="doprint">Print / Save PDF</button></div>
+  <article class="print sowr"><header class="phead"><div class="brand">${esc(prefs.company).toUpperCase()}</div><h1>Snagging list</h1><p class="addr">${esc(P.p.address)}${P.p.postcode ? ', ' + esc(P.p.postcode) : ''}</p><p>${dmy(new Date().toISOString())} · ${snags.length} open item${snags.length === 1 ? '' : 's'}</p></header>
+  <table class="wt"><thead><tr><th>#</th><th>Priority</th><th>Room</th><th>Item</th><th>Trade</th><th>Status</th><th>Photo</th></tr></thead><tbody>
+  ${snags.map((s, i) => { const ph = P.photos.find(p => p.id === s.photoId); return `<tr><td>${i + 1}</td><td><span class="chip ${s.rag === 'r' ? 'essential' : s.rag === 'a' ? 'recommended' : 'optional'}">${{ r: 'Must fix', a: 'Fix soon', g: 'Cosmetic' }[s.rag]}</span></td><td>${esc(room(s.roomId))}</td><td>${esc(s.desc)}</td><td>${esc(s.trade || '')}</td><td>${s.status === 'fixed' ? 'Fixed, to check' : 'Open'}</td><td>${ph ? `<img class="snagimg" src="${photoUrl(ph, true)}">` : ''}</td></tr>`; }).join('')}</tbody></table>
+  <footer class="pfoot">${esc(prefs.company)}${prefs.contact ? ' · ' + esc(prefs.contact) : ''} · Please confirm each item when complete</footer></article>`;
+  document.getElementById('doprint').onclick = () => { const old = document.title; document.title = `${P.p.address} - Snagging list`; window.print(); setTimeout(() => { document.title = old; }, 1000); };
+}
 
 // ---------- cloud sync UI ----------
 function syncBadge() {

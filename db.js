@@ -1,9 +1,9 @@
 // Tiny IndexedDB wrapper. Data is stored on the device first; changes are queued in
 // 'outbox' so cloud sync (sync.js) can push them when there is signal.
 const DB_NAME = 'point-survey';
-const DB_VER = 2;
-export const STORES = ['properties', 'rooms', 'photos', 'utilities', 'works', 'settings'];
-export const SYNCED = new Set(['properties', 'rooms', 'photos', 'utilities', 'works']);
+const DB_VER = 3;
+export const STORES = ['properties', 'rooms', 'photos', 'utilities', 'works', 'snags', 'settings'];
+export const SYNCED = new Set(['properties', 'rooms', 'photos', 'utilities', 'works', 'snags']);
 const SYNCED_SETTINGS = new Set(['rates', 'prefs']);
 let dbp;
 function open() {
@@ -26,8 +26,8 @@ function open() {
       db.onversionchange = () => { db.close(); dbp = null; };
       res(db);
     };
-    r.onerror = () => rej(r.error);
-    r.onblocked = () => rej(new Error('Close other copies of the app and reopen'));
+    r.onerror = () => { dbp = null; rej(r.error); };
+    r.onblocked = () => { dbp = null; rej(new Error('Close other copies of the app and reopen')); };
   });
   return dbp;
 }
@@ -53,7 +53,7 @@ export const db = {
   // opts.sync = true when the change came from the cloud (don't queue it again)
   put: async (s, obj, opts = {}) => {
     const q = !opts.sync && queued(s, obj.id);
-    if (q) obj.updatedAt = new Date().toISOString();
+    if (q && !(opts.keepStamp && obj.updatedAt)) obj.updatedAt = new Date().toISOString();
     await tx(q ? [s, 'outbox'] : [s], 'readwrite', t => {
       t.objectStore(s).put(obj);
       if (q) t.objectStore('outbox').put({ key: s + ':' + obj.id, store: s, id: obj.id, deleted: false, at: obj.updatedAt });
@@ -68,6 +68,9 @@ export const db = {
     });
     if (q) onChange();
   },
+  // change a few fields without stamping or queueing (re-reads inside the transaction so concurrent edits survive)
+  patch: (s, id, fields) => tx([s], 'readwrite', async t => { const os = t.objectStore(s); const cur = await req(os.get(id)); if (cur) os.put({ ...cur, ...fields }); }),
+  dropQueued: (key) => tx(['outbox'], 'readwrite', t => req(t.objectStore('outbox').delete(key))),
   clear: (s) => tx([s], 'readwrite', t => req(t.objectStore(s).clear())),
   outbox: () => tx(['outbox'], 'readonly', t => req(t.objectStore('outbox').getAll())),
   unqueue: (key, at) => tx(['outbox'], 'readwrite', async t => {
