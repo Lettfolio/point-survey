@@ -27,7 +27,7 @@ function toast(msg, action) {
 // delete with an Undo button instead of a confirm box
 async function delUndo(store, obj, what) {
   await db.del(store, obj.id); scheduleSync(9000); render(); // hold the upload while Undo is on screen
-  toast(`${what} deleted`, { label: 'Undo', fn: async () => { const { updatedAt, ...rest } = obj; await db.put(store, rest); render(); } });
+  toast(`${what} deleted`, { label: 'Undo', fn: async () => { const { updatedAt, uploaded, ...rest } = obj; await db.put(store, rest); render(); } }); // re-upload the file in case the delete already synced
 }
 const openW = new Set(), openRooms = new Set(), openU = new Set(), chkKeep = new Set();
 // hide the fixed bottom bars while typing so they never sit over the field
@@ -98,6 +98,7 @@ function pickPhotos({ camera = true, multiple = false } = {}) {
     if (multiple) i.multiple = true;
     i.style.display = 'none'; document.body.appendChild(i);
     i.onchange = () => { res([...i.files]); i.remove(); };
+    i.addEventListener('cancel', () => { res([]); i.remove(); });
     i.click();
   });
 }
@@ -182,6 +183,7 @@ async function route() {
       if (!P) { location.hash = '#/'; return; }
       if (parts[2] === 'r') return await renderRoom(P, parts[3]);
       if (parts[2] === 'edit') return await renderPropForm(P.p);
+      if (parts[2] === 'walk') return await renderWalk(P, parts[3], parts[4]);
       if (parts[2] === '3d') return await render3d(P);
       if (parts[2] === 'scan') return await render3d(P, parts[3]);
       if (parts[2] === 'print') return await renderPrint(P, parts[3] || 'builder');
@@ -246,10 +248,11 @@ async function renderPropForm(p) {
   document.getElementById('pf').onsubmit = async e => {
     e.preventDefault();
     const fd = Object.fromEntries(new FormData(e.target));
-    const rec = { ...p, ...fd, price: num(fd.price) || '', budget: num(fd.budget) || '' };
-    delete rec.preset;
-    if (isNew) { rec.id = uid(); rec.created = new Date().toISOString(); rec.checks = {}; rec.compliance = {}; }
-    await db.put('properties', rec);
+    const fields = { ...fd, price: num(fd.price) || '', budget: num(fd.budget) || '' };
+    delete fields.preset;
+    let rec;
+    if (isNew) { rec = { ...fields, id: uid(), created: new Date().toISOString(), checks: {}, compliance: {} }; await db.put('properties', rec); }
+    else { const cur = (await db.get('properties', p.id)) || p; rec = Object.assign(cur, fields); await db.put('properties', rec); } // re-read so a sync mid-edit isn't overwritten
     if (isNew && fd.preset) {
       let i = 0;
       for (const [name, type, floor] of TERRACE_PRESET) await db.put('rooms', { id: uid(), propertyId: rec.id, name, type, floor, height: 2.4, order: i++ });
@@ -259,17 +262,17 @@ async function renderPropForm(p) {
   const d = document.getElementById('delp');
   if (d) d.onclick = async () => {
     if (!confirm('Delete this property, its rooms, photos and works? This cannot be undone.')) return;
-    for (const s of ['rooms', 'photos', 'utilities', 'works', 'snags', 'scans']) { let xs = []; try { xs = await db.byProp(s, p.id); } catch {} for (const x of xs) await db.del(s, x.id); }
+    for (const s of ['rooms', 'photos', 'utilities', 'works', 'snags', 'voice', 'receipts', 'scans']) { let xs = []; try { xs = await db.byProp(s, p.id); } catch {} for (const x of xs) await db.del(s, x.id); }
     await db.del('properties', p.id); location.hash = '#/';
   };
 }
 
 // ---------- property view ----------
-const TABS = [['overview', 'Overview'], ['rooms', 'Rooms'], ['plan', 'Plan'], ['works', 'Works'], ['builders', 'Builders'], ['deal', 'Deal'], ['utilities', 'Utilities'], ['checks', 'Checks'], ['snags', 'Snags'], ['photos', 'Photos'], ['report', 'Report']];
+const TABS = [['overview', 'Overview'], ['rooms', 'Rooms'], ['plan', 'Plan'], ['works', 'Works'], ['builders', 'Builders'], ['costs', 'Costs'], ['deal', 'Deal'], ['utilities', 'Utilities'], ['checks', 'Checks'], ['snags', 'Snags'], ['photos', 'Photos'], ['report', 'Report']];
 // tabs are grouped under a bottom bar so everything is one thumb-tap away
 const GROUPS = [
   { k: 'survey', l: 'Survey', i: '🏠', tabs: ['overview', 'rooms', 'plan', 'utilities', 'checks'] },
-  { k: 'works', l: 'Works', i: '🛠', tabs: ['works', 'builders', 'snags'] },
+  { k: 'works', l: 'Works', i: '🛠', tabs: ['works', 'builders', 'costs', 'snags'] },
   { k: 'money', l: 'Deal', i: '£', tabs: ['deal'] },
   { k: 'photos', l: 'Photos', i: '📷', tabs: ['photos'] },
   { k: 'report', l: 'Reports', i: '📄', tabs: ['report'] },
@@ -286,7 +289,7 @@ async function renderProp(P, tab) {
   const bottom = `<nav class="bnav">${GROUPS.map(g => `<a href="#/p/${P.p.id}/${lastTab[P.p.id + g.k] || g.tabs[0]}" class="${g === grp ? 'on' : ''}"><i>${g.i}</i>${g.l}</a>`).join('')}</nav>`;
   $app.innerHTML = topbar(P.p.address, '#/', `<a class="icon-btn" href="#/p/${P.p.id}/edit" aria-label="Edit">✎</a>`) + sub + `<main class="pad has-bnav ${tab === 'works' ? 'has-wbar' : ''}" id="tab"></main>` + bottom;
   const el = document.getElementById('tab');
-  const fn = { overview: tabOverview, rooms: tabRooms, plan: tabPlan, works: tabWorks, builders: tabBuilders, deal: tabDeal, snags: tabSnags, utilities: tabUtilities, checks: tabChecks, photos: tabPhotos, report: tabReport }[tab] || tabOverview;
+  const fn = { costs: tabCosts, overview: tabOverview, rooms: tabRooms, plan: tabPlan, works: tabWorks, builders: tabBuilders, deal: tabDeal, snags: tabSnags, utilities: tabUtilities, checks: tabChecks, photos: tabPhotos, report: tabReport }[tab] || tabOverview;
   await fn(P, el);
   const on = document.querySelector('.tabs .on'); if (on) on.scrollIntoView({ inline: 'center', block: 'nearest' });
 }
@@ -303,6 +306,7 @@ async function tabOverview(P, el) {
   const next = [], go = (tab, n, text, tone = '') => next.push(`<a class="todo-row ${tone}" href="#/p/${P.p.id}/${tab}">${n !== '' ? `<b>${n}</b>` : '<b>•</b>'}<span>${text}</span><i>›</i></a>`);
   const allChecks = VIEWING_CHECKS.reduce((s, [, items]) => s + items.length, 0), answered = Object.values(P.p.checks || {}).filter(c => c.s).length;
   const after = ['bought', 'works', 'let'].includes(P.p.status);
+  if (missing || unsized) go('walk', '▶', 'Walk the house: photos and sizes, room by room');
   if (unsized) go('rooms', unsized, `room${unsized > 1 ? 's' : ''} not measured`);
   if (missing) go('rooms', missing, `viewing photo${missing > 1 ? 's' : ''} still to take`);
   if (allChecks - answered > 0 && !after) go('checks', allChecks - answered, 'viewing checks not answered');
@@ -331,8 +335,13 @@ async function tabOverview(P, el) {
     ${P.p.viewDate ? `<div><span>Viewing</span>${dmy(P.p.viewDate)}</div>` : ''}
     ${P.p.agent ? `<div><span>Agent</span>${esc(P.p.agent)}</div>` : ''}
   </div>
+  ${(() => { const up = calEvents(P, prefs).filter(e => e.date >= today()); return up.length ? `<h3>Coming up</h3><div class="kv dates">${up.slice(0, 6).map(e => `<div><span>${dmy(e.date)}</span>${esc(e.title.split(' · ')[0])}</div>`).join('')}</div>
+    <button class="btn block" id="ics">📅 Add ${up.length} date${up.length > 1 ? 's' : ''} to my calendar</button>` : ''; })()}
   ${P.p.notes ? `<p class="note">${esc(P.p.notes).replace(/\n/g, '<br>')}</p>` : ''}
+  <h3>Voice notes</h3><div id="ovoice"></div>
   <label class="form">Quick notes<textarea id="qn" rows="4" placeholder="Anything you notice: smells, neighbours, agent comments...">${esc(P.p.quickNotes || '')}</textarea></label>`;
+  mountVoice(P, document.getElementById('ovoice'), null);
+  const ics = document.getElementById('ics'); if (ics) ics.onclick = () => exportCalendar(P, calEvents(P, prefs).filter(e => e.date >= today()));
   const qn = document.getElementById('qn');
   qn.onchange = async () => { P.p.quickNotes = qn.value; await saveProp(P, ['quickNotes']); toast('Saved'); };
 }
@@ -341,7 +350,8 @@ async function tabOverview(P, el) {
 async function tabRooms(P, el) {
   const floors = [...new Set([...FLOORS.filter(f => P.rooms.some(r => r.floor === f)), ...P.rooms.map(r => r.floor)])];
   el.innerHTML = `
-  <p class="hint">Tap a room to measure it, take the prompted photos and add works. Walk the house in order and the app tells you what's missing.</p>
+  <a class="btn primary block" href="#/p/${P.p.id}/walk">▶ Walkthrough: photos and sizes, room by room</a>
+  <p class="hint">Or tap a room to measure it, take the prompted photos and add works.</p>
   ${floors.map(f => `<h3>${esc(f)}</h3><div class="cards">${P.rooms.filter(r => r.floor === f).map(r => {
     const d = dims(r), miss = missingPrompts(r, P.photos), pc = P.photos.filter(p => p.roomId === r.id).length;
     const last = P.photos.filter(p => p.roomId === r.id).slice(-1)[0];
@@ -401,6 +411,7 @@ async function renderRoom(P, rid) {
         <label>Condition notes<textarea name="notes" rows="2" placeholder="e.g. damp on chimney breast, artex ceiling, single glazed">${esc(r.notes || '')}</textarea></label>
       </form>
       <div class="btnrow"><button class="btn small" id="ruler">📐 Measure from a photo</button><button class="btn small" id="howto">How to measure fast</button></div>
+      <div id="rvoice"></div>
     </section>
     <section>
       <h3>Photos</h3>
@@ -450,6 +461,7 @@ async function renderRoom(P, rid) {
     await db.del('rooms', r.id); location.hash = `#/p/${P.p.id}/rooms`;
   };
   document.querySelectorAll('.seg button').forEach(b => b.onclick = () => { routeState.stage = b.dataset.stage; render(); });
+  mountVoice(P, document.getElementById('rvoice'), r.id);
   const shoot = async (prompt, camera = true, multiple = false) => {
     const files = await pickPhotos({ camera, multiple });
     if (!files.length) return;
@@ -769,7 +781,7 @@ async function tabPhotos(P, el) {
   <div class="row2"><select id="cmp"><option value="">Pick a room to compare…</option>${P.rooms.map(r => `<option value="${r.id}" ${cmpRoom === r.id ? 'selected' : ''}>${esc(r.name)}</option>`).join('')}</select></div>
   <div id="cmpout"></div>
   <h3>All photos (${P.photos.length})</h3>
-  <div class="seg">${[['all', 'All'], ...STAGES, ['utility', 'Utilities'], ['plan', 'Plans']].map(([k, l]) => `<button data-pf="${k}" class="${k === filt ? 'on' : ''}">${l}</button>`).join('')}</div>
+  <div class="seg">${[['all', 'All'], ...STAGES, ['utility', 'Utilities'], ['plan', 'Plans'], ['receipt', 'Receipts']].map(([k, l]) => `<button data-pf="${k}" class="${k === filt ? 'on' : ''}">${l}</button>`).join('')}</div>
   <div class="gallery">${list.map(p => `<figure><img src="${photoUrl(p)}" data-view="${p.id}" alt=""><figcaption>${esc(roomName(p.roomId) || p.prompt)}${p.prompt && p.roomId ? ' · ' + esc(p.prompt) : ''}</figcaption></figure>`).join('') || '<p class="muted">None yet.</p>'}</div>`;
   el.querySelectorAll('[data-pf]').forEach(b => b.onclick = () => { routeState.pfilt = b.dataset.pf; render(); });
   const showCmp = rid => {
@@ -792,7 +804,7 @@ function bindViewer(P) {
     const p = P.photos.find(x => x.id === img.dataset.view); if (!p) return;
     const m = modal(`<img class="full" src="${photoUrl(p, true)}"><div class="form">
       <label>Caption<input id="cap" value="${esc(p.caption)}"></label>
-      <label>Stage<select id="stg">${[...STAGES, ['utility', 'Utility'], ['plan', 'Plan']].map(([k, l]) => `<option value="${k}" ${p.stage === k ? 'selected' : ''}>${l}</option>`).join('')}</select></label>
+      <label>Stage<select id="stg">${[...STAGES, ['utility', 'Utility'], ['plan', 'Plan'], ['receipt', 'Receipt']].map(([k, l]) => `<option value="${k}" ${p.stage === k ? 'selected' : ''}>${l}</option>`).join('')}</select></label>
       <p class="muted">${dmy(p.created)}</p>
       <div class="btnrow"><button class="btn" id="mkup">✎ Mark up</button><button class="btn" id="share">Share</button><button class="btn danger" id="pdel">Delete</button></div></div>`, true);
     m.querySelector('#mkup').onclick = () => { m.close(); markupPhoto(P, p); };
@@ -869,6 +881,7 @@ async function tabReport(P, el) {
     <a class="card hero" href="#/p/${P.p.id}/print/sow"><b>Schedule of works report</b><div class="muted">The full professional report: cost estimate with contingency, programme and Gantt timeline, spend by month for your funding, costs by trade and room, priorities, risks and photos.</div></a>
     <a class="card" href="#/p/${P.p.id}/print/builder"><b>Builder pack</b><div class="muted">Rooms and sizes, floor plans, schedule of works <i>without prices</i>, utility locations, before photos. For getting quotes.</div></a>
     <a class="card" href="#/p/${P.p.id}/print/owner"><b>Owner report</b><div class="muted">Everything, with costs, contingency, budget check, checklist issues and compliance.</div></a>
+    <a class="card" href="#/p/${P.p.id}/print/inventory"><b>Tenancy inventory</b><div class="muted">Inventory and schedule of condition for check-in: room by room with dated photos, meter readings, keys, certificates and sign-off.</div></a>
     <a class="card" href="#/p/${P.p.id}/print/after"><b>Before and after</b><div class="muted">Side-by-side photos room by room. For the refinance valuer, the lender or your records.</div></a>
   </div>
   <h3>Send the data to your deal appraisal</h3>
@@ -907,6 +920,7 @@ async function renderPrint(P, mode) {
   const gia = P.rooms.filter(r => r.floor !== 'External').reduce((s, r) => s + dims(r).floor, 0);
   if (mode === 'sow') return renderSow(P, rates, prefs);
   if (mode === 'snags') return renderSnagsPrint(P, prefs);
+  if (mode === 'inventory') return renderInventory(P, prefs);
   const title = { builder: 'Schedule of works: builder pack', owner: 'Property survey and works report', after: 'Before and after' }[mode];
   const roomPhotos = (r, stages) => P.photos.filter(p => p.roomId === r.id && stages.includes(p.stage));
   const wTable = (ws, room) => ws.length ? `<table class="wt"><thead><tr><th>Item</th><th>Qty</th><th>Unit</th>${prices ? '<th>Rate</th><th>Total</th>' : '<th>Price</th>'}</tr></thead><tbody>
@@ -961,6 +975,100 @@ async function renderPrint(P, mode) {
   };
 }
 
+// ---------- reminders: dated events exported to the phone's calendar ----------
+const addMonths = (ds, m) => { const d = new Date(ds + 'T12:00:00'), day = d.getDate(); d.setDate(1); d.setMonth(d.getMonth() + m); d.setDate(Math.min(day, new Date(d.getFullYear(), d.getMonth() + 1, 0).getDate())); return ymd(d); };
+function calEvents(P, prefs) {
+  const p = P.p, ev = [], add = (key, date, title, alarm = 1, note = '') => { if (date && /^\d{4}-\d{2}-\d{2}$/.test(date)) ev.push({ key, date, title, alarm, note }); };
+  add('view', p.viewDate, 'Viewing', 0);
+  add('comp', p.completion, 'Completion: take meter readings and photos of the empty house', 1);
+  if (p.completion && ['bought', 'works'].includes(p.status)) add('classm', addMonths(p.completion, 11), 'Council tax: major repairs exemption (Class M) ends in a month. Plan letting or apply for anything else', 7);
+  if (P.works.length && (p.worksStart || p.completion)) {
+    const prog = programme(P, prefs);
+    for (const x of prog.phases) add('ph-' + x.k, ymd(x.start), `Works: ${x.label} starts`, 1);
+    add('wend', ymd(prog.end), 'Works due to finish: snagging walk-round, After photos, book the refinance valuation', 2);
+  }
+  for (const x of p.payments || []) add('pay-' + x.id, x.date, `Builder payment ${gbp(num(x.amount))}: ${x.desc || ''}`, 1);
+  const c = p.compliance || {};
+  add('gsc', c.gsc?.date && addMonths(c.gsc.date, 12), 'Gas safety certificate due', 30);
+  add('eicr', c.eicr?.date && addMonths(c.eicr.date, 60), 'EICR due (5-yearly)', 60);
+  add('epc', c.epc?.date && addMonths(c.epc.date, 120), 'EPC expires', 60);
+  return ev.sort((a, b) => a.date.localeCompare(b.date)).map(e => ({ ...e, title: `${e.title} · ${p.address}` }));
+}
+function icsFor(P, evs) {
+  const z = n => String(n).padStart(2, '0'), stamp = new Date().toISOString().replace(/[-:]/g, '').slice(0, 15) + 'Z';
+  const escI = t => String(t).replace(/([,;\\])/g, '\\$1').replace(/\n/g, '\\n');
+  const lines = ['BEGIN:VCALENDAR', 'VERSION:2.0', 'PRODID:-//Point Survey//EN', 'CALSCALE:GREGORIAN', 'METHOD:PUBLISH'];
+  for (const e of evs) {
+    const d = e.date.replace(/-/g, ''), n = new Date(e.date + 'T12:00:00'); n.setDate(n.getDate() + 1);
+    lines.push('BEGIN:VEVENT', `UID:${P.p.id}-${e.key}@point-survey`, `DTSTAMP:${stamp}`, `DTSTART;VALUE=DATE:${d}`, `DTEND;VALUE=DATE:${n.getFullYear()}${z(n.getMonth() + 1)}${z(n.getDate())}`, `SUMMARY:${escI(e.title)}`);
+    if (e.note) lines.push(`DESCRIPTION:${escI(e.note)}`);
+    // all-day events start at midnight: remind at 9am, n days before (or on the day)
+    lines.push('BEGIN:VALARM', 'ACTION:DISPLAY', `DESCRIPTION:${escI(e.title)}`, `TRIGGER:${e.alarm ? `-P${e.alarm - 1}DT15H` : 'PT9H'}`, 'END:VALARM');
+    lines.push('END:VEVENT');
+  }
+  lines.push('END:VCALENDAR');
+  return lines.join('\r\n');
+}
+async function exportCalendar(P, evs) {
+  const ics = icsFor(P, evs), name = `${slug(P.p.address)}-dates.ics`;
+  const blob = new Blob([ics], { type: 'text/calendar' });
+  if (/iPhone|iPad|iPod/.test(navigator.userAgent) && 'caches' in window && navigator.serviceWorker?.controller) {
+    // iOS hands a same-origin .ics link to Calendar's "Add all" screen; the service worker serves it from this cache
+    const url = new URL(`cal/${name}`, location.href).href;
+    const c = await caches.open('ps-cal'); await c.put(url, new Response(blob, { headers: { 'Content-Type': 'text/calendar; charset=utf-8' } }));
+    const w = window.open(url, '_blank'); if (w) return;
+  }
+  await downloadFile(blob, name);
+}
+
+// ---------- tenancy inventory ----------
+const INV_ELEMENTS = {
+  base: ['Door, frame and handle', 'Walls', 'Ceiling', 'Floor covering', 'Skirting', 'Window(s) and sill', 'Lights and switches', 'Sockets', 'Radiator'],
+  kitchen: ['Units and doors', 'Worktops', 'Sink and taps', 'Hob / oven', 'Extractor', 'Tiling', 'Boiler'],
+  bathroom: ['Bath / shower', 'Basin and taps', 'WC and seat', 'Tiling and sealant', 'Extractor fan', 'Mirror / cabinet'],
+  hall: ['Front door and locks', 'Stairs, handrail and spindles', 'Smoke alarm'], landing: ['Stairs, handrail and spindles', 'Smoke alarm', 'Loft hatch'],
+  external: ['Front door and frame', 'Rear door and frame', 'Windows (outside)', 'Yard / garden', 'Bins', 'Gate and walls'],
+};
+async function renderInventory(P, prefs) {
+  const els = r => r.type === 'external' ? INV_ELEMENTS.external : [...INV_ELEMENTS.base, ...(INV_ELEMENTS[r.type] || [])];
+  const comp = P.p.compliance || {};
+  const meters = UTILITY_TYPES.filter(t => t.meter);
+  const body = `
+  <p class="small">This inventory and schedule of condition records the property at the start of the tenancy. Please check it, note anything you disagree with in the comments column, and sign the last page within 7 days of moving in. Unless noted, items are clean and in good working order. Photographs are dated and form part of this record.</p>
+  <p class="small"><b>Condition terms:</b> New: unused. Good: clean, no marks or damage. Fair: minor marks or wear. Poor: worn, damaged or needs attention.</p>
+  <div class="pstats"><div><b>${dmy(today())}</b>prepared</div><div><b>${P.rooms.length}</b>areas</div><div><b>${P.photos.filter(p => p.stage === 'after').length}</b>completion photos</div></div>
+  <h2>Tenancy</h2><table class="wt inv"><tbody><tr><td>Tenant(s)</td><td class="blank"></td></tr><tr><td>Tenancy start date</td><td class="blank"></td></tr><tr><td>Landlord / agent</td><td>${esc(prefs.company)}${prefs.contact ? ' · ' + esc(prefs.contact) : ''}</td></tr></tbody></table>
+  <h2>Meter readings at check-in</h2>
+  <table class="wt"><thead><tr><th>Meter</th><th>Location</th><th>Serial</th><th>Reading</th><th>Date</th></tr></thead><tbody>
+  ${meters.map(t => { const u = P.utils.find(x => x.type === t.key) || {}; const rn = P.rooms.find(r => r.id === u.roomId)?.name; return `<tr><td>${t.label}</td><td>${esc([rn, u.location].filter(Boolean).join(': '))}</td><td>${esc(u.serial || '')}</td><td class="blank"></td><td class="blank"></td></tr>`; }).join('')}</tbody></table>
+  <h2>Where things are</h2><table class="wt"><tbody>${UTILITY_TYPES.filter(t => !t.meter).map(t => { const u = P.utils.find(x => x.type === t.key); if (!u?.location) return ''; const rn = P.rooms.find(r => r.id === u.roomId)?.name; return `<tr><td>${t.label}</td><td>${esc([rn, u.location].filter(Boolean).join(': '))}</td></tr>`; }).join('')}</tbody></table>
+  <h2>Keys and fobs handed over</h2><table class="wt"><thead><tr><th>Key</th><th>Number</th></tr></thead><tbody>${['Front door', 'Back door', 'Window keys', 'Other'].map(k => `<tr><td>${k}</td><td class="blank"></td></tr>`).join('')}</tbody></table>
+  <h2>Safety and documents given to the tenant</h2><table class="wt"><thead><tr><th>Item</th><th>Date</th><th>Given</th></tr></thead><tbody>
+  ${[['gsc', 'Gas safety certificate'], ['eicr', 'Electrical installation condition report (EICR)'], ['epc', 'Energy performance certificate (EPC)'], ['h2r', 'How to Rent guide'], ['deposit', 'Deposit protection prescribed information']].map(([k, l]) => `<tr><td>${l}</td><td>${comp[k]?.date ? dmy(comp[k].date) : ''}</td><td class="blank"></td></tr>`).join('')}
+  <tr><td>Smoke alarms tested and working at check-in</td><td></td><td class="blank"></td></tr><tr><td>CO alarm tested and working at check-in</td><td></td><td class="blank"></td></tr></tbody></table>
+  ${P.rooms.map(r => {
+    const ps = P.photos.filter(p => p.roomId === r.id), after = ps.filter(p => p.stage === 'after'), use = after.length ? after : ps.filter(p => p.stage !== 'utility' && p.stage !== 'receipt').slice(-6);
+    const d = dims(r), refurbed = after.length > 0;
+    return `<section class="pb inv-room"><h2>${esc(r.name)} <small>${d.has ? sizeTxt(d) : ''}</small></h2>
+    <table class="wt inv"><thead><tr><th>Item</th><th>Condition</th><th>Tenant comments</th></tr></thead><tbody>
+    ${els(r).map(x => `<tr><td>${esc(x)}</td><td>${refurbed ? 'Good' : ''}</td><td class="blank"></td></tr>`).join('')}
+    <tr><td>Other</td><td></td><td class="blank"></td></tr></tbody></table>
+    ${use.length ? `<div class="pgrid">${use.slice(0, 8).map(p => `<figure><img src="${photoUrl(p, true)}"><figcaption>${esc(p.prompt || '')} · ${dmy(p.created)}</figcaption></figure>`).join('')}</div>` : '<p class="small">No photos for this area.</p>'}
+    ${!refurbed ? '<p class="small">No completion ("After") photos for this area yet: take them before check-in so the record shows its condition on the day.</p>' : ''}</section>`; }).join('')}
+  <section class="pb"><h2>Agreement</h2><p class="small">We agree that this inventory is a fair record of the property and its contents at the start of the tenancy, subject to any comments noted above.</p>
+  <table class="wt sign"><tbody><tr><td>Tenant</td><td class="blank"></td><td>Date</td><td class="blank"></td></tr><tr><td>Tenant</td><td class="blank"></td><td>Date</td><td class="blank"></td></tr><tr><td>For the landlord</td><td class="blank"></td><td>Date</td><td class="blank"></td></tr></tbody></table></section>`;
+  $app.innerHTML = `<div class="noprint printbar"><a class="btn" href="#/p/${P.p.id}/report">‹ Back</a><button class="btn primary" id="doprint">Print / Save PDF</button></div>
+  <article class="print">
+    <header class="phead"><div class="brand">${esc(prefs.company).toUpperCase()}</div><h1>${esc(P.p.address)}${P.p.postcode ? ', ' + esc(P.p.postcode) : ''}</h1><p>Inventory and schedule of condition · ${dmy(today())}</p></header>
+    ${body}
+  </article>`;
+  document.getElementById('doprint').onclick = async () => {
+    await Promise.all([...document.querySelectorAll('.print img')].map(i => i.complete ? 0 : new Promise(r => { i.onload = i.onerror = r; })));
+    const old = document.title; document.title = `${P.p.address} - Inventory`;
+    window.print(); setTimeout(() => { document.title = old; }, 1000);
+  };
+}
+
 // ---------- settings ----------
 async function renderSettings() {
   const rates = await getRates(), prefs = await getPrefs();
@@ -1000,7 +1108,7 @@ async function renderSettings() {
     const btn = e.currentTarget; btn.disabled = true; btn.textContent = 'Preparing backup…';
     try {
       const parts = [`{"app":"point-survey","version":1,"exported":${JSON.stringify(new Date().toISOString())}`];
-      for (const s of ['properties', 'rooms', 'utilities', 'works', 'snags', 'settings']) parts.push(`,${JSON.stringify(s)}:${JSON.stringify((await db.all(s)).filter(x => s !== 'settings' || ['rates', 'prefs'].includes(x.id)))}`);
+      for (const s of ['properties', 'rooms', 'utilities', 'works', 'snags', 'receipts', 'settings']) parts.push(`,${JSON.stringify(s)}:${JSON.stringify((await db.all(s)).filter(x => s !== 'settings' || ['rates', 'prefs'].includes(x.id)))}`);
       parts.push(',"photos":[');
       const photos = await db.all('photos');
       // one photo at a time so memory stays low
@@ -1009,6 +1117,9 @@ async function renderSettings() {
         parts.push((i ? ',' : '') + JSON.stringify({ ...p, uploaded: undefined, blob: p.blob instanceof Blob ? await b64(p.blob) : null, thumb: p.thumb instanceof Blob ? await b64(p.thumb) : null }));
         if (i % 10 === 9) btn.textContent = `Preparing backup… ${i + 1}/${photos.length}`;
       }
+      parts.push('],"voice":[');
+      const voice = await db.all('voice').catch(() => []);
+      for (let i = 0; i < voice.length; i++) { const v = voice[i]; parts.push((i ? ',' : '') + JSON.stringify({ ...v, uploaded: undefined, blob: v.blob instanceof Blob ? await b64(v.blob) : null })); }
       parts.push(']}');
       const blob = new Blob(parts, { type: 'application/json' });
       const name = `point-survey-backup-${today()}.json`;
@@ -1028,8 +1139,9 @@ async function renderSettings() {
         const data = JSON.parse(await i.files[0].text());
         if (data.app !== 'point-survey') throw new Error('Not a Point Survey backup');
         if (!confirm('Restore? Items in the backup replace the same items on this phone. Nothing else is deleted.')) return;
-        for (const s of ['properties', 'rooms', 'utilities', 'works', 'snags', 'settings']) for (const x of data[s] || []) if (s !== 'settings' || ['rates', 'prefs'].includes(x.id)) await db.put(s, x, { keepStamp: true });
+        for (const s of ['properties', 'rooms', 'utilities', 'works', 'snags', 'receipts', 'settings']) for (const x of data[s] || []) if (s !== 'settings' || ['rates', 'prefs'].includes(x.id)) await db.put(s, x, { keepStamp: true });
         for (const p of data.photos || []) if (p.blob) { const { uploaded, ...rest } = p; await db.put('photos', { ...rest, blob: unb64(p.blob), thumb: p.thumb ? unb64(p.thumb) : null }, { keepStamp: true }); }
+        for (const v of data.voice || []) if (v.blob) { const { uploaded, ...rest } = v; await db.put('voice', { ...rest, blob: unb64(v.blob) }, { keepStamp: true }); }
         toast('Restored'); location.hash = '#/';
       } catch (e) { alert('Restore failed: ' + e.message); }
     };
@@ -1705,7 +1817,7 @@ async function render3d(P, scanId) {
       const wm = new T.MeshStandardMaterial({ color: '#ffffff', transparent: true, opacity: wallMode === 'low' ? 0.95 : 0.55 });
       for (const [w, dd, x, z] of [[L, 0.08, L / 2, 0], [L, 0.08, L / 2, Wd], [0.08, Wd, 0, Wd / 2], [0.08, Wd, L, Wd / 2]]) { const m = new T.Mesh(new T.BoxGeometry(w, h, dd), wm); m.position.set(x, h / 2, z); g.add(m); }
       const lb = label(r.name, `${f1(d.floor)} m²`); lb.position.set(L / 2, h + 0.5, Wd / 2); g.add(lb);
-      const ph = P.photos.filter(p => p.roomId === r.id && p.stage !== 'utility').slice(-1)[0];
+      const ph = P.photos.filter(p => p.roomId === r.id && p.stage !== 'utility' && p.stage !== 'receipt').slice(-1)[0];
       if (showPh && ph?.thumb instanceof Blob) { const url = photoUrl(ph); if (url) { const tex = cached('p:' + ph.id, () => { const t = loader.load(url); t.colorSpace = T.SRGBColorSpace; return t; }); const pl = new T.Mesh(new T.PlaneGeometry(Math.min(L, Wd) * 0.7, Math.min(L, Wd) * 0.525), new T.MeshBasicMaterial({ map: tex, side: T.DoubleSide })); pl.rotation.x = -Math.PI / 2; pl.position.set(L / 2, 0.06, Wd / 2); pl.userData.room = r; g.add(pl); pickables.push(pl); } }
       scene.add(g); groups.push(g); box.expandByObject(g);
     }
@@ -1751,6 +1863,213 @@ function bindScans(P) {
     i.click();
   };
   document.querySelectorAll('[data-scdel]').forEach(x => x.onclick = async () => { if (confirm('Remove this scan?')) { const u = scanUrls.get(x.dataset.scdel); if (u) { URL.revokeObjectURL(u); scanUrls.delete(x.dataset.scdel); } await db.del('scans', x.dataset.scdel); render(); } });
+}
+
+// ---------- costs: actual spend against the estimate ----------
+const COST_CATS = [['labour', 'Labour'], ['materials', 'Materials'], ['skip', 'Skips and waste'], ['fees', 'Certificates and fees'], ['other', 'Other']];
+async function tabCosts(P, el) {
+  const prefs = await getPrefs();
+  const R = (await db.byProp('receipts', P.p.id).catch(() => [])).sort((a, b) => a.created.localeCompare(b.created)), pays = P.p.payments || [], B = P.p.builders || [];
+  const t = worksTotals(P, prefs);
+  const chosen = B.find(b => b.id === P.p.contractor), contract = chosen ? builderTotal(P, chosen) : 0;
+  const paid = pays.reduce((s, x) => s + num(x.amount), 0), rec = R.reduce((s, x) => s + num(x.amount), 0), spent = paid + rec;
+  const forecast = Math.max(contract, paid) + rec;
+  const roomById = Object.fromEntries(P.rooms.map(r => [r.id, r]));
+  const wById = Object.fromEntries(P.works.map(w => [w.id, w]));
+  const sectionOf = x => x.workId ? (wById[x.workId]?.roomId || 'house') : (x.roomId || 'house');
+  const sec = {}; for (const x of R) { const k = sectionOf(x); sec[k] = (sec[k] || 0) + num(x.amount); }
+  const estBy = {}; for (const w of P.works) { const k = w.roomId || 'house'; estBy[k] = (estBy[k] || 0) + workQty(w, roomById[w.roomId]) * num(w.rate); }
+  const byCat = {}; for (const x of R) byCat[x.cat || 'other'] = (byCat[x.cat || 'other'] || 0) + num(x.amount);
+  if (paid) byCat.builder = paid;
+  const list = [...R.map(x => ({ ...x, kind: 'r' })), ...pays.map(x => ({ ...x, kind: 'p', supplier: B.find(b => b.id === x.builderId)?.name || 'Builder', cat: 'builder' }))].sort((a, b) => (b.date || '').localeCompare(a.date || ''));
+  const ph = id => P.photos.find(p => p.id === id);
+  const catLabel = k => k === 'builder' ? 'Builder payments' : (COST_CATS.find(c => c[0] === k)?.[1] || 'Other');
+  el.innerHTML = `
+  <div class="stats">
+    <div class="stat"><span>${gbp(t.total)}</span>estimate incl. contingency</div>
+    <div class="stat"><span>${gbp(spent)}</span>spent so far<br><small>${gbp(paid)} builder · ${gbp(rec)} receipts</small></div>
+    <div class="stat ${forecast > t.total ? 'bad' : 'good'}"><span>${gbp(forecast)}</span>forecast final cost<br><small>${chosen ? 'contract + extras' : 'no builder chosen yet'}</small></div>
+    <div class="stat ${forecast > t.total ? 'bad' : 'good'}"><span>${gbp(Math.abs(t.total - forecast))}</span>${forecast > t.total ? 'over' : 'under'} estimate</div>
+  </div>
+  <form id="rcf" class="card form rcf">
+    <b>Add a receipt or invoice</b>
+    <div class="row2"><label>Amount £<input name="amount" inputmode="decimal" required></label><label>Date<input name="date" type="date" value="${today()}"></label></div>
+    <label>Supplier<input name="supplier" list="suppliers" placeholder="e.g. Screwfix, Toolstation, electrician"></label>
+    <datalist id="suppliers">${[...new Set(R.map(x => x.supplier).filter(Boolean))].map(x => `<option value="${esc(x)}">`).join('')}</datalist>
+    <label>What for<input name="desc" placeholder="e.g. paint and fillers"></label>
+    <div class="row2"><label>Type<select name="cat">${COST_CATS.map(([k, l]) => `<option value="${k}">${l}</option>`).join('')}</select></label>
+    <label>Room / item<select name="link"><option value="">Whole house</option>${P.rooms.map(r => `<option value="r:${r.id}">${esc(r.name)}</option>`).join('')}${P.works.length ? `<optgroup label="Works item">${P.works.map(w => `<option value="w:${w.id}">${esc((roomById[w.roomId]?.name || 'House') + ': ' + w.desc)}</option>`).join('')}</optgroup>` : ''}</select></label></div>
+    <div class="btnrow"><button class="btn primary" name="go" value="photo">📷 Save with photo</button><button class="btn" name="go" value="plain">Save</button></div>
+  </form>
+  ${list.length ? `<h3>Spend log</h3><div class="cards">${list.map(x => { const p = x.photoId && ph(x.photoId);
+    return `<div class="card rc">${p ? `<img src="${photoUrl(p)}" data-view="${p.id}" alt="">` : `<span class="rc-ico">${x.kind === 'p' ? '🔨' : '🧾'}</span>`}<div><b>${gbp(num(x.amount))}</b> <span class="muted">${esc(x.supplier || '')}</span><small>${dmy(x.date)} · ${esc(catLabel(x.cat))}${x.desc ? ' · ' + esc(x.desc) : ''}${x.kind === 'r' && sectionOf(x) !== 'house' ? ' · ' + esc(roomById[sectionOf(x)]?.name || '') : ''}</small></div>
+      ${x.kind === 'r' ? `<button class="x" data-rdel="${x.id}" aria-label="Delete">✕</button>` : ''}</div>`; }).join('')}</div>
+    <h3>By type</h3><div class="kv">${Object.entries(byCat).sort((a, b) => b[1] - a[1]).map(([k, v]) => `<div><span>${esc(catLabel(k))}</span>${gbp(v)}</div>`).join('')}</div>
+    ${Object.keys(sec).length ? `<h3>Receipts against the estimate</h3><table class="wt"><thead><tr><th>Section</th><th class="n">Estimate</th><th class="n">Receipts</th></tr></thead><tbody>${Object.entries(sec).map(([k, v]) => `<tr><td>${k === 'house' ? 'Whole house' : esc(roomById[k]?.name || '?')}</td><td class="n">${gbp(estBy[k] || 0)}</td><td class="n ${v > (estBy[k] || 0) ? 'bad' : ''}">${gbp(v)}</td></tr>`).join('')}</tbody></table>
+    <p class="hint">Receipts are on top of the builder's price, so this shows where extras and materials you bought yourself are going.</p>` : ''}
+    <button class="btn" id="rccsv">Download spend log (CSV for your accountant)</button>` : `<p class="hint">Log every invoice and receipt here as you go. With the builder payments from the Builders tab, it gives you the real cost for the refinance and for your accounts.</p>`}`;
+  const f = el.querySelector('#rcf');
+  f.onsubmit = async e => {
+    e.preventDefault();
+    const fd = Object.fromEntries(new FormData(f)), mode = e.submitter?.value || 'plain';
+    if (!num(fd.amount)) { toast('Enter the amount'); return; }
+    const x = { id: uid(), propertyId: P.p.id, date: fd.date || today(), amount: num(fd.amount), supplier: fd.supplier.trim(), desc: fd.desc.trim(), cat: fd.cat, created: new Date().toISOString() };
+    if (fd.link.startsWith('w:')) x.workId = fd.link.slice(2); else if (fd.link.startsWith('r:')) x.roomId = fd.link.slice(2);
+    await db.put('receipts', x); // saved before the camera opens, so nothing is lost if iOS closes the app
+    if (mode === 'photo') {
+      const files = await pickPhotos();
+      if (files.length) { const pid = uid(); await savePhotoFiles(files.slice(0, 1), { id: pid, propertyId: P.p.id, roomId: x.roomId || null, stage: 'receipt', prompt: x.supplier || 'Receipt' }); if (await db.get('photos', pid)) { x.photoId = pid; await db.put('receipts', x); } }
+    }
+    toast('Receipt saved'); render();
+  };
+  el.querySelectorAll('[data-rdel]').forEach(b => b.onclick = async () => { const x = R.find(y => y.id === b.dataset.rdel); if (x) delUndo('receipts', x, 'Receipt'); });
+  const csv = el.querySelector('#rccsv');
+  if (csv) csv.onclick = () => {
+    const rows = [['Date', 'Supplier', 'Description', 'Type', 'Room / item', 'Amount', 'Property']];
+    for (const x of list.slice().reverse()) rows.push([x.date, x.supplier, x.desc || '', catLabel(x.cat), x.kind === 'r' ? (x.workId ? wById[x.workId]?.desc : roomById[x.roomId]?.name) || 'Whole house' : 'Builder contract', num(x.amount).toFixed(2), P.p.address]);
+    rows.push([], ['', '', '', '', 'Total', spent.toFixed(2)]);
+    const c = rows.map(r => r.map(v => `"${String(v ?? '').replace(/"/g, '""')}"`).join(',')).join('\n');
+    downloadFile(new Blob(['\ufeff' + c], { type: 'text/csv' }), `${slug(P.p.address)}-spend.csv`);
+  };
+  bindViewer(P);
+}
+
+// ---------- voice notes ----------
+const voiceUrls = new Map();
+const voiceUrl = v => { if (!voiceUrls.has(v.id) && v.blob instanceof Blob) voiceUrls.set(v.id, URL.createObjectURL(v.blob)); return voiceUrls.get(v.id) || ''; };
+const mmss = s => `${Math.floor(s / 60)}:${String(Math.round(s % 60)).padStart(2, '0')}`;
+async function voiceHtml(P, roomId) {
+  const vs = (await db.byProp('voice', P.p.id).catch(() => [])).filter(v => (v.roomId || null) === (roomId || null)).sort((a, b) => a.created.localeCompare(b.created));
+  return `<div class="voice">${vs.map(v => `<div class="vnote"><audio controls preload="none" src="${voiceUrl(v)}"></audio><small>${dmy(v.created)} ${new Date(v.created).toLocaleTimeString('en-GB', { hour: '2-digit', minute: '2-digit' })} · ${mmss(v.dur || 0)}</small><button class="x" data-vdel="${v.id}" aria-label="Delete">✕</button></div>`).join('')}
+    <button class="btn" data-vrec="${roomId || ''}">🎙 Record a voice note</button></div>`;
+}
+function bindVoice(P, root) {
+  root.querySelectorAll('[data-vdel]').forEach(b => b.onclick = async () => { const v = await db.get('voice', b.dataset.vdel); if (v) delUndo('voice', v, 'Voice note'); });
+  root.querySelectorAll('[data-vrec]').forEach(b => b.onclick = () => recordVoice(P, b.dataset.vrec || null));
+}
+async function mountVoice(P, el, roomId) { if (!el) return; el.innerHTML = await voiceHtml(P, roomId); if (el.isConnected) bindVoice(P, el); }
+async function recordVoice(P, roomId) {
+  if (!navigator.mediaDevices?.getUserMedia || !window.MediaRecorder) { alert('Voice recording needs iOS 14.5 or later.'); return; }
+  let stream;
+  try { stream = await navigator.mediaDevices.getUserMedia({ audio: true }); }
+  catch (e) { alert(e.name === 'NotAllowedError' ? 'Microphone access was refused. On iPhone: Settings → Safari → Microphone → Ask, then try again (the app will ask once).' : 'Could not start the microphone: ' + (e.message || e.name)); return; }
+  const type = ['audio/mp4', 'audio/webm;codecs=opus', 'audio/webm'].find(t => MediaRecorder.isTypeSupported?.(t)) || '';
+  let rec; const chunks = [], t0 = Date.now();
+  try { rec = new MediaRecorder(stream, { ...(type ? { mimeType: type } : {}), audioBitsPerSecond: 48000 }); }
+  catch (e) { stream.getTracks().forEach(t => t.stop()); alert('Recording isn\'t supported here: ' + e.message); return; }
+  rec.ondataavailable = e => { if (e.data.size) chunks.push(e.data); };
+  const m = modal(`<h3>Recording…</h3><p class="vtime" id="vt">0:00</p><p class="hint">Up to 5 minutes. Say the room and what you see.</p><div class="btnrow"><button class="btn" id="vcancel">Cancel</button><button class="btn primary" id="vstop">■ Stop and save</button></div>`);
+  const tick = setInterval(() => { const s = (Date.now() - t0) / 1000; const el = m.querySelector('#vt'); if (el) el.textContent = mmss(s); if (s > 300) stop(true); }, 250);
+  let done = false;
+  const stop = save => { if (done) return; done = true; clearInterval(tick);
+    rec.onstop = async () => { stream.getTracks().forEach(t => t.stop()); m.close();
+      if (!save || !chunks.length) return;
+      const mt = (rec.mimeType || type || 'audio/mp4').split(';')[0], blob = new Blob(chunks, { type: mt });
+      await db.put('voice', { id: uid(), propertyId: P.p.id, roomId: roomId || null, created: new Date().toISOString(), dur: (Date.now() - t0) / 1000, ext: /webm/.test(mt) ? 'webm' : /ogg/.test(mt) ? 'ogg' : 'm4a', blob });
+      toast('Voice note saved'); render(); };
+    if (rec.state !== 'inactive') rec.stop(); else rec.onstop(); };
+  m.addEventListener('close', () => stop(false)); // closed with ✕ or Esc: discard
+  m.querySelector('#vstop').onclick = () => stop(true);
+  m.querySelector('#vcancel').onclick = () => stop(false);
+  try { rec.start(1000); } catch (e) { done = true; clearInterval(tick); stream.getTracks().forEach(t => t.stop()); m.close(); alert('Could not start recording: ' + e.message); }
+}
+
+// ---------- walkthrough: one full-screen step at a time ----------
+const TIPS = {
+  'Wide from doorway': 'Stand in the doorway, phone landscape, get floor and ceiling in.',
+  'From front door': 'Stand just inside the front door, phone landscape.',
+  'Opposite corner': 'Go to the far corner and shoot back towards the door.',
+  'Window wall': 'Get the whole window, frame and sill. Look for condensation and rot.',
+  'Fireplace / chimney breast': 'Get the whole breast, floor to ceiling. Damp often shows here.',
+  'Ceiling': 'Point straight up. Look for cracks, stains, Artex and sagging.',
+  'Floor': 'Point down at the worst area. Lift a carpet corner if you can.',
+  'Boiler / appliances': 'Get the boiler data plate in focus if you can.',
+};
+const walkStage = P => routeState.walkStage || (['viewing', 'offer'].includes(P.p.status) || !P.p.status ? 'viewing' : P.p.status === 'let' ? 'after' : P.p.status === 'works' ? 'during' : 'before');
+function walkSteps(P, stage) {
+  const steps = [];
+  for (const r of P.rooms) {
+    const prompts = ROOM_TYPES[r.type]?.prompts || [];
+    prompts.forEach((pr, i) => steps.push({ r, i, pr }));
+    if (stage === 'viewing' || stage === 'before') if (r.type !== 'external') steps.push({ r, i: 'size' });
+  }
+  return steps;
+}
+const stepDone = (P, st, stage) => st.i === 'size' ? dims(st.r).has : P.photos.some(p => p.roomId === st.r.id && p.stage === stage && p.prompt === st.pr);
+async function renderWalk(P, rid, step) {
+  const stage = walkStage(P), steps = walkSteps(P, stage), base = `#/p/${P.p.id}/walk`;
+  const done = steps.filter(st => stepDone(P, st, stage)).length;
+  if (!rid) { // start screen
+    const first = steps.find(st => !stepDone(P, st, stage));
+    $app.innerHTML = topbar('Walkthrough', `#/p/${P.p.id}/rooms`) + `<main class="pad walk">
+      <p class="hint">One step at a time: each prompted photo, then the room's sizes, then on to the next room. Everything saves as you go, so you can stop any time and pick up where you left off.</p>
+      <div class="seg" id="wstage">${[['viewing', 'Viewing'], ['before', 'Before'], ['during', 'During'], ['after', 'After']].map(([k, l]) => `<button data-v="${k}" class="${stage === k ? 'on' : ''}">${l}</button>`).join('')}</div>
+      <div class="wprog"><i style="width:${steps.length ? Math.round(done / steps.length * 100) : 0}%"></i></div><p class="muted">${done} of ${steps.length} steps done</p>
+      ${P.rooms.length ? `<a class="btn primary block big" href="${first ? `${base}/${first.r.id}/${first.i}` : `${base}/done/0`}">${first ? (done ? 'Carry on ›' : 'Start walkthrough ›') : 'All done ›'}</a>` : `<p>Add rooms first.</p>`}
+      <div class="cards">${P.rooms.map(r => { const rs = steps.filter(st => st.r === r), rd = rs.filter(st => stepDone(P, st, stage)).length;
+        return `<a class="card wroomc" href="${base}/${r.id}/0"><b>${esc(r.name)}</b><span class="${rd === rs.length ? 'okc' : 'muted'}">${rd === rs.length ? '✓' : `${rd}/${rs.length}`}</span></a>`; }).join('')}</div>
+    </main>`;
+    document.querySelectorAll('#wstage [data-v]').forEach(b => b.onclick = () => { routeState.walkStage = b.dataset.v; render(); });
+    return;
+  }
+  if (rid === 'done') {
+    const miss = steps.filter(st => !stepDone(P, st, stage));
+    $app.innerHTML = topbar('Walkthrough done', base) + `<main class="pad walk"><h2>${miss.length ? `${miss.length} step${miss.length > 1 ? 's' : ''} skipped` : 'Every room captured ✓'}</h2>
+      ${miss.length ? `<div class="todo-list">${miss.slice(0, 12).map(st => `<a class="todo-row" href="${base}/${st.r.id}/${st.i}"><b>•</b><span>${esc(st.r.name)}: ${st.i === 'size' ? 'sizes' : esc(st.pr)}</span><i>›</i></a>`).join('')}</div>` : ''}
+      <h3>Next</h3><div class="todo-list">
+      <a class="todo-row" href="#/p/${P.p.id}/utilities"><b>🔧</b><span>Find the stopcock, meters, fuse board and boiler</span><i>›</i></a>
+      <a class="todo-row" href="#/p/${P.p.id}/checks"><b>✓</b><span>Run through the viewing checklist</span><i>›</i></a>
+      <a class="todo-row" href="#/p/${P.p.id}/overview"><b>🏠</b><span>Back to the property</span><i>›</i></a></div></main>`;
+    return;
+  }
+  const idx = steps.findIndex(st => st.r.id === rid && String(st.i) === String(step));
+  if (idx < 0) { location.hash = base; return; }
+  const st = steps[idx], r = st.r, nextSt = steps[idx + 1], prevSt = steps[idx - 1];
+  const href = x => x ? `${base}/${x.r.id}/${x.i}` : `${base}/done/0`;
+  const rs = steps.filter(x => x.r === r), ri = rs.indexOf(st);
+  const head = `<div class="whead"><a class="back" href="${base}" aria-label="Exit">‹</a><div><b>${esc(r.name)}</b><small>Room ${P.rooms.indexOf(r) + 1} of ${P.rooms.length} · step ${ri + 1} of ${rs.length}</small></div><a class="wexit" href="#/p/${P.p.id}/r/${r.id}">Room ›</a></div>
+    <div class="wprog"><i style="width:${Math.round((idx + 1) / steps.length * 100)}%"></i></div>`;
+  if (st.i === 'size') {
+    const d = dims(r);
+    $app.innerHTML = `<div class="walkfs">${head}<main class="pad walk"><h2>Sizes</h2><p class="hint">Metres, e.g. 3.65. Use a laser or the Measure app. Skip if you can't get in.</p>
+      <form id="wsz" class="wsz"><label>Length<input name="length" inputmode="decimal" value="${esc(r.length || '')}"></label><label>Width<input name="width" inputmode="decimal" value="${esc(r.width || '')}"></label><label>Height<input name="height" inputmode="decimal" value="${esc(r.height || '')}"></label></form>
+      <p id="wszout" class="muted"></p>
+      <label class="form">Condition notes<textarea id="wnote" rows="3" placeholder="Tap the mic on the keyboard to dictate">${esc(r.notes || '')}</textarea></label>
+      <div id="wvoice"></div>
+      <button class="btn primary block big" id="wnext">${nextSt && nextSt.r !== r ? `Save, next room: ${esc(nextSt.r.name)} ›` : 'Save and next ›'}</button>
+      </main><div class="wfoot"><a class="btn" href="${href(prevSt)}">‹ Back</a><a class="btn" href="${href(nextSt)}">Skip ›</a></div></div>`;
+    mountVoice(P, document.getElementById('wvoice'), r.id);
+    const f = document.getElementById('wsz'), out = document.getElementById('wszout');
+    const show = () => { const x = dims(Object.fromEntries(new FormData(f))); out.innerHTML = x.has ? `<b>${f1(x.floor)} m²</b> · walls ${f1(x.walls)} m²${r.type === 'bedroom' && x.floor < ROOM_MIN.single ? ' · <span class="bad">below bedroom minimum</span>' : ''}` : ''; };
+    show(); f.oninput = show;
+    const keep = async () => { Object.assign(r, Object.fromEntries(new FormData(f))); r.notes = document.getElementById('wnote').value; await db.put('rooms', r); };
+    f.onchange = keep; document.getElementById('wnote').onchange = keep; // saved as you go, so a voice note re-render loses nothing
+    document.getElementById('wnext').onclick = async () => {
+      Object.assign(r, Object.fromEntries(new FormData(f))); r.notes = document.getElementById('wnote').value;
+      await db.put('rooms', r); location.hash = href(nextSt);
+    };
+    return;
+  }
+  const have = P.photos.filter(p => p.roomId === r.id && p.stage === stage && p.prompt === st.pr);
+  const last = have[have.length - 1];
+  const before = stage !== 'viewing' && stage !== 'before' ? P.photos.filter(p => p.roomId === r.id && (p.stage === 'before' || p.stage === 'viewing') && p.prompt === st.pr).slice(-1)[0] : null;
+  $app.innerHTML = `<div class="walkfs">${head}<main class="pad walk">
+    <p class="wstage">${esc(stage[0].toUpperCase() + stage.slice(1))} photo</p><h2>${esc(st.pr)}</h2>
+    <p class="hint">${esc(TIPS[st.pr] || (before ? 'Match the angle of the earlier photo.' : 'Phone landscape, get as much of it in as you can.'))}</p>
+    ${before ? `<div class="wref"><small>Earlier photo, match this angle</small><img src="${photoUrl(before)}" alt=""></div>` : ''}
+    ${last ? `<div class="wshot"><img src="${photoUrl(last)}" data-view="${last.id}" alt=""><span class="okc">✓ Taken</span></div>` : ''}
+    <button class="btn primary block big" id="wcam">📷 ${last ? 'Retake' : 'Take photo'}</button>
+    <button class="btn block" id="wlib">🖼 From library</button>
+    </main><div class="wfoot"><a class="btn" href="${href(prevSt)}">‹ Back</a><a class="btn ${last ? 'primary' : ''}" href="${href(nextSt)}">${last ? 'Next ›' : 'Skip ›'}</a></div></div>`;
+  const go = async camera => {
+    const files = await pickPhotos({ camera }); if (!files.length) return;
+    toast('Saving…');
+    const n = await savePhotoFiles(files.slice(0, 1), { propertyId: P.p.id, roomId: r.id, stage, prompt: st.pr });
+    if (n) { for (const old of have) await db.del('photos', old.id); location.replace(href(nextSt)); } // a retake replaces the earlier shot
+  };
+  document.getElementById('wcam').onclick = () => go(true);
+  document.getElementById('wlib').onclick = () => go(false);
+  bindViewer(P);
 }
 
 // ---------- cloud sync UI ----------

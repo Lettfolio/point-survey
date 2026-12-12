@@ -64,9 +64,10 @@ async function seedOutbox() {
 }
 
 // ---------- push ----------
-const strip = (s, x) => { if (s !== 'photos') return x; const { blob, thumb, uploaded, ...rest } = x; return rest; };
+const strip = (s, x) => { if (s !== 'photos' && s !== 'voice') return x; const { blob, thumb, uploaded, ...rest } = x; return rest; };
+const audioPath = (me, x) => `${me}/${x.id}.${x.ext || 'm4a'}`;
 async function upload(path, blob) {
-  await api(`/storage/v1/object/${BUCKET}/${path}`, { method: 'POST', headers: { 'Content-Type': blob.type || 'image/jpeg', 'x-upsert': 'true', 'cache-control': '31536000' }, body: blob }, 120000);
+  await api(`/storage/v1/object/${BUCKET}/${path}`, { method: 'POST', headers: { 'Content-Type': (blob.type || 'image/jpeg').split(';')[0], 'x-upsert': 'true', 'cache-control': '31536000' }, body: blob }, 120000);
 }
 async function push() {
   const a = await getAuth(); const me = a.user.id;
@@ -80,6 +81,7 @@ async function push() {
       if (it.store === 'photos') {
         await api(`/storage/v1/object/${BUCKET}`, { method: 'DELETE', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ prefixes: [`${me}/${it.id}.jpg`, `${me}/${it.id}_t.jpg`] }) }).catch(() => {});
       }
+      if (it.store === 'voice') await api(`/storage/v1/object/${BUCKET}`, { method: 'DELETE', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ prefixes: ['m4a', 'webm', 'ogg'].map(e => `${me}/${it.id}.${e}`) }) }).catch(() => {});
     } else {
       const x = await db.get(it.store, it.id);
       if (!x) { await db.unqueue(it.key, it.at); continue; }
@@ -87,6 +89,10 @@ async function push() {
         await upload(`${me}/${x.id}.jpg`, x.blob);
         if (x.thumb instanceof Blob) await upload(`${me}/${x.id}_t.jpg`, x.thumb);
         await db.patch('photos', x.id, { uploaded: true });
+      }
+      if (it.store === 'voice' && !x.uploaded && x.blob instanceof Blob) {
+        await upload(audioPath(me, x), x.blob);
+        await db.patch('voice', x.id, { uploaded: true });
       }
       row = { owner: me, store: it.store, id: it.id, property_id: x.propertyId || null, data: strip(it.store, x), deleted: false };
     }
@@ -135,6 +141,11 @@ async function pull() {
         } catch (e) { if (e.status === 400 || e.status === 404) continue; throw e; } // file missing on server: skip this photo
         rec.uploaded = true;
       }
+      if (row.store === 'voice') {
+        try { rec.blob = local?.blob || await api(`/storage/v1/object/authenticated/${BUCKET}/${audioPath(me, rec)}`, { blob: true }, 120000); }
+        catch (e) { if (e.status === 400 || e.status === 404) continue; throw e; }
+        rec.uploaded = true;
+      }
       await db.put(row.store, rec, { sync: true }); changed++;
     }
     if (rows.length < 200) break;
@@ -170,6 +181,11 @@ let t;
 export function scheduleSync(ms = 4000) { clearTimeout(t); t = setTimeout(syncNow, ms); }
 export async function initSync() {
   if (!syncConfigured()) return;
+  // v10 added synced stores (voice, receipts): older versions skipped those rows but moved the cursor on, so pull everything once
+  if (!(await db.get('settings', 'resync:v10'))) {
+    for (const x of await db.all('settings')) if (x.id.startsWith('syncCursor:')) await db.del('settings', x.id);
+    await db.put('settings', { id: 'resync:v10', at: new Date().toISOString() });
+  }
   state.lastSync = (await db.get('settings', 'lastSync'))?.at || null;
   state.user = (await getAuth())?.user?.email || null;
   state.pending = (await db.outbox()).length; emit();
