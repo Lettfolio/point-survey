@@ -17,10 +17,22 @@ const ymd = d => `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')
 const today = () => ymd(new Date());
 const dmy = iso => iso ? new Date(iso).toLocaleDateString('en-GB', { day: 'numeric', month: 'short', year: 'numeric' }) : '';
 const sizeTxt = d => d.lw ? `${f2(d.L)} × ${f2(d.W)} m · ${f1(d.floor)} m²` : `${f1(d.floor)} m² (irregular)`;
-function toast(msg) {
-  const t = document.createElement('div'); t.className = 'toast'; t.textContent = msg;
-  document.body.appendChild(t); setTimeout(() => t.remove(), 2200);
+function toast(msg, action) {
+  if (!action && document.querySelector('.toast.act')) return; // don't knock an Undo off the screen
+  document.querySelectorAll('.toast').forEach(x => x.remove());
+  const t = document.createElement('div'); t.className = 'toast' + (document.querySelector('.bnav, .rbar') ? ' high' : ''); t.textContent = msg;
+  if (action) { t.classList.add('act'); const b = document.createElement('button'); b.textContent = action.label; b.onclick = () => { t.remove(); action.fn(); }; t.appendChild(b); }
+  document.body.appendChild(t); setTimeout(() => t.remove(), action ? 6000 : 2200);
 }
+// delete with an Undo button instead of a confirm box
+async function delUndo(store, obj, what) {
+  await db.del(store, obj.id); scheduleSync(9000); render(); // hold the upload while Undo is on screen
+  toast(`${what} deleted`, { label: 'Undo', fn: async () => { const { updatedAt, ...rest } = obj; await db.put(store, rest); render(); } });
+}
+const openW = new Set(), openRooms = new Set(), openU = new Set(), chkKeep = new Set();
+// hide the fixed bottom bars while typing so they never sit over the field
+addEventListener('focusin', e => { if (e.target.matches?.('input:not([type=checkbox]):not([type=radio]), select, textarea')) document.body.classList.add('kb'); });
+addEventListener('focusout', () => setTimeout(() => { if (!document.activeElement?.matches?.('input, select, textarea')) document.body.classList.remove('kb'); }, 50));
 // metres: accept "3,65" as 3.65; anything unparseable counts as 0
 const dnum = v => { const n = parseFloat(String(v ?? '').trim().replace(',', '.')); return isFinite(n) && n > 0 ? n : 0; };
 export function dims(r) {
@@ -141,11 +153,22 @@ async function saveProp(P, keys) {
 window.addEventListener('hashchange', render);
 let routeState = {};
 let lastHash = null;
-async function render() {
-  const same = location.hash === lastHash, y = window.scrollY;
-  lastHash = location.hash;
-  await route();
-  window.scrollTo(0, same ? y : 0);
+// one render at a time: a render asked for mid-render runs once the current one finishes
+let rendering = null, renderAgain = false;
+function render() {
+  if (rendering) { renderAgain = true; return rendering; }
+  rendering = (async () => {
+    try {
+      do {
+        renderAgain = false;
+        const same = location.hash === lastHash, y = window.scrollY;
+        lastHash = location.hash;
+        await route();
+        window.scrollTo(0, same ? y : 0);
+      } while (renderAgain);
+    } finally { rendering = null; }
+  })();
+  return rendering;
 }
 async function route() {
   dispose3d();
@@ -186,8 +209,9 @@ async function renderHome() {
     ${props.length ? '' : `<div class="empty"><p><b>No properties yet.</b></p><p>Add one before a viewing. Everything is saved on this phone and works without signal.</p></div>`}
     <div class="cards">
     ${props.map(p => {
-      const pc = photos.filter(x => x.propertyId === p.id).length;
-      return `<a class="card prop" href="#/p/${p.id}">
+      const pp = photos.filter(x => x.propertyId === p.id), pc = pp.length;
+      const cover = pp.find(x => x.stage === 'viewing' && x.thumb) || pp.find(x => x.thumb);
+      return `<a class="card prop ${cover ? 'has-cover' : ''}" href="#/p/${p.id}">${cover ? `<img class="cover" src="${photoUrl(cover)}" alt="">` : ''}
         <div class="prop-top"><b>${esc(p.address)}</b><span class="pill ${p.status}">${esc(statusLabel(p.status))}</span></div>
         <div class="muted">${esc(p.postcode || '')} ${p.price ? ' · ' + gbp(p.price) : ''} · ${pc} photo${pc === 1 ? '' : 's'}</div></a>`;
     }).join('')}
@@ -242,9 +266,25 @@ async function renderPropForm(p) {
 
 // ---------- property view ----------
 const TABS = [['overview', 'Overview'], ['rooms', 'Rooms'], ['plan', 'Plan'], ['works', 'Works'], ['builders', 'Builders'], ['deal', 'Deal'], ['utilities', 'Utilities'], ['checks', 'Checks'], ['snags', 'Snags'], ['photos', 'Photos'], ['report', 'Report']];
+// tabs are grouped under a bottom bar so everything is one thumb-tap away
+const GROUPS = [
+  { k: 'survey', l: 'Survey', i: '🏠', tabs: ['overview', 'rooms', 'plan', 'utilities', 'checks'] },
+  { k: 'works', l: 'Works', i: '🛠', tabs: ['works', 'builders', 'snags'] },
+  { k: 'money', l: 'Deal', i: '£', tabs: ['deal'] },
+  { k: 'photos', l: 'Photos', i: '📷', tabs: ['photos'] },
+  { k: 'report', l: 'Reports', i: '📄', tabs: ['report'] },
+];
+const lastTab = {};
+let viewPid = null;
 async function renderProp(P, tab) {
-  const nav = `<nav class="tabs">${TABS.map(([k, l]) => `<a href="#/p/${P.p.id}/${k}" class="${k === tab ? 'on' : ''}">${l}</a>`).join('')}</nav>`;
-  $app.innerHTML = topbar(P.p.address, '#/', `<a class="icon-btn" href="#/p/${P.p.id}/edit" aria-label="Edit">✎</a>`) + nav + `<main class="pad" id="tab"></main>`;
+  if (!TABS.some(([k]) => k === tab)) tab = 'overview';
+  if (viewPid !== P.p.id) { viewPid = P.p.id; wf.st = 'all'; wf.pr = ''; openRooms.clear(); openW.clear(); openU.clear(); chkKeep.clear(); routeState.chk = 'all'; }
+  const grp = GROUPS.find(g => g.tabs.includes(tab));
+  lastTab[P.p.id + grp.k] = tab;
+  const label = k => TABS.find(t => t[0] === k)[1];
+  const sub = grp.tabs.length > 1 ? `<nav class="tabs">${grp.tabs.map(k => `<a href="#/p/${P.p.id}/${k}" class="${k === tab ? 'on' : ''}">${label(k)}</a>`).join('')}</nav>` : '';
+  const bottom = `<nav class="bnav">${GROUPS.map(g => `<a href="#/p/${P.p.id}/${lastTab[P.p.id + g.k] || g.tabs[0]}" class="${g === grp ? 'on' : ''}"><i>${g.i}</i>${g.l}</a>`).join('')}</nav>`;
+  $app.innerHTML = topbar(P.p.address, '#/', `<a class="icon-btn" href="#/p/${P.p.id}/edit" aria-label="Edit">✎</a>`) + sub + `<main class="pad has-bnav ${tab === 'works' ? 'has-wbar' : ''}" id="tab"></main>` + bottom;
   const el = document.getElementById('tab');
   const fn = { overview: tabOverview, rooms: tabRooms, plan: tabPlan, works: tabWorks, builders: tabBuilders, deal: tabDeal, snags: tabSnags, utilities: tabUtilities, checks: tabChecks, photos: tabPhotos, report: tabReport }[tab] || tabOverview;
   await fn(P, el);
@@ -260,11 +300,20 @@ async function tabOverview(P, el) {
   const utilDone = P.utils.filter(u => u.location).length;
   const issues = Object.values(P.p.checks || {}).filter(c => c.s === 'issue').length;
   const budget = num(P.p.budget);
-  const next = [];
-  if (missing) next.push(`<a href="#/p/${P.p.id}/rooms">${missing} viewing photo${missing > 1 ? 's' : ''} still to take</a>`);
-  if (unsized) next.push(`<a href="#/p/${P.p.id}/rooms">${unsized} room${unsized > 1 ? 's' : ''} not measured</a>`);
-  if (utilDone < 6) next.push(`<a href="#/p/${P.p.id}/utilities">Record where the stopcock, meters, fuse board and boiler are</a>`);
-  if (!P.works.length) next.push(`<a href="#/p/${P.p.id}/works">Build the schedule of works</a>`);
+  const next = [], go = (tab, n, text, tone = '') => next.push(`<a class="todo-row ${tone}" href="#/p/${P.p.id}/${tab}">${n !== '' ? `<b>${n}</b>` : '<b>•</b>'}<span>${text}</span><i>›</i></a>`);
+  const allChecks = VIEWING_CHECKS.reduce((s, [, items]) => s + items.length, 0), answered = Object.values(P.p.checks || {}).filter(c => c.s).length;
+  const after = ['bought', 'works', 'let'].includes(P.p.status);
+  if (unsized) go('rooms', unsized, `room${unsized > 1 ? 's' : ''} not measured`);
+  if (missing) go('rooms', missing, `viewing photo${missing > 1 ? 's' : ''} still to take`);
+  if (allChecks - answered > 0 && !after) go('checks', allChecks - answered, 'viewing checks not answered');
+  if (issues) go('checks', issues, `issue${issues > 1 ? 's' : ''} flagged on the checklist`, 'bad');
+  if (UTILITY_TYPES.length - utilDone > 0) go('utilities', UTILITY_TYPES.length - utilDone, `utilit${UTILITY_TYPES.length - utilDone > 1 ? 'ies' : 'y'} not located yet`);
+  if (!P.works.length) go('works', '', 'Build the schedule of works');
+  if (!num(P.p.price) || !P.p.deal?.gdv) go('deal', '', 'Run the deal numbers for a go / no-go');
+  if (after && P.works.length && !P.p.contractor) go('builders', '', 'Choose a builder (add quotes in Builders)');
+  if (after && !P.p.worksStart) go('edit', '', 'Set the works start date for the programme');
+  const openSnags = after ? (await db.byProp('snags', P.p.id).catch(() => [])).filter(x => x.status === 'open').length : 0;
+  if (openSnags) go('snags', openSnags, `open snag${openSnags > 1 ? 's' : ''}`, 'bad');
   el.innerHTML = `
   <div class="stats">
     <div class="stat"><span>${P.rooms.length}</span>rooms</div>
@@ -274,7 +323,7 @@ async function tabOverview(P, el) {
     <div class="stat ${issues ? 'bad' : ''}"><span>${issues}</span>issues flagged</div>
     <div class="stat"><span>${utilDone}/${UTILITY_TYPES.length}</span>utilities found</div>
   </div>
-  ${next.length ? `<h3>Still to do</h3><ul class="todo">${next.map(n => `<li>${n}</li>`).join('')}</ul>` : `<p class="ok">All the basics are captured.</p>`}
+  ${next.length ? `<h3>Still to do</h3><div class="todo-list">${next.join('')}</div>` : `<p class="ok">All the basics are captured.</p>`}
   <div class="kv">
     ${P.p.postcode ? `<div><span>Postcode</span>${esc(P.p.postcode)}</div>` : ''}
     <div><span>Status</span>${statusLabel(P.p.status)}</div>
@@ -329,7 +378,7 @@ async function renderRoom(P, rid) {
   const rw = P.works.filter(w => w.roomId === r.id);
   const idx = P.rooms.indexOf(r), nextR = P.rooms[idx + 1];
   $app.innerHTML = topbar(r.name, `#/p/${P.p.id}/rooms`, nextR ? `<a class="icon-btn txt" href="#/p/${P.p.id}/r/${nextR.id}">Next ›</a>` : '') + `
-  <main class="pad">
+  <main class="pad has-rbar">
     <section>
       <h3>Measurements</h3>
       <form id="rf" class="form">
@@ -374,8 +423,9 @@ async function renderRoom(P, rid) {
       <div class="btnrow"><select id="addwork"><option value="">+ Add item…</option>${WORK_ITEMS.filter(w => w.scope !== 'house').map(w => `<option value="${w.key}">${esc(w.desc)} (${gbp(rates[w.key])}/${w.unit})</option>`).join('')}</select>
       <button class="btn small" id="stdpack">Add standard refurb items</button></div>
     </section>
-    ${nextR ? `<a class="btn primary block" href="#/p/${P.p.id}/r/${nextR.id}">Next room: ${esc(nextR.name)} ›</a>` : `<a class="btn primary block" href="#/p/${P.p.id}/utilities">Done with rooms: record utilities ›</a>`}
-  </main>`;
+  </main>
+  <div class="rbar"><span>${(() => { const m = missingPrompts(r, P.photos).length, tot = prompts.length; return `${d.has ? '📐 ✓' : '<b class="warn">📐 size</b>'} · ${m ? `<b class="warn">📷 ${tot - m}/${tot}</b>` : `📷 ${tot}/${tot} ✓`}`; })()}</span>
+    ${nextR ? `<a class="btn primary small" href="#/p/${P.p.id}/r/${nextR.id}">Next: ${esc(nextR.name)} ›</a>` : `<a class="btn primary small" href="#/p/${P.p.id}/utilities">Utilities ›</a>`}</div>`;
 
   const form = document.getElementById('rf');
   const showDims = () => {
@@ -429,23 +479,26 @@ async function renderRoom(P, rid) {
 function worksList(ws, room, rates, showRoom) {
   if (!ws.length) return `<p class="muted">No items yet.</p>`;
   return `<div class="works">${ws.map(w => {
-    const q = workQty(w, room), t = q * num(w.rate);
-    return `<div class="witem ${w.status}" data-wid="${w.id}">
-      <div class="wmain"><input class="wdesc" value="${esc(w.desc)}" data-f="desc"><span class="wtot">${gbp(t)}</span></div>
+    const q = workQty(w, room), t = q * num(w.rate), pr = w.priority || 'essential';
+    return `<details class="witem ${w.status}" data-wid="${w.id}" ${openW.has(w.id) ? 'open' : ''}>
+      <summary class="wrow"><span class="dot ${pr}" title="${pr}"></span><span class="wname">${esc(w.desc)}<small>${f2(q).replace(/\.00$/, '')} ${esc(w.unit)} @ ${gbp(num(w.rate))}${w.status !== 'planned' ? ` · <b class="st ${w.status}">${w.status}</b>` : ''}</small></span><span class="wtot">${gbp(t)}</span></summary>
+      <div class="wedit">
+      <input class="wdesc" value="${esc(w.desc)}" data-f="desc" aria-label="Description">
       <div class="wsub">
         <label>Qty<input inputmode="decimal" data-f="qty" value="${w.qtyMode === 'auto' ? f2(q) : esc(w.qty)}" ${w.qtyMode === 'auto' ? 'title="Auto from room size. Edit to override."' : ''}></label><span>${esc(w.unit)}${w.qtyMode === 'auto' ? ' <i>auto</i>' : ''}</span>
         <label>@ £<input inputmode="decimal" data-f="rate" value="${esc(w.rate)}"></label>
-        <button class="x" data-del="${w.id}" aria-label="Remove">✕</button>
       </div>
       <div class="wsub">
         <select data-f="status">${['planned', 'quoted', 'done'].map(s => `<option ${w.status === s ? 'selected' : ''}>${s}</option>`).join('')}</select>
         <select data-f="priority" class="prio ${w.priority || 'essential'}">${PRIORITIES.map(([k, l]) => `<option value="${k}" ${(w.priority || 'essential') === k ? 'selected' : ''}>${l}</option>`).join('')}</select>
         <select data-f="phase">${PHASES.map(ph => `<option value="${ph.k}" ${phaseOf(w) === ph.k ? 'selected' : ''}>${ph.short}</option>`).join('')}</select>
-      </div></div>`;
+      </div>
+      <button class="btn small danger" data-del="${w.id}">Delete item</button></div></details>`;
   }).join('')}</div>`;
 }
 function bindWorks(P, ws, room, rates, container, roomOf) {
   const root = container();
+  if (!root) return;
   root.onchange = async e => {
     const row = e.target.closest('[data-wid]'); if (!row) return;
     const w = ws.find(x => x.id === row.dataset.wid); const f = e.target.dataset.f;
@@ -457,8 +510,11 @@ function bindWorks(P, ws, room, rates, container, roomOf) {
   };
   root.onclick = async e => {
     const id = e.target.dataset?.del; if (!id) return;
-    await db.del('works', id); render();
+    const w = ws.find(x => x.id === id); openW.delete(id);
+    if (w) await delUndo('works', w, 'Item');
   };
+  root.addEventListener('toggle', e => { const d = e.target; if (d.dataset?.wid) d.open ? openW.add(d.dataset.wid) : openW.delete(d.dataset.wid);
+    if (d.dataset?.wroom && !(wf.st !== 'all' || wf.pr)) { d.open ? openRooms.add(d.dataset.wroom) : openRooms.delete(d.dataset.wroom); const b = document.getElementById('wexp'); if (b) b.textContent = openRooms.size ? 'Fold all' : 'Open all'; } }, true);
 }
 let workSeq = 0;
 async function addWork(P, key, roomId, rates, extra = {}) {
@@ -489,8 +545,11 @@ async function addStandardPack(P, r, rates) {
 }
 const HOUSE_STD = ['rewire', 'boiler', 'ch', 'skip', 'clear', 'eicr', 'gsc', 'epc', 'clean'];
 
+const wf = { st: 'all', pr: '' };
 async function tabWorks(P, el) {
   const rates = await getRates(), prefs = await getPrefs();
+  const keep = w => (wf.st === 'all' || (wf.st === 'todo' ? w.status === 'planned' : w.status === wf.st)) && (!wf.pr || (w.priority || 'essential') === wf.pr);
+  const filtering = wf.st !== 'all' || !!wf.pr;
   const t = worksTotals(P, prefs);
   const budget = num(P.p.budget);
   const house = P.works.filter(w => !w.roomId);
@@ -506,11 +565,20 @@ async function tabWorks(P, el) {
   </div>
   <p class="hint">Rates are rough Liverpool guide prices. Replace them with your builders' quotes (tap the £ figure), or change the defaults in Settings. Quantities marked <i>auto</i> come from the room sizes.</p>
   <button class="btn ${P.works.length ? '' : 'primary'} block" id="genall">${P.works.length ? 'Add standard items to rooms that are missing them' : 'Generate a full schedule from the rooms'}</button>
-  <h3>Whole house</h3>
-  <div id="hw">${worksList(house, null, rates)}</div>
-  <div class="btnrow"><select id="addhouse"><option value="">+ Add whole-house item…</option>${WORK_ITEMS.filter(w => w.scope !== 'room').map(w => `<option value="${w.key}">${esc(w.desc)} (${gbp(rates[w.key])})</option>`).join('')}</select></div>
-  ${P.rooms.map(r => { const rw = P.works.filter(w => w.roomId === r.id); const st = rw.reduce((s, w) => s + workQty(w, r) * num(w.rate), 0);
-    return `<h3><a href="#/p/${P.p.id}/r/${r.id}">${esc(r.name)}</a> <small class="muted">${gbp(st)}</small></h3><div data-room="${r.id}">${worksList(rw, r, rates)}</div>`; }).join('')}
+  ${P.works.length ? `<div class="wfilter"><div class="seg" id="wst">${[['all', 'All'], ['todo', 'To do'], ['quoted', 'Quoted'], ['done', 'Done']].map(([k, l]) => `<button data-v="${k}" class="${wf.st === k ? 'on' : ''}">${l}</button>`).join('')}</div>
+    <select id="wpr"><option value="">Any priority</option>${PRIORITIES.map(([k, l]) => `<option value="${k}" ${wf.pr === k ? 'selected' : ''}>${l}</option>`).join('')}</select>
+    <button class="btn small" id="wexp">${openRooms.size ? 'Fold all' : 'Open all'}</button></div>` : ''}
+  <div id="wgroups">
+  ${[{ id: 'house', name: 'Whole house', ws: house, r: null }, ...P.rooms.map(r => ({ id: r.id, name: r.name, ws: P.works.filter(w => w.roomId === r.id), r }))].map(g => {
+    const all = g.ws, shown = all.filter(keep), st = all.reduce((s, w) => s + workQty(w, g.r) * num(w.rate), 0);
+    if (!all.length && g.r) return '';
+    if (filtering && !shown.length) return '';
+    return `<details class="wroom" data-wroom="${g.id}" ${openRooms.has(g.id) || filtering ? 'open' : ''}><summary><b>${esc(g.name)}</b><span class="muted">${all.length} item${all.length === 1 ? '' : 's'}</span><span class="wtot">${gbp(st)}</span></summary>
+      <div ${g.r ? `data-room="${g.id}"` : 'id="hw"'}>${worksList(shown, g.r, rates)}</div>
+      ${g.r ? `<a class="btn small" href="#/p/${P.p.id}/r/${g.id}">Open ${esc(g.name)} ›</a>` : `<div class="btnrow"><select id="addhouse"><option value="">+ Add whole-house item…</option>${WORK_ITEMS.filter(w => w.scope !== 'room').map(w => `<option value="${w.key}">${esc(w.desc)} (${gbp(rates[w.key])})</option>`).join('')}</select></div>`}
+    </details>`; }).join('')}
+  </div>
+  <div class="wbar"><span>Total incl. ${prefs.contingency}% contingency</span><b>${gbp(t.total)}</b>${budget ? `<small class="${t.total > budget ? 'bad' : 'okc'}">${t.total > budget ? 'over' : 'under'} by ${gbp(Math.abs(budget - t.total))}</small>` : ''}</div>
   ${Object.keys(byTrade).length ? `<h3>By trade</h3><div class="kv">${Object.entries(byTrade).sort((a, b) => b[1] - a[1]).map(([k, v]) => `<div><span>${esc(k)}</span>${gbp(v)}</div>`).join('')}</div>` : ''}
   ${P.works.length ? programmeHtml(P, prefs, roomById) : ''}
   ${P.works.length && materials(P).length ? `<details class="card"><summary><b>Materials list</b> (from room sizes)</summary>${materialsHtml(P)}<p class="hint">Rough take-off for ordering and checking builder quotes. Allow for waste and confirm on site.</p></details>` : ''}
@@ -523,9 +591,14 @@ async function tabWorks(P, el) {
     for (const r of P.rooms) n += await addStandardPack(P, r, rates);
     toast(`${n} items added. Delete what you don't need.`); render();
   };
-  bindWorks(P, house, null, rates, () => document.getElementById('hw'));
-  for (const r of P.rooms) bindWorks(P, P.works.filter(w => w.roomId === r.id), r, rates, () => el.querySelector(`[data-room="${r.id}"]`));
-  document.getElementById('addhouse').onchange = async e => { if (e.target.value) { await addWork(P, e.target.value, null, rates); render(); } };
+  if (P.works.length) {
+    if (!el.isConnected) return; // a newer render replaced this page
+    bindWorks(P, P.works, null, rates, () => el.querySelector('#wgroups'));
+    el.querySelectorAll('#wst [data-v]').forEach(b => b.onclick = () => { wf.st = b.dataset.v; render(); });
+    el.querySelector('#wpr').onchange = e => { wf.pr = e.target.value; render(); };
+    el.querySelector('#wexp').onclick = () => { if (openRooms.size) openRooms.clear(); else { openRooms.add('house'); P.rooms.forEach(r => openRooms.add(r.id)); } render(); };
+  }
+  const ah = document.getElementById('addhouse'); if (ah) ah.onchange = async e => { if (e.target.value) { await addWork(P, e.target.value, null, rates); render(); } };
 }
 
 // ---------- floor plan ----------
@@ -625,16 +698,19 @@ async function tabPlan(P, el) {
 async function tabUtilities(P, el) {
   const byType = Object.fromEntries(P.utils.map(u => [u.type, u]));
   el.innerHTML = `<p class="hint">Record where everything is, with a photo. Take meter readings on completion day and again when a tenant moves in.</p>
-  <div class="utils">${UTILITY_TYPES.map(t => { const u = byType[t.key] || {}; const ph = P.photos.filter(p => p.utilityId === t.key);
-    return `<div class="card util ${u.location ? 'done' : ''}" data-ut="${t.key}">
-      <div class="ut-head"><b>${t.label}</b>${u.location ? '<span class="okc">✓</span>' : ''}</div>
+  ${['found', 'missing'].map(sec => { const ts = UTILITY_TYPES.filter(t => !!byType[t.key]?.location === (sec === 'found')); if (!ts.length) return '';
+  return `<h3>${sec === 'found' ? `Located (${ts.length})` : `Not found yet (${ts.length})`}</h3>
+  <div class="utils">${ts.map(t => { const u = byType[t.key] || {}; const ph = P.photos.filter(p => p.utilityId === t.key); const rn = P.rooms.find(r => r.id === u.roomId)?.name;
+    return `<details class="card util ${u.location ? 'done' : ''}" data-ut="${t.key}" ${openU.has(t.key) ? 'open' : ''}>
+      <summary class="ut-sum">${ph[0] ? `<img src="${photoUrl(ph[ph.length - 1])}" alt="">` : `<span class="ut-ico">${u.location ? '✓' : '+'}</span>`}<span><b>${t.label}</b><small>${u.location ? esc([rn, u.location].filter(Boolean).join(' · ')) : 'Tap to record where it is'}${u.reading ? ` · reading ${esc(u.reading)}` : ''}</small></span></summary>
       <div class="row2"><label>Room<select data-f="roomId"><option value="">—</option>${P.rooms.map(r => `<option value="${r.id}" ${u.roomId === r.id ? 'selected' : ''}>${esc(r.name)}</option>`).join('')}</select></label>
       <label>Where exactly<input data-f="location" value="${esc(u.location || '')}" placeholder="e.g. under kitchen sink"></label></div>
       ${t.meter ? `<div class="row3"><label>Serial no.<input data-f="serial" value="${esc(u.serial || '')}"></label><label>Reading<input data-f="reading" inputmode="decimal" value="${esc(u.reading || '')}"></label><label>Date<input type="date" data-f="readingDate" value="${esc(u.readingDate || '')}"></label></div>` : ''}
       ${t.key === 'boiler' ? `<div class="row2"><label>Make / model<input data-f="model" value="${esc(u.model || '')}"></label><label>Age / year<input data-f="age" value="${esc(u.age || '')}"></label></div>` : ''}
       <label>Notes<input data-f="notes" value="${esc(u.notes || '')}"></label>
       <div class="thumbs">${ph.map(p => `<img src="${photoUrl(p)}" data-view="${p.id}" alt="">`).join('')}<button class="shoot sm" data-shoot="${t.key}">📷</button></div>
-    </div>`; }).join('')}</div>`;
+    </details>`; }).join('')}</div>`; }).join('')}`;
+  el.addEventListener('toggle', e => { const k = e.target.dataset?.ut; if (k) e.target.open ? openU.add(k) : openU.delete(k); }, true);
   el.onchange = async e => {
     const card = e.target.closest('[data-ut]'); if (!card || !e.target.dataset.f) return;
     const key = card.dataset.ut;
@@ -655,17 +731,22 @@ async function tabUtilities(P, el) {
 // ---------- checks ----------
 async function tabChecks(P, el) {
   const checks = P.p.checks || (P.p.checks = {}), comp = P.p.compliance || (P.p.compliance = {});
-  el.innerHTML = `<h3>Viewing checklist</h3><p class="hint">Tap ✓ fine, ! issue, or – not applicable. Add a note for anything flagged.</p>
-  ${VIEWING_CHECKS.map(([grp, items]) => `<h4>${grp}</h4>${items.map(it => { const k = grp + '|' + it, c = checks[k] || {};
+  const tot = VIEWING_CHECKS.reduce((s, [, items]) => s + items.length, 0), done = Object.values(checks).filter(c => c.s).length, nIss = Object.values(checks).filter(c => c.s === 'issue').length;
+  const show = (k, c) => chkKeep.has(k) || (routeState.chk === 'issues' ? c.s === 'issue' : routeState.chk === 'todo' ? !c.s : true);
+  el.innerHTML = `<h3>Viewing checklist <small class="muted">${done} of ${tot} answered</small></h3><p class="hint">Tap ✓ fine, ! issue, or – not applicable. Add a note for anything flagged.</p>
+  <div class="seg" id="chkf">${[['all', 'All'], ['todo', `Not answered (${tot - done})`], ['issues', `Issues (${nIss})`]].map(([k, l]) => `<button data-v="${k}" class="${(routeState.chk || 'all') === k ? 'on' : ''}">${l}</button>`).join('')}</div>
+  ${VIEWING_CHECKS.map(([grp, items]) => { const its = items.filter(it => show(grp + '|' + it, checks[grp + '|' + it] || {})); return its.length ? `<h4>${grp}</h4>${its.map(it => { const k = grp + '|' + it, c = checks[k] || {};
     return `<div class="chk ${c.s || ''}" data-k="${esc(k)}"><span>${esc(it)}</span><div class="tri">${[['ok', '✓'], ['issue', '!'], ['na', '–']].map(([s, l]) => `<button data-s="${s}" class="${c.s === s ? 'on' : ''}">${l}</button>`).join('')}</div>
-    ${c.s === 'issue' || c.note ? `<input class="cnote" placeholder="Note" value="${esc(c.note || '')}">` : ''}</div>`; }).join('')}`).join('')}
+    ${c.s === 'issue' || c.note ? `<input class="cnote" placeholder="Note" value="${esc(c.note || '')}">` : ''}</div>`; }).join('')}` : ''; }).join('')}
   <h3>Compliance (after purchase)</h3>
   ${COMPLIANCE.map(c => { const v = comp[c.key] || {}; return `<div class="chk comp ${v.s || ''}" data-c="${c.key}"><span>${esc(c.label)}</span>
     <div class="row2"><select data-f="s">${[['', 'To do'], ['done', 'Done'], ['na', 'N/A']].map(([s, l]) => `<option value="${s}" ${(v.s || '') === s ? 'selected' : ''}>${l}</option>`).join('')}</select>
     <input type="date" data-f="date" value="${esc(v.date || '')}" title="Date done / expiry"></div></div>`; }).join('')}
   <p class="hint">Use the date for the certificate date. This is a reminder list, not legal advice.</p>`;
+  el.querySelectorAll('#chkf [data-v]').forEach(b => b.onclick = () => { routeState.chk = b.dataset.v; chkKeep.clear(); render(); });
   el.onclick = async e => {
     const b = e.target.closest('.tri button'); if (!b) return;
+    chkKeep.add(b.closest('[data-k]')?.dataset.k); // keep the row on screen while filtered, so a note can be added
     const k = b.closest('[data-k]').dataset.k; const c = checks[k] || (checks[k] = {});
     c.s = c.s === b.dataset.s ? '' : b.dataset.s; await saveProp(P, ['checks']); render();
   };
@@ -1269,7 +1350,7 @@ async function tabSnags(P, el) {
   };
   el.querySelectorAll('[data-act]').forEach(b => b.onclick = async () => {
     const s = snags.find(x => x.id === b.closest('[data-sid]').dataset.sid), a = b.dataset.act;
-    if (a === 'del') { if (!confirm('Delete this snag?')) return; await db.del('snags', s.id); return render(); }
+    if (a === 'del') return delUndo('snags', s, 'Snag');
     if (a === 'fixed') { s.status = 'fixed'; s.fixedAt = new Date().toISOString(); }
     if (a === 'sign') { s.status = 'signed'; s.signedAt = new Date().toISOString(); }
     if (a === 'reopen') { s.status = 'open'; }
@@ -1346,7 +1427,7 @@ async function tabBuilders(P, el) {
     e.preventDefault(); const fd = Object.fromEntries(new FormData(e.target));
     pays.push({ id: uid(), date: fd.date, amount: num(fd.amount), desc: fd.desc, builderId: fd.builderId || null }); await save(); render();
   };
-  el.querySelectorAll('[data-pdel]').forEach(b => b.onclick = async () => { if (!confirm('Delete this payment?')) return; P.p.payments = pays.filter(x => x.id !== b.dataset.pdel); await save(); render(); });
+  el.querySelectorAll('[data-pdel]').forEach(b => b.onclick = async () => { const gone = pays.find(x => x.id === b.dataset.pdel); P.p.payments = pays.filter(x => x !== gone); await save(); render(); toast('Payment deleted', { label: 'Undo', fn: async () => { const cur = await db.get('properties', P.p.id); if (!cur) return; cur.payments = [...(cur.payments || []), gone]; await db.put('properties', cur); render(); } }); });
 }
 
 function quoteSections(P) { return ['house', ...P.rooms.filter(r => P.works.some(w => w.roomId === r.id)).map(r => r.id)]; }

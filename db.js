@@ -72,6 +72,7 @@ export const db = {
   patch: (s, id, fields) => tx([s], 'readwrite', async t => { const os = t.objectStore(s); const cur = await req(os.get(id)); if (cur) os.put({ ...cur, ...fields }); }),
   dropQueued: (key) => tx(['outbox'], 'readwrite', t => req(t.objectStore('outbox').delete(key))),
   clear: (s) => tx([s], 'readwrite', t => req(t.objectStore(s).clear())),
+  pending: (key) => tx(['outbox'], 'readonly', t => req(t.objectStore('outbox').get(key))),
   outbox: () => tx(['outbox'], 'readonly', t => req(t.objectStore('outbox').getAll())),
   unqueue: (key, at) => tx(['outbox'], 'readwrite', async t => {
     const os = t.objectStore('outbox'); const cur = await req(os.get(key));

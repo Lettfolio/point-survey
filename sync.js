@@ -103,7 +103,6 @@ async function pull() {
   const a = await getAuth(); const me = a.user.id;
   const cursorKey = await userKey('syncCursor');
   const cursor = (await db.get('settings', cursorKey))?.at || '1970-01-01T00:00:00Z';
-  const pendingItems = Object.fromEntries((await db.outbox()).map(o => [o.key, o]));
   // re-read a few seconds of overlap so rows committed late aren't missed (re-applying is harmless)
   let last = cursor === '1970-01-01T00:00:00Z' ? cursor : new Date(new Date(cursor).getTime() - 5000).toISOString();
   let maxSeen = cursor, changed = 0;
@@ -113,7 +112,7 @@ async function pull() {
     for (const row of rows) {
       last = row.updated_at; if (row.updated_at > maxSeen) maxSeen = row.updated_at;
       if (row.store !== 'settings' && !SYNCED.has(row.store)) continue;
-      const key = row.store + ':' + row.id, pend = pendingItems[key];
+      const key = row.store + ':' + row.id, pend = await db.pending(key); // re-read: the user may have just undone a delete
       const local = await db.get(row.store, row.id);
       if (row.deleted) {
         if (pend && !pend.deleted) continue; // edited here since: keep it (it will be re-uploaded)
