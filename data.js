@@ -57,6 +57,17 @@ export const WORK_ITEMS = [
   { key: 'skip',     desc: 'Skips and waste removal',                  unit: 'each', q: 'each', rate: 320,  trade: 'Labour',      scope: 'house' },
   { key: 'clear',    desc: 'House clearance',                          unit: 'item', q: 'each', rate: 600,  trade: 'Labour',      scope: 'house' },
   { key: 'yard',     desc: 'Yard / boundary wall repairs',             unit: 'item', q: 'each', rate: 800,  trade: 'Builder',     scope: 'house' },
+  // Outside the house (offered in the Exterior room and under Whole house)
+  { key: 'scaffold', desc: 'Scaffold to one elevation',                unit: 'each', q: 'each', rate: 900,  trade: 'Scaffolder',  scope: 'ext' },
+  { key: 'chimney',  desc: 'Chimney stack: repoint, rebed or cap pots', unit: 'item', q: 'each', rate: 750, trade: 'Roofer',      scope: 'ext' },
+  { key: 'flashing', desc: 'Renew lead flashings',                     unit: 'item', q: 'each', rate: 450,  trade: 'Roofer',      scope: 'ext' },
+  { key: 'reroof',   desc: 'Strip and re-slate main roof',             unit: 'm²', q: 'manual', rate: 95,  trade: 'Roofer',      scope: 'ext' },
+  { key: 'flatroof', desc: 'Rear extension flat roof (GRP)',           unit: 'm²', q: 'manual', rate: 110, trade: 'Roofer',      scope: 'ext' },
+  { key: 'castgut',  desc: 'Replace cast-iron gutter with uPVC',       unit: 'm',  q: 'manual', rate: 40,  trade: 'Roofer',      scope: 'ext' },
+  { key: 'repoint',  desc: 'Repoint brickwork (lime mortar)',          unit: 'm²', q: 'manual', rate: 45,  trade: 'Builder',     scope: 'ext' },
+  { key: 'lintel',   desc: 'Replace lintel over opening',              unit: 'each', q: 'each', rate: 450, trade: 'Builder',     scope: 'ext' },
+  { key: 'ground',   desc: 'Lower ground level, clear airbricks',      unit: 'item', q: 'each', rate: 400,  trade: 'Builder',     scope: 'ext' },
+  { key: 'render',   desc: 'Front wall / render repairs',              unit: 'm²', q: 'manual', rate: 55,  trade: 'Builder',     scope: 'ext' },
   { key: 'loftins',  desc: 'Loft insulation to 270mm',                 unit: 'item', q: 'each', rate: 450,  trade: 'Labour',      scope: 'house' },
   { key: 'eicr',     desc: 'EICR certificate',                         unit: 'item', q: 'each', rate: 150,  trade: 'Electrician', scope: 'house' },
   { key: 'gsc',      desc: 'Gas safety certificate',                   unit: 'item', q: 'each', rate: 70,   trade: 'Heating',     scope: 'house' },
@@ -89,9 +100,9 @@ export const VIEWING_CHECKS = [
 ];
 
 export const COMPLIANCE = [
-  { key: 'gsc',   label: 'Gas safety certificate (annual)' },
-  { key: 'eicr',  label: 'EICR (every 5 years)' },
-  { key: 'epc',   label: 'EPC (E or above to let)' },
+  { key: 'gsc',   label: 'Gas safety certificate (annual)' , months: 12 },
+  { key: 'eicr',  label: 'EICR (every 5 years)' , months: 60 },
+  { key: 'epc',   label: 'EPC (E or above to let)' , months: 120 },
   { key: 'alarms',label: 'Smoke alarm each storey, CO alarm by fixed combustion appliances' },
   { key: 'licence', label: 'Selective licence applied / granted' },
   { key: 'legionella', label: 'Legionella risk assessment' },
