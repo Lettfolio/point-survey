@@ -6,6 +6,7 @@ import Anthropic from "npm:@anthropic-ai/sdk@1.20.0";
 
 const SUPABASE_URL = Deno.env.get("SUPABASE_URL")!;
 const ANON = Deno.env.get("SUPABASE_ANON_KEY")!;
+const SERVICE = Deno.env.get("SUPABASE_SERVICE_ROLE_KEY") || "";
 const MODEL = "claude-opus-5-5";
 const MAX_IMAGES = 4;
 const MAX_B64 = 2_800_000; // about 2 MB per image after base64
@@ -129,6 +130,20 @@ Deno.serve(async (req) => {
   if (!key) return json({ error: "AI reading isn't set up yet: the Anthropic API key is missing on the server." }, 503);
   const client = new Anthropic({ apiKey: key, timeout: 110_000, maxRetries: 1 }); // finish inside the function's time limit
 
+  // A read that fails on the AI side gives its place in the daily cap back. Only this function can do that
+  // (service role); the caller is already verified by ps_ai_take, so the token's subject is trusted here.
+  let refunded = false;
+  const refund = async () => {
+    if (refunded || !SERVICE) return; refunded = true;
+    try {
+      const sub = JSON.parse(atob(auth.slice(7).split(".")[1].replace(/-/g, "+").replace(/_/g, "/"))).sub;
+      if (!/^[0-9a-f-]{36}$/.test(sub)) return;
+      const h = { apikey: SERVICE, Authorization: `Bearer ${SERVICE}` };
+      const last = await (await fetch(`${SUPABASE_URL}/rest/v1/ps_ai_log?owner=eq.${sub}&select=id&order=id.desc&limit=1`, { headers: h })).json();
+      if (last?.[0]?.id) await fetch(`${SUPABASE_URL}/rest/v1/ps_ai_log?id=eq.${last[0].id}`, { method: "DELETE", headers: h });
+    } catch (e) { console.error("refund", e); }
+  };
+
   // Allow-list check, daily cap and log, all as the signed-in user.
   const take = await fetch(`${SUPABASE_URL}/rest/v1/rpc/ps_ai_take`, {
     method: "POST",
@@ -163,21 +178,23 @@ Deno.serve(async (req) => {
         ],
       }],
     } as any);
-    if (response.stop_reason === "refusal") return json({ error: "The AI declined to read this image." }, 422);
-    if (response.stop_reason === "max_tokens") return json({ error: "The answer was too long. Try fewer photos." }, 422);
+    const fail = async (msg: string, status: number) => { await refund(); return json({ error: msg }, status); };
+    if (response.stop_reason === "refusal") return await fail("The AI declined to read this image.", 422);
+    if (response.stop_reason === "max_tokens") return await fail("The answer was too long. Try fewer photos.", 422);
     const text = (response.content || []).filter((b: any) => b.type === "text").map((b: any) => b.text).join("");
     let result: unknown;
-    try { result = JSON.parse(text); } catch { return json({ error: "The AI's answer couldn't be read. Try again." }, 502); }
+    try { result = JSON.parse(text); } catch { return await fail("The AI's answer couldn't be read. Try again.", 502); }
     const r: any = result;
     if (mode === "plan") {
-      if (!r || !Array.isArray(r.rooms)) return json({ error: "The AI's answer couldn't be read. Try again." }, 502);
+      if (!r || !Array.isArray(r.rooms)) return await fail("The AI's answer couldn't be read. Try again.", 502);
       r.rooms = r.rooms.slice(0, 40); r.notes = clip(r.notes, 300);
     } else {
-      if (!r || !Array.isArray(r.observations) || !Array.isArray(r.works)) return json({ error: "The AI's answer couldn't be read. Try again." }, 502);
+      if (!r || !Array.isArray(r.observations) || !Array.isArray(r.works)) return await fail("The AI's answer couldn't be read. Try again.", 502);
       r.observations = r.observations.slice(0, 8).map((o: unknown) => clip(o, 120)); r.works = r.works.slice(0, 8);
     }
     return json({ result, usage: { input: response.usage?.input_tokens, output: response.usage?.output_tokens } });
   } catch (e) {
+    await refund();
     if (e instanceof Anthropic.RateLimitError) return json({ error: "The AI service is busy. Try again in a minute." }, 429);
     if (e instanceof Anthropic.AuthenticationError) return json({ error: "The server's Anthropic API key was rejected." }, 503);
     if (e instanceof Anthropic.APIError) { console.error("anthropic", e.status, e.message); return json({ error: `AI service error (${e.status ?? "?"})` }, 502); }
