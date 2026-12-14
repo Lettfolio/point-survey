@@ -11,9 +11,11 @@ create table if not exists public.ps_ai_log (
 create index if not exists ps_ai_log_owner_created on public.ps_ai_log (owner, created_at);
 alter table public.ps_ai_log enable row level security;
 
-create or replace function public.ps_ai_take(p_mode text, p_images int) returns int
+-- Returns the id of the log row, so the edge function can give back exactly this read if the AI call fails.
+drop function if exists public.ps_ai_take(text, int);
+create function public.ps_ai_take(p_mode text, p_images int) returns bigint
 language plpgsql security definer set search_path = '' as $$
-declare used int; cap constant int := 100;
+declare used int; new_id bigint; cap constant int := 100;
 begin
   if auth.uid() is null or not public.ps_is_allowed() then
     raise exception 'not allowed' using errcode = '42501';
@@ -22,8 +24,8 @@ begin
   perform pg_advisory_xact_lock(hashtext('ps_ai:' || auth.uid()::text)); -- one count-and-insert at a time per user
   select count(*) into used from public.ps_ai_log where owner = auth.uid() and created_at > now() - interval '1 day';
   if used >= cap then raise exception 'daily limit reached' using errcode = 'P0001'; end if;
-  insert into public.ps_ai_log (owner, mode, images) values (auth.uid(), p_mode, greatest(1, least(p_images, 10)));
-  return cap - used - 1;
+  insert into public.ps_ai_log (owner, mode, images) values (auth.uid(), p_mode, greatest(1, least(p_images, 4))) returning id into new_id;
+  return new_id;
 end $$;
 revoke all on function public.ps_ai_take(text, int) from public, anon;
 grant execute on function public.ps_ai_take(text, int) to authenticated;

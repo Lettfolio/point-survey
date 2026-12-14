@@ -131,16 +131,13 @@ Deno.serve(async (req) => {
   const client = new Anthropic({ apiKey: key, timeout: 110_000, maxRetries: 1 }); // finish inside the function's time limit
 
   // A read that fails on the AI side gives its place in the daily cap back. Only this function can do that
-  // (service role); the caller is already verified by ps_ai_take, so the token's subject is trusted here.
-  let refunded = false;
+  // (service role), and only for the log row ps_ai_take created for this request.
+  let refunded = false, logId = 0;
   const refund = async () => {
-    if (refunded || !SERVICE) return; refunded = true;
+    if (refunded || !SERVICE || !logId) return; refunded = true;
     try {
-      const sub = JSON.parse(atob(auth.slice(7).split(".")[1].replace(/-/g, "+").replace(/_/g, "/"))).sub;
-      if (!/^[0-9a-f-]{36}$/.test(sub)) return;
       const h = { apikey: SERVICE, Authorization: `Bearer ${SERVICE}` };
-      const last = await (await fetch(`${SUPABASE_URL}/rest/v1/ps_ai_log?owner=eq.${sub}&select=id&order=id.desc&limit=1`, { headers: h })).json();
-      if (last?.[0]?.id) await fetch(`${SUPABASE_URL}/rest/v1/ps_ai_log?id=eq.${last[0].id}`, { method: "DELETE", headers: h });
+      await fetch(`${SUPABASE_URL}/rest/v1/ps_ai_log?id=eq.${logId}`, { method: "DELETE", headers: h });
     } catch (e) { console.error("refund", e); }
   };
 
@@ -157,6 +154,7 @@ Deno.serve(async (req) => {
     console.error("ps_ai_take", take.status, t.slice(0, 300));
     return json({ error: "Couldn't check your account" }, 502);
   }
+  logId = Number(await take.json().catch(() => 0)) || 0;
 
 
   const ctx = typeof body.context === "object" && body.context ? body.context : {};

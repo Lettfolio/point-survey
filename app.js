@@ -899,7 +899,7 @@ function bindViewer(P) {
       <label>Caption<input id="cap" value="${esc(p.caption)}"></label>
       <label>Stage<select id="stg">${[...STAGES, ['utility', 'Utility'], ['plan', 'Plan'], ['receipt', 'Receipt']].map(([k, l]) => `<option value="${k}" ${p.stage === k ? 'selected' : ''}>${l}</option>`).join('')}</select></label>
       <p class="muted">${dmy(p.created)}</p>
-      ${p.roomId && P.rooms.some(r => r.id === p.roomId) ? `<button class="btn tint block" id="aione">${ic('sparkles')} Suggest notes and works from this photo</button>` : p.stage === 'plan' ? `<button class="btn tint block" id="aiplan">${ic('sparkles')} Read rooms from this plan</button>` : ''}
+      ${p.stage === 'plan' ? `<button class="btn tint block" id="aiplan">${ic('sparkles')} Read rooms from this plan</button>` : p.roomId && P.rooms.some(r => r.id === p.roomId) ? `<button class="btn tint block" id="aione">${ic('sparkles')} Suggest notes and works from this photo</button>` : ''}
       <div class="btnrow grow"><button class="btn" id="mkup">${ic('pencil')} Mark up</button><button class="btn" id="share">${ic('share')} Share</button><button class="btn danger" id="pdel">${ic('trash-2')} Delete</button></div></div>`, true);
     m.querySelector('#mkup').onclick = () => { m.close(); markupPhoto(P, p); };
     const a1 = m.querySelector('#aione'); if (a1) a1.onclick = () => { m.close(); aiSuggestRoom(P, P.rooms.find(r => r.id === p.roomId), [p]); };
