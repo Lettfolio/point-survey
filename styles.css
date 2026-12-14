@@ -562,3 +562,9 @@ h3 > .ic.s { color: var(--muted); }
 .cmpq td:first-child, .cmpq th:first-child { position: sticky; left: 0; background: #fff; z-index: 1; }
 .toolrow { flex-wrap: wrap; overflow: visible; } .toolrow .btn { flex: 1 1 auto; }
 .phead + .pb { break-before: auto; }
+.ic { pointer-events: none; }
+.prompt .re { width: 40px; height: 40px; top: 6px; right: 6px; }
+.seg button, .chips button { min-height: 40px; }
+.wbar { bottom: calc(var(--safe-b) + 59px); }
+.print h3 { break-after: avoid; }
+@media print { .print, .print * { -webkit-print-color-adjust: exact; print-color-adjust: exact; } }
