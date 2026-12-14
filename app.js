@@ -2115,14 +2115,16 @@ async function readScanSizes(P, s, roomId) {
   const sync = () => { nw.hidden = rs.value !== 'new'; const ov = P.rooms.find(x => x.id === rs.value)?.areaOverride; const k = m.querySelector('#sckeep'); k.hidden = irregular || !dnum(ov); m.querySelector('#scold').textContent = ov || ''; }; rs.onchange = sync; sync();
   m.querySelector('.mclose').onclick = () => { m.close(); render(); };
   m.querySelector('#sccancel').onclick = () => { m.close(); render(); };
+  let saving = false;
   f.onsubmit = async ev => {
     ev.preventDefault();
+    if (saving) return; saving = true; f.querySelector('button[type=submit]').disabled = true;
     const fd = Object.fromEntries(new FormData(f));
     let r;
     if (fd.room === 'new') {
       r = { id: uid(), propertyId: P.p.id, name: (fd.name || '').trim() || 'Scanned room', type: fd.type, floor: fd.floor, height: 2.4, order: P.rooms.length };
     } else r = P.rooms.find(x => x.id === fd.room);
-    if (!r) return;
+    if (!r) { saving = false; f.querySelector('button[type=submit]').disabled = false; return; }
     r.length = res.L.toFixed(2); r.width = res.W.toFixed(2); if (res.H > 1.8 && res.H < 5) r.height = res.H.toFixed(2);
     if (irregular && fd.useArea) r.areaOverride = res.area.toFixed(1); else if (irregular || fd.clearArea) r.areaOverride = '';
     if (res.named) { if (res.doors) r.doors = String(res.doors); if (res.windows) r.windows = String(res.windows); }
