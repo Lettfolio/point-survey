@@ -911,7 +911,7 @@ async function tabChecks(P, el) {
   ${COMPLIANCE.map(c => { const v = comp[c.key] || {}; const dd = certDue(c, v); return `<div class="chk comp ${v.s || ''}" data-c="${c.key}"><span>${esc(c.label)}</span>
     <div class="row2"><select data-f="s" aria-label="Status">${[['', 'To do'], ['done', 'Done'], ['na', 'N/A']].map(([s, l]) => `<option value="${s}" ${(v.s || '') === s ? 'selected' : ''}>${l}</option>`).join('')}</select>
     <label class="cdate"><small>${c.months ? 'Issue date (on the certificate)' : 'Date done'}</small><input type="date" data-f="date" value="${esc(v.date || '')}"></label></div>
-    ${c.months ? `<label class="cdate"><small>Reference (certificate, Gas Safe, EPC or licence number)</small><input data-f="ref" value="${esc(v.ref || '')}"></label>` : ''}
+    ${c.months ? `<div class="row2"><label class="cdate"><small>Reference number</small><input data-f="ref" value="${esc(v.ref || '')}"></label><label class="cdate"><small>Expires (only if sooner than ${c.months / 12} yr${c.months > 12 ? 's' : ''})</small><input type="date" data-f="expiry" value="${esc(v.expiry || '')}"></label></div>` : ''}
     ${c.key === 'epc' ? `<div class="row2"><label class="cdate"><small>Rating</small><select data-f="rating" aria-label="EPC rating"><option value="">—</option>${'ABCDEFG'.split('').map(x => `<option ${v.rating === x ? 'selected' : ''}>${x}</option>`).join('')}</select></label><label class="cdate"><small>Floor area on the EPC (m²)</small><input data-f="area" inputmode="decimal" value="${esc(v.area || '')}"></label></div>${epcNote(v, P)}` : ''}
     <p class="cert-due ${dd?.over ? 'bad' : dd?.soon ? 'warn' : ''}">${certDueTxt(dd)}</p></div>`; }).join('')}
   <p class="hint">For certificates, enter the date it was issued, not the expiry: the app works out when it's due. This is a reminder list, not legal advice.</p>`;
@@ -1170,7 +1170,7 @@ async function renderPrint(P, mode) {
 // certificate due dates from the issue date: { due, over, soon }
 function certDue(c, v) {
   if (!c.months || !v?.date || v.s === 'na' || !/^\d{4}-\d{2}-\d{2}$/.test(v.date)) return null;
-  const due = addMonths(v.date, c.months), t = today();
+  const due = /^\d{4}-\d{2}-\d{2}$/.test(v.expiry || '') ? v.expiry : addMonths(v.date, c.months), t = today(); // a shorter term on the certificate wins
   return { due, over: due < t, soon: due >= t && due <= addMonths(t, 2) };
 }
 // EPC: below E can't be let; the government plans C for new tenancies from 2030
@@ -1198,10 +1198,10 @@ function calEvents(P, prefs) {
   }
   for (const x of p.payments || []) add('pay-' + x.id, x.date, `Builder payment ${gbp(num(x.amount))}: ${x.desc || ''}`, 1);
   const c = p.compliance || {};
-  add('gsc', c.gsc?.date && addMonths(c.gsc.date, 12), 'Gas safety certificate due', 30);
-  add('eicr', c.eicr?.date && addMonths(c.eicr.date, 60), 'EICR due (5-yearly)', 60);
-  add('epc', c.epc?.date && addMonths(c.epc.date, 120), 'EPC expires', 60);
-  add('licence', c.licence?.date && addMonths(c.licence.date, 60), 'Selective licence expires: apply to renew', 90);
+  add('gsc', certDue(COMPLIANCE.find(x => x.key === 'gsc'), c.gsc)?.due, 'Gas safety certificate due', 30);
+  add('eicr', certDue(COMPLIANCE.find(x => x.key === 'eicr'), c.eicr)?.due, 'EICR due (5-yearly)', 60);
+  add('epc', certDue(COMPLIANCE.find(x => x.key === 'epc'), c.epc)?.due, 'EPC expires', 60);
+  add('licence', certDue(COMPLIANCE.find(x => x.key === 'licence'), c.licence)?.due, 'Selective licence expires: apply to renew', 90);
   const ct = p.contract; if (ct?.pcDate) add('retention', addMonths(ct.pcDate, num(ct.retentionMonths) || 3), 'Defects period ends: walk round with the builder, then release the retention', 7);
   return ev.sort((a, b) => a.date.localeCompare(b.date)).map(e => ({ ...e, title: `${e.title} · ${p.address}` }));
 }
