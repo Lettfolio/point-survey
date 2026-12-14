@@ -109,7 +109,7 @@ const dnum = v => { const imp = imperialToM(v); if (imp != null) return imp; con
 // A room over 15 m a side (or 150 m² typed in) is a units slip: it's left out of totals and quantities until fixed.
 export function dims(r) {
   const L0 = dnum(r.length), W0 = dnum(r.width), H0 = dnum(r.height), ov0 = dnum(r.areaOverride);
-  const big = L0 > 15 || W0 > 15 || H0 > 5 || ov0 > 150;
+  const big = L0 > 15 || W0 > 15 || ov0 > 150; // a height over 5 m is ignored (2.4 m is used) rather than dropping the room
   const L = big ? 0 : L0, W = big ? 0 : W0, ov = big ? 0 : ov0, H = H0 > 0 && H0 <= 5 ? H0 : 2.4;
   const floor = ov || L * W;
   const perim = L && W ? 2 * (L + W) : floor ? 4 * Math.sqrt(floor) : 0;
@@ -389,7 +389,7 @@ async function tabOverview(P, el) {
   const prefs = await getPrefs();
   const t = worksTotals(P, prefs);
   const gia = P.rooms.filter(r => r.floor !== 'External').reduce((s, r) => s + dims(r).floor, 0);
-  const pStage = defaultStage(P);
+  const pStage = routeState.stage || defaultStage(P);
   const missing = P.rooms.reduce((s, r) => s + missingPrompts(r, P.photos, pStage).length, 0);
   const unsized = P.rooms.filter(r => r.type !== 'external' && !dims(r).has).length;
   const utilDone = P.utils.filter(u => u.location).length;
@@ -544,7 +544,7 @@ async function renderRoom(P, rid) {
   const showDims = () => {
     const x = Object.fromEntries(new FormData(form)); const dd = dims(x);
     if (dd.big) { document.getElementById('dimout').innerHTML = `<span class="bad">Check the units: sizes are in metres (e.g. 3.65), and this looks too big. It's left out of totals and works quantities until it's fixed.</span>`; return; }
-    let warn = '';
+    let warn = dnum(x.height) > 5 ? `<span class="warn">Height looks too big for metres, so 2.4 m is used.</span>` : '';
     if (!warn && isBed && dd.has) warn = dd.floor < ROOM_MIN.single ? `<span class="bad">Below ${ROOM_MIN.single} m² minimum for a bedroom</span>` : dd.floor < ROOM_MIN.double ? `<span class="warn">Single bedroom size (under ${ROOM_MIN.double} m² for a double)</span>` : `<span class="okc">Double bedroom size</span>`;
     document.getElementById('dimout').innerHTML = dd.has ? `<b>${f1(dd.floor)} m²</b> (${Math.round(dd.floor * 10.764)} ft²) · walls ${f1(dd.walls)} m² · perimeter ${f1(dd.perim)} m ${warn ? '<br>' + warn : ''}` : '<span class="muted">Enter length and width in metres (e.g. 3.65)</span>';
   };
