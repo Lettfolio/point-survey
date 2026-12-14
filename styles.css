@@ -210,7 +210,7 @@ summary { color: var(--blue); font-size: .9rem; font-weight: 600; padding: 8px 0
 .prompt.done { border: 1px solid var(--line-2); box-shadow: var(--sh-1); }
 .prompt.done::after { content: ""; position: absolute; left: 9px; top: 9px; width: 18px; height: 18px; border-radius: 50%; background: var(--ok) url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='white' stroke-width='3.5' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M20 6 9 17l-5-5'/%3E%3C/svg%3E") center/11px no-repeat; box-shadow: 0 0 0 2px #fff; }
 .prompt img, .prompt .shoot { display: block; width: 100%; aspect-ratio: 4/3; object-fit: cover; border-radius: 8px; margin-bottom: 5px; }
-.shoot { display: grid !important; place-items: center; border: 0; background: var(--blue-soft); color: var(--blue); cursor: pointer; }
+.prompt .shoot, .shoot { display: grid; place-items: center; border: 0; background: var(--blue-soft); color: var(--blue); cursor: pointer; }
 .shoot .ic { width: 26px; height: 26px; stroke-width: 1.7; }
 .shoot.sm { width: 64px; height: 64px; border-radius: 10px; }
 .prompt .re { position: absolute; top: 9px; right: 9px; width: 30px; height: 30px; display: grid; place-items: center; border-radius: 50%; border: 0; background: rgba(16, 24, 40, .62); color: #fff; -webkit-backdrop-filter: blur(6px); backdrop-filter: blur(6px); }
@@ -272,7 +272,7 @@ summary { color: var(--blue); font-size: .9rem; font-weight: 600; padding: 8px 0
 .wfilter { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; margin: 14px 0 8px; }
 .wfilter .seg { flex: 1 1 100%; }
 .wfilter select { flex: 1; margin: 0; min-height: 40px; padding-top: 8px; padding-bottom: 8px; }
-.wbar { position: fixed; left: 0; right: 0; bottom: calc(var(--safe-b) + 62px); z-index: 19; display: flex; align-items: baseline; gap: 8px; padding: 10px 16px; background: var(--navy); color: #fff; font-size: .82rem; box-shadow: 0 -4px 16px rgba(16, 24, 40, .12); }
+.wbar { position: fixed; left: 0; right: 0; bottom: calc(var(--safe-b) + 59px); z-index: 19; display: flex; align-items: baseline; gap: 8px; padding: 10px 16px; background: var(--navy); color: #fff; font-size: .82rem; box-shadow: 0 -4px 16px rgba(16, 24, 40, .12); }
 .wbar span { flex: 1; opacity: .8; } .wbar b { font-size: 1.08rem; font-variant-numeric: tabular-nums; }
 .wbar small.okc { color: #86e0b4; } .wbar small.bad { color: #ffaca6; }
 select.prio.essential { color: var(--bad); } select.prio.recommended { color: var(--warn); } select.prio.optional { color: var(--ok); }
@@ -320,7 +320,7 @@ details.util[open] .ut-sum { border-bottom: 1px solid var(--line-2); margin-bott
 .tri button.on[data-s="ok"] { background: var(--ok); color: #fff; }
 .tri button.on[data-s="issue"] { background: var(--bad); color: #fff; }
 .tri button.on[data-s="na"] { background: #98a2b3; color: #fff; }
-label.rate { display: flex !important; justify-content: space-between; align-items: center; gap: 12px; color: var(--text) !important; font-weight: 500 !important; font-size: .9rem !important; margin: 0 !important; padding: 6px 0; border-bottom: 1px solid var(--line-2); }
+.form label.rate, label.rate { display: flex; justify-content: space-between; align-items: center; gap: 12px; color: var(--text); font-weight: 500; font-size: .9rem; margin: 0; padding: 6px 0; border-bottom: 1px solid var(--line-2); }
 label.rate:last-of-type { border-bottom: 0; }
 label.rate small { color: var(--muted); }
 label.rate input { width: 104px; margin: 0; text-align: right; min-height: 40px; padding: 8px 10px; font-variant-numeric: tabular-nums; }
@@ -368,7 +368,7 @@ a.block-link .ic { margin-top: 1px; }
 .ready li.g::before { background: var(--ok); } .ready li.a::before { background: #f59e0b; } .ready li.r::before { background: var(--bad); }
 
 /* report cards */
-.rcard { display: flex !important; gap: 14px; align-items: flex-start; }
+.card.rcard { display: flex; gap: 14px; align-items: flex-start; }
 .rcard .rico { flex: none; width: 44px; height: 44px; border-radius: 12px; display: grid; place-items: center; background: var(--blue-soft); color: var(--blue); }
 .rcard > div { flex: 1; min-width: 0; } .rcard b { display: block; font-size: .98rem; margin-bottom: 2px; }
 .rcard .muted { font-size: .84rem; line-height: 1.4; }
@@ -565,6 +565,5 @@ h3 > .ic.s { color: var(--muted); }
 .ic { pointer-events: none; }
 .prompt .re { width: 40px; height: 40px; top: 6px; right: 6px; }
 .seg button, .chips button { min-height: 40px; }
-.wbar { bottom: calc(var(--safe-b) + 59px); }
 .print h3 { break-after: avoid; }
 @media print { .print, .print * { -webkit-print-color-adjust: exact; print-color-adjust: exact; } }

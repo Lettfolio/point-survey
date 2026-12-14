@@ -2,7 +2,7 @@
 const VERSION = 'ps-v11';
 const FILES = ['./', './index.html', './styles.css', './app.js', './db.js', './data.js', './sync.js', './config.js', './vendor/three-bundle.js', './manifest.json', './icon-180.png', './icon-192.png', './icon-512.png'];
 self.addEventListener('install', e => { e.waitUntil(caches.open(VERSION).then(c => c.addAll(FILES)).then(() => self.skipWaiting())); });
-self.addEventListener('activate', e => { e.waitUntil(caches.keys().then(ks => Promise.all(ks.filter(k => k !== VERSION).map(k => caches.delete(k)))).then(() => self.clients.claim())); });
+self.addEventListener('activate', e => { e.waitUntil(caches.keys().then(ks => Promise.all(ks.filter(k => k !== VERSION && k !== 'ps-cal').map(k => caches.delete(k)))).then(() => self.clients.claim())); });
 // Cache first so the app opens instantly with no signal; refresh the cache in the background.
 // Only good responses are cached. A new VERSION is picked up on the next launch.
 self.addEventListener('fetch', e => {
