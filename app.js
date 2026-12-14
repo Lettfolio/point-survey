@@ -259,6 +259,7 @@ async function route() {
     if (parts[0] === 'p') {
       const P = await loadProp(parts[1]);
       if (!P) { location.hash = '#/'; return; }
+      if (routeState.stagePid !== P.p.id) { routeState.stage = undefined; routeState.stagePid = P.p.id; } // a picked photo stage belongs to one property
       if (parts[2] === 'r') return await renderRoom(P, parts[3]);
       if (parts[2] === 'edit') return await renderPropForm(P.p);
       if (parts[2] === 'walk') return await renderWalk(P, parts[3], parts[4]);
