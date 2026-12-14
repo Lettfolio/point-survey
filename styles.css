@@ -567,3 +567,22 @@ h3 > .ic.s { color: var(--muted); }
 .seg button, .chips button { min-height: 40px; }
 .print h3 { break-after: avoid; }
 @media print { .print, .print * { -webkit-print-color-adjust: exact; print-color-adjust: exact; } }
+
+/* AI reading: plan rooms and photo suggestions */
+.aibusy { display: flex; align-items: center; gap: 12px; padding: 18px 4px; }
+.aibusy .ic { width: 28px; height: 28px; color: var(--navy-ink, currentColor); flex: none; }
+.aibusy p { margin: 0; }
+.aipick label { position: relative; display: block; }
+.aipick input { position: absolute; top: 6px; left: 6px; width: 22px; height: 22px; z-index: 1; }
+.airows { display: grid; gap: 10px; margin: 10px 0 14px; }
+.airow { display: flex; gap: 10px; align-items: flex-start; border: 1px solid var(--line-2); border-radius: 12px; padding: 8px 10px; background: #fff; }
+.airow:has(input[data-f=on]:not(:checked)) { opacity: .55; }
+.aichk input, .aisug input { width: 22px; height: 22px; margin: 6px 0 0; flex: none; }
+.aibody { flex: 1; min-width: 0; }
+.aibody .row2, .aibody .row3 { margin: 4px 0; }
+.aibody label { font-size: .78rem; }
+.aisug { display: grid; gap: 6px; margin: 6px 0 12px; }
+.aisug label { display: flex; gap: 10px; align-items: flex-start; padding: 8px 10px; border: 1px solid var(--line-2); border-radius: 12px; background: #fff; }
+.aisug small { display: block; color: var(--muted); margin-top: 2px; line-height: 1.4; }
+.aisug .dot { display: inline-block; vertical-align: middle; }
+.aibody > input, .aibody > select { width: 100%; margin: 4px 0; }
