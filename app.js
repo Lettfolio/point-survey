@@ -2003,7 +2003,9 @@ function analyseScan(T, root) {
   const pct = (arr, p) => { const s = Float64Array.from(arr).sort(); return s[Math.min(s.length - 1, Math.max(0, Math.round(p * (s.length - 1))))]; };
   // units: Polycam exports metres; guard against centimetre or millimetre files
   let unit = 1; const span = Math.max(pct(xs, .99) - pct(xs, .01), pct(zs, .99) - pct(zs, .01), pct(ys, .99) - pct(ys, .01));
-  if (span > 300) unit = 1000; else if (span > 40) unit = 100;
+  // ceiling height is the clearest clue (2-4 m), then plan size
+  const ySpan = pct(ys, .99) - pct(ys, .01);
+  if (ySpan >= 1500 && ySpan <= 8000) unit = 1000; else if (ySpan >= 150 && ySpan <= 800) unit = 100; else if (ySpan > 8 || span > 60) unit = span > 1500 ? 1000 : 100;
   const named = counts.wall >= 3;
   const yLo = pct(ys, named ? 0 : .01), band = yLo + .15 * unit;
   const flat = t => { const ux = t[3] - t[0], uy = t[4] - t[1], uz = t[5] - t[2], vx = t[6] - t[0], vy = t[7] - t[1], vz = t[8] - t[2]; const nx = uy * vz - uz * vy, ny = uz * vx - ux * vz, nz = ux * vy - uy * vx; return Math.abs(ny) > .8 * Math.hypot(nx, ny, nz); };
@@ -2104,12 +2106,13 @@ async function readScanSizes(P, s, roomId) {
     <div id="scnew" hidden><label>Room name<input name="name" placeholder="e.g. Back bedroom"></label>
       <div class="row2"><label>Type<select name="type">${Object.entries(ROOM_TYPES).map(([k, v]) => `<option value="${k}">${v.label}</option>`).join('')}</select></label>
       <label>Floor<select name="floor">${FLOORS.map(f => `<option>${f}</option>`).join('')}</select></label></div></div>
-    ${irregular ? `<label style="display:flex;gap:10px;align-items:center;font-weight:500"><input type="checkbox" name="useArea" checked style="width:auto"> Not a plain rectangle: use ${res.area.toFixed(1)} m² as the floor area</label>` : ''}
+<label id="sckeep" style="display:flex;gap:10px;align-items:center;font-weight:500" hidden><input type="checkbox" name="clearArea" checked style="width:auto"> Clear this room's old floor area (<span id="scold"></span> m²) so the new sizes count</label>
+        ${irregular ? `<label style="display:flex;gap:10px;align-items:center;font-weight:500"><input type="checkbox" name="useArea" checked style="width:auto"> Not a plain rectangle: use ${res.area.toFixed(1)} m² as the floor area</label>` : ''}
     <div class="btnrow"><button class="btn primary" type="submit">${ic('check')} Use these sizes</button><button class="btn" type="button" id="sccancel">Not now</button></div>
   </form>`;
   const f = m.querySelector('#scform'), rs = m.querySelector('#scroom'), nw = m.querySelector('#scnew');
   if (!sel && P.rooms.length) rs.value = P.rooms[0].id;
-  const sync = () => { nw.hidden = rs.value !== 'new'; }; rs.onchange = sync; sync();
+  const sync = () => { nw.hidden = rs.value !== 'new'; const ov = P.rooms.find(x => x.id === rs.value)?.areaOverride; const k = m.querySelector('#sckeep'); k.hidden = irregular || !dnum(ov); m.querySelector('#scold').textContent = ov || ''; }; rs.onchange = sync; sync();
   m.querySelector('.mclose').onclick = () => { m.close(); render(); };
   m.querySelector('#sccancel').onclick = () => { m.close(); render(); };
   f.onsubmit = async ev => {
@@ -2121,7 +2124,7 @@ async function readScanSizes(P, s, roomId) {
     } else r = P.rooms.find(x => x.id === fd.room);
     if (!r) return;
     r.length = res.L.toFixed(2); r.width = res.W.toFixed(2); if (res.H > 1.8 && res.H < 5) r.height = res.H.toFixed(2);
-    r.areaOverride = irregular && fd.useArea ? res.area.toFixed(1) : '';
+    if (irregular && fd.useArea) r.areaOverride = res.area.toFixed(1); else if (irregular || fd.clearArea) r.areaOverride = '';
     if (res.named) { if (res.doors) r.doors = String(res.doors); if (res.windows) r.windows = String(res.windows); }
     await db.put('rooms', r);
     s.roomId = r.id; await db.put('scans', s).catch(() => {});
