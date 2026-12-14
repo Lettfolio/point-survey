@@ -1961,6 +1961,7 @@ function bindScans(P) {
 // pick a GLB/USDZ, keep it with the property, then read sizes from it (GLB only)
 function uploadScan(P, roomId) {
   const i = document.createElement('input'); i.type = 'file'; i.accept = '.glb,.usdz,model/gltf-binary,model/vnd.usdz+zip'; i.style.display = 'none'; document.body.appendChild(i);
+  i.addEventListener('cancel', () => i.remove());
   i.onchange = async () => {
     const f = i.files[0]; i.remove(); if (!f) return;
     if (!/\.(glb|usdz)$/i.test(f.name)) { alert('Please choose a .glb file (or .usdz to view in AR). In Polycam: Share, Export, GLB.'); return; }
@@ -2005,7 +2006,7 @@ function analyseScan(T, root) {
   let unit = 1; const span = Math.max(pct(xs, .99) - pct(xs, .01), pct(zs, .99) - pct(zs, .01), pct(ys, .99) - pct(ys, .01));
   // ceiling height is the clearest clue (2-4 m), then plan size
   const ySpan = pct(ys, .99) - pct(ys, .01);
-  if (ySpan >= 1500 && ySpan <= 8000) unit = 1000; else if (ySpan >= 150 && ySpan <= 800) unit = 100; else if (ySpan > 8 || span > 60) unit = span > 1500 ? 1000 : 100;
+  if (ySpan >= 1500 && ySpan <= 8000) unit = 1000; else if (ySpan >= 150 && ySpan <= 800) unit = 100; else if (ySpan > 8) unit = span > 1500 ? 1000 : 100;
   const named = counts.wall >= 3;
   const yLo = pct(ys, named ? 0 : .01), band = yLo + .15 * unit;
   const flat = t => { const ux = t[3] - t[0], uy = t[4] - t[1], uz = t[5] - t[2], vx = t[6] - t[0], vy = t[7] - t[1], vz = t[8] - t[2]; const nx = uy * vz - uz * vy, ny = uz * vx - ux * vz, nz = ux * vy - uy * vx; return Math.abs(ny) > .8 * Math.hypot(nx, ny, nz); };
@@ -2128,7 +2129,7 @@ async function readScanSizes(P, s, roomId) {
     r.length = res.L.toFixed(2); r.width = res.W.toFixed(2); if (res.H > 1.8 && res.H < 5) r.height = res.H.toFixed(2);
     if (irregular && fd.useArea) r.areaOverride = res.area.toFixed(1); else if (irregular || fd.clearArea) r.areaOverride = '';
     if (res.named) { if (res.doors) r.doors = String(res.doors); if (res.windows) r.windows = String(res.windows); }
-    await db.put('rooms', r);
+    try { await db.put('rooms', r); } catch (e) { alert('Could not save the sizes: ' + (e?.message || e)); saving = false; f.querySelector('button[type=submit]').disabled = false; return; }
     s.roomId = r.id; await db.put('scans', s).catch(() => {});
     m.close(); toast(`Sizes added to ${r.name}`); render();
   };
