@@ -63,7 +63,7 @@ const ICONS = {
 const ic = (name, cls = '') => `<svg class="ic ${cls}" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${ICONS[name] || ''}</svg>`;
 
 const $app = document.getElementById('app');
-const APP_VERSION = '13.1';
+const APP_VERSION = '14';
 const STAGES = [['viewing', 'Viewing'], ['before', 'Before'], ['during', 'During'], ['after', 'After']];
 const FLOORS = ['Ground', 'First', 'Second', 'Basement', 'External'];
 const ITEM = Object.fromEntries(WORK_ITEMS.map(w => [w.key, w]));
@@ -291,6 +291,9 @@ async function renderHome() {
     ${stale ? `<a class="callout a block-link" href="#/settings">${ic('triangle-alert')}<span><b>Back up your photos.</b> ${last ? 'Last backup ' + dmy(last) : 'No backup yet'}. Everything lives only on this phone until you back up or sign in to sync.</span></a>` : ''}
     <div class="hello"><h2>Good ${hour < 12 ? 'morning' : hour < 18 ? 'afternoon' : 'evening'}</h2><p>${props.length ? `${props.length} propert${props.length === 1 ? 'y' : 'ies'} on this phone` : 'Viewings, refurbs and reports in one place'}</p></div>
     ${props.length > 1 ? `<div class="summary">${groups.map(([l, ss]) => `<div><b>${props.filter(p => ss.includes(p.status)).length}</b>${l}</div>`).join('')}</div>` : ''}
+    ${(() => { const due = []; for (const p of props) for (const c of COMPLIANCE) { const dd = certDue(c, (p.compliance || {})[c.key]); if (dd && (dd.over || dd.soon)) due.push({ p, c, dd }); }
+      due.sort((a, b) => a.dd.due.localeCompare(b.dd.due));
+      return due.length ? `<h3>Certificates due</h3><div class="todo-list">${due.map(({ p, c, dd }) => `<a class="todo-row ${dd.over ? 'bad' : ''}" href="#/p/${p.id}/checks"><b>${ic(dd.over ? 'triangle-alert' : 'calendar-plus')}</b><span>${esc(c.label.replace(/ \(.*/, ''))} · ${esc(p.address)}<br><small>${certDueTxt(dd)}</small></span>${ic('chevron-right')}</a>`).join('')}</div>` : ''; })()}
     ${props.length > 4 ? `<label class="search">${ic('search', 's')}<input id="q" type="search" placeholder="Search address or postcode" aria-label="Search properties"></label>` : ''}
     ${props.length ? '' : `<div class="empty">${ic('house')}<b>No properties yet</b><p>Add one before a viewing. Everything saves on this phone as you go and works without signal.</p></div>`}
     <div class="cards">
@@ -515,6 +518,10 @@ async function renderRoom(P, rid) {
       </form>
       <div class="toolrow"><button class="btn small tint" id="aisug">${ic('sparkles')} Suggest from photos</button><button class="btn small" id="polyroom">${ic('box')} Sizes from Polycam</button><button class="btn small" id="ruler">${ic('ruler')} Measure from a photo</button><button class="btn small" id="howto">${ic('info')} How to measure fast</button></div>
       <div id="rvoice"></div>
+      ${r.type === 'external' ? '' : `<details class="card damp" ${(r.damp || []).length ? 'open' : ''}><summary><b>Damp meter readings</b> <span class="muted">${(r.damp || []).length || 'none yet'}</span></summary>
+      ${(r.damp || []).length ? `<table class="wt"><thead><tr><th>Wall</th><th class="n">Height</th><th class="n">Reading</th><th></th></tr></thead><tbody>${r.damp.map((x, i) => `<tr><td>${esc(x.wall)}</td><td class="n">${esc(x.h)} cm</td><td class="n ${num(x.v) >= 20 ? 'bad' : ''}">${esc(x.v)}</td><td><button type="button" class="icon-btn" data-ddel="${i}" aria-label="Delete reading">${ic('trash-2', 's')}</button></td></tr>`).join('')}</tbody></table>` : ''}
+      <form id="dampf" class="qadd"><div class="row3"><select name="wall" aria-label="Wall">${['Front wall', 'Rear wall', 'Party wall (left)', 'Party wall (right)', 'Chimney breast', 'Internal wall', 'Floor'].map(w => `<option>${w}</option>`).join('')}</select><input name="h" inputmode="decimal" placeholder="cm up" aria-label="Height above floor in cm"><input name="v" inputmode="decimal" placeholder="Reading" aria-label="Meter reading" required></div>
+      <button class="btn small">${ic('plus', 's')} Add reading</button><p class="hint">Take readings at 15, 50 and 100 cm. On most pin meters, under 17 is dry and over 20 is wet. Readings print in the reports.</p></form></details>`}
     </section>
     <section>
       <h3>Photos</h3>
@@ -536,6 +543,9 @@ async function renderRoom(P, rid) {
       <div id="rworks">${worksList(rw, r, rates)}</div>
       <div class="btnrow"><select id="addwork" aria-label="Add a works item"><option value="">+ Add a works item…</option>${WORK_ITEMS.filter(w => r.type === 'external' ? (w.scope === 'ext' || EXT_HOUSE.includes(w.key) || w.key === 'custom') : w.scope !== 'house' && w.scope !== 'ext').map(w => `<option value="${w.key}">${esc(w.desc)} (${gbp(rates[w.key])}/${w.unit})</option>`).join('')}</select>
       <button class="btn tint" id="stdpack">${ic('sparkles')} Add standard refurb items</button></div>
+      <form id="qadd" class="qadd"><input name="desc" placeholder="Quick add: e.g. replace front window sill" aria-label="Quick add item" required>
+      <div class="row3"><input name="qty" inputmode="decimal" placeholder="Qty" aria-label="Quantity"><select name="unit" aria-label="Unit">${['item', 'each', 'm²', 'm', 'day'].map(u => `<option>${u}</option>`).join('')}</select><input name="rate" inputmode="decimal" placeholder="£ each" aria-label="Rate"></div>
+      <button class="btn small">${ic('plus', 's')} Add</button></form>
     </section>
   </main>
   <div class="rbar"><span>${(() => { const m = missingPrompts(r, P.photos, stage).length, tot = prompts.length; return `${r.type === 'external' ? '' : `<span class="tag ${d.has ? 'ok' : 'warn'}">${ic('ruler')}${d.has ? 'Sized' : 'No size'}</span>`}<span class="tag ${m ? 'warn' : 'ok'}">${ic('camera')}${tot - m}/${tot}</span>`; })()}</span>
@@ -581,6 +591,16 @@ async function renderRoom(P, rid) {
   document.getElementById('lib').onclick = () => shoot('', false, true);
   bindViewer(P);
   bindWorks(P, rw, r, rates, () => document.getElementById('rworks'));
+  const dampf = document.getElementById('dampf');
+  if (dampf) {
+    dampf.onsubmit = async e => { e.preventDefault(); const fd = Object.fromEntries(new FormData(dampf)); (r.damp ||= []).push({ wall: fd.wall, h: fd.h || '', v: fd.v, at: today() }); await db.put('rooms', r); render(); };
+    dampf.closest('details').querySelectorAll('[data-ddel]').forEach(b => b.onclick = async () => { r.damp.splice(+b.dataset.ddel, 1); await db.put('rooms', r); render(); });
+  }
+  document.getElementById('qadd').onsubmit = async e => {
+    e.preventDefault(); const fd = Object.fromEntries(new FormData(e.target));
+    await addWork(P, 'custom', r.id, rates, { desc: fd.desc.trim(), qty: num(fd.qty) || 1, unit: fd.unit, rate: num(fd.rate), trade: '' });
+    toast('Added'); render();
+  };
   document.getElementById('addwork').onchange = async e => {
     if (!e.target.value) return;
     await addWork(P, e.target.value, r.id, rates); render();
@@ -614,8 +634,10 @@ function worksList(ws, room, rates, showRoom) {
         <select data-f="priority" aria-label="Priority" class="prio ${w.priority || 'essential'}">${PRIORITIES.map(([k, l]) => `<option value="${k}" ${(w.priority || 'essential') === k ? 'selected' : ''}>${l}</option>`).join('')}</select>
         <select data-f="phase" aria-label="Phase">${PHASES.map(ph => `<option value="${ph.k}" ${phaseOf(w) === ph.k ? 'selected' : ''}>${ph.short}</option>`).join('')}</select>
       </div>
+      <label class="wspec">Spec and notes for the builder<textarea data-f="spec" rows="2" placeholder="e.g. white gloss shaker kitchen, 8 units, laminate worktop, customer supplies appliances">${esc(w.spec || '')}</textarea></label>
+      ${w.key === 'custom' || ITEM[w.key]?.q === 'manual' ? `<div class="wsub"><select data-f="unit" aria-label="Unit">${['item', 'each', 'm²', 'm', 'day'].map(u => `<option ${w.unit === u ? 'selected' : ''}>${u}</option>`).join('')}</select><input data-f="trade" list="trades" value="${esc(w.trade || '')}" placeholder="Trade" aria-label="Trade"></div>` : ''}
       <button class="btn small danger" data-del="${w.id}">${ic('trash-2', 's')} Delete item</button></div></details>`;
-  }).join('')}</div>`;
+  }).join('')}</div><datalist id="trades">${[...new Set(WORK_ITEMS.map(w => w.trade).filter(Boolean))].map(t => `<option value="${esc(t)}">`).join('')}</datalist>`;
 }
 function bindWorks(P, ws, room, rates, container, roomOf) {
   const root = container();
@@ -627,7 +649,7 @@ function bindWorks(P, ws, room, rates, container, roomOf) {
     else if (f === 'rate') w.rate = num(e.target.value);
     else w[f] = e.target.value;
     await db.put('works', w);
-    if (f !== 'desc') render();
+    if (f === 'desc' || f === 'spec' || f === 'trade') toast('Saved'); else render();
   };
   root.onclick = async e => {
     const id = e.target.closest('[data-del]')?.dataset.del; if (!id) return;
@@ -833,6 +855,10 @@ async function tabUtilities(P, el) {
       <div class="row2"><label>Room<select data-f="roomId"><option value="">Choose…</option>${P.rooms.map(r => `<option value="${r.id}" ${u.roomId === r.id ? 'selected' : ''}>${esc(r.name)}</option>`).join('')}</select></label>
       <label>Where exactly<input data-f="location" value="${esc(u.location || '')}" placeholder="e.g. under kitchen sink"></label></div>
       ${t.meter ? `<div class="row3"><label>Serial no.<input data-f="serial" value="${esc(u.serial || '')}"></label><label>Reading<input data-f="reading" inputmode="decimal" value="${esc(u.reading || '')}"></label><label>Date<input type="date" data-f="readingDate" value="${esc(u.readingDate || '')}"></label></div>` : ''}
+      ${t.meter ? `<div class="row2"><label>${t.key === 'elecmeter' ? 'MPAN' : t.key === 'gasmeter' ? 'MPRN' : 'Account no.'}<input data-f="supplyNo" value="${esc(u.supplyNo || '')}"></label><label>Supplier<input data-f="supplier" value="${esc(u.supplier || '')}"></label></div>
+      <div class="mhist"><b>Reading history</b>${(u.readings || []).length ? `<table class="wt"><tbody>${u.readings.map((x, i) => `<tr><td>${esc(x.label)}</td><td>${dmy(x.date)}</td><td class="n">${esc(x.reading)}</td><td><button type="button" class="icon-btn" data-mdel="${i}" aria-label="Delete reading">${ic('trash-2', 's')}</button></td></tr>`).join('')}</tbody></table>` : '<p class="hint">Keep each reading: on completion, while empty, at check-in and at check-out.</p>'}
+      <div class="row3"><select class="mlabel" aria-label="Which reading">${['Completion', 'While empty', 'Check-in', 'Check-out', 'Other'].map(l => `<option>${l}</option>`).join('')}</select><input class="mval" inputmode="decimal" placeholder="Reading" aria-label="Reading"><input class="mdate" type="date" value="${today()}" aria-label="Date"></div>
+      <button type="button" class="btn small" data-madd="${t.key}">${ic('plus', 's')} Add to history</button></div>` : ''}
       ${t.key === 'boiler' ? `<div class="row2"><label>Make / model<input data-f="model" value="${esc(u.model || '')}"></label><label>Age / year<input data-f="age" value="${esc(u.age || '')}"></label></div>` : ''}
       <label>Notes<input data-f="notes" value="${esc(u.notes || '')}"></label>
       <div class="thumbs">${ph.map(p => `<img src="${photoUrl(p)}" data-view="${p.id}" alt="">`).join('')}<button class="shoot sm" data-shoot="${t.key}" aria-label="Photo of ${esc(t.label)}">${ic('camera')}</button></div>
@@ -846,6 +872,17 @@ async function tabUtilities(P, el) {
     if (e.target.dataset.f === 'reading' && !u.readingDate) { u.readingDate = today(); card.querySelector('[data-f="readingDate"]').value = u.readingDate; }
     await db.put('utilities', u); card.classList.toggle('done', !!u.location); toast('Saved');
   };
+  el.querySelectorAll('[data-madd]').forEach(b => b.onclick = async () => {
+    const key = b.dataset.madd, card = b.closest('[data-ut]'), v = card.querySelector('.mval').value.trim(); if (!v) { toast('Enter the reading'); return; }
+    const u = byType[key] || (byType[key] = { id: P.p.id + ':' + key, propertyId: P.p.id, type: key });
+    const x = { label: card.querySelector('.mlabel').value, reading: v, date: card.querySelector('.mdate').value || today() };
+    (u.readings ||= []).push(x); u.readings.sort((a, b) => a.date.localeCompare(b.date));
+    const last = u.readings[u.readings.length - 1]; u.reading = last.reading; u.readingDate = last.date; // the latest reading is the one reports show
+    openU.add(key); await db.put('utilities', u); render();
+  });
+  el.querySelectorAll('[data-mdel]').forEach(b => b.onclick = async () => {
+    const key = b.closest('[data-ut]').dataset.ut, u = byType[key]; u.readings.splice(+b.dataset.mdel, 1); openU.add(key); await db.put('utilities', u); render();
+  });
   el.querySelectorAll('[data-shoot]').forEach(b => b.onclick = async () => {
     const f = await pickPhotos(); if (!f.length) return;
     const key = b.dataset.shoot, u = byType[key];
@@ -871,6 +908,8 @@ async function tabChecks(P, el) {
   ${COMPLIANCE.map(c => { const v = comp[c.key] || {}; const dd = certDue(c, v); return `<div class="chk comp ${v.s || ''}" data-c="${c.key}"><span>${esc(c.label)}</span>
     <div class="row2"><select data-f="s" aria-label="Status">${[['', 'To do'], ['done', 'Done'], ['na', 'N/A']].map(([s, l]) => `<option value="${s}" ${(v.s || '') === s ? 'selected' : ''}>${l}</option>`).join('')}</select>
     <label class="cdate"><small>${c.months ? 'Issue date (on the certificate)' : 'Date done'}</small><input type="date" data-f="date" value="${esc(v.date || '')}"></label></div>
+    ${c.months ? `<label class="cdate"><small>Reference (certificate, Gas Safe, EPC or licence number)</small><input data-f="ref" value="${esc(v.ref || '')}"></label>` : ''}
+    ${c.key === 'epc' ? `<div class="row2"><label class="cdate"><small>Rating</small><select data-f="rating" aria-label="EPC rating"><option value="">—</option>${'ABCDEFG'.split('').map(x => `<option ${v.rating === x ? 'selected' : ''}>${x}</option>`).join('')}</select></label><label class="cdate"><small>Floor area on the EPC (m²)</small><input data-f="area" inputmode="decimal" value="${esc(v.area || '')}"></label></div>${epcNote(v, P)}` : ''}
     <p class="cert-due ${dd?.over ? 'bad' : dd?.soon ? 'warn' : ''}">${certDueTxt(dd)}</p></div>`; }).join('')}
   <p class="hint">For certificates, enter the date it was issued, not the expiry: the app works out when it's due. This is a reminder list, not legal advice.</p>`;
   el.querySelectorAll('#chkf [data-v]').forEach(b => b.onclick = () => { routeState.chk = b.dataset.v; chkKeep.clear(); render(); });
@@ -888,6 +927,7 @@ async function tabChecks(P, el) {
     const cr = e.target.closest('[data-c]');
     if (cr) { const v = (comp[cr.dataset.c] ||= {}); v[e.target.dataset.f] = e.target.value; if (e.target.dataset.f === 'date' && e.target.value && !v.s) { v.s = 'done'; cr.querySelector('select').value = 'done'; }
       await saveProp(P, ['compliance']); toast('Saved');
+      if (['rating', 'area'].includes(e.target.dataset.f)) return render();
       const c = COMPLIANCE.find(x => x.key === cr.dataset.c), dd = certDue(c, v), o = cr.querySelector('.cert-due'); cr.className = `chk comp ${v.s || ''}`;
       if (o) { o.textContent = certDueTxt(dd); o.className = `cert-due ${dd?.over ? 'bad' : dd?.soon ? 'warn' : ''}`; } }
   };
@@ -1018,6 +1058,7 @@ async function tabReport(P, el) {
     ${rc('builder', 'hard-hat', 'Builder pack', 'Rooms and sizes, floor plans, schedule of works <i>without prices</i>, utility locations and before photos. For getting quotes.')}
     ${rc('owner', 'clipboard-check', 'Owner report', 'Everything, with costs, contingency, budget check, checklist issues and compliance.')}
     ${rc('inventory', 'list-checks', 'Tenancy inventory', 'Schedule of condition for check-in: room by room with dated photos, meter readings, keys, certificates and sign-off.')}
+    ${rc('refi', 'pound-sterling', 'Refinance pack', 'For the valuer, lender and broker: what was bought and spent, rooms and floor area, certificates, rent and comparables, before and after photos, receipts.')}
     ${rc('after', 'images', 'Before and after', 'Side-by-side photos room by room, for the refinance valuer, the lender or your records.')}
   </div>
   <p class="hint">Each one opens a print view. Tap <b>Save PDF</b>, then on iPhone tap Share (or pinch out on the preview) to save or send it.</p>
@@ -1040,6 +1081,7 @@ async function tabReport(P, el) {
     try { await navigator.clipboard.writeText(txt); toast('Copied'); } catch { modal(`<textarea rows="10" style="width:100%">${esc(txt)}</textarea>`); }
   };
 }
+const dampTxt = r => (r.damp || []).length ? `<p class="small"><b>Damp readings:</b> ${r.damp.map(x => `${esc(x.wall)}${x.h ? ' at ' + esc(x.h) + ' cm' : ''}: ${esc(x.v)}`).join('; ')}</p>` : '';
 const needsSize = (w, q) => !q && w.qtyMode === 'auto' && !!ITEM[w.key]?.q && ITEM[w.key].q !== 'qty';
 const qtyTxt = (w, q) => needsSize(w, q) ? 'Measure on site' : ['each', 'item'].includes(w.unit) ? String(Math.round(q * 100) / 100) : f2(q);
 const rateTxt = r => num(r) % 1 ? '£' + num(r).toFixed(2) : gbp(r);
@@ -1059,10 +1101,11 @@ async function renderPrint(P, mode) {
   if (mode === 'sow') return renderSow(P, rates, prefs);
   if (mode === 'snags') return renderSnagsPrint(P, prefs);
   if (mode === 'inventory') return renderInventory(P, prefs);
+  if (mode === 'refi') return renderRefi(P, prefs);
   const title = { builder: 'Builder pack: schedule of works for pricing', owner: 'Property survey and works report', after: 'Before and after' }[mode];
   const roomPhotos = (r, stages) => P.photos.filter(p => p.roomId === r.id && stages.includes(p.stage));
   const wTable = (ws, room) => ws.length ? `<table class="wt"><thead><tr><th>Item</th><th>Qty</th><th>Unit</th>${prices ? '<th>Rate</th><th>Total</th>' : '<th>Price</th>'}</tr></thead><tbody>
-    ${ws.map(w => { const q = workQty(w, room); return `<tr><td>${esc(w.desc)}</td><td>${qtyTxt(w, q)}</td><td>${esc(w.unit)}</td>${prices ? `<td>${rateTxt(w.rate)}</td><td>${gbp(q * num(w.rate))}</td>` : '<td class="blank"></td>'}</tr>`; }).join('')}</tbody></table>` : '';
+    ${ws.map(w => { const q = workQty(w, room); return `<tr><td>${esc(w.desc)}${w.spec ? `<br><small>${esc(w.spec)}</small>` : ''}</td><td>${qtyTxt(w, q)}</td><td>${esc(w.unit)}</td>${prices ? `<td>${rateTxt(w.rate)}</td><td>${gbp(q * num(w.rate))}</td>` : '<td class="blank"></td>'}</tr>`; }).join('')}</tbody></table>` : '';
   let body = '';
   if (mode === 'after') {
     body = P.rooms.map(r => {
@@ -1095,10 +1138,10 @@ async function renderPrint(P, mode) {
     ${!prices ? '<p class="small">Please price each line and return. Quantities are measured on site and approximate: verify before ordering. Prices should include VAT if you charge it. Please include your start date and duration.</p>' : ''}
     ${P.works.some(w => !w.roomId) ? `<h3>Whole house</h3>${wTable(P.works.filter(w => !w.roomId), null)}` : ''}
     ${P.rooms.map(r => { const ws = P.works.filter(w => w.roomId === r.id); const ph = withoutMarkedOriginals(roomPhotos(r, ['before', 'viewing'])).slice(-4);
-      if (!ws.length && !ph.length && !r.notes) return '';
+      if (!ws.length && !ph.length && !r.notes && !(r.damp || []).length) return '';
       const d = dims(r);
       return `<section class="room-sec"><h3>${esc(r.name)} <small>${d.has ? sizeTxt(d) : ''}</small></h3>
-      ${r.notes ? `<p class="small">${esc(r.notes)}</p>` : ''}${wTable(ws, r)}
+      ${r.notes ? `<p class="small">${esc(r.notes)}</p>` : ''}${dampTxt(r)}${wTable(ws, r)}
       ${ph.length ? `<div class="pgrid">${ph.map(photoFig).join('')}</div>` : ''}</section>`; }).join('')}
     ${prices ? `<table class="wt tot"><tr><td>Subtotal</td><td>${gbp(t.sub)}</td></tr><tr><td>Contingency ${prefs.contingency}%</td><td>${gbp(t.cont)}</td></tr><tr><th>Total</th><th>${gbp(t.total)}</th></tr></table>` : `<table class="wt tot"><tr><th>Total (including any VAT)</th><td class="blank"></td></tr></table>`}
     <h2>Utilities and services</h2>
@@ -1127,6 +1170,14 @@ function certDue(c, v) {
   const due = addMonths(v.date, c.months), t = today();
   return { due, over: due < t, soon: due >= t && due <= addMonths(t, 2) };
 }
+// EPC: below E can't be let; the government plans C for new tenancies from 2030
+function epcNote(v, P) {
+  const r = v?.rating, out = [];
+  if (r) out.push(r > 'E' ? `<span class="bad">EPC ${r}: below E, so it can't be let until it's improved.</span>` : r > 'C' ? `<span class="warn">EPC ${r}: plan to reach C during the refurb (the expected standard for lets from 2030).</span>` : `<span class="okc">EPC ${r}: meets the expected C standard.</span>`);
+  const gia = P ? P.rooms.filter(x => x.floor !== 'External').reduce((s, x) => s + dims(x).floor, 0) : 0;
+  if (num(v?.area) && gia) { const gap = (num(v.area) - gia) / num(v.area); if (Math.abs(gap) > 0.2) out.push(`<span class="warn">The EPC says ${f1(num(v.area))} m², the rooms add up to ${f1(gia)} m². Check for a missing or mis-measured room.</span>`); }
+  return out.length ? `<p class="cert-due">${out.join('<br>')}</p>` : '';
+}
 const certDueTxt = d => !d ? '' : d.over ? `Overdue: was due ${dmy(d.due)}` : `Due ${dmy(d.due)}`;
 function overdueCerts(P) { return COMPLIANCE.filter(c => certDue(c, (P.p.compliance || {})[c.key])?.over); }
 
@@ -1136,7 +1187,7 @@ function calEvents(P, prefs) {
   const p = P.p, ev = [], add = (key, date, title, alarm = 1, note = '') => { if (date && /^\d{4}-\d{2}-\d{2}$/.test(date)) ev.push({ key, date, title, alarm, note }); };
   add('view', p.viewDate, 'Viewing', 0);
   add('comp', p.completion, 'Completion: take meter readings and photos of the empty house', 1);
-  if (p.completion && ['bought', 'works'].includes(p.status)) add('classm', addMonths(p.completion, 11), 'Council tax: major repairs exemption (Class M) ends in a month. Plan letting or apply for anything else', 7);
+  if (p.completion && ['bought', 'works'].includes(p.status)) add('classm', addMonths(p.completion, 11), 'Council tax: the house has been empty for nearly a year. Check with the council whether an empty-homes premium starts', 7);
   if (P.works.length && (p.worksStart || p.completion)) {
     const prog = programme(P, prefs);
     for (const x of prog.phases) add('ph-' + x.k, ymd(x.start), `Works: ${x.label} starts`, 1);
@@ -1147,6 +1198,8 @@ function calEvents(P, prefs) {
   add('gsc', c.gsc?.date && addMonths(c.gsc.date, 12), 'Gas safety certificate due', 30);
   add('eicr', c.eicr?.date && addMonths(c.eicr.date, 60), 'EICR due (5-yearly)', 60);
   add('epc', c.epc?.date && addMonths(c.epc.date, 120), 'EPC expires', 60);
+  add('licence', c.licence?.date && addMonths(c.licence.date, 60), 'Selective licence expires: apply to renew', 90);
+  const ct = p.contract; if (ct?.pcDate) add('retention', addMonths(ct.pcDate, num(ct.retentionMonths) || 3), 'Defects period ends: walk round with the builder, then release the retention', 7);
   return ev.sort((a, b) => a.date.localeCompare(b.date)).map(e => ({ ...e, title: `${e.title} · ${p.address}` }));
 }
 function icsFor(P, evs) {
@@ -1184,6 +1237,78 @@ const INV_ELEMENTS = {
   hall: ['Front door and locks', 'Stairs, handrail and spindles', 'Smoke alarm'], landing: ['Stairs, handrail and spindles', 'Smoke alarm', 'Loft hatch'],
   external: ['Front door and frame', 'Rear door and frame', 'Windows (outside)', 'Yard / garden', 'Bins', 'Gate and walls'],
 };
+// rooms counted the way valuers do: receptions, bedrooms, bathrooms
+function roomCount(P) {
+  const n = t => P.rooms.filter(r => r.type === t).length;
+  return [[n('living'), 'reception'], [n('bedroom'), 'bed'], [n('bathroom'), 'bath'], [n('kitchen'), 'kitchen']].filter(([k]) => k).map(([k, l]) => `${k} ${l}${k > 1 && l !== 'bath' ? 's' : k > 1 ? 's' : ''}`).join(', ');
+}
+async function renderRefi(P, prefs) {
+  const R = (await db.byProp('receipts', P.p.id).catch(() => [])).sort((a, b) => (a.date || '').localeCompare(b.date || ''));
+  const pays = (P.p.payments || []).slice().sort((a, b) => (a.date || '').localeCompare(b.date || ''));
+  const B = P.p.builders || [], chosen = B.find(b => b.id === P.p.contractor);
+  const d = { ...DEAL_DEFAULTS, ...(P.p.deal || {}) }, comp = P.p.compliance || {}, epc = comp.epc || {};
+  const works = R.filter(isWorksCost), paid = pays.reduce((t, x) => t + num(x.amount), 0), rec = works.reduce((t, x) => t + num(x.amount), 0);
+  const gia = P.rooms.filter(r => r.floor !== 'External').reduce((s, r) => s + dims(r).floor, 0);
+  const cats = {}; for (const x of works) cats[x.cat || 'other'] = (cats[x.cat || 'other'] || 0) + num(x.amount);
+  const catL = k => COST_CATS.find(c => c[0] === k)?.[1] || 'Other';
+  const done = P.works.filter(w => w.status === 'done');
+  const byTrade = {}; for (const w of (done.length ? done : P.works)) (byTrade[w.trade || 'Other'] ||= []).push(w.desc);
+  const vars = (P.p.contract?.variations || []).filter(v => v.status === 'agreed');
+  const comps = P.p.comps || [];
+  const missingAfter = P.rooms.filter(r => !P.photos.some(p => p.roomId === r.id && p.stage === 'after'));
+  const pairs = P.rooms.map(r => {
+    const ps = P.photos.filter(p => p.roomId === r.id), after = withoutMarkedOriginals(ps.filter(p => p.stage === 'after'));
+    if (!after.length) return '';
+    const before = ps.filter(p => p.stage === 'before' || p.stage === 'viewing');
+    const a = after[after.length - 1], b = before.filter(p => p.prompt === a.prompt).pop() || before[before.length - 1];
+    return `<div class="cmp2"><p class="lbl">${esc(r.name)}</p><figure>${b ? `<img src="${photoUrl(b, true)}">` : ''}<figcaption>Before${b ? ' · ' + dmy(b.created) : ''}</figcaption></figure><figure><img src="${photoUrl(a, true)}"><figcaption>After · ${dmy(a.created)}</figcaption></figure></div>`;
+  }).join('');
+  const body = `
+  <div class="pstats"><div><b>${P.p.price ? gbp(num(P.p.price)) : '—'}</b>purchase price${P.p.completion ? '<br>' + dmy(P.p.completion) : ''}</div><div><b>${gbp(paid + rec)}</b>spent on works</div><div><b>${f1(gia)} m²</b>${Math.round(gia * 10.764)} ft² (sum of rooms)</div><div><b>${esc(roomCount(P)) || '—'}</b>accommodation</div></div>
+  <h2>Property</h2>
+  <table class="wt"><tbody>
+    <tr><td>Address</td><td>${esc(P.p.address)}${P.p.postcode ? ', ' + esc(P.p.postcode) : ''}</td></tr>
+    <tr><td>Tenure</td><td>${esc(P.p.tenure || '—')}${P.p.title ? ' · title ' + esc(P.p.title) : ''}</td></tr>
+    <tr><td>Purchased</td><td>${P.p.price ? gbp(num(P.p.price)) : '—'}${P.p.completion ? ' on ' + dmy(P.p.completion) : ''}</td></tr>
+    <tr><td>Accommodation</td><td>${esc(roomCount(P))}</td></tr>
+    <tr><td>Floor area</td><td>${f1(gia)} m² / ${Math.round(gia * 10.764)} ft², rooms measured internally${num(epc.area) ? ` · EPC floor area ${f1(num(epc.area))} m² / ${Math.round(num(epc.area) * 10.764)} ft²` : ''}</td></tr>
+    <tr><td>EPC</td><td>${epc.rating ? 'Band ' + esc(epc.rating) : '—'}${epc.ref ? ' · ' + esc(epc.ref) : ''}${epc.date ? ' · ' + dmy(epc.date) : ''}</td></tr>
+    <tr><td>Expected rent</td><td>${num(d.rent) ? gbp(num(d.rent)) + ' a month' : '—'}${P.p.rentEvidence ? ' · ' + esc(P.p.rentEvidence) : ''}</td></tr>
+    <tr><td>Opinion of value</td><td>${num(d.gdv) ? gbp(num(d.gdv)) : '—'}</td></tr>
+  </tbody></table>
+  <h2>Works carried out</h2>
+  ${chosen ? `<p class="small">Main contractor: ${esc(chosen.name || '')}${P.p.contract?.pcDate ? `, completed ${dmy(P.p.contract.pcDate)}` : ''}.</p>` : ''}
+  <table class="wt"><thead><tr><th>Trade</th><th>Work</th></tr></thead><tbody>${Object.entries(byTrade).map(([t, ws]) => `<tr><td>${esc(t)}</td><td>${esc([...new Set(ws)].join('; '))}</td></tr>`).join('')}</tbody></table>
+  ${vars.length ? `<p class="small"><b>Extras agreed:</b> ${vars.map(v => `${esc(v.desc)} (${gbp(num(v.amount))})`).join('; ')}</p>` : ''}
+  <h2>What was spent</h2>
+  <table class="wt"><tbody>
+    ${paid ? `<tr><td>Builder payments (${pays.length})</td><td class="n">${gbp(paid)}</td></tr>` : ''}
+    ${Object.entries(cats).map(([k, v]) => `<tr><td>${esc(catL(k))}</td><td class="n">${gbp(v)}</td></tr>`).join('')}
+    <tr class="tot"><th>Total spent on works</th><th class="n">${gbp(paid + rec)}</th></tr>
+  </tbody></table>
+  <h2>Certificates</h2>
+  <table class="wt"><thead><tr><th>Item</th><th>Date</th><th>Reference</th><th>Due</th></tr></thead><tbody>${COMPLIANCE.filter(c => c.months).map(c => { const v = comp[c.key] || {}; return `<tr><td>${esc(c.label)}</td><td>${dmy(v.date)}</td><td>${esc(v.ref || '')}</td><td>${certDueTxt(certDue(c, v))}</td></tr>`; }).join('')}</tbody></table>
+  ${comps.length ? `<h2>Comparable sales</h2><table class="wt"><thead><tr><th>Address</th><th>Sold</th><th class="n">Price</th><th class="n">Beds</th><th class="n">m²</th><th class="n">£/m²</th><th class="n">£/ft²</th></tr></thead><tbody>${comps.map(c => `<tr><td>${esc(c.address)}</td><td>${dmy(c.date)}</td><td class="n">${gbp(num(c.price))}</td><td class="n">${esc(c.beds || '')}</td><td class="n">${num(c.area) ? f1(num(c.area)) : ''}</td><td class="n">${num(c.area) ? gbp(num(c.price) / num(c.area)) : ''}</td><td class="n">${num(c.area) ? gbp(num(c.price) / num(c.area) / 10.764) : ''}</td></tr>`).join('')}</tbody></table>` : ''}
+  <h2>Rooms</h2>
+  <table class="wt"><thead><tr><th>Room</th><th>Floor</th><th>Size</th><th class="n">m²</th><th class="n">ft²</th></tr></thead><tbody>${P.rooms.filter(r => r.type !== 'external').map(r => { const x = dims(r); return `<tr><td>${esc(r.name)}</td><td>${esc(r.floor || '')}</td><td>${x.lw ? `${f2(x.L)} × ${f2(x.W)} m` : '—'}</td><td class="n">${x.has ? f1(x.floor) : '—'}</td><td class="n">${x.has ? Math.round(x.floor * 10.764) : '—'}</td></tr>`; }).join('')}</tbody></table>
+  <h2 class="pbb">Before and after</h2>
+  ${pairs || '<p class="small">No After photos yet.</p>'}
+  ${missingAfter.length ? `<p class="small noprint bad">No After photo yet for: ${esc(missingAfter.map(r => r.name).join(', '))}. Take them before the valuation.</p>` : ''}
+  ${R.length || pays.length ? `<h2 class="pbb">Appendix: payments and receipts</h2><table class="wt"><thead><tr><th>Date</th><th>Paid to</th><th>For</th><th class="n">£</th></tr></thead><tbody>
+    ${[...pays.map(x => ({ ...x, who: B.find(b => b.id === x.builderId)?.name || 'Builder' })), ...works.map(x => ({ ...x, who: x.supplier }))].sort((a, b) => (a.date || '').localeCompare(b.date || '')).map(x => `<tr><td>${dmy(x.date)}</td><td>${esc(x.who || '')}</td><td>${esc(x.desc || '')}</td><td class="n">${gbp(num(x.amount))}</td></tr>`).join('')}</tbody></table>
+    <div class="pgrid">${works.filter(x => x.photoId).map(x => P.photos.find(p => p.id === x.photoId)).filter(Boolean).map(photoFig).join('')}</div>` : ''}`;
+  $app.innerHTML = `<div class="noprint printbar"><a class="btn small" href="#/p/${P.p.id}/report">${ic('chevron-left', 's')} Back</a><button class="btn primary small" id="doprint">${ic('download', 's')} Save PDF</button></div>
+  <article class="print">
+    <header class="phead"><div class="brand"><i>P</i>${esc(prefs.company).toUpperCase()}</div><h1>Refinance pack</h1><p class="addr">${esc(P.p.address)}${P.p.postcode ? ', ' + esc(P.p.postcode) : ''}</p><p>Prepared ${dmy(today())}${prefs.preparer ? ' by ' + esc(prefs.preparer) : ''}</p></header>
+    ${body}
+    <footer class="pfoot">${esc(prefs.company)}${prefs.contact ? ' · ' + esc(prefs.contact) : ''} · Refinance pack · ${esc(P.p.address)}</footer>
+  </article>`;
+  document.getElementById('doprint').onclick = async () => {
+    await Promise.all([...document.querySelectorAll('.print img')].map(i => i.complete ? 0 : new Promise(r => { i.onload = i.onerror = r; })));
+    const old = document.title; document.title = `${P.p.address} - Refinance pack`; window.print(); setTimeout(() => { document.title = old; }, 1000);
+  };
+}
+
 async function renderInventory(P, prefs) {
   const els = r => r.type === 'external' ? INV_ELEMENTS.external : [...INV_ELEMENTS.base, ...(INV_ELEMENTS[r.type] || [])];
   const comp = P.p.compliance || {};
@@ -1195,7 +1320,7 @@ async function renderInventory(P, prefs) {
   <h2>Tenancy</h2><table class="wt inv"><tbody><tr><td>Tenant(s)</td><td class="blank"></td></tr><tr><td>Tenancy start date</td><td class="blank"></td></tr><tr><td>Landlord / agent</td><td>${esc(prefs.company)}${prefs.contact ? ' · ' + esc(prefs.contact) : ''}</td></tr></tbody></table>
   <h2>Meter readings at check-in</h2>
   <table class="wt"><thead><tr><th>Meter</th><th>Location</th><th>Serial</th><th>Reading</th><th>Date</th></tr></thead><tbody>
-  ${meters.map(t => { const u = P.utils.find(x => x.type === t.key) || {}; const rn = P.rooms.find(r => r.id === u.roomId)?.name; return `<tr><td>${t.label}</td><td>${esc([rn, u.location].filter(Boolean).join(': '))}</td><td>${esc(u.serial || '')}</td><td class="blank"></td><td class="blank"></td></tr>`; }).join('')}</tbody></table>
+  ${meters.map(t => { const u = P.utils.find(x => x.type === t.key) || {}; const rn = P.rooms.find(r => r.id === u.roomId)?.name; return `<tr><td>${t.label}</td><td>${esc([rn, u.location].filter(Boolean).join(': '))}</td><td>${esc([u.serial, u.supplyNo].filter(Boolean).join(' · '))}</td>${(() => { const ci = (u.readings || []).filter(x => x.label === 'Check-in').pop(); return ci ? `<td>${esc(ci.reading)}</td><td>${dmy(ci.date)}</td>` : '<td class="blank"></td><td class="blank"></td>'; })()}</tr>`; }).join('')}</tbody></table>
   <h2>Where things are</h2><table class="wt"><tbody>${UTILITY_TYPES.filter(t => !t.meter).map(t => { const u = P.utils.find(x => x.type === t.key); if (!u?.location) return ''; const rn = P.rooms.find(r => r.id === u.roomId)?.name; return `<tr><td>${t.label}</td><td>${esc([rn, u.location].filter(Boolean).join(': '))}</td></tr>`; }).join('')}</tbody></table>
   <h2>Keys and fobs handed over</h2><table class="wt"><thead><tr><th>Key</th><th>Number</th></tr></thead><tbody>${['Front door', 'Back door', 'Window keys', 'Other'].map(k => `<tr><td>${k}</td><td class="blank"></td></tr>`).join('')}</tbody></table>
   <h2>Safety and documents given to the tenant</h2><table class="wt"><thead><tr><th>Item</th><th>Date</th><th>Given</th></tr></thead><tbody>
@@ -1440,7 +1565,7 @@ async function renderSow(P, rates, prefs) {
   const ready = readiness(P).filter(x => x[0] !== 'g');
   const prioChip = w => { const k = w.priority || 'essential'; return `<span class="chip ${k}">${PRIORITIES.find(p => p[0] === k)[1]}</span>`; };
   const table = (ws) => `<table class="wt sow"><thead><tr><th>Item</th><th>Priority</th><th class="n">Qty</th><th>Unit</th><th class="n">Rate</th><th class="n">Total</th></tr></thead><tbody>
-    ${ws.map(w => `<tr><td>${esc(w.desc)}${w.status === 'done' ? ' <small class="okc">✓ done</small>' : w.status === 'quoted' ? ' <small>(quoted)</small>' : ''}</td><td>${prioChip(w)}</td><td class="n">${qtyTxt(w, workQty(w, roomById[w.roomId]))}</td><td>${esc(w.unit)}</td><td class="n">${rateTxt(w.rate)}</td><td class="n">${gbp(line(w))}</td></tr>`).join('')}</tbody></table>`;
+    ${ws.map(w => `<tr><td>${esc(w.desc)}${w.spec ? `<br><small>${esc(w.spec)}</small>` : ''}${w.status === 'done' ? ' <small class="okc">✓ done</small>' : w.status === 'quoted' ? ' <small>(quoted)</small>' : ''}</td><td>${prioChip(w)}</td><td class="n">${qtyTxt(w, workQty(w, roomById[w.roomId]))}</td><td>${esc(w.unit)}</td><td class="n">${rateTxt(w.rate)}</td><td class="n">${gbp(line(w))}</td></tr>`).join('')}</tbody></table>`;
   const roomSections = [
     ...(P.works.some(w => !w.roomId) ? [{ name: 'Whole house', ws: P.works.filter(w => !w.roomId), r: null }] : []),
     ...P.rooms.map(r => ({ name: r.name, r, ws: P.works.filter(w => w.roomId === r.id) })).filter(x => x.ws.length)];
@@ -1486,7 +1611,7 @@ async function renderSow(P, rates, prefs) {
     <h2 class="pbb">3. Detailed schedule of works</h2>
     <p class="small">Quantities measured on site and approximate; contractors to verify before ordering. Rates are estimates unless marked quoted.</p>
     ${roomSections.map(x => { const ph = photosFor(x.r), d = x.r ? dims(x.r) : null; return `<section class="room-sec"><h3>${esc(x.name)} <small>${d && d.lw ? `${f2(d.L)} × ${f2(d.W)} × ${f2(d.H)} m` : d && d.has ? f1(d.floor) + ' m²' : ''}</small><span class="rtot">${gbp(x.ws.reduce((s, w) => s + line(w), 0))}</span></h3>
-      ${x.r?.notes ? `<p class="small"><b>Condition:</b> ${esc(x.r.notes)}</p>` : ''}${table(x.ws)}
+      ${x.r?.notes ? `<p class="small"><b>Condition:</b> ${esc(x.r.notes)}</p>` : ''}${x.r ? dampTxt(x.r) : ''}${table(x.ws)}
       ${ph.length ? `<div class="pgrid three">${ph.map(photoFig).join('')}</div>` : ''}</section>`; }).join('')}
     ${materials(P).length ? `<h3>Materials estimate</h3><p class="small">Rough take-off from the measured rooms, including waste allowances.</p>${materialsHtml(P)}` : ''}
     <h2 class="pbb">4. Risks and issues</h2>
@@ -1650,7 +1775,7 @@ async function tabBuilders(P, el) {
   // complete = lump sum, or a price for every section with estimated work
   const complete = b => !!num(b.lump) || sections.every(s => !est[s.id] || num(b.quote?.[s.id]));
   const chosen = B.find(b => b.id === P.p.contractor);
-  const contract = chosen ? qTotal(chosen) : 0;
+  const contract = chosen ? contractSum(P) : 0;
   // only payments to the chosen builder count against their contract (older payments with no builder count too)
   const toChosen = x => !x.builderId || (chosen && x.builderId === chosen.id);
   const paid = pays.filter(toChosen).reduce((t, x) => t + num(x.amount), 0);
@@ -1677,6 +1802,7 @@ async function tabBuilders(P, el) {
     <tr class="tot"><th>Total</th><th class="n">${gbp(wt.sub)}</th>${B.map(b => `<th class="n">${qTotal(b) ? gbp(qTotal(b)) : '—'}${num(b.lump) ? '<br><small>lump sum</small>' : qTotal(b) && !complete(b) ? '<br><small>partial</small>' : ''}</th>`).join('')}</tr>
     <tr><td>Weeks</td><td class="n">${programme(P, prefs).weeks || '—'}</td>${B.map(b => `<td class="n">${esc(b.weeks || '—')}</td>`).join('')}</tr>
     </tbody></table></div><p class="hint">Green = cheapest for that section. Red = more than 30% over our estimate: check what's included. ${lowTot ? `Lowest complete quote ${gbp(lowTot)}${wt.sub ? `, ${lowTot > wt.sub ? 'above' : 'below'} our estimate by ${gbp(Math.abs(lowTot - wt.sub))}` : ''}.` : 'No complete quote yet: a partial quote leaves some rooms unpriced.'}</p>` : ''}
+  ${chosen ? contractHtml(P, chosen) : ''}
   <h3>Payments</h3>
   ${chosen ? `<div class="stats">
     <div class="stat"><span>${gbp(contract)}</span>contract sum (${esc(chosen.name)})</div>
@@ -1688,7 +1814,7 @@ async function tabBuilders(P, el) {
     <input name="desc" placeholder="What for, e.g. first fix stage, materials deposit" required>
     ${B.length ? `<select name="builderId">${B.map(b => `<option value="${b.id}" ${b.id === P.p.contractor ? 'selected' : ''}>${esc(b.name || 'Builder')}</option>`).join('')}</select>` : ''}
     <button class="btn primary">Add payment</button></form>`;
-  const save = async () => { await saveProp(P, ['builders', 'payments', 'contractor']); };
+  const save = async () => { await saveProp(P, ['builders', 'payments', 'contractor', 'contract']); };
   document.getElementById('addb').onclick = async () => { const b = { id: uid(), name: `Builder ${B.length + 1}`, quote: {} }; B.push(b); routeState.openB = b.id; await save(); render(); };
   el.querySelectorAll('details.bq').forEach(d => {
     const b = B.find(x => x.id === d.dataset.bid);
@@ -1705,11 +1831,92 @@ async function tabBuilders(P, el) {
       await save(); render();
     });
   });
+  if (chosen) bindContract(P, chosen, save);
   document.getElementById('payf').onsubmit = async e => {
     e.preventDefault(); const fd = Object.fromEntries(new FormData(e.target));
     pays.push({ id: uid(), date: fd.date, amount: num(fd.amount), desc: fd.desc, builderId: fd.builderId || null }); await save(); render();
   };
   el.querySelectorAll('[data-pdel]').forEach(b => b.onclick = async () => { const gone = pays.find(x => x.id === b.dataset.pdel); P.p.payments = pays.filter(x => x !== gone); await save(); render(); toast('Payment deleted', { label: 'Undo', fn: async () => { const cur = await db.get('properties', P.p.id); if (!cur) return; cur.payments = [...(cur.payments || []), gone]; await db.put('properties', cur); render(); } }); });
+}
+
+// ---------- builder contract: stage payments, retention, extras ----------
+const STAGE_TEMPLATE = [['Deposit on start', 10, 'Builder on site, skip delivered'], ['Strip-out complete', 15, 'House stripped and cleared'], ['First fix complete', 20, 'Electrics, heating and plumbing first fix inspected'], ['Plastered', 20, 'All plastering finished'], ['Second fix complete', 20, 'Kitchen, bathroom, joinery and radiators in'], ['Practical completion', 15, 'Snag list agreed, certificates handed over']];
+const HANDOVER_DOCS = [['eicr', 'Electrical installation certificate / EICR'], ['gsc', 'Gas safety certificate and boiler commissioning'], ['bc', 'Building control sign-off (if needed)'], ['warr', 'Boiler, windows and damp guarantees'], ['manuals', 'Manuals and keys handed over']];
+function contractOf(P) { return P.p.contract || (P.p.contract = { stages: [], retentionPct: 5, retentionMonths: 3, variations: [], handover: {} }); }
+function extrasAgreed(P) { return (P.p.contract?.variations || []).filter(v => v.status === 'agreed').reduce((t, v) => t + num(v.amount), 0); }
+// contract sum = chosen builder's price plus agreed extras
+function contractSum(P) { const b = (P.p.builders || []).find(x => x.id === P.p.contractor); return b ? builderTotal(P, b) + extrasAgreed(P) : 0; }
+function contractHtml(P, chosen) {
+  const c = contractOf(P), sum = contractSum(P), base = builderTotal(P, chosen), ret = sum * num(c.retentionPct) / 100;
+  const pays = P.p.payments || [];
+  const stageAmt = st => num(st.amount) || Math.round(base * num(st.pct) / 100);
+  const paidFor = st => pays.find(x => x.id === st.payId);
+  const next = c.stages.find(st => !paidFor(st));
+  const retDue = c.pcDate ? addMonths(c.pcDate, num(c.retentionMonths) || 3) : '';
+  const retPaid = pays.find(x => x.id === c.retPayId);
+  const vars = c.variations || [];
+  const room = id => P.rooms.find(r => r.id === id)?.name || 'Whole house';
+  return `<h3>Contract with ${esc(chosen.name || 'builder')}</h3>
+  <div class="stats">
+    <div class="stat"><span>${gbp(sum)}</span>contract sum<br><small>${gbp(base)} quote${extrasAgreed(P) ? ` + ${gbp(extrasAgreed(P))} extras` : ''}</small></div>
+    <div class="stat ${next ? '' : 'good'}"><span>${next ? gbp(stageAmt(next)) : '—'}</span>${next ? `next payment<br><small>when: ${esc(next.trigger || next.name)}</small>` : c.stages.length ? 'all stages paid' : 'no stages set'}</div>
+    <div class="stat"><span>${gbp(ret)}</span>retention ${num(c.retentionPct)}%<br><small>${retPaid ? 'released ' + dmy(retPaid.date) : retDue ? 'release ' + dmy(retDue) : 'held after completion'}</small></div>
+  </div>
+  <div class="card form" id="ctr">
+    <b>Stage payments</b>
+    <p class="hint">Pay only when a stage is finished and you've seen it. Retention is held back from the last stage and paid once the defects period ends.</p>
+    ${c.stages.length ? `<div class="stages">
+    ${c.stages.map((st, i) => { const pd = paidFor(st), last = i === c.stages.length - 1, amt = stageAmt(st) - (last ? Math.round(ret) : 0); return `<div class="stage ${pd ? 'paid' : st === next ? 'next' : ''}" data-st="${st.id}">
+      <input data-sf="name" value="${esc(st.name)}" aria-label="Stage name">
+      <small class="muted">${esc(st.trigger || '')}</small>
+      <div class="stage-row"><label class="pctl"><input data-sf="pct" inputmode="decimal" value="${esc(st.pct)}" aria-label="Percent of quote"> %</label><b>${gbp(amt)}</b>${last && ret ? `<small class="muted">less ${gbp(ret)} retention</small>` : ''}
+      ${pd ? `<span class="okc small">${ic('check', 's')} Paid ${dmy(pd.date)}</span>` : `<button type="button" class="btn small ${st === next ? 'primary' : ''}" data-spay="${st.id}" data-amt="${amt}">Mark paid</button>`}</div></div>`; }).join('')}
+    </div>
+    <p class="small ${Math.round(c.stages.reduce((t, st) => t + num(st.pct), 0)) === 100 ? 'muted' : 'bad'}">Stages add up to ${c.stages.reduce((t, st) => t + num(st.pct), 0)}% of the quote.</p>` : `<button type="button" class="btn primary block" id="ststd">${ic('list-checks')} Set up standard stage payments</button>`}
+    <div class="row2"><label>Retention %<input data-cf="retentionPct" inputmode="decimal" value="${esc(c.retentionPct ?? 5)}"></label><label>Defects period (months)<input data-cf="retentionMonths" inputmode="decimal" value="${esc(c.retentionMonths ?? 3)}"></label></div>
+  </div>
+  <div class="card form" id="vars">
+    <b>Extras and variations</b>
+    <p class="hint">Agree a price before the work is done. Agreed extras add to the contract sum and the forecast.</p>
+    ${vars.length ? `<div class="tablewrap"><table class="wt"><thead><tr><th>Extra</th><th class="n">£</th><th>Status</th><th></th></tr></thead><tbody>${vars.map(v => `<tr data-v="${v.id}"><td>${esc(v.desc)}<br><small class="muted">${esc(room(v.roomId))} · ${dmy(v.date)}</small></td><td class="n">${gbp(num(v.amount))}</td><td><select data-vf="status" aria-label="Status">${[['proposed', 'Proposed'], ['agreed', 'Agreed'], ['rejected', 'Rejected']].map(([k, l]) => `<option value="${k}" ${v.status === k ? 'selected' : ''}>${l}</option>`).join('')}</select></td><td><button type="button" class="icon-btn" data-vdel="${v.id}" aria-label="Delete extra">${ic('trash-2', 's')}</button></td></tr>`).join('')}</tbody></table></div>` : ''}
+    <form id="varf"><input name="desc" placeholder="e.g. replace rotten joist ends in rear reception" required>
+    <div class="row2"><input name="amount" inputmode="decimal" placeholder="Price £" required><select name="roomId" aria-label="Room"><option value="">Whole house</option>${P.rooms.map(r => `<option value="${r.id}">${esc(r.name)}</option>`).join('')}</select></div>
+    <button class="btn small">${ic('plus', 's')} Add extra</button></form>
+  </div>
+  <div class="card form" id="pc">
+    <b>Practical completion</b>
+    <label>Date the works were finished<input type="date" data-cf="pcDate" value="${esc(c.pcDate || '')}"></label>
+    ${HANDOVER_DOCS.map(([k, l]) => `<label class="tick"><input type="checkbox" data-hd="${k}" ${c.handover?.[k] ? 'checked' : ''}> ${esc(l)}</label>`).join('')}
+    ${c.pcDate && ret && !retPaid ? `<button type="button" class="btn small" id="retpay">Mark retention paid (${gbp(ret)})</button>` : ''}
+  </div>`;
+}
+function bindContract(P, chosen, save) {
+  const c = contractOf(P), ctr = document.getElementById('ctr'); if (!ctr) return;
+  const sum = () => contractSum(P);
+  const std = document.getElementById('ststd');
+  if (std) std.onclick = async () => { c.stages = STAGE_TEMPLATE.map(([name, pct, trigger]) => ({ id: uid(), name, pct, trigger })); await save(); render(); };
+  ctr.onchange = async e => {
+    const t = e.target, row = t.closest('[data-st]');
+    if (row && t.dataset.sf) { const st = c.stages.find(x => x.id === row.dataset.st); st[t.dataset.sf] = t.dataset.sf === 'pct' ? num(t.value) : t.value; }
+    else if (t.dataset.cf) c[t.dataset.cf] = num(t.value);
+    await save(); render();
+  };
+  ctr.querySelectorAll('[data-spay]').forEach(b => b.onclick = async () => {
+    const st = c.stages.find(x => x.id === b.dataset.spay);
+    const pay = { id: uid(), date: today(), amount: num(b.dataset.amt), desc: st.name, builderId: chosen.id, stageId: st.id };
+    (P.p.payments ||= []).push(pay); st.payId = pay.id; await save(); render(); toast(`${st.name}: ${gbp(pay.amount)} recorded`);
+  });
+  const vars = document.getElementById('vars');
+  document.getElementById('varf').onsubmit = async e => {
+    e.preventDefault(); const fd = Object.fromEntries(new FormData(e.target));
+    (c.variations ||= []).push({ id: uid(), date: today(), desc: fd.desc, amount: num(fd.amount), roomId: fd.roomId || null, status: 'proposed' }); await save(); render();
+  };
+  vars.onchange = async e => { const row = e.target.closest('[data-v]'); if (!row || !e.target.dataset.vf) return; c.variations.find(v => v.id === row.dataset.v)[e.target.dataset.vf] = e.target.value; await save(); render(); };
+  vars.querySelectorAll('[data-vdel]').forEach(b => b.onclick = async () => { if (!confirm('Delete this extra?')) return; c.variations = c.variations.filter(v => v.id !== b.dataset.vdel); await save(); render(); });
+  const pc = document.getElementById('pc');
+  pc.onchange = async e => { const t = e.target; if (t.dataset.hd) (c.handover ||= {})[t.dataset.hd] = t.checked; else if (t.dataset.cf === 'pcDate') c.pcDate = t.value; await save(); if (!t.dataset.hd) render(); else toast('Saved'); };
+  const rp = document.getElementById('retpay');
+  if (rp) rp.onclick = async () => { const amt = Math.round(sum() * num(c.retentionPct) / 100); const pay = { id: uid(), date: today(), amount: amt, desc: 'Retention released', builderId: chosen.id }; (P.p.payments ||= []).push(pay); c.retPayId = pay.id; await save(); render(); };
 }
 
 function quoteSections(P) { return ['house', ...P.rooms.filter(r => P.works.some(w => w.roomId === r.id)).map(r => r.id)]; }
@@ -1742,12 +1949,16 @@ function appraise(d, price, works) {
 async function tabDeal(P, el) {
   const prefs = await getPrefs();
   const B = P.p.builders || []; const chosen = B.find(b => b.id === P.p.contractor);
-  const contract = chosen ? builderTotal(P, chosen) : 0;
+  const contract = chosen ? contractSum(P) : 0;
   const t = worksTotals(P, prefs);
   const price = num(P.p.price);
+  const spentW = await worksSpent(P);
+  const Rnon = (await db.byProp('receipts', P.p.id).catch(() => [])).filter(x => !isWorksCost(x));
+  const actualBy = k => Rnon.filter(x => x.cat === k).reduce((s, x) => s + num(x.amount), 0);
   const calc = () => {
     const d = { ...DEAL_DEFAULTS, ...(P.p.deal || {}) };
-    const works = d.worksSource === 'manual' ? num(d.worksManual) : d.worksSource === 'contract' && contract ? contract * (1 + num(prefs.contingency) / 100) : t.total;
+    d.worksSource = P.p.deal?.worksSource || (contract ? 'contract' : 'estimate'); // once a builder is chosen, their price is the default
+    const works = d.worksSource === 'manual' ? num(d.worksManual) : d.worksSource === 'actual' ? spentW : d.worksSource === 'contract' && contract ? contract * (1 + num(prefs.contingency) / 100) : t.total;
     const a = appraise(d, price, works);
     // highest price that keeps cash left in at or under target
     let maxOffer = 0;
@@ -1773,13 +1984,16 @@ async function tabDeal(P, el) {
   </div>
   ${hasRent && a.refiLoan ? `<div class="callout ${num(d.rent) >= a.stress ? 'i' : 'r'}"><b>Lender stress test ${num(d.rent) >= a.stress ? 'passes' : 'fails'}.</b> Rent needs to be at least ${gbp(a.stress)} a month (125% of interest at ${d.refiRate}%).</div>` : ''}`;
   };
-  const workHtml = ({ works, a }) => `
+  const workHtml = ({ works, a, d }) => `
     <div><span>SDLT (company rates on ${gbp(a.sdltBase)})</span>${gbp(a.sdlt)}</div>
     <div><span>Works</span>${gbp(works)}</div>
     <div><span>Bridge loan / fee / interest</span>${gbp(a.bridgeLoan)} / ${gbp(a.bridgeFee)} / ${gbp(a.bridgeInterest)}</div>
     <div><span>Holding</span>${gbp(a.holding)}</div>
     <div><span>Refinance loan</span>${gbp(a.refiLoan)}</div>
-    <div><span>Rent / interest a year</span>${gbp(a.rentY)} / ${gbp(a.interest)}</div>`;
+    <div><span>Rent / interest a year</span>${gbp(a.rentY)} / ${gbp(a.interest)}</div>
+    ${spentW || Rnon.length ? `<div><span>Actual so far: works / purchase / holding / finance</span>${gbp(spentW)} / ${gbp(actualBy('purchase'))} / ${gbp(actualBy('holding'))} / ${gbp(actualBy('finance'))}</div>` : ''}
+    <div><span>All-in as % of end value</span>${num(d.gdv) ? Math.round(a.allIn / num(d.gdv) * 100) + '%' : '—'}</div>
+    <div><span>Gross yield on purchase price / end value</span>${price && num(d.rent) ? (a.rentY / price * 100).toFixed(1) + '%' : '—'} / ${num(d.gdv) && num(d.rent) ? (a.rentY / num(d.gdv) * 100).toFixed(1) + '%' : '—'}</div>`;
   const c = calc(), d = c.d, a = c.a;
   const inp = (k, label, extra = '') => `<label>${label}<input data-d="${k}" inputmode="decimal" value="${esc(d[k])}" ${extra}></label>`;
   el.innerHTML = `
@@ -1791,7 +2005,7 @@ async function tabDeal(P, el) {
     <div class="row2">${inp('pack', 'Pack / other fees £')}${inp('sdltOverride', `SDLT £ (blank = auto <span id="sdltauto">${gbp(sdltCompany(a.sdltBase))}</span>)`)}</div>
     <div class="row2">${inp('legal', 'Legal and searches £')}${inp('survey', 'Survey £')}</div></div>
     <h3>Works</h3><div class="formcard">
-    <label>Works figure<select data-d="worksSource"><option value="estimate" ${d.worksSource === 'estimate' ? 'selected' : ''}>Schedule estimate incl. contingency (${gbp(t.total)})</option>${contract ? `<option value="contract" ${d.worksSource === 'contract' ? 'selected' : ''}>Chosen builder + contingency (${gbp(contract * (1 + num(prefs.contingency) / 100))})</option>` : ''}<option value="manual" ${d.worksSource === 'manual' ? 'selected' : ''}>Type my own</option></select></label>
+    <label>Works figure<select data-d="worksSource"><option value="estimate" ${d.worksSource === 'estimate' ? 'selected' : ''}>Schedule estimate incl. contingency (${gbp(t.total)})</option>${contract ? `<option value="contract" ${d.worksSource === 'contract' ? 'selected' : ''}>Chosen builder + contingency (${gbp(contract * (1 + num(prefs.contingency) / 100))})</option>` : ''}${spentW ? `<option value="actual" ${d.worksSource === 'actual' ? 'selected' : ''}>Actual spend so far (${gbp(spentW)})</option>` : ''}<option value="manual" ${d.worksSource === 'manual' ? 'selected' : ''}>Type my own</option></select></label>
     ${d.worksSource === 'manual' ? inp('worksManual', 'Works £') : ''}
     <div class="row2">${inp('months', 'Months to refinance')}${inp('holdMonth', 'Holding cost £/month')}</div></div>
     <h3>Bridge</h3><div class="formcard">
@@ -1803,9 +2017,24 @@ async function tabDeal(P, el) {
     <div class="row2">${inp('rent', 'Rent £/month')}${inp('running', 'Running costs % of rent')}</div>
     <div class="row3">${inp('insurance', 'Insurance £/yr')}${inp('licence', 'Licence £/yr')}${inp('target', 'Left-in target £')}</div></div>
   </form>
+  <h3>Comparables and valuation evidence</h3>
+  <div class="card form" id="compsf">
+    <div class="row2"><label>Tenure<select data-pf="tenure"><option value="">—</option>${['Freehold', 'Leasehold', 'Long leasehold'].map(x => `<option ${P.p.tenure === x ? 'selected' : ''}>${x}</option>`).join('')}</select></label><label>Title number<input data-pf="title" value="${esc(P.p.title || '')}"></label></div>
+    <label>Rent evidence<input data-pf="rentEvidence" value="${esc(P.p.rentEvidence || '')}" placeholder="e.g. 3 similar lets on Rightmove at £825 to £875"></label>
+    ${(P.p.comps || []).length ? `<div class="tablewrap"><table class="wt"><thead><tr><th>Comparable</th><th class="n">Price</th><th class="n">£/m²</th><th></th></tr></thead><tbody>${P.p.comps.map((c, i) => `<tr><td>${esc(c.address)}<br><small class="muted">${dmy(c.date)}${c.beds ? ' · ' + esc(c.beds) + ' bed' : ''}${num(c.area) ? ' · ' + f1(num(c.area)) + ' m²' : ''}</small></td><td class="n">${gbp(num(c.price))}</td><td class="n">${num(c.area) ? gbp(num(c.price) / num(c.area)) : '—'}</td><td><button type="button" class="icon-btn" data-cdel="${i}" aria-label="Delete comparable">${ic('trash-2', 's')}</button></td></tr>`).join('')}</tbody></table></div>
+    ${(() => { const w = P.p.comps.filter(c => num(c.area)); if (!w.length) return ''; const avg = w.reduce((t, c) => t + num(c.price) / num(c.area), 0) / w.length; const gia = P.rooms.filter(r => r.floor !== 'External').reduce((s, r) => s + dims(r).floor, 0); return `<p class="hint">Average ${gbp(avg)}/m² (${gbp(avg / 10.764)}/ft²)${gia ? `. At that rate this house's ${f1(gia)} m² is about ${gbp(avg * gia)}` : ''}. Floor areas differ by source, so treat this as a check, not a value.</p>`; })()}` : ''}
+    <form id="compadd"><input name="address" placeholder="Comparable address (sold)" required>
+    <div class="row2"><input name="price" inputmode="decimal" placeholder="Sold £" required><input name="date" type="date" aria-label="Sold date"></div>
+    <div class="row2"><input name="beds" inputmode="decimal" placeholder="Beds"><input name="area" inputmode="decimal" placeholder="Floor area m² (EPC)"></div>
+    <button class="btn small">${ic('plus', 's')} Add comparable</button></form>
+  </div>
   <h3>Workings</h3>
   <div class="kv" id="dealwork">${workHtml(c)}</div>
   <p class="hint">SDLT uses company higher rates (standard bands plus 5%) and ignores the 17% flat rate above £500k. Net cash is before tax, with an interest-only mortgage. Check with your solicitor. A planning tool, not advice.</p>`;
+  const cf = document.getElementById('compsf');
+  cf.onchange = async e => { const k = e.target.dataset.pf; if (!k) return; P.p[k] = e.target.value; await saveProp(P, [k]); toast('Saved'); };
+  document.getElementById('compadd').onsubmit = async e => { e.preventDefault(); e.stopPropagation(); const fd = Object.fromEntries(new FormData(e.target)); P.p.comps = [...(P.p.comps || []), { address: fd.address.trim(), price: num(fd.price), date: fd.date, beds: fd.beds, area: num(fd.area) || '' }]; await saveProp(P, ['comps']); render(); };
+  cf.querySelectorAll('[data-cdel]').forEach(b => b.onclick = async () => { P.p.comps = P.p.comps.filter((_, i) => i !== +b.dataset.cdel); await saveProp(P, ['comps']); render(); });
   // Update the results in place so the keyboard stays open while moving between fields
   let queue = Promise.resolve();
   document.getElementById('dealf').onchange = async e => {
@@ -2231,13 +2460,19 @@ async function readScanSizes(P, s, roomId) {
 }
 
 // ---------- costs: actual spend against the estimate ----------
-const COST_CATS = [['labour', 'Labour'], ['materials', 'Materials'], ['skip', 'Skips and waste'], ['fees', 'Certificates and fees'], ['other', 'Other']];
+const COST_CATS = [['labour', 'Labour'], ['materials', 'Materials'], ['skip', 'Skips and waste'], ['fees', 'Certificates and fees'], ['other', 'Other works costs'], ['purchase', 'Purchase: SDLT, legal, auction fees'], ['holding', 'Holding: council tax, utilities, insurance'], ['finance', 'Finance: bridge interest and fees']];
+const NON_WORKS = ['purchase', 'holding', 'finance'];
+const isWorksCost = x => !NON_WORKS.includes(x.cat);
+// money actually spent on the works so far: all builder payments plus works receipts
+async function worksSpent(P) { const R = await db.byProp('receipts', P.p.id).catch(() => []); return (P.p.payments || []).reduce((t, x) => t + num(x.amount), 0) + R.filter(isWorksCost).reduce((t, x) => t + num(x.amount), 0); }
 async function tabCosts(P, el) {
   const prefs = await getPrefs();
-  const R = (await db.byProp('receipts', P.p.id).catch(() => [])).sort((a, b) => a.created.localeCompare(b.created)), pays = P.p.payments || [], B = P.p.builders || [];
+  const Rall = (await db.byProp('receipts', P.p.id).catch(() => [])).sort((a, b) => a.created.localeCompare(b.created)), pays = P.p.payments || [], B = P.p.builders || [];
+  const R = Rall.filter(isWorksCost), Rnon = Rall.filter(x => !isWorksCost(x));
   const t = worksTotals(P, prefs);
-  const chosen = B.find(b => b.id === P.p.contractor), contract = chosen ? builderTotal(P, chosen) : 0;
+  const chosen = B.find(b => b.id === P.p.contractor), contract = chosen ? contractSum(P) : 0;
   const paid = pays.reduce((s, x) => s + num(x.amount), 0), rec = R.reduce((s, x) => s + num(x.amount), 0), spent = paid + rec;
+  const nonBy = {}; for (const x of Rnon) nonBy[x.cat] = (nonBy[x.cat] || 0) + num(x.amount);
   const paidChosen = pays.filter(x => !x.builderId || (chosen && x.builderId === chosen.id)).reduce((s, x) => s + num(x.amount), 0);
   const forecast = Math.max(contract, paidChosen) + (paid - paidChosen) + rec;
   const roomById = Object.fromEntries(P.rooms.map(r => [r.id, r]));
@@ -2245,9 +2480,9 @@ async function tabCosts(P, el) {
   const sectionOf = x => x.workId ? (wById[x.workId]?.roomId || 'house') : (x.roomId || 'house');
   const sec = {}; for (const x of R) { const k = sectionOf(x); sec[k] = (sec[k] || 0) + num(x.amount); }
   const estBy = {}; for (const w of P.works) { const k = w.roomId || 'house'; estBy[k] = (estBy[k] || 0) + workQty(w, roomById[w.roomId]) * num(w.rate); }
-  const byCat = {}; for (const x of R) byCat[x.cat || 'other'] = (byCat[x.cat || 'other'] || 0) + num(x.amount);
+  const byCat = {}; for (const x of Rall) byCat[x.cat || 'other'] = (byCat[x.cat || 'other'] || 0) + num(x.amount);
   if (paid) byCat.builder = paid;
-  const list = [...R.map(x => ({ ...x, kind: 'r' })), ...pays.map(x => ({ ...x, kind: 'p', supplier: B.find(b => b.id === x.builderId)?.name || 'Builder', cat: 'builder' }))].sort((a, b) => (b.date || '').localeCompare(a.date || ''));
+  const list = [...Rall.map(x => ({ ...x, kind: 'r' })), ...pays.map(x => ({ ...x, kind: 'p', supplier: B.find(b => b.id === x.builderId)?.name || 'Builder', cat: 'builder' }))].sort((a, b) => (b.date || '').localeCompare(a.date || ''));
   const ph = id => P.photos.find(p => p.id === id);
   const catLabel = k => k === 'builder' ? 'Builder payments' : (COST_CATS.find(c => c[0] === k)?.[1] || 'Other');
   el.innerHTML = `
@@ -2256,7 +2491,9 @@ async function tabCosts(P, el) {
     <div class="stat"><span>${gbp(spent)}</span>spent so far<br><small>${gbp(paid)} builder · ${gbp(rec)} receipts</small></div>
     <div class="stat ${forecast > t.total ? 'bad' : 'good'}"><span>${gbp(forecast)}</span>forecast final cost<br><small>${chosen ? 'contract + extras' : 'no builder chosen yet'}</small></div>
     <div class="stat ${forecast > t.total ? 'bad' : 'good'}"><span>${gbp(Math.abs(t.total - forecast))}</span>${forecast > t.total ? 'over' : 'under'} estimate</div>
+    ${num(P.p.budget) ? `<div class="stat ${forecast > num(P.p.budget) ? 'bad' : 'good'}"><span>${gbp(num(P.p.budget))}</span>works budget<br><small>forecast ${forecast > num(P.p.budget) ? 'over' : 'under'} by ${gbp(Math.abs(num(P.p.budget) - forecast))}</small></div>` : ''}
   </div>
+  ${Rnon.length ? `<div class="kv">${NON_WORKS.filter(k => nonBy[k]).map(k => `<div><span>${esc(COST_CATS.find(c => c[0] === k)[1])}</span>${gbp(nonBy[k])}</div>`).join('')}</div><p class="hint">Purchase, holding and finance costs are kept out of the works figures above. The Deal tab can use them.</p>` : ''}
   <form id="rcf" class="card form rcf">
     <b>Add a receipt or invoice</b>
     <div class="row2"><label>Amount £<input name="amount" inputmode="decimal" required></label><label>Date<input name="date" type="date" value="${today()}"></label></div>
@@ -2288,12 +2525,12 @@ async function tabCosts(P, el) {
     }
     toast('Receipt saved'); render();
   };
-  el.querySelectorAll('[data-rdel]').forEach(b => b.onclick = async () => { const x = R.find(y => y.id === b.dataset.rdel); if (x) delUndo('receipts', x, 'Receipt'); });
+  el.querySelectorAll('[data-rdel]').forEach(b => b.onclick = async () => { const x = Rall.find(y => y.id === b.dataset.rdel); if (x) delUndo('receipts', x, 'Receipt'); });
   const csv = el.querySelector('#rccsv');
   if (csv) csv.onclick = () => {
     const rows = [['Date', 'Supplier', 'Description', 'Type', 'Room / item', 'Amount', 'Property']];
     for (const x of list.slice().reverse()) rows.push([x.date, x.supplier, x.desc || '', catLabel(x.cat), x.kind === 'r' ? (x.workId ? wById[x.workId]?.desc : roomById[x.roomId]?.name) || 'Whole house' : 'Builder contract', num(x.amount).toFixed(2), P.p.address]);
-    rows.push([], ['', '', '', '', 'Total', spent.toFixed(2)]);
+    rows.push([], ['', '', '', '', 'Total', (spent + Rnon.reduce((t, x) => t + num(x.amount), 0)).toFixed(2)]);
     const c = rows.map(r => r.map(v => `"${String(v ?? '').replace(/"/g, '""')}"`).join(',')).join('\n');
     downloadFile(new Blob(['\ufeff' + c], { type: 'text/csv' }), `${slug(P.p.address)}-spend.csv`);
   };

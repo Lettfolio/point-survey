@@ -104,14 +104,15 @@ export const COMPLIANCE = [
   { key: 'eicr',  label: 'EICR (every 5 years)' , months: 60 },
   { key: 'epc',   label: 'EPC (E or above to let)' , months: 120 },
   { key: 'alarms',label: 'Smoke alarm each storey, CO alarm by fixed combustion appliances' },
-  { key: 'licence', label: 'Selective licence applied / granted' },
+  { key: 'licence', label: 'Selective licence applied / granted', months: 60 },
   { key: 'legionella', label: 'Legionella risk assessment' },
   { key: 'damp',  label: 'Damp and mould: no hazards (HHSRS)' },
   { key: 'fire',  label: 'Escape windows / fire doors where needed' },
   { key: 'ins',   label: 'Landlord / unoccupied buildings insurance' },
-  { key: 'deposit', label: 'Deposit protection scheme ready' },
-  { key: 'ctax',  label: 'Council tax: empty / major repairs exemption applied' },
-  { key: 'h2r',   label: 'How to Rent guide / tenancy info pack' },
+  { key: 'deposit', label: 'Deposit protected within 30 days, prescribed information given' },
+  { key: 'prs', label: 'Landlord database registration (Renters\' Rights Act, when it opens)' },
+  { key: 'ctax',  label: 'Council tax account set up (empty-home charges checked)' },
+  { key: 'h2r',   label: 'Tenancy paperwork: written terms / information sheet, How to Rent' },
 ];
 
 // Licensing minimum room sizes (England, HMO standards, often used as a guide for single lets)
