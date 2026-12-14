@@ -19,6 +19,7 @@ begin
     raise exception 'not allowed' using errcode = '42501';
   end if;
   if p_mode not in ('plan', 'photo') then raise exception 'bad mode' using errcode = '22023'; end if;
+  perform pg_advisory_xact_lock(hashtext('ps_ai:' || auth.uid()::text)); -- one count-and-insert at a time per user
   select count(*) into used from public.ps_ai_log where owner = auth.uid() and created_at > now() - interval '1 day';
   if used >= cap then raise exception 'daily limit reached' using errcode = 'P0001'; end if;
   insert into public.ps_ai_log (owner, mode, images) values (auth.uid(), p_mode, greatest(1, least(p_images, 10)));
