@@ -1,5 +1,6 @@
 import { db, uid, setOnChange } from './db.js';
 import { syncConfigured, onSyncState, state as syncState, signIn, signUp, signOut, syncNow, scheduleSync, initSync } from './sync.js';
+import { CONFIG } from './config.js';
 import { ROOM_TYPES, TERRACE_PRESET, WORK_ITEMS, UTILITY_TYPES, VIEWING_CHECKS, COMPLIANCE, ROOM_MIN } from './data.js';
 
 // Line icons from Lucide (ISC licence, see vendor/LUCIDE-LICENSE.txt), inlined so they work offline.
@@ -62,7 +63,7 @@ const ICONS = {
 const ic = (name, cls = '') => `<svg class="ic ${cls}" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${ICONS[name] || ''}</svg>`;
 
 const $app = document.getElementById('app');
-const APP_VERSION = '12.1';
+const APP_VERSION = '13';
 const STAGES = [['viewing', 'Viewing'], ['before', 'Before'], ['during', 'During'], ['after', 'After']];
 const FLOORS = ['Ground', 'First', 'Second', 'Basement', 'External'];
 const ITEM = Object.fromEntries(WORK_ITEMS.map(w => [w.key, w]));
@@ -117,7 +118,8 @@ const toBlob = (c, q) => new Promise((res, rej) => c.toBlob(b => b ? res(b) : re
 function scaled(src, max) {
   const w = src.width, h = src.height, s = Math.min(1, max / Math.max(w, h));
   const c = document.createElement('canvas'); c.width = Math.round(w * s); c.height = Math.round(h * s);
-  c.getContext('2d').drawImage(src, 0, 0, c.width, c.height);
+  const x = c.getContext('2d'); x.fillStyle = '#fff'; x.fillRect(0, 0, c.width, c.height); // transparent PNGs (plans) would turn black as JPEG
+  x.drawImage(src, 0, 0, c.width, c.height);
   return c;
 }
 // Decode once (respecting EXIF rotation), then make the full image and the thumbnail from it.
@@ -492,7 +494,7 @@ async function renderRoom(P, rid) {
         </details>
         <label>Condition notes<textarea name="notes" rows="2" placeholder="e.g. damp on chimney breast, artex ceiling, single glazed">${esc(r.notes || '')}</textarea></label>
       </form>
-      <div class="toolrow"><button class="btn small" id="polyroom">${ic('box')} Sizes from Polycam</button><button class="btn small" id="ruler">${ic('ruler')} Measure from a photo</button><button class="btn small" id="howto">${ic('info')} How to measure fast</button></div>
+      <div class="toolrow"><button class="btn small tint" id="aisug">${ic('sparkles')} Suggest from photos</button><button class="btn small" id="polyroom">${ic('box')} Sizes from Polycam</button><button class="btn small" id="ruler">${ic('ruler')} Measure from a photo</button><button class="btn small" id="howto">${ic('info')} How to measure fast</button></div>
       <div id="rvoice"></div>
     </section>
     <section>
@@ -563,6 +565,7 @@ async function renderRoom(P, rid) {
   document.getElementById('stdpack').onclick = async () => { const n = await addStandardPack(P, r, rates); toast(`${n} items added`); render(); };
   document.getElementById('polyroom').onclick = () => uploadScan(P, r.id);
   document.getElementById('ruler').onclick = () => photoRuler(sp.length ? sp : rp, r, form);
+  document.getElementById('aisug').onclick = () => { const pool = sp.length ? sp : rp.filter(p => p.stage === 'viewing' || p.stage === 'before'); aiSuggestRoom(P, r, pool.length ? pool : rp); };
   document.getElementById('howto').onclick = () => modal(`<h3>Fastest way to measure</h3>
     <p><b>Laser measure (best):</b> a £20–£40 Bluetooth-free laser gives ±2 mm. Wall to wall, type it in. About 15 seconds a room.</p>
     <p><b>iPhone with LiDAR (Pro models):</b> open Apple's <b>Measure</b> app, point at one wall and drag to the other. It's accurate to a few cm in a clear room. Type the result in here.</p>
@@ -615,7 +618,9 @@ let workSeq = 0;
 async function addWork(P, key, roomId, rates, extra = {}) {
   const t = ITEM[key];
   const auto = ['floor', 'walls', 'wc', 'perim'].includes(t.q);
-  await db.put('works', { id: uid(), created: new Date().toISOString() + String(++workSeq).padStart(4, '0'), propertyId: P.p.id, roomId, key, desc: t.desc, unit: t.unit, qtyMode: auto ? 'auto' : 'manual', qty: 1, rate: rates[key], status: 'planned', trade: t.trade, ...extra });
+  const id = uid();
+  await db.put('works', { id, created: new Date().toISOString() + String(++workSeq).padStart(4, '0'), propertyId: P.p.id, roomId, key, desc: t.desc, unit: t.unit, qtyMode: auto ? 'auto' : 'manual', qty: 1, rate: rates[key], status: 'planned', trade: t.trade, ...extra });
+  return id;
 }
 const STD = {
   hall: ['skimw', 'skimc', 'paint', 'lvt', 'skirting', 'light', 'alarm'],
@@ -761,9 +766,11 @@ async function tabPlan(P, el) {
   <h3>Reference plans</h3>
   <p class="hint">Save the agent's floor plan, or a plan image from a LiDAR scanning app, here to compare.</p>
   <div class="thumbs">${planPhotos.map(p => `<img src="${photoUrl(p)}" data-view="${p.id}" alt="">`).join('')}</div>
-  <button class="btn" id="addplan">${ic('plus')} Add plan image</button>`;
+  <div class="btnrow grow"><button class="btn" id="addplan">${ic('plus')} Add plan image</button><button class="btn tint" id="readplan">${ic('sparkles')} Read rooms from a plan</button></div>
+  <p class="hint">Reads the room names and sizes off an agent's plan or a scan export. You check them before anything is saved. Needs signal and cloud sync sign-in.</p>`;
   document.querySelectorAll('[data-floor]').forEach(b => b.onclick = () => { routeState.floor = b.dataset.floor; routeState.selRoom = null; render(); });
   document.getElementById('addplan').onclick = async () => { const f = await pickPhotos({ camera: false, multiple: true }); if (f.length) { await savePhotoFiles(f, { propertyId: P.p.id, roomId: null, stage: 'plan', prompt: '' }); render(); } };
+  document.getElementById('readplan').onclick = () => aiReadPlan(P);
   bindViewer(P);
   scansHtml(P).then(h => { const el = document.getElementById('scans'); if (el && el.isConnected) { el.innerHTML = h; bindScans(P); } }).catch(() => {});
   const rot = document.getElementById('rot');
@@ -893,8 +900,14 @@ function bindViewer(P) {
       <label>Caption<input id="cap" value="${esc(p.caption)}"></label>
       <label>Stage<select id="stg">${[...STAGES, ['utility', 'Utility'], ['plan', 'Plan'], ['receipt', 'Receipt']].map(([k, l]) => `<option value="${k}" ${p.stage === k ? 'selected' : ''}>${l}</option>`).join('')}</select></label>
       <p class="muted">${dmy(p.created)}</p>
+      ${p.stage === 'plan' ? `<button class="btn tint block" id="aiplan">${ic('sparkles')} Read rooms from this plan</button>` : p.roomId && P.rooms.some(r => r.id === p.roomId) ? `<button class="btn tint block" id="aione">${ic('sparkles')} Suggest notes and works from this photo</button>` : ''}
       <div class="btnrow grow"><button class="btn" id="mkup">${ic('pencil')} Mark up</button><button class="btn" id="share">${ic('share')} Share</button><button class="btn danger" id="pdel">${ic('trash-2')} Delete</button></div></div>`, true);
     m.querySelector('#mkup').onclick = () => { m.close(); markupPhoto(P, p); };
+    const a1 = m.querySelector('#aione'); if (a1) a1.onclick = () => { m.close(); aiSuggestRoom(P, P.rooms.find(r => r.id === p.roomId), [p]); };
+    const a2 = m.querySelector('#aiplan'); if (a2) a2.onclick = async () => {
+      m.close(); const out = await aiRun('Reading the plan…', 'Finding the rooms and their sizes.', 'plan', [p.blob]);
+      if (out) await reviewPlan(P, out);
+    };
     let changed = false;
     m.querySelector('#cap').onchange = async e => { p.caption = e.target.value; await db.put('photos', p); };
     m.querySelector('#stg').onchange = async e => { p.stage = e.target.value; changed = true; await db.put('photos', p); };
@@ -2340,6 +2353,214 @@ async function renderWalk(P, rid, step) {
   document.getElementById('wcam').onclick = () => go(true);
   document.getElementById('wlib').onclick = () => go(false);
   bindViewer(P);
+}
+
+// ---------- AI reading: floor plans -> rooms and sizes, photos -> condition notes and works ----------
+// The server function (supabase/functions/ps-ai) reads the images with Claude. Nothing is written
+// to the property until the user ticks the suggestions and taps Apply, and Apply can be undone.
+async function freshAuth() {
+  const get = async () => (await db.get('settings', 'auth'))?.value || null;
+  let a = await get(); if (!a) return null;
+  if (Date.now() < a.exp - 60000) return a;
+  await syncNow(); // sync.js owns the token refresh (refresh tokens rotate): let it run, then read the new token
+  for (let i = 0; i < 240 && syncState.running; i++) await new Promise(r => setTimeout(r, 500));
+  a = await get();
+  if (a && Date.now() < a.exp - 30000) return a;
+  if (a) throw new Error(`Couldn't refresh your sign-in${syncState.error ? `: ${syncState.error}` : ''}. Try again when the signal is better.`);
+  return null;
+}
+const blobB64 = b => new Promise((res, rej) => { const fr = new FileReader(); fr.onload = () => res(String(fr.result).split(',')[1]); fr.onerror = () => rej(fr.error); fr.readAsDataURL(b); });
+async function aiRead(mode, blobs, extra = {}, signal) {
+  if (!syncConfigured()) throw new Error('AI reading needs cloud sync, which is off in this version.');
+  if (!navigator.onLine) throw new Error("No signal. AI reading needs a connection: try again when you're back online.");
+  const images = [];
+  for (const b of blobs) images.push(await blobB64(await shrink(b, mode === 'plan' ? 2000 : 1400, 0.85)));
+  const a = await freshAuth();
+  if (!a) throw new Error('Sign in to cloud sync in Settings to use AI reading.');
+  if (signal?.aborted) throw new DOMException('cancelled', 'AbortError');
+  const ac = new AbortController(), timer = setTimeout(() => ac.abort(), 150000);
+  signal?.addEventListener('abort', () => ac.abort());
+  try {
+    const r = await fetch(`${CONFIG.supabaseUrl}/functions/v1/ps-ai`, { method: 'POST', signal: ac.signal,
+      headers: { apikey: CONFIG.supabaseKey, Authorization: `Bearer ${a.access}`, 'Content-Type': 'application/json' },
+      body: JSON.stringify({ mode, images, ...extra }) });
+    const j = await r.json().catch(() => ({}));
+    if (!r.ok) throw new Error(j.error || (r.status === 404 ? 'AI reading isn’t switched on on the server yet.' : `AI reading failed (${r.status}). Try again.`));
+    return j.result;
+  } catch (e) {
+    if (e.name === 'AbortError') { if (signal?.aborted) throw e; throw new Error('The AI took too long to answer. Try again.'); }
+    if (/failed to fetch|load failed|network/i.test(e.message)) throw new Error('The connection dropped. Keep the app open and try again.');
+    throw e;
+  } finally { clearTimeout(timer); }
+}
+// Busy dialog. Closing it cancels the read, so a late answer never pops up on another screen.
+async function aiRun(title, sub, mode, blobs, extra) {
+  const ac = new AbortController(); let finished = false;
+  const m = modal(`<h3>${esc(title)}</h3><div class="aibusy">${ic('sparkles', 'spin')}<p>${esc(sub)}</p></div><p class="hint">Usually 20–60 seconds, longer if the app syncs first. Keep the app open.</p>`);
+  m.addEventListener('close', () => { if (!finished) ac.abort(); });
+  try { return await aiRead(mode, blobs, extra, ac.signal); }
+  catch (e) { if (ac.signal.aborted && e.name === 'AbortError') return null; finished = true; m.close(); modal(`<h3>Couldn't read ${mode === 'plan' ? 'the plan' : 'the photos'}</h3><p>${esc(e.message)}</p>`); return null; }
+  finally { if (!finished) { finished = true; m.close(); } }
+}
+const normName = s => String(s || '').toLowerCase().replace(/\b(room|the)\b/g, '').replace(/[^a-z0-9]/g, '');
+const mval = v => (typeof v === 'number' && isFinite(v) && v > 0 && v < 30) ? f2(v) : '';
+const aval = v => (typeof v === 'number' && isFinite(v) && v > 0 && v < 400) ? f2(v) : '';
+
+// --- floor plan ---
+async function aiReadPlan(P) {
+  const plans = P.photos.filter(p => p.stage === 'plan' && p.blob instanceof Blob);
+  let chosen;
+  if (plans.length) {
+    chosen = await new Promise(res => {
+      const m = modal(`<h3>Read rooms from a plan</h3><p class="hint">Pick the floor plan to read. If each floor is on its own image, tick them all (up to 4).</p>
+        <div class="thumbs aipick">${plans.map(p => `<label><input type="checkbox" value="${p.id}" ${plans.length === 1 ? 'checked' : ''}><img src="${photoUrl(p)}" alt="Plan"></label>`).join('')}</div>
+        <div class="btnrow grow aifoot"><button class="btn" id="aiup">${ic('plus')} Another plan</button><button class="btn primary" id="aigo" ${plans.length === 1 ? '' : 'disabled'}>${ic('sparkles')} Read plan</button></div>`, true);
+      let done = false;
+      const boxes = [...m.querySelectorAll('input[type=checkbox]')];
+      m.querySelector(".aipick").onchange = ev => { if (boxes.filter(b => b.checked).length > 4) ev.target.checked = false; m.querySelector('#aigo').disabled = !boxes.some(b => b.checked); };
+      m.querySelector('#aigo').onclick = () => { const ids = boxes.filter(b => b.checked).map(i => i.value).slice(0, 4); if (!ids.length) return; done = true; m.close(); res(plans.filter(p => ids.includes(p.id)).map(p => p.blob)); };
+      m.querySelector('#aiup').onclick = async () => { const f = await pickPhotos({ camera: false, multiple: true }); if (!f.length) return; await savePhotoFiles(f, { propertyId: P.p.id, roomId: null, stage: 'plan', prompt: '' }); done = true; m.close(); res(f.slice(0, 4)); };
+      m.addEventListener('close', () => { if (!done) res(null); });
+    });
+  } else {
+    const f = await pickPhotos({ camera: false, multiple: true });
+    if (!f.length) return;
+    await savePhotoFiles(f, { propertyId: P.p.id, roomId: null, stage: 'plan', prompt: '' });
+    chosen = f.slice(0, 4);
+  }
+  if (!chosen?.length) return;
+  const out = await aiRun('Reading the plan…', 'Finding the rooms and their sizes.', 'plan', chosen);
+  render();
+  if (out) await reviewPlan(P, out);
+}
+async function reviewPlan(P, out) {
+  const rooms = (Array.isArray(out?.rooms) ? out.rooms : []).filter(r => r && typeof r.name === 'string' && r.name.trim()).slice(0, 40)
+    .map(r => ({ ...r, name: r.name.trim().slice(0, 60), type: ROOM_TYPES[r.type] ? r.type : 'other', floor: FLOORS.includes(r.floor) ? r.floor : 'Ground', note: String(r.note || '').slice(0, 120) }));
+  if (!rooms.length) { modal(`<h3>No rooms found</h3><p>The plan couldn't be read. ${esc(String(out?.notes || 'Try a clearer image, or type the sizes in.').slice(0, 300))}</p>`); return; }
+  // Match plan rows to existing rooms: exact names first, then a room that's the only one of its type on that
+  // floor, and only when the plan also has just one of that type there. Bedrooms are never guessed.
+  const taken = new Set(), into = new Array(rooms.length).fill(null), fuzzy = new Set();
+  rooms.forEach((r, i) => { const x = P.rooms.find(e => !taken.has(e.id) && normName(e.name) === normName(r.name)); if (x) { into[i] = x; taken.add(x.id); } });
+  rooms.forEach((r, i) => {
+    if (into[i] || r.type === 'bedroom') return;
+    const same = (a, b) => a.type === b.type && a.floor === b.floor;
+    const c = P.rooms.filter(e => same(e, r) && !taken.has(e.id));
+    if (c.length === 1 && P.rooms.filter(e => same(e, r)).length === 1 && rooms.filter(x => same(x, r)).length === 1) { into[i] = c[0]; taken.add(c[0].id); fuzzy.add(i); }
+  });
+  const roomOpts = sel => `<option value="">Add as a new room</option>${P.rooms.map(e => `<option value="${e.id}" ${sel === e.id ? 'selected' : ''}>Update ${esc(e.name)}</option>`).join('')}`;
+  const m = modal(`<h3>Rooms found on the plan</h3>
+    <p class="muted">${esc(P.p.address || P.p.name || '')}</p>
+    <p class="hint">Check each row and fix anything misread. Ticked rows are added as new rooms, or update the room picked under the name. Rooms you've already measured start unticked. Nothing changes until you tap Apply.</p>
+    ${out.notes ? `<div class="callout i">${esc(String(out.notes).slice(0, 300))}</div>` : ''}
+    <div class="airows">${rooms.map((r, i) => { const x = into[i], cur = x ? dims(x) : null, sized = cur?.has;
+      return `<div class="airow" data-i="${i}">
+      <label class="aichk"><input type="checkbox" data-f="on" ${sized || fuzzy.has(i) ? '' : 'checked'} aria-label="Use this room"></label>
+      <div class="aibody">
+        <input data-f="name" value="${esc(r.name)}" aria-label="Room name">
+        <select data-f="into" aria-label="Add as a new room or update one">${roomOpts(x?.id)}</select>
+        <div class="row3"><label>Length m<input data-f="length" inputmode="decimal" value="${mval(r.length_m)}"></label><label>Width m<input data-f="width" inputmode="decimal" value="${mval(r.width_m)}"></label><label>Area m²<input data-f="area" inputmode="decimal" value="${aval(r.area_m2) || (x && dnum(x.areaOverride) ? f2(dnum(x.areaOverride)) : '')}" placeholder="${mval(r.length_m) && mval(r.width_m) ? f2(r.length_m * r.width_m) : ''}"></label></div>
+        <div class="row2 newonly"><select data-f="type" aria-label="Type">${Object.entries(ROOM_TYPES).map(([k, v]) => `<option value="${k}" ${r.type === k ? 'selected' : ''}>${v.label}</option>`).join('')}</select><select data-f="floor" aria-label="Floor">${FLOORS.map(f => `<option ${r.floor === f ? 'selected' : ''}>${f}</option>`).join('')}</select></div>
+        ${sized ? `<div class="aiwarn">${ic('triangle-alert')}Replaces ${esc(sizeTxt(cur))}</div>` : ''}
+        ${r.note ? `<small class="muted">${esc(r.note)}</small>` : ''}
+      </div></div>`; }).join('')}</div>
+    <p class="bad" id="aierr"></p>
+    <div class="btnrow grow aifoot"><button class="btn" id="aicancel">Cancel</button><button class="btn primary" id="aiapply">${ic('check')} Apply</button></div>`, true);
+  // name, type and floor only apply to new rooms
+  const syncRow = row => { const upd = !!row.querySelector('[data-f=into]').value; row.querySelectorAll('[data-f=name],[data-f=type],[data-f=floor]').forEach(el => { el.disabled = upd; }); };
+  m.querySelectorAll('.airow').forEach(syncRow);
+  m.querySelector('.airows').onchange = e => { const row = e.target.closest('.airow'); if (row && e.target.dataset.f === 'into') syncRow(row); };
+  m.querySelector('#aicancel').onclick = () => m.close();
+  m.querySelector('#aiapply').onclick = async e => {
+    const picks = [];
+    for (const row of m.querySelectorAll('.airow')) {
+      const v = f => row.querySelector(`[data-f=${f}]`);
+      if (!v('on').checked) continue;
+      picks.push({ into: v('into').value, name: v('name').value.trim() || 'Room', type: v('type').value, floor: v('floor').value, L: dnum(v('length').value), W: dnum(v('width').value), A: dnum(v('area').value) });
+    }
+    const targets = picks.filter(p => p.into).map(p => p.into);
+    if (new Set(targets).size !== targets.length) { m.querySelector('#aierr').textContent = 'Two ticked rows update the same room. Change one of them.'; return; }
+    if (picks.some(p => (p.L > 30 || p.W > 30 || p.A > 400))) { m.querySelector('#aierr').textContent = 'A size looks too big: sizes are in metres.'; return; }
+    e.currentTarget.disabled = true; m.close();
+    const before = [], created = [];
+    let order = P.rooms.length;
+    for (const p of picks) {
+      const sizes = {};
+      if (p.L && p.W) {
+        const x = p.into ? await db.get('rooms', p.into) : null;
+        const flip = x && dnum(x.length) && dnum(x.width) && dnum(x.length) < dnum(x.width); // keep the room's way round on the plan
+        sizes.length = f2(flip ? Math.min(p.L, p.W) : Math.max(p.L, p.W)); sizes.width = f2(flip ? Math.max(p.L, p.W) : Math.min(p.L, p.W));
+        sizes.areaOverride = p.A && Math.abs(p.A - p.L * p.W) > 0.3 ? f2(p.A) : '';
+      } else if (p.A) sizes.areaOverride = f2(p.A);
+      if (p.into) {
+        const cur = await db.get('rooms', p.into); // fresh copy: the room may have changed while the plan was read
+        if (!cur || !Object.keys(sizes).length) continue;
+        before.push({ id: cur.id, length: cur.length ?? '', width: cur.width ?? '', areaOverride: cur.areaOverride ?? '' });
+        await db.put('rooms', { ...cur, ...sizes });
+      } else {
+        const id = uid();
+        await db.put('rooms', { id, propertyId: P.p.id, name: p.name, type: p.type, floor: p.floor, height: 2.4, order: order++, ...sizes });
+        created.push(id);
+      }
+    }
+    if (!before.length && !created.length) { toast('Nothing to apply'); return; }
+    scheduleSync(9000); render(); // hold the upload while Undo is on screen
+    toast(`${created.length} room${created.length === 1 ? '' : 's'} added, ${before.length} updated`, { label: 'Undo', fn: async () => {
+      for (const id of created) await db.del('rooms', id);
+      for (const b of before) { const cur = await db.get('rooms', b.id); if (cur) await db.put('rooms', { ...cur, length: b.length, width: b.width, areaOverride: b.areaOverride }); }
+      render();
+    } });
+  };
+}
+
+// --- room photos ---
+async function aiSuggestRoom(P, r, photos) {
+  const ps = photos.filter(p => p.blob instanceof Blob).slice(-4);
+  if (!ps.length) { toast('Take some photos of this room first'); return; }
+  const rates = await getRates();
+  const catalogue = WORK_ITEMS.filter(w => w.key !== 'custom').map(w => ({ key: w.key, desc: w.desc, unit: w.unit }));
+  const rw = P.works.filter(w => w.roomId === r.id || !w.roomId);
+  const d = dims(r);
+  const out = await aiRun('Looking at the photos…', `${ps.length} photo${ps.length > 1 ? 's' : ''} of ${r.name}.`, 'photo', ps.map(p => p.blob),
+    { catalogue, context: { room: r.name, type: ROOM_TYPES[r.type]?.label || r.type, size: d.has ? sizeTxt(d) : '', notes: r.notes || '', existing: [...new Set(rw.map(w => w.desc))].join('; ') } });
+  if (!out) return;
+  const obs = (Array.isArray(out.observations) ? out.observations : []).filter(s => typeof s === 'string' && s.trim()).map(s => s.trim().slice(0, 120)).slice(0, 8);
+  const works = await db.byProp('works', P.p.id);
+  const have = new Set(works.filter(w => w.roomId === r.id).map(w => w.key)), haveH = new Set(works.filter(w => !w.roomId).map(w => w.key)), seen = new Set();
+  const sug = (Array.isArray(out.works) ? out.works : []).filter(w => ITEM[w?.key] && w.key !== 'custom' && !seen.has(w.key) && seen.add(w.key)).slice(0, 8).map(w => {
+    const house = ITEM[w.key].scope === 'house';
+    return { key: w.key, house, dup: house ? haveH.has(w.key) : have.has(w.key), reason: String(w.reason || '').slice(0, 160),
+      priority: PRIORITIES.some(p => p[0] === w.priority) ? w.priority : 'recommended',
+      qty: ITEM[w.key].unit === 'each' && w.qty > 1 ? Math.min(20, Math.round(w.qty)) : 0 };
+  });
+  if (!obs.length && !sug.length) { modal(`<h3>Nothing to add</h3><p>No new condition notes or works stood out in these photos.</p>`); return; }
+  const prioL = k => PRIORITIES.find(p => p[0] === k)?.[1] || k;
+  const m = modal(`<h3>Suggestions for ${esc(r.name)}</h3>
+    <div class="thumbs">${ps.map(p => `<img src="${photoUrl(p)}" alt="">`).join('')}</div>
+    <p class="hint">Untick anything that's wrong. Nothing is added until you tap Apply. Prices are your guide rates.</p>
+    ${obs.length ? `<h4>Condition notes</h4><div class="aisug">${obs.map((s, i) => `<label><input type="checkbox" data-obs="${i}" checked><span>${esc(s)}</span></label>`).join('')}</div>` : ''}
+    ${sug.length ? `<h4>Works items</h4><div class="aisug">${sug.map((w, i) => { const t = ITEM[w.key]; return `<label><input type="checkbox" data-wk="${i}" ${w.dup ? '' : 'checked'}><span><b>${esc(t.desc)}</b>${w.house ? ' <span class="tag">Whole house</span>' : ''} <span class="dot ${w.priority}" title="${prioL(w.priority)}"></span><small>${esc(w.reason)}${w.dup ? ' · <b>already in the schedule</b>' : ''} · ${gbp(rates[w.key])}/${esc(t.unit)}${w.qty ? ` × ${w.qty}` : ''}</small></span></label>`; }).join('')}</div>` : ''}
+    <div class="btnrow grow aifoot"><button class="btn" id="aicancel">Cancel</button><button class="btn primary" id="aiapply">${ic('check')} Apply</button></div>`, true);
+  m.querySelector('#aicancel').onclick = () => m.close();
+  m.querySelector('#aiapply').onclick = async e => {
+    e.currentTarget.disabled = true;
+    const pickObs = [...m.querySelectorAll('[data-obs]:checked')].map(i => obs[+i.dataset.obs]);
+    const pickW = [...m.querySelectorAll('[data-wk]:checked')].map(i => sug[+i.dataset.wk]);
+    m.close();
+    if (!pickObs.length && !pickW.length) return;
+    let added = '';
+    if (pickObs.length) {
+      const cur = await db.get('rooms', r.id); // fresh copy, in case the notes were edited meanwhile
+      if (cur) { added = pickObs.join('; '); cur.notes = [String(cur.notes || '').trim(), added].filter(Boolean).join('; '); await db.put('rooms', cur); }
+    }
+    const newIds = [];
+    for (const w of pickW) newIds.push(await addWork(P, w.key, w.house ? null : r.id, rates, { priority: w.priority, ...(w.qty ? { qty: w.qty } : {}) }));
+    scheduleSync(9000); render();
+    toast(`${pickObs.length} note${pickObs.length === 1 ? '' : 's'}, ${pickW.length} works item${pickW.length === 1 ? '' : 's'} added`, { label: 'Undo', fn: async () => {
+      for (const id of newIds) await db.del('works', id);
+      if (added) { const cur = await db.get('rooms', r.id); if (cur) { cur.notes = String(cur.notes || '').replace('; ' + added, '').replace(added, '').trim(); await db.put('rooms', cur); } }
+      render();
+    } });
+  };
 }
 
 // ---------- cloud sync UI ----------
