@@ -71,6 +71,8 @@ const ITEM = Object.fromEntries(WORK_ITEMS.map(w => [w.key, w]));
 // ---------- helpers ----------
 const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 const num = v => { const n = parseFloat(String(v).replace(/[^0-9.\-]/g, '')); return isFinite(n) ? n : 0; };
+// "2,5" is a decimal comma, "1,200" is thousands
+const decNum = v => /^\s*-?\d+,\d{1,2}\s*$/.test(String(v ?? '')) ? parseFloat(String(v).replace(',', '.')) : num(v);
 const gbp = n => { const r = Math.round(n) || 0; return (r < 0 ? '−£' : '£') + Math.abs(r).toLocaleString('en-GB'); };
 const f1 = n => (Math.round(n * 10) / 10).toLocaleString('en-GB');
 const f2 = n => (Math.round(n * 100) / 100).toFixed(2);
@@ -598,7 +600,7 @@ async function renderRoom(P, rid) {
   }
   document.getElementById('qadd').onsubmit = async e => {
     e.preventDefault(); const fd = Object.fromEntries(new FormData(e.target));
-    await addWork(P, 'custom', r.id, rates, { desc: fd.desc.trim(), qty: num(fd.qty) || 1, unit: fd.unit, rate: num(fd.rate), trade: '' });
+    await addWork(P, 'custom', r.id, rates, { desc: fd.desc.trim(), qty: decNum(fd.qty) || 1, unit: fd.unit, rate: decNum(fd.rate), trade: '' });
     toast('Added'); render();
   };
   document.getElementById('addwork').onchange = async e => {
@@ -645,8 +647,8 @@ function bindWorks(P, ws, room, rates, container, roomOf) {
   root.onchange = async e => {
     const row = e.target.closest('[data-wid]'); if (!row) return;
     const w = ws.find(x => x.id === row.dataset.wid); const f = e.target.dataset.f;
-    if (f === 'qty') { w.qty = num(e.target.value); w.qtyMode = 'manual'; }
-    else if (f === 'rate') w.rate = num(e.target.value);
+    if (f === 'qty') { w.qty = decNum(e.target.value); w.qtyMode = 'manual'; }
+    else if (f === 'rate') w.rate = decNum(e.target.value);
     else w[f] = e.target.value;
     await db.put('works', w);
     if (f === 'desc' || f === 'spec' || f === 'trade') toast('Saved'); else render();
@@ -881,7 +883,8 @@ async function tabUtilities(P, el) {
     openU.add(key); await db.put('utilities', u); render();
   });
   el.querySelectorAll('[data-mdel]').forEach(b => b.onclick = async () => {
-    const key = b.closest('[data-ut]').dataset.ut, u = byType[key]; u.readings.splice(+b.dataset.mdel, 1); openU.add(key); await db.put('utilities', u); render();
+    const key = b.closest('[data-ut]').dataset.ut, u = byType[key]; u.readings.splice(+b.dataset.mdel, 1); openU.add(key);
+    const last = u.readings[u.readings.length - 1]; u.reading = last ? last.reading : ''; u.readingDate = last ? last.date : ''; // reports show the latest one left await db.put('utilities', u); render();
   });
   el.querySelectorAll('[data-shoot]').forEach(b => b.onclick = async () => {
     const f = await pickPhotos(); if (!f.length) return;
