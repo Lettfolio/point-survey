@@ -62,7 +62,7 @@ const ICONS = {
 const ic = (name, cls = '') => `<svg class="ic ${cls}" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${ICONS[name] || ''}</svg>`;
 
 const $app = document.getElementById('app');
-const APP_VERSION = '11';
+const APP_VERSION = '12.1';
 const STAGES = [['viewing', 'Viewing'], ['before', 'Before'], ['during', 'During'], ['after', 'After']];
 const FLOORS = ['Ground', 'First', 'Second', 'Basement', 'External'];
 const ITEM = Object.fromEntries(WORK_ITEMS.map(w => [w.key, w]));
