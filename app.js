@@ -63,7 +63,7 @@ const ICONS = {
 const ic = (name, cls = '') => `<svg class="ic ${cls}" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${ICONS[name] || ''}</svg>`;
 
 const $app = document.getElementById('app');
-const APP_VERSION = '13';
+const APP_VERSION = '13.1';
 const STAGES = [['viewing', 'Viewing'], ['before', 'Before'], ['during', 'During'], ['after', 'After']];
 const FLOORS = ['Ground', 'First', 'Second', 'Basement', 'External'];
 const ITEM = Object.fromEntries(WORK_ITEMS.map(w => [w.key, w]));
@@ -71,7 +71,7 @@ const ITEM = Object.fromEntries(WORK_ITEMS.map(w => [w.key, w]));
 // ---------- helpers ----------
 const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 const num = v => { const n = parseFloat(String(v).replace(/[^0-9.\-]/g, '')); return isFinite(n) ? n : 0; };
-const gbp = n => '£' + Math.round(n).toLocaleString('en-GB');
+const gbp = n => { const r = Math.round(n) || 0; return (r < 0 ? '−£' : '£') + Math.abs(r).toLocaleString('en-GB'); };
 const f1 = n => (Math.round(n * 10) / 10).toLocaleString('en-GB');
 const f2 = n => (Math.round(n * 100) / 100).toFixed(2);
 const ymd = d => `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
@@ -94,15 +94,27 @@ const openW = new Set(), openRooms = new Set(), openU = new Set(), chkKeep = new
 // hide the fixed bottom bars while typing so they never sit over the field
 addEventListener('focusin', e => { if (e.target.matches?.('input:not([type=checkbox]):not([type=radio]), select, textarea')) document.body.classList.add('kb'); });
 addEventListener('focusout', () => setTimeout(() => { if (!document.activeElement?.matches?.('input, select, textarea')) document.body.classList.remove('kb'); }, 50));
-// metres: accept "3,65" as 3.65; anything unparseable counts as 0
-const dnum = v => { const n = parseFloat(String(v ?? '').trim().replace(',', '.')); return isFinite(n) && n > 0 ? n : 0; };
+// Feet and inches (12'2", 12' 2, 12ft 2in, 12 ft) -> metres; null if the text isn't imperial
+export function imperialToM(v) {
+  const t = String(v ?? '').trim().toLowerCase().replace(/[’′]/g, "'").replace(/[”″]/g, '"').replace(/''/g, '"');
+  if (!/['"]|ft|feet|foot|in\b|inch/.test(t)) return null;
+  const m = t.match(/^(\d+(?:[.,]\d+)?)\s*(?:'|ft|feet|foot)\s*(?:(\d+(?:[.,]\d+)?)\s*(?:"|in|inch|inches)?)?\s*$/) || t.match(/^()(\d+(?:[.,]\d+)?)\s*(?:"|in|inch|inches)\s*$/);
+  if (!m) return null;
+  const ft = parseFloat((m[1] || '0').replace(',', '.')), inch = parseFloat((m[2] || '0').replace(',', '.'));
+  const metres = (ft * 12 + inch) * 0.0254;
+  return metres > 0 ? Math.round(metres * 100) / 100 : null;
+}
+// metres: accept "3,65" as 3.65 and feet/inches; anything unparseable counts as 0
+const dnum = v => { const imp = imperialToM(v); if (imp != null) return imp; const n = parseFloat(String(v ?? '').trim().replace(',', '.')); return isFinite(n) && n > 0 ? n : 0; };
+// A room over 15 m a side (or 150 m² typed in) is a units slip: it's left out of totals and quantities until fixed.
 export function dims(r) {
-  const L = dnum(r.length), W = dnum(r.width), H = dnum(r.height) || 2.4;
-  const ov = dnum(r.areaOverride);
+  const L0 = dnum(r.length), W0 = dnum(r.width), H0 = dnum(r.height), ov0 = dnum(r.areaOverride);
+  const big = L0 > 15 || W0 > 15 || ov0 > 150; // a height over 5 m is ignored (2.4 m is used) rather than dropping the room
+  const L = big ? 0 : L0, W = big ? 0 : W0, ov = big ? 0 : ov0, H = H0 > 0 && H0 <= 5 ? H0 : 2.4;
   const floor = ov || L * W;
   const perim = L && W ? 2 * (L + W) : floor ? 4 * Math.sqrt(floor) : 0;
   const walls = perim * H * 0.85;
-  return { L, W, H, floor, perim, walls, wc: walls + floor, has: (L > 0 && W > 0) || ov > 0, lw: L > 0 && W > 0, big: L > 15 || W > 15 || H > 5 };
+  return { L, W, H, floor, perim, walls, wc: walls + floor, has: (L > 0 && W > 0) || ov > 0, lw: L > 0 && W > 0, big };
 }
 
 // photo blobs -> object URLs (cached)
@@ -200,6 +212,10 @@ function worksTotals(P, prefs) {
   const vat = (sub + cont) * (num(prefs.vat) / 100);
   return { sub, cont, vat, total: sub + cont + vat, done };
 }
+// The photo stage that fits where the property is: viewing before purchase, Before once bought, During in works, After once let.
+// The room screen, walkthrough and overview all use it, so their progress counts agree.
+function defaultStage(P) { const st = P.p.status; return ['viewing', 'offer'].includes(st) || !st ? 'viewing' : st === 'let' ? 'after' : st === 'works' ? 'during' : 'before'; }
+const STAGE_WORD = { viewing: 'viewing', before: 'before', during: 'during-works', after: 'after' };
 function missingPrompts(room, photos, stage = 'viewing') {
   const have = new Set(photos.filter(p => p.roomId === room.id && p.stage === stage).map(p => p.prompt));
   return (ROOM_TYPES[room.type]?.prompts || []).filter(pr => !have.has(pr));
@@ -243,6 +259,7 @@ async function route() {
     if (parts[0] === 'p') {
       const P = await loadProp(parts[1]);
       if (!P) { location.hash = '#/'; return; }
+      if (routeState.stagePid !== P.p.id) { routeState.stage = undefined; routeState.stagePid = P.p.id; } // a picked photo stage belongs to one property
       if (parts[2] === 'r') return await renderRoom(P, parts[3]);
       if (parts[2] === 'edit') return await renderPropForm(P.p);
       if (parts[2] === 'walk') return await renderWalk(P, parts[3], parts[4]);
@@ -373,7 +390,8 @@ async function tabOverview(P, el) {
   const prefs = await getPrefs();
   const t = worksTotals(P, prefs);
   const gia = P.rooms.filter(r => r.floor !== 'External').reduce((s, r) => s + dims(r).floor, 0);
-  const missing = P.rooms.reduce((s, r) => s + missingPrompts(r, P.photos).length, 0);
+  const pStage = routeState.stage || defaultStage(P);
+  const missing = P.rooms.reduce((s, r) => s + missingPrompts(r, P.photos, pStage).length, 0);
   const unsized = P.rooms.filter(r => r.type !== 'external' && !dims(r).has).length;
   const utilDone = P.utils.filter(u => u.location).length;
   const issues = Object.values(P.p.checks || {}).filter(c => c.s === 'issue').length;
@@ -383,7 +401,7 @@ async function tabOverview(P, el) {
   const after = ['bought', 'works', 'let'].includes(P.p.status);
   if (missing || unsized) go('walk', '', 'Walk the house: photos and sizes, room by room', 'go', 'footprints');
   if (unsized) go('rooms', unsized, `room${unsized > 1 ? 's' : ''} not measured`);
-  if (missing) go('rooms', missing, `viewing photo${missing > 1 ? 's' : ''} still to take`);
+  if (missing) go('rooms', missing, `${STAGE_WORD[pStage]} photo${missing > 1 ? 's' : ''} still to take`);
   if (allChecks - answered > 0 && !after) go('checks', allChecks - answered, 'viewing checks not answered');
   if (issues) go('checks', issues, `issue${issues > 1 ? 's' : ''} flagged on the checklist`, 'bad');
   if (UTILITY_TYPES.length - utilDone > 0) go('utilities', UTILITY_TYPES.length - utilDone, `utilit${UTILITY_TYPES.length - utilDone > 1 ? 'ies' : 'y'} not located yet`);
@@ -393,6 +411,7 @@ async function tabOverview(P, el) {
   if (after && !P.p.worksStart) go('edit', '', 'Set the works start date for the programme', '', 'calendar-plus');
   const openSnags = after ? (await db.byProp('snags', P.p.id).catch(() => [])).filter(x => x.status === 'open').length : 0;
   if (openSnags) go('snags', openSnags, `open snag${openSnags > 1 ? 's' : ''}`, 'bad');
+  { const od = overdueCerts(P); if (od.length) go('checks', od.length, `certificate${od.length > 1 ? 's' : ''} overdue: ${od.map(c => c.label.replace(/ \(.*/, '')).join(', ')}`, 'bad'); }
   const cover = P.photos.find(p => p.stage === 'viewing' && P.rooms.find(r => r.id === p.roomId)?.type === 'external') || P.photos.find(p => p.stage === 'viewing' && p.roomId) || P.photos.find(p => p.roomId && p.thumb);
   const promptsTot = P.rooms.reduce((s, r) => s + (ROOM_TYPES[r.type]?.prompts || []).length, 0);
   const up = calEvents(P, prefs).filter(e => e.date >= today());
@@ -405,7 +424,7 @@ async function tabOverview(P, el) {
     <div class="stat ${budget ? (t.total > budget ? 'bad' : 'good') : ''}"><span>${gbp(t.total)}</span>works estimate${budget ? `<br><small>budget ${gbp(budget)}</small>` : ''}</div>
     <div class="stat"><span>${f1(gia)} m²</span>internal area<br><small>${Math.round(gia * 10.764)} ft² · sum of rooms</small></div>
     <div class="stat ${issues ? 'bad' : ''}"><span>${issues}</span>issue${issues === 1 ? '' : 's'} flagged</div>
-    <div class="stat ${!missing && !unsized ? 'good' : ''}"><span>${promptsTot ? Math.round((promptsTot - missing) / promptsTot * 100) : 0}%</span>viewing photos<br><small>${utilDone}/${UTILITY_TYPES.length} utilities found</small></div>
+    <div class="stat ${!missing && !unsized ? 'good' : ''}"><span>${promptsTot ? Math.round((promptsTot - missing) / promptsTot * 100) : 0}%</span>${STAGE_WORD[pStage]} photos<br><small>${utilDone}/${UTILITY_TYPES.length} utilities found</small></div>
   </div>
   <h3>Still to do</h3>
   ${next.length ? `<div class="todo-list">${next.join('')}</div>` : `<div class="allgood">${ic('circle-check')}All the basics are captured.</div>`}
@@ -435,7 +454,7 @@ async function tabRooms(P, el) {
   <a class="btn primary block big" href="#/p/${P.p.id}/walk">${ic('footprints')} Start the walkthrough</a>
   <p class="hint">Photos and sizes, one step at a time. Or tap a room to measure it, take its photos and add works.</p>
   ${floors.map(f => `<h3 class="floorh">${esc(f)}</h3><div class="cards">${P.rooms.filter(r => r.floor === f).map(r => {
-    const d = dims(r), miss = missingPrompts(r, P.photos), rp = P.photos.filter(p => p.roomId === r.id), pc = rp.length;
+    const d = dims(r), miss = missingPrompts(r, P.photos, routeState.stage || defaultStage(P)), rp = P.photos.filter(p => p.roomId === r.id), pc = rp.length;
     const first = (ROOM_TYPES[r.type]?.prompts || [])[0];
     const cover = rp.find(p => p.prompt === first && p.stage === 'viewing') || rp.find(p => p.stage === 'viewing') || rp.slice(-1)[0];
     return `<a class="card room" href="#/p/${P.p.id}/r/${r.id}">
@@ -462,7 +481,7 @@ async function tabRooms(P, el) {
 async function renderRoom(P, rid) {
   const r = P.rooms.find(x => x.id === rid);
   if (!r) { location.hash = `#/p/${P.p.id}/rooms`; return; }
-  const stage = routeState.stage || 'viewing';
+  const stage = routeState.stage || defaultStage(P);
   const rates = await getRates();
   const rp = P.photos.filter(p => p.roomId === r.id);
   const sp = rp.filter(p => p.stage === stage);
@@ -515,28 +534,32 @@ async function renderRoom(P, rid) {
     <section>
       <h3>Works in this room</h3>
       <div id="rworks">${worksList(rw, r, rates)}</div>
-      <div class="btnrow"><select id="addwork" aria-label="Add a works item"><option value="">+ Add a works item…</option>${WORK_ITEMS.filter(w => w.scope !== 'house').map(w => `<option value="${w.key}">${esc(w.desc)} (${gbp(rates[w.key])}/${w.unit})</option>`).join('')}</select>
+      <div class="btnrow"><select id="addwork" aria-label="Add a works item"><option value="">+ Add a works item…</option>${WORK_ITEMS.filter(w => r.type === 'external' ? (w.scope === 'ext' || EXT_HOUSE.includes(w.key) || w.key === 'custom') : w.scope !== 'house' && w.scope !== 'ext').map(w => `<option value="${w.key}">${esc(w.desc)} (${gbp(rates[w.key])}/${w.unit})</option>`).join('')}</select>
       <button class="btn tint" id="stdpack">${ic('sparkles')} Add standard refurb items</button></div>
     </section>
   </main>
-  <div class="rbar"><span>${(() => { const m = missingPrompts(r, P.photos).length, tot = prompts.length; return `${r.type === 'external' ? '' : `<span class="tag ${d.has ? 'ok' : 'warn'}">${ic('ruler')}${d.has ? 'Sized' : 'No size'}</span>`}<span class="tag ${m ? 'warn' : 'ok'}">${ic('camera')}${tot - m}/${tot}</span>`; })()}</span>
+  <div class="rbar"><span>${(() => { const m = missingPrompts(r, P.photos, stage).length, tot = prompts.length; return `${r.type === 'external' ? '' : `<span class="tag ${d.has ? 'ok' : 'warn'}">${ic('ruler')}${d.has ? 'Sized' : 'No size'}</span>`}<span class="tag ${m ? 'warn' : 'ok'}">${ic('camera')}${tot - m}/${tot}</span>`; })()}</span>
     ${nextR ? `<a class="btn primary small" href="#/p/${P.p.id}/r/${nextR.id}"><span>Next: ${esc(nextR.name)}</span>${ic('chevron-right', 's')}</a>` : `<a class="btn primary small" href="#/p/${P.p.id}/utilities"><span>Utilities</span>${ic('chevron-right', 's')}</a>`}</div>`;
 
   const form = document.getElementById('rf');
   const showDims = () => {
     const x = Object.fromEntries(new FormData(form)); const dd = dims(x);
-    let warn = dd.big ? `<span class="bad">Check the units: sizes are in metres (e.g. 3.65), and this looks too big.</span>` : '';
+    if (dd.big) { document.getElementById('dimout').innerHTML = `<span class="bad">Check the units: sizes are in metres (e.g. 3.65), and this looks too big. It's left out of totals and works quantities until it's fixed.</span>`; return; }
+    let warn = dnum(x.height) > 5 ? `<span class="warn">Height looks too big for metres, so 2.4 m is used.</span>` : '';
     if (!warn && isBed && dd.has) warn = dd.floor < ROOM_MIN.single ? `<span class="bad">Below ${ROOM_MIN.single} m² minimum for a bedroom</span>` : dd.floor < ROOM_MIN.double ? `<span class="warn">Single bedroom size (under ${ROOM_MIN.double} m² for a double)</span>` : `<span class="okc">Double bedroom size</span>`;
     document.getElementById('dimout').innerHTML = dd.has ? `<b>${f1(dd.floor)} m²</b> (${Math.round(dd.floor * 10.764)} ft²) · walls ${f1(dd.walls)} m² · perimeter ${f1(dd.perim)} m ${warn ? '<br>' + warn : ''}` : '<span class="muted">Enter length and width in metres (e.g. 3.65)</span>';
   };
   showDims();
   form.oninput = showDims;
   form.onchange = async () => {
+    const conv = [];
+    for (const k of ['length', 'width', 'height']) { const el = form.querySelector(`[name=${k}]`); const m = el && imperialToM(el.value); if (m != null) { conv.push(`${el.value.trim()} = ${m.toFixed(2)} m`); el.value = m.toFixed(2); } }
+    if (conv.length) showDims();
     const x = Object.fromEntries(new FormData(form));
     Object.assign(r, x); await db.put('rooms', r);
     { const h = document.querySelector('.top h1'); if (h?.firstChild) h.firstChild.nodeValue = r.name; }
     const rwEl = document.getElementById('rworks'); if (rwEl) rwEl.innerHTML = worksList(rw, r, rates);
-    toast('Saved');
+    toast(conv.length ? `Converted ${conv.join(', ')}` : 'Saved');
   };
   document.getElementById('delroom').onclick = async () => {
     if (!confirm(`Delete ${r.name}, its photos and works?`)) return;
@@ -630,7 +653,7 @@ const STD = {
   bedroom: ['skimw', 'skimc', 'paint', 'carpet', 'skirting', 'door', 'rad', ['socket', 2], 'light'],
   landing: ['skimw', 'skimc', 'paint', 'carpet', 'skirting', 'light', 'alarm'],
   utility: ['skimw', 'paint', 'lvt'],
-  external: [],
+  external: ['scaffold', 'roof', 'chimney', 'gutters', 'yard'],
   other: ['skimw', 'paint'],
 };
 async function addStandardPack(P, r, rates) {
@@ -643,6 +666,7 @@ async function addStandardPack(P, r, rates) {
   }
   return n;
 }
+const EXT_HOUSE = ['roof', 'gutters', 'yard', 'frontdoor', 'backdoor', 'window'];
 const HOUSE_STD = ['rewire', 'boiler', 'ch', 'skip', 'clear', 'eicr', 'gsc', 'epc', 'clean'];
 
 const wf = { st: 'all', pr: '' };
@@ -844,22 +868,28 @@ async function tabChecks(P, el) {
     return `<div class="chk ${c.s || ''}" data-k="${esc(k)}"><span>${esc(it)}</span><div class="tri" role="group" aria-label="${esc(it)}">${[['ok', ic('check'), 'Fine'], ['issue', ic('triangle-alert'), 'Issue'], ['na', '<b>N/A</b>', 'Not applicable']].map(([s, l, a]) => `<button data-s="${s}" class="${c.s === s ? 'on' : ''}" aria-label="${a}" aria-pressed="${c.s === s}">${l}</button>`).join('')}</div>
     ${c.s === 'issue' || c.note ? `<input class="cnote" placeholder="What did you see?" value="${esc(c.note || '')}">` : ''}</div>`; }).join('')}` : ''; }).join('')}
   <h3>Compliance (after purchase)</h3>
-  ${COMPLIANCE.map(c => { const v = comp[c.key] || {}; return `<div class="chk comp ${v.s || ''}" data-c="${c.key}"><span>${esc(c.label)}</span>
-    <div class="row2"><select data-f="s">${[['', 'To do'], ['done', 'Done'], ['na', 'N/A']].map(([s, l]) => `<option value="${s}" ${(v.s || '') === s ? 'selected' : ''}>${l}</option>`).join('')}</select>
-    <input type="date" data-f="date" value="${esc(v.date || '')}" title="Date done / expiry"></div></div>`; }).join('')}
-  <p class="hint">Use the date for the certificate date. This is a reminder list, not legal advice.</p>`;
+  ${COMPLIANCE.map(c => { const v = comp[c.key] || {}; const dd = certDue(c, v); return `<div class="chk comp ${v.s || ''}" data-c="${c.key}"><span>${esc(c.label)}</span>
+    <div class="row2"><select data-f="s" aria-label="Status">${[['', 'To do'], ['done', 'Done'], ['na', 'N/A']].map(([s, l]) => `<option value="${s}" ${(v.s || '') === s ? 'selected' : ''}>${l}</option>`).join('')}</select>
+    <label class="cdate"><small>${c.months ? 'Issue date (on the certificate)' : 'Date done'}</small><input type="date" data-f="date" value="${esc(v.date || '')}"></label></div>
+    <p class="cert-due ${dd?.over ? 'bad' : dd?.soon ? 'warn' : ''}">${certDueTxt(dd)}</p></div>`; }).join('')}
+  <p class="hint">For certificates, enter the date it was issued, not the expiry: the app works out when it's due. This is a reminder list, not legal advice.</p>`;
   el.querySelectorAll('#chkf [data-v]').forEach(b => b.onclick = () => { routeState.chk = b.dataset.v; chkKeep.clear(); render(); });
   el.onclick = async e => {
     const b = e.target.closest('.tri button'); if (!b) return;
     chkKeep.add(b.closest('[data-k]')?.dataset.k); // keep the row on screen while filtered, so a note can be added
+    const checks = P.p.checks || (P.p.checks = {}); // P.p is replaced on each save, so look the objects up afresh
     const k = b.closest('[data-k]').dataset.k; const c = checks[k] || (checks[k] = {});
     c.s = c.s === b.dataset.s ? '' : b.dataset.s; await saveProp(P, ['checks']); render();
   };
   el.onchange = async e => {
+    const checks = P.p.checks || (P.p.checks = {}), comp = P.p.compliance || (P.p.compliance = {});
     const row = e.target.closest('[data-k]');
     if (row && e.target.classList.contains('cnote')) { (checks[row.dataset.k] ||= {}).note = e.target.value; await saveProp(P, ['checks']); toast('Saved'); return; }
     const cr = e.target.closest('[data-c]');
-    if (cr) { (comp[cr.dataset.c] ||= {})[e.target.dataset.f] = e.target.value; await saveProp(P, ['compliance']); toast('Saved'); }
+    if (cr) { const v = (comp[cr.dataset.c] ||= {}); v[e.target.dataset.f] = e.target.value; if (e.target.dataset.f === 'date' && e.target.value && !v.s) { v.s = 'done'; cr.querySelector('select').value = 'done'; }
+      await saveProp(P, ['compliance']); toast('Saved');
+      const c = COMPLIANCE.find(x => x.key === cr.dataset.c), dd = certDue(c, v), o = cr.querySelector('.cert-due'); cr.className = `chk comp ${v.s || ''}`;
+      if (o) { o.textContent = certDueTxt(dd); o.className = `cert-due ${dd?.over ? 'bad' : dd?.soon ? 'warn' : ''}`; } }
   };
 }
 
@@ -975,9 +1005,13 @@ function photoRuler(photos, room, form) {
 
 // ---------- report ----------
 async function tabReport(P, el) {
+  const prefs0 = await getPrefs();
   const rc = (mode, icon, title, text, hero) => `<a class="card rcard ${hero ? 'hero-r' : ''}" href="#/p/${P.p.id}/print/${mode}"><span class="rico">${ic(icon)}</span><div><b>${title}</b><div class="muted">${text}</div></div>${ic('chevron-right')}</a>`;
   el.innerHTML = `
   ${readinessHtml(P)}
+  <h3>For the builder pack</h3>
+  <form id="qbrief" class="formcard"><div class="row2"><label>Prices back by<input type="date" name="quoteBy" value="${esc(P.p.quoteBy || '')}"></label><label>Access and keys<input name="access" value="${esc(P.p.access || '')}" placeholder="e.g. keys from Daniel, call first"></label></div>
+  ${prefs0.contact ? '' : `<p class="bad small">Your phone or email isn't set, so builders won't know where to send prices. Add it in <a href="#/settings">Settings</a>.</p>`}</form>
   <h3>Reports</h3>
   <div class="cards">
     ${rc('sow', 'file-text', 'Schedule of works report', 'The full report: cost estimate with contingency, programme and timeline, spend by month for funding, costs by trade and room, risks and photos.', true)}
@@ -989,8 +1023,9 @@ async function tabReport(P, el) {
   <p class="hint">Each one opens a print view. Tap <b>Save PDF</b>, then on iPhone tap Share (or pinch out on the preview) to save or send it.</p>
   <h3>Data for your deal appraisal</h3>
   <div class="btnrow grow"><button class="btn" id="csv">${ic('download')} Works CSV</button><button class="btn" id="summ">${ic('clipboard-check')} Copy summary</button></div>`;
-  const rates = await getRates(), prefs = await getPrefs();
+  const rates = await getRates(), prefs = prefs0;
   const roomById = Object.fromEntries(P.rooms.map(r => [r.id, r]));
+  document.getElementById('qbrief').onchange = async e => { P.p[e.target.name] = e.target.value; await saveProp(P, [e.target.name]); toast('Saved'); };
   document.getElementById('csv').onclick = () => {
     const rows = [['Room', 'Item', 'Qty', 'Unit', 'Rate', 'Total', 'Trade', 'Status']];
     for (const w of P.works) { const q = workQty(w, roomById[w.roomId]); rows.push([roomById[w.roomId]?.name || 'Whole house', w.desc, f2(q), w.unit, w.rate, Math.round(q * num(w.rate)), w.trade, w.status]); }
@@ -1005,7 +1040,8 @@ async function tabReport(P, el) {
     try { await navigator.clipboard.writeText(txt); toast('Copied'); } catch { modal(`<textarea rows="10" style="width:100%">${esc(txt)}</textarea>`); }
   };
 }
-const qtyTxt = (w, q) => ['each', 'item'].includes(w.unit) ? String(Math.round(q * 100) / 100) : f2(q);
+const needsSize = (w, q) => !q && w.qtyMode === 'auto' && !!ITEM[w.key]?.q && ITEM[w.key].q !== 'qty';
+const qtyTxt = (w, q) => needsSize(w, q) ? 'Measure on site' : ['each', 'item'].includes(w.unit) ? String(Math.round(q * 100) / 100) : f2(q);
 const rateTxt = r => num(r) % 1 ? '£' + num(r).toFixed(2) : gbp(r);
 const slug = s => String(s).toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '');
 async function downloadFile(blob, name) {
@@ -1039,6 +1075,12 @@ async function renderPrint(P, mode) {
     }).join('') || '<p>No "after" photos yet. Take them in each room under the After tab.</p>';
   } else {
     const issues = Object.entries(P.p.checks || {}).filter(([, c]) => c.s === 'issue');
+    const snagRows = (await db.byProp('snags', P.p.id).catch(() => [])).filter(x => x.status === 'open').sort((a, b) => ({ r: 0, a: 1, g: 2 }[a.rag] ?? 3) - ({ r: 0, a: 1, g: 2 }[b.rag] ?? 3));
+    const defectsHtml = issues.length || snagRows.length ? `<h2>Defects found on survey</h2>${!prices ? '<p class="small">Please include these in your price, or list them separately if they are not covered by the schedule above.</p>' : ''}
+    ${issues.length ? `<ul>${issues.map(([k, c]) => `<li><b>${esc(k.split('|')[1])}</b>${c.note ? ': ' + esc(c.note) : ''}</li>`).join('')}</ul>` : ''}
+    ${snagRows.length ? `<table class="wt"><thead><tr><th>Priority</th><th>Room</th><th>Defect</th><th>Photo</th></tr></thead><tbody>${snagRows.map(x => { const ph = P.photos.find(q => q.id === x.photoId); return `<tr><td>${{ r: 'Must fix', a: 'Fix soon', g: 'Cosmetic' }[x.rag] || ''}</td><td>${esc(P.rooms.find(r => r.id === x.roomId)?.name || 'General')}</td><td>${esc(x.desc || '')}${x.trade ? ` <small>(${esc(x.trade)})</small>` : ''}</td><td>${ph ? `<img class="sthumb" src="${photoUrl(ph, true)}">` : ''}</td></tr>`; }).join('')}</tbody></table>` : ''}` : '';
+    const askTo = [prefs.preparer, prefs.contact].filter(Boolean).join(', ');
+    const brief = !prices ? `<div class="kv"><div><span>Return prices to</span>${askTo ? esc(askTo) : '—'}</div><div><span>Prices back by</span>${P.p.quoteBy ? dmy(P.p.quoteBy) : '—'}</div><div><span>Access and keys</span>${P.p.access ? esc(P.p.access) : '—'}</div></div>` : '';
     body = `
     <div class="pstats"><div><b>${P.rooms.filter(r => r.type !== 'external').length}</b>rooms</div><div><b>${f1(gia)} m²</b>internal (sum of rooms)</div><div><b>${P.rooms.filter(r => r.type === 'bedroom').length}</b>bedrooms</div>${prices ? `<div><b>${gbp(t.total)}</b>works incl. ${prefs.contingency}% contingency</div>` : ''}</div>
     ${prices && P.p.budget ? `<p class="${t.total > P.p.budget ? 'bad' : 'okc'}">Budget ${gbp(P.p.budget)}: estimate is ${t.total > P.p.budget ? 'over' : 'under'} by ${gbp(Math.abs(P.p.budget - t.total))}.</p>` : ''}
@@ -1047,22 +1089,23 @@ async function renderPrint(P, mode) {
     <h2>Rooms</h2>
     <table class="wt"><thead><tr><th>Room</th><th>Floor</th><th>L × W × H (m)</th><th>Floor m²</th><th>Walls m²</th></tr></thead><tbody>
     ${P.rooms.filter(r => r.type !== 'external').map(r => { const d = dims(r); return `<tr><td>${esc(r.name)}</td><td>${esc(r.floor)}</td><td>${d.lw ? `${f2(d.L)} × ${f2(d.W)} × ${f2(d.H)}` : '—'}</td><td>${d.has ? f1(d.floor) : '—'}</td><td>${d.has ? f1(d.walls) : '—'}</td></tr>`; }).join('')}</tbody></table>
+    ${defectsHtml}
     <h2>Schedule of works</h2>
+    ${brief}
     ${!prices ? '<p class="small">Please price each line and return. Quantities are measured on site and approximate: verify before ordering. Prices should include VAT if you charge it. Please include your start date and duration.</p>' : ''}
     ${P.works.some(w => !w.roomId) ? `<h3>Whole house</h3>${wTable(P.works.filter(w => !w.roomId), null)}` : ''}
-    ${P.rooms.map(r => { const ws = P.works.filter(w => w.roomId === r.id); const ph = roomPhotos(r, ['before', 'viewing']).slice(-4);
+    ${P.rooms.map(r => { const ws = P.works.filter(w => w.roomId === r.id); const ph = withoutMarkedOriginals(roomPhotos(r, ['before', 'viewing'])).slice(-4);
       if (!ws.length && !ph.length && !r.notes) return '';
       const d = dims(r);
       return `<section class="room-sec"><h3>${esc(r.name)} <small>${d.has ? sizeTxt(d) : ''}</small></h3>
       ${r.notes ? `<p class="small">${esc(r.notes)}</p>` : ''}${wTable(ws, r)}
-      ${ph.length ? `<div class="pgrid">${ph.map(p => `<img src="${photoUrl(p, true)}">`).join('')}</div>` : ''}</section>`; }).join('')}
+      ${ph.length ? `<div class="pgrid">${ph.map(photoFig).join('')}</div>` : ''}</section>`; }).join('')}
     ${prices ? `<table class="wt tot"><tr><td>Subtotal</td><td>${gbp(t.sub)}</td></tr><tr><td>Contingency ${prefs.contingency}%</td><td>${gbp(t.cont)}</td></tr><tr><th>Total</th><th>${gbp(t.total)}</th></tr></table>` : `<table class="wt tot"><tr><th>Total (including any VAT)</th><td class="blank"></td></tr></table>`}
     <h2>Utilities and services</h2>
     <table class="wt"><thead><tr><th>Item</th><th>Location</th><th>Details</th></tr></thead><tbody>
     ${UTILITY_TYPES.map(ut => { const u = P.utils.find(x => x.type === ut.key); if (!u || !(u.location || u.roomId || u.reading || u.serial || u.model)) return ''; const rn = P.rooms.find(r => r.id === u.roomId)?.name;
       return `<tr><td>${ut.label}</td><td>${esc([rn, u.location].filter(Boolean).join(': '))}</td><td>${esc([u.model, u.age, u.serial && 'Serial ' + u.serial, u.reading && `Reading ${u.reading} (${dmy(u.readingDate)})`, u.notes].filter(Boolean).join(' · '))}</td></tr>`; }).join('')}</tbody></table>
-    ${prices && issues.length ? `<h2>Issues flagged at viewing</h2><ul>${issues.map(([k, c]) => `<li><b>${esc(k.split('|')[1])}</b>${c.note ? ': ' + esc(c.note) : ''}</li>`).join('')}</ul>` : ''}
-    ${prices ? `<h2>Compliance</h2><table class="wt"><tbody>${COMPLIANCE.map(c => { const v = (P.p.compliance || {})[c.key] || {}; return `<tr><td>${esc(c.label)}</td><td>${v.s === 'done' ? 'Done' : v.s === 'na' ? 'N/A' : 'To do'}</td><td>${dmy(v.date)}</td></tr>`; }).join('')}</tbody></table>` : ''}`;
+    ${prices ? `<h2>Compliance</h2><table class="wt"><tbody>${COMPLIANCE.map(c => { const v = (P.p.compliance || {})[c.key] || {}; return `<tr><td>${esc(c.label)}</td><td>${v.s === 'done' ? 'Done' : v.s === 'na' ? 'N/A' : 'To do'}</td><td>${dmy(v.date)}</td><td class="${certDue(c, v)?.over ? 'bad' : ''}">${certDueTxt(certDue(c, v))}</td></tr>`; }).join('')}</tbody></table>` : ''}`;
   }
   $app.innerHTML = `<div class="noprint printbar"><a class="btn small" href="#/p/${P.p.id}/report">${ic('chevron-left', 's')} Back</a><button class="btn primary small" id="doprint">${ic('download', 's')} Save PDF</button></div>
   <article class="print">
@@ -1077,6 +1120,15 @@ async function renderPrint(P, mode) {
     setTimeout(() => { document.title = old; }, 1000);
   };
 }
+
+// certificate due dates from the issue date: { due, over, soon }
+function certDue(c, v) {
+  if (!c.months || !v?.date || v.s === 'na' || !/^\d{4}-\d{2}-\d{2}$/.test(v.date)) return null;
+  const due = addMonths(v.date, c.months), t = today();
+  return { due, over: due < t, soon: due >= t && due <= addMonths(t, 2) };
+}
+const certDueTxt = d => !d ? '' : d.over ? `Overdue: was due ${dmy(d.due)}` : `Due ${dmy(d.due)}`;
+function overdueCerts(P) { return COMPLIANCE.filter(c => certDue(c, (P.p.compliance || {})[c.key])?.over); }
 
 // ---------- reminders: dated events exported to the phone's calendar ----------
 const addMonths = (ds, m) => { const d = new Date(ds + 'T12:00:00'), day = d.getDate(); d.setDate(1); d.setMonth(d.getMonth() + m); d.setDate(Math.min(day, new Date(d.getFullYear(), d.getMonth() + 1, 0).getDate())); return ymd(d); };
@@ -1156,7 +1208,7 @@ async function renderInventory(P, prefs) {
     <table class="wt inv"><thead><tr><th>Item</th><th>Condition</th><th>Tenant comments</th></tr></thead><tbody>
     ${els(r).map(x => `<tr><td>${esc(x)}</td><td>${refurbed ? 'Good' : ''}</td><td class="blank"></td></tr>`).join('')}
     <tr><td>Other</td><td></td><td class="blank"></td></tr></tbody></table>
-    ${use.length ? `<div class="pgrid">${use.slice(0, 8).map(p => `<figure><img src="${photoUrl(p, true)}"><figcaption>${esc(p.prompt || '')} · ${dmy(p.created)}</figcaption></figure>`).join('')}</div>` : '<p class="small">No photos for this area.</p>'}
+    ${use.length ? `<div class="pgrid">${withoutMarkedOriginals(use).slice(0, 8).map(photoFig).join('')}</div>` : '<p class="small">No photos for this area.</p>'}
     ${!refurbed ? '<p class="small">No completion ("After") photos for this area yet: take them before check-in so the record shows its condition on the day.</p>' : ''}</section>`; }).join('')}
   <section class="pb"><h2>Agreement</h2><p class="small">We agree that this inventory is a fair record of the property and its contents at the start of the tenancy, subject to any comments noted above.</p>
   <table class="wt sign"><tbody><tr><td>Tenant</td><td class="blank"></td><td>Date</td><td class="blank"></td></tr><tr><td>Tenant</td><td class="blank"></td><td>Date</td><td class="blank"></td></tr><tr><td>For the landlord</td><td class="blank"></td><td>Date</td><td class="blank"></td></tr></tbody></table></section>`;
@@ -1270,6 +1322,7 @@ const PHASES = [
   { k: 'external', short: 'External', label: 'External works (runs alongside)', parallel: true },
 ];
 const PHASE_OF = { strip: 'strip', clear: 'strip', skip: 'strip', roof: 'external', gutters: 'external', yard: 'external', frontdoor: 'external', backdoor: 'external',
+  scaffold: 'external', chimney: 'external', flashing: 'external', reroof: 'external', flatroof: 'external', castgut: 'external', repoint: 'external', lintel: 'first', ground: 'external', render: 'external',
   damp: 'first', subfloor: 'first', rewire: 'first', cu: 'first', ch: 'first', boiler: 'first', socket: 'first', light: 'first', alarm: 'first', fan: 'first', loftins: 'first', window: 'first',
   hackoff: 'plaster', skimw: 'plaster', skimc: 'plaster', ceilpb: 'plaster', kitchen: 'second', bathroom: 'second', tiling: 'second', door: 'second', skirting: 'second', rad: 'second',
   paint: 'decor', carpet: 'floor', lvt: 'floor', eicr: 'handover', gsc: 'handover', epc: 'handover', clean: 'handover', custom: 'second' };
@@ -1351,12 +1404,15 @@ function readiness(P) {
   const unsized = inside.filter(r => !dims(r).has);
   const noPhoto = P.rooms.filter(r => !P.photos.some(p => p.roomId === r.id));
   const zero = P.works.filter(w => !num(w.rate));
+  const roomOf = Object.fromEntries(P.rooms.map(r => [r.id, r]));
+  const noQty = P.works.filter(w => needsSize(w, workQty(w, roomOf[w.roomId])));
   const roomsNoWorks = inside.filter(r => !P.works.some(w => w.roomId === r.id));
   out.push(P.works.length ? ['g', `${P.works.length} works items`] : ['r', 'No works items yet: use Works → Generate a full schedule']);
   out.push(unsized.length ? ['a', `${unsized.length} room(s) not measured, so area-based quantities are missing: ${unsized.map(r => r.name).join(', ')}`] : ['g', 'All rooms measured']);
   out.push(noPhoto.length ? ['a', `No photos yet for ${noPhoto.map(r => r.name).join(', ')}`] : ['g', 'Every room has photos']);
   if (roomsNoWorks.length) out.push(['a', `No works listed for ${roomsNoWorks.map(r => r.name).join(', ')} (fine if nothing is needed)`]);
   if (zero.length) out.push(['r', `${zero.length} item(s) have no price`]);
+  if (noQty.length) out.push(['r', `${noQty.length} item(s) have no quantity because their room isn't measured (${[...new Set(noQty.map(w => roomOf[w.roomId]?.name).filter(Boolean))].join(', ')}). The builder pack prints "Measure on site" for them, so quotes won't compare`]);
   out.push(P.p.worksStart || P.p.completion ? ['g', 'Start date set'] : ['a', 'No completion or works start date: the timeline assumes two weeks from today']);
   out.push(P.p.budget ? ['g', 'Budget set'] : ['a', 'No works budget set, so the report can\'t show variance']);
   return out;
@@ -1388,7 +1444,7 @@ async function renderSow(P, rates, prefs) {
   const roomSections = [
     ...(P.works.some(w => !w.roomId) ? [{ name: 'Whole house', ws: P.works.filter(w => !w.roomId), r: null }] : []),
     ...P.rooms.map(r => ({ name: r.name, r, ws: P.works.filter(w => w.roomId === r.id) })).filter(x => x.ws.length)];
-  const photosFor = r => r ? P.photos.filter(p => p.roomId === r.id && (p.stage === 'before' || p.stage === 'viewing')).slice(-3) : [];
+  const photosFor = r => r ? withoutMarkedOriginals(P.photos.filter(p => p.roomId === r.id && (p.stage === 'before' || p.stage === 'viewing'))).slice(-3) : [];
   $app.innerHTML = `<div class="noprint printbar"><a class="btn small" href="#/p/${P.p.id}/report">${ic('chevron-left', 's')} Back</a><button class="btn primary small" id="doprint">${ic('download', 's')} Save PDF</button></div>
   <article class="print sowr">
     <header class="phead"><div class="brand"><i>P</i>${esc(prefs.company).toUpperCase()}</div><h1>Schedule of works and cost estimate</h1>
@@ -1431,7 +1487,7 @@ async function renderSow(P, rates, prefs) {
     <p class="small">Quantities measured on site and approximate; contractors to verify before ordering. Rates are estimates unless marked quoted.</p>
     ${roomSections.map(x => { const ph = photosFor(x.r), d = x.r ? dims(x.r) : null; return `<section class="room-sec"><h3>${esc(x.name)} <small>${d && d.lw ? `${f2(d.L)} × ${f2(d.W)} × ${f2(d.H)} m` : d && d.has ? f1(d.floor) + ' m²' : ''}</small><span class="rtot">${gbp(x.ws.reduce((s, w) => s + line(w), 0))}</span></h3>
       ${x.r?.notes ? `<p class="small"><b>Condition:</b> ${esc(x.r.notes)}</p>` : ''}${table(x.ws)}
-      ${ph.length ? `<div class="pgrid three">${ph.map(p => `<img src="${photoUrl(p, true)}">`).join('')}</div>` : ''}</section>`; }).join('')}
+      ${ph.length ? `<div class="pgrid three">${ph.map(photoFig).join('')}</div>` : ''}</section>`; }).join('')}
     ${materials(P).length ? `<h3>Materials estimate</h3><p class="small">Rough take-off from the measured rooms, including waste allowances.</p>${materialsHtml(P)}` : ''}
     <h2 class="pbb">4. Risks and issues</h2>
     ${issues.length ? `<table class="wt"><thead><tr><th>RAG</th><th>Issue</th><th>Note</th></tr></thead><tbody>${issues.map(([k, c]) => `<tr><td><span class="chip red">Issue</span></td><td>${esc(k.split('|')[1])}<br><small>${esc(k.split('|')[0])}</small></td><td>${esc(c.note || '')}</td></tr>`).join('')}</tbody></table>` : '<p class="small">No issues flagged on the viewing checklist.</p>'}
@@ -1464,6 +1520,10 @@ document.addEventListener('input', e => {
 const flush = () => { const a = document.activeElement; if (a?.matches?.(AUTOSAVE)) { clearTimeout(saveTimer); a.dispatchEvent(new Event('change', { bubbles: true })); } };
 document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'hidden') flush(); });
 window.addEventListener('pagehide', flush);
+
+// Report photos: a marked-up copy stands in for its original, and each photo prints with its caption and date
+function withoutMarkedOriginals(list) { const marked = new Set(list.map(p => p.markedFrom).filter(Boolean)); return list.filter(p => !marked.has(p.id)); }
+const photoFig = p => `<figure><img src="${photoUrl(p, true)}" alt=""><figcaption class="pcap">${esc(p.caption || p.prompt || '')}${p.caption || p.prompt ? ' · ' : ''}${dmy(p.created)}</figcaption></figure>`;
 
 // ---------- photo markup ----------
 function markupPhoto(P, p) {
@@ -1591,7 +1651,10 @@ async function tabBuilders(P, el) {
   const complete = b => !!num(b.lump) || sections.every(s => !est[s.id] || num(b.quote?.[s.id]));
   const chosen = B.find(b => b.id === P.p.contractor);
   const contract = chosen ? qTotal(chosen) : 0;
-  const paid = pays.reduce((t, x) => t + num(x.amount), 0);
+  // only payments to the chosen builder count against their contract (older payments with no builder count too)
+  const toChosen = x => !x.builderId || (chosen && x.builderId === chosen.id);
+  const paid = pays.filter(toChosen).reduce((t, x) => t + num(x.amount), 0);
+  const paidOther = pays.filter(x => !toChosen(x)).reduce((t, x) => t + num(x.amount), 0);
   const wt = worksTotals(P, prefs);
   const donePct = wt.sub ? wt.done / wt.sub : 0, paidPct = contract ? paid / contract : 0;
   const lows = {}; for (const s of sections) { const v = B.map(b => num(b.quote?.[s.id])).filter(Boolean); lows[s.id] = v.length ? Math.min(...v) : 0; }
@@ -1619,7 +1682,7 @@ async function tabBuilders(P, el) {
     <div class="stat"><span>${gbp(contract)}</span>contract sum (${esc(chosen.name)})</div>
     <div class="stat"><span>${gbp(paid)}</span>paid (${Math.round(paidPct * 100)}%)</div>
     <div class="stat"><span>${gbp(contract - paid)}</span>remaining</div>
-    <div class="stat ${paidPct > donePct + 0.1 ? 'bad' : 'good'}"><span>${Math.round(donePct * 100)}%</span>works marked done${paidPct > donePct + 0.1 ? '<br><small>paid ahead of work</small>' : ''}</div></div>` : '<p class="muted">Choose a builder above to track payments against their price.</p>'}
+    <div class="stat ${paidPct > donePct + 0.1 ? 'bad' : 'good'}"><span>${Math.round(donePct * 100)}%</span>works marked done${paidPct > donePct + 0.1 ? '<br><small>paid ahead of work</small>' : ''}</div></div>${paidOther ? `<p class="hint">Also paid to other builders: ${gbp(paidOther)}. That isn't counted against ${esc(chosen.name)}'s contract.</p>` : ''}` : '<p class="muted">Choose a builder above to track payments against their price.</p>'}
   ${pays.length ? `<div class="tablewrap"><table class="wt"><thead><tr><th>Date</th><th>For</th><th class="n">Amount</th><th></th></tr></thead><tbody>${pays.slice().sort((a, b) => a.date.localeCompare(b.date)).map(x => `<tr><td>${dmy(x.date)}</td><td>${esc(x.desc)}<br><small class="muted">${esc(B.find(b => b.id === x.builderId)?.name || '')}</small></td><td class="n">${gbp(x.amount)}</td><td><button class="x" data-pdel="${x.id}" aria-label="Delete payment">${ic('trash-2')}</button></td></tr>`).join('')}</tbody></table></div>` : ''}
   <form id="payf" class="form inline"><b>Record a payment</b><div class="row2"><input type="date" name="date" value="${today()}" required><input name="amount" inputmode="decimal" placeholder="Amount £" required></div>
     <input name="desc" placeholder="What for, e.g. first fix stage, materials deposit" required>
@@ -1678,37 +1741,54 @@ function appraise(d, price, works) {
 }
 async function tabDeal(P, el) {
   const prefs = await getPrefs();
-  const d = { ...DEAL_DEFAULTS, ...(P.p.deal || {}) };
-  const t = worksTotals(P, prefs);
   const B = P.p.builders || []; const chosen = B.find(b => b.id === P.p.contractor);
   const contract = chosen ? builderTotal(P, chosen) : 0;
-  const works = d.worksSource === 'manual' ? num(d.worksManual) : d.worksSource === 'contract' && contract ? contract * (1 + num(prefs.contingency) / 100) : t.total;
+  const t = worksTotals(P, prefs);
   const price = num(P.p.price);
-  const a = appraise(d, price, works);
-  // highest price that keeps cash left in at or under target
-  let maxOffer = 0;
-  if (num(d.gdv)) { let lo = 0, hi = num(d.gdv) * 1.5; for (let i = 0; i < 40; i++) { const mid = (lo + hi) / 2; if (appraise(d, mid, works).leftIn <= num(d.target)) lo = mid; else hi = mid; } maxOffer = Math.floor(lo / 500) * 500; }
-  const rag = !num(d.gdv) || !price ? '' : a.leftIn <= num(d.target) && a.net > 0 ? 'g' : a.leftIn <= num(d.target) * 1.5 && a.net > 0 ? 'a' : 'r';
+  const calc = () => {
+    const d = { ...DEAL_DEFAULTS, ...(P.p.deal || {}) };
+    const works = d.worksSource === 'manual' ? num(d.worksManual) : d.worksSource === 'contract' && contract ? contract * (1 + num(prefs.contingency) / 100) : t.total;
+    const a = appraise(d, price, works);
+    // highest price that keeps cash left in at or under target
+    let maxOffer = 0;
+    if (num(d.gdv)) { let lo = 0, hi = num(d.gdv) * 1.5; for (let i = 0; i < 40; i++) { const mid = (lo + hi) / 2; if (appraise(d, mid, works).leftIn <= num(d.target)) lo = mid; else hi = mid; } maxOffer = Math.floor(lo / 500) * 500; }
+    const hasGdv = !!num(d.gdv), hasRent = !!num(d.rent);
+    const rag = !hasGdv || !price || !hasRent ? '' : a.leftIn <= num(d.target) && a.net > 0 ? 'g' : a.leftIn <= num(d.target) * 1.5 && a.net > 0 ? 'a' : 'r';
+    return { d, works, a, maxOffer, hasGdv, hasRent, rag };
+  };
+  const outHtml = ({ d, a, maxOffer, hasGdv, hasRent, rag }) => {
+    const missing = [!price && 'the price', !hasGdv && 'the end value', !hasRent && 'the rent'].filter(Boolean);
+    const dash = '—';
+    return `<div class="verdict ${rag}"><span class="vbadge">${rag ? { g: 'GO', a: 'MAYBE', r: 'NO' }[rag] : dash}</span><div>
+    <b>${!rag ? `Add ${missing.join(', ').replace(/, ([^,]*)$/, ' and $1')} to get a verdict` : rag === 'g' ? 'Works against your target' : rag === 'a' ? 'Close: check the numbers' : 'Misses your target'}</b>
+    <p>${rag ? `${gbp(a.leftIn)} left in after refinance against a ${gbp(num(d.target))} target, ${gbp(a.net)} net cash a year.` : 'The verdict compares cash left in after refinance with your target, and needs the rent to check the cash flow.'}</p></div></div>
+  <div class="stats">
+    <div class="stat"><span>${price ? gbp(a.allIn) : dash}</span>all-in cost</div>
+    <div class="stat"><span>${price ? gbp(a.peak) : dash}</span>cash needed before refinance</div>
+    <div class="stat ${hasGdv ? (a.leftIn > num(d.target) ? 'bad' : 'good') : ''}"><span>${hasGdv && price ? gbp(a.leftIn) : dash}</span>left in after refinance</div>
+    <div class="stat ${hasRent && a.net < 0 ? 'bad' : ''}"><span>${hasRent && hasGdv ? gbp(a.net) : dash}</span>net cash a year</div>
+    <div class="stat"><span>${!hasRent || !hasGdv || !price ? dash : a.leftIn > 0 ? (a.roi * 100).toFixed(1) + '%' : a.net > 0 ? 'All cash out' : dash}</span>return on cash left in</div>
+    ${maxOffer ? `<div class="stat good"><span>${gbp(maxOffer)}</span>max price for target</div>` : ''}
+    <div class="stat"><span>${hasRent && price ? (a.gross * 100).toFixed(1) + '%' : dash}</span>gross yield on all-in</div>
+  </div>
+  ${hasRent && a.refiLoan ? `<div class="callout ${num(d.rent) >= a.stress ? 'i' : 'r'}"><b>Lender stress test ${num(d.rent) >= a.stress ? 'passes' : 'fails'}.</b> Rent needs to be at least ${gbp(a.stress)} a month (125% of interest at ${d.refiRate}%).</div>` : ''}`;
+  };
+  const workHtml = ({ works, a }) => `
+    <div><span>SDLT (company rates on ${gbp(a.sdltBase)})</span>${gbp(a.sdlt)}</div>
+    <div><span>Works</span>${gbp(works)}</div>
+    <div><span>Bridge loan / fee / interest</span>${gbp(a.bridgeLoan)} / ${gbp(a.bridgeFee)} / ${gbp(a.bridgeInterest)}</div>
+    <div><span>Holding</span>${gbp(a.holding)}</div>
+    <div><span>Refinance loan</span>${gbp(a.refiLoan)}</div>
+    <div><span>Rent / interest a year</span>${gbp(a.rentY)} / ${gbp(a.interest)}</div>`;
+  const c = calc(), d = c.d, a = c.a;
   const inp = (k, label, extra = '') => `<label>${label}<input data-d="${k}" inputmode="decimal" value="${esc(d[k])}" ${extra}></label>`;
   el.innerHTML = `
   ${price ? '' : `<a class="callout a block-link" href="#/p/${P.p.id}/edit">${ic('triangle-alert')}<span>Add the asking or purchase price in the property details first. Tap here to add it.</span></a>`}
-  <div class="verdict ${rag}"><span class="vbadge">${rag ? { g: 'GO', a: 'MAYBE', r: 'NO' }[rag] : '—'}</span><div>
-    <b>${!rag ? 'Add the price and end value to get a verdict' : rag === 'g' ? 'Works against your target' : rag === 'a' ? 'Close: check the numbers' : 'Misses your target'}</b>
-    <p>${rag ? `${gbp(a.leftIn)} left in after refinance against a ${gbp(num(d.target))} target, ${gbp(a.net)} net cash a year.` : 'The verdict compares cash left in after refinance with your target.'}</p></div></div>
-  <div class="stats">
-    <div class="stat"><span>${gbp(a.allIn)}</span>all-in cost</div>
-    <div class="stat"><span>${gbp(a.peak)}</span>cash needed before refinance</div>
-    <div class="stat ${a.leftIn > num(d.target) ? 'bad' : 'good'}"><span>${gbp(a.leftIn)}</span>left in after refinance</div>
-    <div class="stat ${a.net < 0 ? 'bad' : ''}"><span>${gbp(a.net)}</span>net cash a year</div>
-    <div class="stat"><span>${a.leftIn > 0 ? (a.roi * 100).toFixed(1) + '%' : a.net > 0 ? 'All cash out' : '—'}</span>return on cash left in</div>
-    ${maxOffer ? `<div class="stat good"><span>${gbp(maxOffer)}</span>max price for target</div>` : ''}
-    <div class="stat"><span>${(a.gross * 100).toFixed(1)}%</span>gross yield on all-in</div>
-  </div>
-  ${num(d.rent) && a.refiLoan ? `<div class="callout ${num(d.rent) >= a.stress ? 'i' : 'r'}"><b>Lender stress test ${num(d.rent) >= a.stress ? 'passes' : 'fails'}.</b> Rent needs to be at least ${gbp(a.stress)} a month (125% of interest at ${d.refiRate}%).</div>` : ''}
+  <div id="dealout">${outHtml(c)}</div>
   <form id="dealf" class="form">
     <h3>Purchase</h3><div class="formcard">
     <div class="row2"><label>Price £<input value="${price ? price.toLocaleString('en-GB') : ''}" disabled></label>${inp('reservation', 'Reservation fee £ (auction)')}</div>
-    <div class="row2">${inp('pack', 'Pack / other fees £')}${inp('sdltOverride', `SDLT £ (blank = auto ${gbp(sdltCompany(a.sdltBase))})`)}</div>
+    <div class="row2">${inp('pack', 'Pack / other fees £')}${inp('sdltOverride', `SDLT £ (blank = auto <span id="sdltauto">${gbp(sdltCompany(a.sdltBase))}</span>)`)}</div>
     <div class="row2">${inp('legal', 'Legal and searches £')}${inp('survey', 'Survey £')}</div></div>
     <h3>Works</h3><div class="formcard">
     <label>Works figure<select data-d="worksSource"><option value="estimate" ${d.worksSource === 'estimate' ? 'selected' : ''}>Schedule estimate incl. contingency (${gbp(t.total)})</option>${contract ? `<option value="contract" ${d.worksSource === 'contract' ? 'selected' : ''}>Chosen builder + contingency (${gbp(contract * (1 + num(prefs.contingency) / 100))})</option>` : ''}<option value="manual" ${d.worksSource === 'manual' ? 'selected' : ''}>Type my own</option></select></label>
@@ -1724,19 +1804,21 @@ async function tabDeal(P, el) {
     <div class="row3">${inp('insurance', 'Insurance £/yr')}${inp('licence', 'Licence £/yr')}${inp('target', 'Left-in target £')}</div></div>
   </form>
   <h3>Workings</h3>
-  <div class="kv">
-    <div><span>SDLT (company rates on ${gbp(a.sdltBase)})</span>${gbp(a.sdlt)}</div>
-    <div><span>Works</span>${gbp(works)}</div>
-    <div><span>Bridge loan / fee / interest</span>${gbp(a.bridgeLoan)} / ${gbp(a.bridgeFee)} / ${gbp(a.bridgeInterest)}</div>
-    <div><span>Holding</span>${gbp(a.holding)}</div>
-    <div><span>Refinance loan</span>${gbp(a.refiLoan)}</div>
-    <div><span>Rent / interest a year</span>${gbp(a.rentY)} / ${gbp(a.interest)}</div>
-  </div>
-  <p class="hint">SDLT uses company higher rates (standard bands plus 5%) and ignores the 17% flat rate above £500k. Check with your solicitor. A planning tool, not advice.</p>`;
+  <div class="kv" id="dealwork">${workHtml(c)}</div>
+  <p class="hint">SDLT uses company higher rates (standard bands plus 5%) and ignores the 17% flat rate above £500k. Net cash is before tax, with an interest-only mortgage. Check with your solicitor. A planning tool, not advice.</p>`;
+  // Update the results in place so the keyboard stays open while moving between fields
+  let queue = Promise.resolve();
   document.getElementById('dealf').onchange = async e => {
     const k = e.target.dataset.d; if (!k) return;
-    P.p.deal = { ...(P.p.deal || {}), [k]: k === 'worksSource' ? e.target.value : (e.target.value === '' ? '' : num(e.target.value)) };
-    await saveProp(P, ['deal']); render();
+    const v = k === 'worksSource' ? e.target.value : (e.target.value === '' ? '' : num(e.target.value));
+    // saves run one after another, each on the latest record, so quick edits across fields can't overwrite each other
+    queue = queue.then(async () => { P.p.deal = { ...(P.p.deal || {}), [k]: v }; await saveProp(P, ['deal']); });
+    await queue;
+    if (k === 'worksSource') return render();
+    const n = calc();
+    document.getElementById('dealout').innerHTML = outHtml(n);
+    document.getElementById('dealwork').innerHTML = workHtml(n);
+    const sa = document.getElementById('sdltauto'); if (sa) sa.textContent = gbp(sdltCompany(n.a.sdltBase));
   };
 }
 
@@ -2108,7 +2190,7 @@ async function readScanSizes(P, s, roomId) {
   <div class="kv">
     <div><span>Length</span>${res.L.toFixed(2)} m</div>
     <div><span>Width</span>${res.W.toFixed(2)} m</div>
-    <div><span>Height</span>${res.H.toFixed(2)} m</div>
+    <div><span>Height</span>${res.H > 1.8 && res.H < 5 ? res.H.toFixed(2) + ' m' : 'not read, so the room keeps its height'}</div>
     <div><span>Floor area</span>${res.area.toFixed(1)} m²${irregular ? ` <small class="muted">(L × W is ${res.rect.toFixed(1)} m²)</small>` : ''}</div>
     ${res.named ? `<div><span>Doors</span>${res.doors}</div><div><span>Windows</span>${res.windows}</div>` : ''}
   </div>
@@ -2116,7 +2198,7 @@ async function readScanSizes(P, s, roomId) {
   ${res.unit !== 1 ? `<div class="callout a">The file wasn't in metres, so it was converted. Check the sizes look right.</div>` : ''}
   <p class="hint">Scans are usually within a few centimetres. Check anything you'll order to size, such as a kitchen or windows.</p>
   <form id="scform">
-    <label>Put these sizes in<select name="room" id="scroom">${P.rooms.map(r => `<option value="${r.id}" ${r.id === sel ? 'selected' : ''}>${esc(r.name)} (${esc(r.floor || '')})</option>`).join('')}<option value="new" ${!sel && !P.rooms.length ? 'selected' : ''}>New room…</option></select></label>
+    <label>Put these sizes in<select name="room" id="scroom">${!sel && P.rooms.length ? '<option value="" selected disabled>Choose a room…</option>' : ''}${P.rooms.map(r => `<option value="${r.id}" ${r.id === sel ? 'selected' : ''}>${esc(r.name)} (${esc(r.floor || '')})</option>`).join('')}<option value="new" ${!sel && !P.rooms.length ? 'selected' : ''}>New room…</option></select></label>
     <div id="scnew" hidden><label>Room name<input name="name" placeholder="e.g. Back bedroom"></label>
       <div class="row2"><label>Type<select name="type">${Object.entries(ROOM_TYPES).map(([k, v]) => `<option value="${k}">${v.label}</option>`).join('')}</select></label>
       <label>Floor<select name="floor">${FLOORS.map(f => `<option>${f}</option>`).join('')}</select></label></div></div>
@@ -2125,7 +2207,6 @@ async function readScanSizes(P, s, roomId) {
     <div class="btnrow"><button class="btn primary" type="submit">${ic('check')} Use these sizes</button><button class="btn" type="button" id="sccancel">Not now</button></div>
   </form>`;
   const f = m.querySelector('#scform'), rs = m.querySelector('#scroom'), nw = m.querySelector('#scnew');
-  if (!sel && P.rooms.length) rs.value = P.rooms[0].id;
   const sync = () => { nw.hidden = rs.value !== 'new'; const ov = P.rooms.find(x => x.id === rs.value)?.areaOverride; const k = m.querySelector('#sckeep'); k.hidden = irregular || !dnum(ov); m.querySelector('#scold').textContent = ov || ''; }; rs.onchange = sync; sync();
   m.querySelector('.mclose').onclick = () => { m.close(); render(); };
   m.querySelector('#sccancel').onclick = () => { m.close(); render(); };
@@ -2134,6 +2215,7 @@ async function readScanSizes(P, s, roomId) {
     ev.preventDefault();
     if (saving) return; saving = true; f.querySelector('button[type=submit]').disabled = true;
     const fd = Object.fromEntries(new FormData(f));
+    if (!fd.room) { saving = false; f.querySelector('button[type=submit]').disabled = false; alert('Choose which room these sizes are for.'); return; }
     let r;
     if (fd.room === 'new') {
       r = { id: uid(), propertyId: P.p.id, name: (fd.name || '').trim() || 'Scanned room', type: fd.type, floor: fd.floor, height: 2.4, order: P.rooms.length };
@@ -2156,7 +2238,8 @@ async function tabCosts(P, el) {
   const t = worksTotals(P, prefs);
   const chosen = B.find(b => b.id === P.p.contractor), contract = chosen ? builderTotal(P, chosen) : 0;
   const paid = pays.reduce((s, x) => s + num(x.amount), 0), rec = R.reduce((s, x) => s + num(x.amount), 0), spent = paid + rec;
-  const forecast = Math.max(contract, paid) + rec;
+  const paidChosen = pays.filter(x => !x.builderId || (chosen && x.builderId === chosen.id)).reduce((s, x) => s + num(x.amount), 0);
+  const forecast = Math.max(contract, paidChosen) + (paid - paidChosen) + rec;
   const roomById = Object.fromEntries(P.rooms.map(r => [r.id, r]));
   const wById = Object.fromEntries(P.works.map(w => [w.id, w]));
   const sectionOf = x => x.workId ? (wById[x.workId]?.roomId || 'house') : (x.roomId || 'house');
@@ -2268,7 +2351,7 @@ const TIPS = {
   'Floor': 'Point down at the worst area. Lift a carpet corner if you can.',
   'Boiler / appliances': 'Get the boiler data plate in focus if you can.',
 };
-const walkStage = P => routeState.walkStage || (['viewing', 'offer'].includes(P.p.status) || !P.p.status ? 'viewing' : P.p.status === 'let' ? 'after' : P.p.status === 'works' ? 'during' : 'before');
+const walkStage = P => routeState.stage || defaultStage(P);
 function walkSteps(P, stage) {
   const steps = [];
   for (const r of P.rooms) {
@@ -2292,7 +2375,7 @@ async function renderWalk(P, rid, step) {
       <div class="cards">${P.rooms.map(r => { const rs = steps.filter(st => st.r === r), rd = rs.filter(st => stepDone(P, st, stage)).length;
         return `<a class="card wroomc" href="${base}/${r.id}/0"><b>${esc(r.name)}</b><span class="tag ${rd === rs.length ? 'ok' : rd ? 'warn' : ''}">${rd === rs.length ? ic('check') + 'Done' : `${rd}/${rs.length}`}</span></a>`; }).join('')}</div>
     </main>`;
-    document.querySelectorAll('#wstage [data-v]').forEach(b => b.onclick = () => { routeState.walkStage = b.dataset.v; render(); });
+    document.querySelectorAll('#wstage [data-v]').forEach(b => b.onclick = () => { routeState.stage = b.dataset.v; render(); });
     return;
   }
   if (rid === 'done') {
@@ -2323,12 +2406,13 @@ async function renderWalk(P, rid, step) {
       </main><div class="wfoot"><a class="btn" href="${href(prevSt)}">${ic('chevron-left', 's')} Back</a><a class="btn" href="${href(nextSt)}">Skip${ic('chevron-right', 's')}</a></div></div>`;
     mountVoice(P, document.getElementById('wvoice'), r.id);
     const f = document.getElementById('wsz'), out = document.getElementById('wszout');
-    const show = () => { const x = dims(Object.fromEntries(new FormData(f))); out.innerHTML = x.has ? `<b>${f1(x.floor)} m²</b> · walls ${f1(x.walls)} m²${r.type === 'bedroom' && x.floor < ROOM_MIN.single ? ' · <span class="bad">below bedroom minimum</span>' : ''}` : ''; };
+    const show = () => { const x = dims(Object.fromEntries(new FormData(f))); out.innerHTML = x.big ? '<span class="bad">Check the units: sizes are in metres (e.g. 3.65). This looks too big, so it is left out of totals.</span>' : x.has ? `<b>${f1(x.floor)} m²</b> · walls ${f1(x.walls)} m²${r.type === 'bedroom' && x.floor < ROOM_MIN.single ? ' · <span class="bad">below bedroom minimum</span>' : ''}` : ''; };
     show(); f.oninput = show;
-    const keep = async () => { Object.assign(r, Object.fromEntries(new FormData(f))); r.notes = document.getElementById('wnote').value; await db.put('rooms', r); };
+    const metric = () => { let c = 0; for (const k of ['length', 'width', 'height']) { const el = f.querySelector(`[name=${k}]`); const m = el && imperialToM(el.value); if (m != null) { el.value = m.toFixed(2); c++; } } if (c) { show(); toast('Converted feet and inches to metres'); } };
+    const keep = async () => { metric(); Object.assign(r, Object.fromEntries(new FormData(f))); r.notes = document.getElementById('wnote').value; await db.put('rooms', r); };
     f.onchange = keep; document.getElementById('wnote').onchange = keep; // saved as you go, so a voice note re-render loses nothing
     document.getElementById('wnext').onclick = async () => {
-      Object.assign(r, Object.fromEntries(new FormData(f))); r.notes = document.getElementById('wnote').value;
+      metric(); Object.assign(r, Object.fromEntries(new FormData(f))); r.notes = document.getElementById('wnote').value;
       await db.put('rooms', r); location.hash = href(nextSt);
     };
     return;
