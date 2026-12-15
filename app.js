@@ -63,7 +63,7 @@ const ICONS = {
 const ic = (name, cls = '') => `<svg class="ic ${cls}" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${ICONS[name] || ''}</svg>`;
 
 const $app = document.getElementById('app');
-const APP_VERSION = '15';
+const APP_VERSION = '17'; // keep in step with VERSION in sw.js
 const STAGES = [['viewing', 'Viewing'], ['before', 'Before'], ['during', 'During'], ['after', 'After']];
 const FLOORS = ['Ground', 'First', 'Second', 'Basement', 'External'];
 const ITEM = Object.fromEntries(WORK_ITEMS.map(w => [w.key, w]));
