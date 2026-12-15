@@ -307,7 +307,7 @@ async function renderHome() {
       const pp = photos.filter(x => x.propertyId === p.id), pc = pp.length;
       const cover = pp.find(x => x.stage === 'viewing' && x.thumb) || pp.find(x => x.thumb);
       const soon = p.viewDate && p.viewDate >= today() ? `Viewing ${dmy(p.viewDate)}` : '';
-      return `<a class="card prop" href="#/p/${p.id}" data-q="${esc(`${p.address} ${p.postcode || ''} ${p.agent || ''}`.toLowerCase())}">${cover ? `<img class="cover" src="${photoUrl(cover)}" alt="">` : `<span class="nocover">${ic('house')}</span>`}
+      return `<a class="card prop st-${esc(p.status || 'viewing')}" href="#/p/${p.id}" data-q="${esc(`${p.address} ${p.postcode || ''} ${p.agent || ''}`.toLowerCase())}">${cover ? `<img class="cover" src="${photoUrl(cover)}" alt="">` : `<span class="nocover">${ic('house')}</span>`}
         <div class="prop-b"><div class="prop-top"><b>${esc(p.address)}</b><span class="pill ${p.status}">${esc(statusLabel(p.status))}</span></div>
         <div class="prop-meta">${[esc(p.postcode || ''), p.price ? gbp(p.price) : '', `${pc} photo${pc === 1 ? '' : 's'}`].filter(Boolean).join(' · ')}</div>
         ${soon ? `<div class="tags"><span class="tag warn">${ic('calendar-plus')}${soon}</span></div>` : ''}</div></a>`;
@@ -465,6 +465,16 @@ async function tabOverview(P, el) {
     <span class="pill ${P.p.status}">${esc(statusLabel(P.p.status))}</span>
     <h2>${esc(P.p.address)}</h2>
     <p>${[esc(P.p.postcode || ''), P.p.price ? gbp(P.p.price) : '', `${P.rooms.length} rooms`, `${P.photos.length} photos`].filter(Boolean).join(' · ')}</p></div></div>
+  <div class="tiles">${[
+    ['rooms', 'Rooms', `${P.rooms.length} room${P.rooms.length === 1 ? '' : 's'}`, 'door-open', 'blue'],
+    ['works', 'Works', gbp(t.total), 'hammer', 'orange'],
+    ['plan', 'Plan', 'Floor plan and 3D', 'map', 'purple'],
+    ['deal', 'Deal', 'Go or no-go', 'pound-sterling', 'green'],
+    ['checks', 'Checks', issues ? `${issues} issue${issues === 1 ? '' : 's'}` : 'Viewing and certificates', 'clipboard-check', 'sky'],
+    ['builders', 'Builders', 'Quotes and payments', 'hard-hat', 'coral'],
+    ['photos', 'Photos', `${P.photos.length} photo${P.photos.length === 1 ? '' : 's'}`, 'camera', 'gold'],
+    ['report', 'Reports', 'PDFs to share', 'file-text', 'violet'],
+  ].map(([k, l, sub, i, g]) => `<a class="tile t-${g}" href="#/p/${P.p.id}/${k}"><span class="tile-ic" aria-hidden="true">${ic(i)}</span><b>${l}</b><small>${sub}</small></a>`).join('')}</div>
   <div class="stats">
     <div class="stat ${budget ? (t.total > budget ? 'bad' : 'good') : ''}"><span>${gbp(t.total)}</span>works estimate${budget ? `<br><small>budget ${gbp(budget)}</small>` : ''}</div>
     <div class="stat"><span>${f1(gia)} m²</span>internal area<br><small>${Math.round(gia * 10.764)} ft² · sum of rooms</small></div>
@@ -578,7 +588,7 @@ async function renderRoom(P, rid) {
       </div>
       <div class="thumbs">${sp.filter(p => !prompts.includes(p.prompt)).map(p => `<img src="${photoUrl(p)}" data-view="${p.id}" alt="">`).join('')}</div>
       <div class="btnrow grow"><button class="btn" id="extra">${ic('camera')} Extra photo</button><button class="btn" id="lib">${ic('image')} From library</button></div>
-      ${stage !== 'viewing' && stage !== 'before' && rp.some(p => p.stage === 'before' || p.stage === 'viewing') && sp.length ? `<a class="btn small" href="#/p/${P.p.id}/photos" onclick="sessionStorage.cmpRoom='${r.id}'">Compare before / after</a>` : ''}
+      ${stage !== 'viewing' && stage !== 'before' && rp.some(p => p.stage === 'before' || p.stage === 'viewing') && sp.length ? `<a class="btn small" href="#/p/${P.p.id}/photos" data-cmproom="${esc(r.id)}">Compare before / after</a>` : ''}
     </section>
     <section>
       <h3>Works in this room</h3>
@@ -1541,11 +1551,14 @@ const phaseOf = w => w.phase || PHASE_OF[w.key] || 'second';
 const HOLIDAYS = new Set(['2026-12-25', '2026-12-28', '2027-01-01', '2027-03-26', '2027-03-29', '2027-05-03', '2027-05-31', '2027-08-30', '2027-12-27', '2027-12-28']);
 // weekends, bank holidays and a Christmas shutdown (24 Dec to 2 Jan)
 const isWork = d => { const k = ymd(d), md = k.slice(5); return d.getDay() % 6 !== 0 && !HOLIDAYS.has(k) && !(md >= '12-24' || md <= '01-02'); };
-function addWorkDays(date, n) { const d = new Date(date); let k = 0; while (k < n) { d.setDate(d.getDate() + 1); if (isWork(d)) k++; } return d; }
-function nextWorkDay(date) { const d = new Date(date); while (!isWork(d)) d.setDate(d.getDate() + 1); return d; }
+// a bad date (from a damaged backup or sync) must never hang the app: fall back to today and cap the loops
+const okDate = d => d instanceof Date && !isNaN(d) && d.getFullYear() > 1999 && d.getFullYear() < 2200;
+function addWorkDays(date, n) { const d = okDate(new Date(date)) ? new Date(date) : new Date(); let k = 0, i = 0; while (k < n && i++ < 20000) { d.setDate(d.getDate() + 1); if (isWork(d)) k++; } return d; }
+function nextWorkDay(date) { const d = okDate(new Date(date)) ? new Date(date) : new Date(); let i = 0; while (!isWork(d) && i++ < 60) d.setDate(d.getDate() + 1); return d; }
 function defaultStart(p) {
-  if (p.worksStart) return new Date(p.worksStart + 'T12:00:00');
-  if (p.completion) return addWorkDays(new Date(p.completion + 'T12:00:00'), 3);
+  const at = v => { const d = new Date(String(v).slice(0, 10) + 'T12:00:00'); return okDate(d) ? d : null; };
+  if (p.worksStart && at(p.worksStart)) return at(p.worksStart);
+  if (p.completion && at(p.completion)) return addWorkDays(at(p.completion), 3);
   return addWorkDays(new Date(), 10);
 }
 function programme(P, prefs) {
@@ -2214,7 +2227,7 @@ function sdltCompany(price) {
 }
 function appraise(d, price, works) {
   const v = k => num(d[k]);
-  const sdltBase = price + v('reservation');
+  const sdltBase = price; // SDLT on the purchase price only (reservation fee excluded, Daniel 15 Dec 2026)
   const sdlt = d.sdltOverride !== '' && d.sdltOverride != null ? v('sdltOverride') : sdltCompany(sdltBase);
   const bridgeLoan = price * v('bridgeLtv') / 100;
   const bridgeInterest = bridgeLoan * v('bridgeRate') / 100 * v('months');
@@ -3218,6 +3231,8 @@ window.addEventListener('sync-changed', () => {
   if (!document.querySelector('dialog[open]')) render();
 });
 setOnChange(() => scheduleSync());
+// links that pre-pick a room on the Photos compare view (no inline handlers: the CSP blocks them)
+document.addEventListener('click', e => { const a = e.target.closest?.('[data-cmproom]'); if (a) sessionStorage.cmpRoom = a.dataset.cmproom; });
 
 // ---------- boot ----------
 if ('serviceWorker' in navigator) navigator.serviceWorker.register('./sw.js').catch(() => {});

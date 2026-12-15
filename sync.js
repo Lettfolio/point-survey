@@ -22,20 +22,37 @@ async function authCall(path, body) {
 const keep = j => ({ access: j.access_token, refresh: j.refresh_token, exp: Date.now() + (j.expires_in || 3600) * 1000, user: { id: j.user?.id, email: j.user?.email } });
 export async function signIn(email, password) {
   const j = await authCall('token?grant_type=password', { email, password });
-  await setAuth(keep(j)); state.user = j.user?.email; emit();
+  authEpoch++; await setAuth(keep(j)); state.user = j.user?.email; emit(); // a refresh for an earlier session must not overwrite this one
   await seedOutbox();
   return syncNow();
 }
 export async function signUp(email, password) {
   const j = await authCall('signup', { email, password });
-  if (j.access_token) { await setAuth(keep(j)); state.user = email; await seedOutbox(); return syncNow(); }
+  if (j.access_token) { authEpoch++; await setAuth(keep(j)); state.user = email; await seedOutbox(); return syncNow(); }
   return 'confirm'; // email confirmation needed
 }
-export async function signOut() { await setAuth(null); state.user = null; emit(); }
+let authEpoch = 0; // bumped on sign out, so a refresh still in flight can't save the session back
+export async function signOut() {
+  // clear this device first, so signing out never waits on the network
+  const a = await getAuth();
+  authEpoch++; await setAuth(null); state.user = null; emit();
+  if (!a) return;
+  // then end the session on the server too (best effort): its refresh token stops working at once; an already-issued access token lasts until it expires (about an hour)
+  (async () => {
+    const t = AbortSignal.timeout ? () => AbortSignal.timeout(10000) : () => undefined;
+    let access = a.access;
+    if (Date.now() > a.exp - 60000) {
+      const r = await fetch(`${URL_}/auth/v1/token?grant_type=refresh_token`, { method: 'POST', signal: t(), headers: { apikey: KEY, 'Content-Type': 'application/json' }, body: JSON.stringify({ refresh_token: a.refresh }) });
+      access = r.ok ? (await r.json()).access_token : null;
+    }
+    if (access) await fetch(`${URL_}/auth/v1/logout`, { method: 'POST', signal: t(), headers: { apikey: KEY, Authorization: `Bearer ${access}` } });
+  })().catch(() => {});
+}
 async function token() {
   let a = await getAuth(); if (!a) return null;
   if (Date.now() > a.exp - 60000) {
-    try { a = keep(await authCall('token?grant_type=refresh_token', { refresh_token: a.refresh })); await setAuth(a); }
+    const ep = authEpoch;
+    try { a = keep(await authCall('token?grant_type=refresh_token', { refresh_token: a.refresh })); if (ep !== authEpoch || !(await getAuth()) || ep !== authEpoch) return null; await setAuth(a); }
     catch (e) { if (/invalid|expired|not found/i.test(e.message)) { await setAuth(null); state.user = null; } throw e; }
   }
   return a;
