@@ -2808,8 +2808,8 @@ function analyseScan(T, root) {
     comps.sort((p, q) => q.area - p.area);
     // one room plus scraps seen through doorways, or a whole floor of rooms
     if (comps.length > 1 && (comps[1].area < 3 && comps[1].area < comps[0].area * .25)) comps = comps.slice(0, 1);
-    comps = comps.slice(0, 16);
   }
+  if (region && !comps.length) return null; // floor found, but no piece big enough to be a room
   // outline points: per room from the floor, or from the walls if there's no floor
   const keep = new Map(comps.map((c, i) => [c.id, i])), pts = comps.map(() => ({ x: [], z: [], y: [] }));
   if (region) { for (let k = 0; k < region.length; k++) { const ix = keep.get(region[k]); if (ix === undefined) continue; const i = k % nu, j = (k - i) / nu; pts[ix].x.push(x0 + (i + .5) * cell); pts[ix].z.push(z0 + (j + .5) * cell); } }
