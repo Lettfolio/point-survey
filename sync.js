@@ -33,16 +33,26 @@ export async function signUp(email, password) {
 }
 let authEpoch = 0; // bumped on sign out, so a refresh still in flight can't save the session back
 export async function signOut() {
-  let a = null; try { a = await token(); } catch {} // fresh access token, so the server accepts the logout
-  authEpoch++;
-  if (a?.access) fetch(`${URL_}/auth/v1/logout`, { method: 'POST', headers: { apikey: KEY, Authorization: `Bearer ${a.access}` } }).catch(() => {});
-  await setAuth(null); state.user = null; emit();
+  // clear this device first, so signing out never waits on the network
+  const a = await getAuth();
+  authEpoch++; await setAuth(null); state.user = null; emit();
+  if (!a) return;
+  // then end the session on the server too (best effort), so a copied token stops working
+  (async () => {
+    const t = AbortSignal.timeout ? () => AbortSignal.timeout(10000) : () => undefined;
+    let access = a.access;
+    if (Date.now() > a.exp - 60000) {
+      const r = await fetch(`${URL_}/auth/v1/token?grant_type=refresh_token`, { method: 'POST', signal: t(), headers: { apikey: KEY, 'Content-Type': 'application/json' }, body: JSON.stringify({ refresh_token: a.refresh }) });
+      access = r.ok ? (await r.json()).access_token : null;
+    }
+    if (access) await fetch(`${URL_}/auth/v1/logout`, { method: 'POST', signal: t(), headers: { apikey: KEY, Authorization: `Bearer ${access}` } });
+  })().catch(() => {});
 }
 async function token() {
   let a = await getAuth(); if (!a) return null;
   if (Date.now() > a.exp - 60000) {
     const ep = authEpoch;
-    try { a = keep(await authCall('token?grant_type=refresh_token', { refresh_token: a.refresh })); if (ep !== authEpoch) return null; await setAuth(a); }
+    try { a = keep(await authCall('token?grant_type=refresh_token', { refresh_token: a.refresh })); if (ep !== authEpoch || !(await getAuth())) return null; await setAuth(a); }
     catch (e) { if (/invalid|expired|not found/i.test(e.message)) { await setAuth(null); state.user = null; } throw e; }
   }
   return a;
