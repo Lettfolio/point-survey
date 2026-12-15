@@ -31,7 +31,11 @@ export async function signUp(email, password) {
   if (j.access_token) { await setAuth(keep(j)); state.user = email; await seedOutbox(); return syncNow(); }
   return 'confirm'; // email confirmation needed
 }
-export async function signOut() { await setAuth(null); state.user = null; emit(); }
+export async function signOut() {
+  const a = await getAuth(); // end the session on the server too, so a copied token stops working
+  if (a?.access) fetch(`${URL_}/auth/v1/logout`, { method: 'POST', headers: { apikey: KEY, Authorization: `Bearer ${a.access}` } }).catch(() => {});
+  await setAuth(null); state.user = null; emit();
+}
 async function token() {
   let a = await getAuth(); if (!a) return null;
   if (Date.now() > a.exp - 60000) {

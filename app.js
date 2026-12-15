@@ -1551,11 +1551,14 @@ const phaseOf = w => w.phase || PHASE_OF[w.key] || 'second';
 const HOLIDAYS = new Set(['2026-12-25', '2026-12-28', '2027-01-01', '2027-03-26', '2027-03-29', '2027-05-03', '2027-05-31', '2027-08-30', '2027-12-27', '2027-12-28']);
 // weekends, bank holidays and a Christmas shutdown (24 Dec to 2 Jan)
 const isWork = d => { const k = ymd(d), md = k.slice(5); return d.getDay() % 6 !== 0 && !HOLIDAYS.has(k) && !(md >= '12-24' || md <= '01-02'); };
-function addWorkDays(date, n) { const d = new Date(date); let k = 0; while (k < n) { d.setDate(d.getDate() + 1); if (isWork(d)) k++; } return d; }
-function nextWorkDay(date) { const d = new Date(date); while (!isWork(d)) d.setDate(d.getDate() + 1); return d; }
+// a bad date (from a damaged backup or sync) must never hang the app: fall back to today and cap the loops
+const okDate = d => d instanceof Date && !isNaN(d) && d.getFullYear() > 1999 && d.getFullYear() < 2200;
+function addWorkDays(date, n) { const d = okDate(new Date(date)) ? new Date(date) : new Date(); let k = 0, i = 0; while (k < n && i++ < 20000) { d.setDate(d.getDate() + 1); if (isWork(d)) k++; } return d; }
+function nextWorkDay(date) { const d = okDate(new Date(date)) ? new Date(date) : new Date(); let i = 0; while (!isWork(d) && i++ < 60) d.setDate(d.getDate() + 1); return d; }
 function defaultStart(p) {
-  if (p.worksStart) return new Date(p.worksStart + 'T12:00:00');
-  if (p.completion) return addWorkDays(new Date(p.completion + 'T12:00:00'), 3);
+  const at = v => { const d = new Date(String(v).slice(0, 10) + 'T12:00:00'); return okDate(d) ? d : null; };
+  if (p.worksStart && at(p.worksStart)) return at(p.worksStart);
+  if (p.completion && at(p.completion)) return addWorkDays(at(p.completion), 3);
   return addWorkDays(new Date(), 10);
 }
 function programme(P, prefs) {
