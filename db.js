@@ -48,9 +48,16 @@ export function setOnChange(fn) { onChange = fn; }
 // Records from a backup file or the cloud are checked before they are saved: short code-like fields
 // (ids, types, statuses...) are put straight into the page's HTML, so quote and bracket characters are
 // stripped from them. A tampered backup can't then run script in the app.
-const CODE_KEY = /^(id|key|type|status|stage|floor|priority|prio|phase|s|sev|c|cl|scope|unit|trade|mode|rag|cat|kind|tone|rating|epc)$|Id$/;
+const CODE_KEY = /^(id|key|type|status|stage|floor|priority|prio|phase|s|sev|c|cl|scope|unit|trade|mode|rag|cat|kind|tone|rating|epc)$|Ids?$/;
+const ID_KEY = /^id$|Ids?$/, BAD = /[<>"'`\\]/g;
+let badId = false;
 function clean(o, k) {
-  if (typeof o === 'string') return k && CODE_KEY.test(k) ? o.replace(/[<>"'`\\]/g, '') : o;
+  if (typeof o === 'string') {
+    if (!k || !CODE_KEY.test(k) || !BAD.test(o)) { BAD.lastIndex = 0; return o; }
+    BAD.lastIndex = 0;
+    if (ID_KEY.test(k)) badId = true; // never rewrite an id: that could land on another record
+    return o.replace(BAD, '');
+  }
   if (Array.isArray(o)) return o.map(x => clean(x, k));
   if (o && typeof o === 'object' && !(o instanceof Blob)) { for (const kk of Object.keys(o)) o[kk] = clean(o[kk], kk); }
   return o;
@@ -62,7 +69,7 @@ export const db = {
   count: (s, pid) => tx([s], 'readonly', t => req(pid ? t.objectStore(s).index('propertyId').count(pid) : t.objectStore(s).count())),
   // opts.sync = true when the change came from the cloud (don't queue it again)
   put: async (s, obj, opts = {}) => {
-    if (opts.sync || opts.keepStamp) clean(obj);
+    if (opts.sync || opts.keepStamp) { badId = false; clean(obj); if (badId) { console.warn('Skipped a record with an invalid id', s); return; } }
     const q = !opts.sync && queued(s, obj.id);
     if (q && !(opts.keepStamp && obj.updatedAt)) obj.updatedAt = new Date().toISOString();
     await tx(q ? [s, 'outbox'] : [s], 'readwrite', t => {

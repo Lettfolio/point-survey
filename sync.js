@@ -31,15 +31,18 @@ export async function signUp(email, password) {
   if (j.access_token) { await setAuth(keep(j)); state.user = email; await seedOutbox(); return syncNow(); }
   return 'confirm'; // email confirmation needed
 }
+let authEpoch = 0; // bumped on sign out, so a refresh still in flight can't save the session back
 export async function signOut() {
-  const a = await getAuth(); // end the session on the server too, so a copied token stops working
+  let a = null; try { a = await token(); } catch {} // fresh access token, so the server accepts the logout
+  authEpoch++;
   if (a?.access) fetch(`${URL_}/auth/v1/logout`, { method: 'POST', headers: { apikey: KEY, Authorization: `Bearer ${a.access}` } }).catch(() => {});
   await setAuth(null); state.user = null; emit();
 }
 async function token() {
   let a = await getAuth(); if (!a) return null;
   if (Date.now() > a.exp - 60000) {
-    try { a = keep(await authCall('token?grant_type=refresh_token', { refresh_token: a.refresh })); await setAuth(a); }
+    const ep = authEpoch;
+    try { a = keep(await authCall('token?grant_type=refresh_token', { refresh_token: a.refresh })); if (ep !== authEpoch) return null; await setAuth(a); }
     catch (e) { if (/invalid|expired|not found/i.test(e.message)) { await setAuth(null); state.user = null; } throw e; }
   }
   return a;
