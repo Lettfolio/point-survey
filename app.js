@@ -588,7 +588,7 @@ async function renderRoom(P, rid) {
       </div>
       <div class="thumbs">${sp.filter(p => !prompts.includes(p.prompt)).map(p => `<img src="${photoUrl(p)}" data-view="${p.id}" alt="">`).join('')}</div>
       <div class="btnrow grow"><button class="btn" id="extra">${ic('camera')} Extra photo</button><button class="btn" id="lib">${ic('image')} From library</button></div>
-      ${stage !== 'viewing' && stage !== 'before' && rp.some(p => p.stage === 'before' || p.stage === 'viewing') && sp.length ? `<a class="btn small" href="#/p/${P.p.id}/photos" onclick="sessionStorage.cmpRoom='${r.id}'">Compare before / after</a>` : ''}
+      ${stage !== 'viewing' && stage !== 'before' && rp.some(p => p.stage === 'before' || p.stage === 'viewing') && sp.length ? `<a class="btn small" href="#/p/${P.p.id}/photos" data-cmproom="${esc(r.id)}">Compare before / after</a>` : ''}
     </section>
     <section>
       <h3>Works in this room</h3>
@@ -3231,6 +3231,8 @@ window.addEventListener('sync-changed', () => {
   if (!document.querySelector('dialog[open]')) render();
 });
 setOnChange(() => scheduleSync());
+// links that pre-pick a room on the Photos compare view (no inline handlers: the CSP blocks them)
+document.addEventListener('click', e => { const a = e.target.closest?.('[data-cmproom]'); if (a) sessionStorage.cmpRoom = a.dataset.cmproom; });
 
 // ---------- boot ----------
 if ('serviceWorker' in navigator) navigator.serviceWorker.register('./sw.js').catch(() => {});

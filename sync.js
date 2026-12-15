@@ -37,7 +37,7 @@ export async function signOut() {
   const a = await getAuth();
   authEpoch++; await setAuth(null); state.user = null; emit();
   if (!a) return;
-  // then end the session on the server too (best effort), so a copied token stops working
+  // then end the session on the server too (best effort): its refresh token stops working at once; an already-issued access token lasts until it expires (about an hour)
   (async () => {
     const t = AbortSignal.timeout ? () => AbortSignal.timeout(10000) : () => undefined;
     let access = a.access;
@@ -52,7 +52,7 @@ async function token() {
   let a = await getAuth(); if (!a) return null;
   if (Date.now() > a.exp - 60000) {
     const ep = authEpoch;
-    try { a = keep(await authCall('token?grant_type=refresh_token', { refresh_token: a.refresh })); if (ep !== authEpoch || !(await getAuth())) return null; await setAuth(a); }
+    try { a = keep(await authCall('token?grant_type=refresh_token', { refresh_token: a.refresh })); if (ep !== authEpoch || !(await getAuth()) || ep !== authEpoch) return null; await setAuth(a); }
     catch (e) { if (/invalid|expired|not found/i.test(e.message)) { await setAuth(null); state.user = null; } throw e; }
   }
   return a;
