@@ -307,7 +307,7 @@ async function renderHome() {
       const pp = photos.filter(x => x.propertyId === p.id), pc = pp.length;
       const cover = pp.find(x => x.stage === 'viewing' && x.thumb) || pp.find(x => x.thumb);
       const soon = p.viewDate && p.viewDate >= today() ? `Viewing ${dmy(p.viewDate)}` : '';
-      return `<a class="card prop" href="#/p/${p.id}" data-q="${esc(`${p.address} ${p.postcode || ''} ${p.agent || ''}`.toLowerCase())}">${cover ? `<img class="cover" src="${photoUrl(cover)}" alt="">` : `<span class="nocover">${ic('house')}</span>`}
+      return `<a class="card prop st-${esc(p.status || 'viewing')}" href="#/p/${p.id}" data-q="${esc(`${p.address} ${p.postcode || ''} ${p.agent || ''}`.toLowerCase())}">${cover ? `<img class="cover" src="${photoUrl(cover)}" alt="">` : `<span class="nocover">${ic('house')}</span>`}
         <div class="prop-b"><div class="prop-top"><b>${esc(p.address)}</b><span class="pill ${p.status}">${esc(statusLabel(p.status))}</span></div>
         <div class="prop-meta">${[esc(p.postcode || ''), p.price ? gbp(p.price) : '', `${pc} photo${pc === 1 ? '' : 's'}`].filter(Boolean).join(' · ')}</div>
         ${soon ? `<div class="tags"><span class="tag warn">${ic('calendar-plus')}${soon}</span></div>` : ''}</div></a>`;
@@ -465,6 +465,16 @@ async function tabOverview(P, el) {
     <span class="pill ${P.p.status}">${esc(statusLabel(P.p.status))}</span>
     <h2>${esc(P.p.address)}</h2>
     <p>${[esc(P.p.postcode || ''), P.p.price ? gbp(P.p.price) : '', `${P.rooms.length} rooms`, `${P.photos.length} photos`].filter(Boolean).join(' · ')}</p></div></div>
+  <div class="tiles">${[
+    ['rooms', 'Rooms', `${P.rooms.length} room${P.rooms.length === 1 ? '' : 's'}`, 'door-open', 'blue'],
+    ['works', 'Works', gbp(t.total), 'hammer', 'orange'],
+    ['plan', 'Plan', 'Floor plan and 3D', 'map', 'purple'],
+    ['deal', 'Deal', 'Go or no-go', 'pound-sterling', 'green'],
+    ['checks', 'Checks', issues ? `${issues} issue${issues === 1 ? '' : 's'}` : 'Viewing and certificates', 'clipboard-check', 'sky'],
+    ['builders', 'Builders', 'Quotes and payments', 'hard-hat', 'coral'],
+    ['photos', 'Photos', `${P.photos.length} photo${P.photos.length === 1 ? '' : 's'}`, 'camera', 'gold'],
+    ['report', 'Reports', 'PDFs to share', 'file-text', 'violet'],
+  ].map(([k, l, sub, i, g]) => `<a class="tile t-${g}" href="#/p/${P.p.id}/${k}"><span class="tile-ic" aria-hidden="true">${ic(i)}</span><b>${l}</b><small>${sub}</small></a>`).join('')}</div>
   <div class="stats">
     <div class="stat ${budget ? (t.total > budget ? 'bad' : 'good') : ''}"><span>${gbp(t.total)}</span>works estimate${budget ? `<br><small>budget ${gbp(budget)}</small>` : ''}</div>
     <div class="stat"><span>${f1(gia)} m²</span>internal area<br><small>${Math.round(gia * 10.764)} ft² · sum of rooms</small></div>
@@ -2214,7 +2224,7 @@ function sdltCompany(price) {
 }
 function appraise(d, price, works) {
   const v = k => num(d[k]);
-  const sdltBase = price + v('reservation');
+  const sdltBase = price; // SDLT on the purchase price only (reservation fee excluded, Daniel 15 Dec 2026)
   const sdlt = d.sdltOverride !== '' && d.sdltOverride != null ? v('sdltOverride') : sdltCompany(sdltBase);
   const bridgeLoan = price * v('bridgeLtv') / 100;
   const bridgeInterest = bridgeLoan * v('bridgeRate') / 100 * v('months');
