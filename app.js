@@ -870,7 +870,7 @@ async function tabPlan(P, el) {
   document.getElementById('addplan').onclick = async () => { const f = await pickPhotos({ camera: false, multiple: true }); if (f.length) { await savePhotoFiles(f, { propertyId: P.p.id, roomId: null, stage: 'plan', prompt: '' }); render(); } };
   document.getElementById('readplan').onclick = () => aiReadPlan(P);
   bindViewer(P);
-  scansHtml(P).then(h => { const el = document.getElementById('scans'); if (el && el.isConnected) { el.innerHTML = h; bindScans(P); } }).catch(() => {});
+  scansHtml(P, floor).then(h => { const el = document.getElementById('scans'); if (el && el.isConnected) { el.innerHTML = h; bindScans(P, floor); } }).catch(() => {});
   const rot = document.getElementById('rot');
   if (rot) rot.onclick = async () => { const r = rooms.find(x => x.id === sel); [r.length, r.width] = [r.width, r.length]; await db.put('rooms', r); render(); };
   const svg = el.querySelector('svg.plan'); if (!svg) return;
@@ -2514,10 +2514,9 @@ async function render3d(P, scanId) {
     const sc = await db.get('scans', scanId).catch(() => null);
     if (!S.alive) return;
     if (!sc?.blob) { msg('This scan is no longer on this phone.'); return; }
-    const url = URL.createObjectURL(sc.blob); S.urls.push(url);
-    const gltf = await new Promise((res, rej) => new T.GLTFLoader().load(url, res, undefined, rej)).catch(e => null);
+    let why = null; const gltf = await loadScanGltf(T, sc).catch(e => { why = e; return null; });
     if (!S.alive) { if (gltf) disposeObj(gltf.scene); return; }
-    if (!gltf) { msg('Could not open this model.'); return; }
+    if (!gltf) { msg(scanErr(why)); return; }
     scene.add(gltf.scene); box.setFromObject(gltf.scene); fit(); msg(''); loop(); return;
   }
   const COL = { kitchen: '#f6e2b3', bathroom: '#bfe8df', bedroom: '#dcd0f3', hall: '#e4e4e4', landing: '#e4e4e4', living: '#cfe0f7', utility: '#e4e4e4', other: '#e4e4e4' };
@@ -2570,44 +2569,164 @@ async function render3d(P, scanId) {
 const scanUrls = new Map();
 const scanUrl = s => { if (!scanUrls.has(s.id)) scanUrls.set(s.id, URL.createObjectURL(s.blob)); return scanUrls.get(s.id); };
 const isUsdz = s => /\.usdz$/i.test(s.name);
-async function scansHtml(P) {
+async function scansHtml(P, floor) {
   const scans = await db.byProp('scans', P.p.id);
-  const roomName = id => P.rooms.find(r => r.id === id)?.name;
+  const names = s => [...new Set([...(s.links || []), s.roomId].filter(Boolean))].map(id => P.rooms.find(r => r.id === id)?.name).filter(Boolean);
   return `<h3>Polycam scans</h3>
-  <div class="callout i"><b>Get room sizes from a scan.</b> In Polycam, scan one room in <b>Room</b> or <b>LiDAR</b> mode. Then tap <b>Share</b>, <b>Export</b>, choose <b>GLB</b> and <b>Save to Files</b>. Come back here, tap <b>Upload Polycam scan</b> and pick the file. Point Survey reads the length, width and height and puts them in the room you choose. USDZ files can be viewed in AR, but only GLB gives sizes.</div>
-  ${scans.map(s => `<div class="card scan"><b>${esc(s.name)}</b> <span class="muted">${(s.blob.size / 1048576).toFixed(1)} MB · ${dmy(s.created)}${roomName(s.roomId) ? ' · ' + esc(roomName(s.roomId)) : ''}</span>
-    <div class="btnrow">${isUsdz(s) ? `<a class="btn small primary" rel="ar" href="${scanUrl(s)}"><img src="icon-192.png" alt="" style="width:1px;height:1px">View in AR</a>` : `<button class="btn small primary" data-scread="${s.id}">${ic('ruler')} Read sizes</button><a class="btn small" href="#/p/${P.p.id}/scan/${s.id}">View in 3D</a>`}<button class="btn small danger" data-scdel="${s.id}">Remove</button></div></div>`).join('')}
-  <button class="btn primary block" id="addscan">${ic('box')} Upload Polycam scan</button>
+  <div class="callout i"><b>Rooms from a scan.</b> In Polycam, scan one room, or walk the whole floor in one go, in <b>Room</b> or <b>LiDAR</b> mode. Tap <b>Share</b>, <b>Export</b>, choose <b>GLB</b> (or glTF) and <b>Save to Files</b>. Then upload it here. Point Survey finds each room, matches it to your rooms on this floor, fills in the sizes and lays them out on the plan. Tap Undo if it gets one wrong.</div>
+  ${scans.map(s => { const n = names(s); return `<div class="card scan"><b>${esc(s.name)}</b> <span class="muted">${(s.blob.size / 1048576).toFixed(1)} MB · ${dmy(s.created)}${n.length ? ' · ' + esc(n.slice(0, 6).join(', ')) + (n.length > 6 ? '…' : '') : ''}</span>
+    <div class="btnrow">${isUsdz(s) ? `<a class="btn small primary" rel="ar" href="${scanUrl(s)}"><img src="icon-192.png" alt="" style="width:1px;height:1px">View in AR</a>` : `<a class="btn small primary" href="#/p/${P.p.id}/scan/${s.id}">View in 3D</a><button class="btn small" data-sclink="${s.id}">${ic('refresh-cw')} Link again</button>${n.length <= 1 ? `<button class="btn small" data-scread="${s.id}">Change room</button>` : ''}`}<button class="btn small danger" data-scdel="${s.id}">Remove</button></div></div>`; }).join('')}
+  <button class="btn primary block" id="addscan">${ic('box')} Upload Polycam scan${floor ? ` for ${esc(floor)} floor` : ''}</button>
   <p class="hint">Scans stay on this phone. They're too big to sync and aren't in backups, so keep the originals in Polycam.</p>`;
 }
-function bindScans(P) {
+function bindScans(P, floor) {
   const b = document.getElementById('addscan'); if (!b) return;
-  b.onclick = () => uploadScan(P, null);
-  document.querySelectorAll('[data-scread]').forEach(x => x.onclick = async () => { const s = await db.get('scans', x.dataset.scread).catch(() => null); if (s?.blob) readScanSizes(P, s, s.roomId); });
+  b.onclick = () => uploadScan(P, null, floor);
+  const get = id => db.get('scans', id).catch(() => null);
+  document.querySelectorAll('[data-scread]').forEach(x => x.onclick = async () => { const s = await get(x.dataset.scread); if (s?.blob) readScanSizes(P, s, s.roomId); });
+  document.querySelectorAll('[data-sclink]').forEach(x => x.onclick = async () => { const s = await get(x.dataset.sclink); if (s?.blob) linkScan(P, s, { floor }); });
   document.querySelectorAll('[data-scdel]').forEach(x => x.onclick = async () => { if (confirm('Remove this scan?')) { const u = scanUrls.get(x.dataset.scdel); if (u) { URL.revokeObjectURL(u); scanUrls.delete(x.dataset.scdel); } await db.del('scans', x.dataset.scdel); render(); } });
 }
-// pick a GLB/USDZ, keep it with the property, then read sizes from it (GLB only)
-function uploadScan(P, roomId) {
-  const i = document.createElement('input'); i.type = 'file'; i.accept = '.glb,.usdz,model/gltf-binary,model/vnd.usdz+zip'; i.style.display = 'none'; document.body.appendChild(i);
+
+// Scan files: GLB, Polycam's zipped glTF export, or a .gltf with its data built in
+const scanHead = async b => new Uint8Array(await b.slice(0, 4).arrayBuffer());
+const isGlb = h => h[0] === 0x67 && h[1] === 0x6c && h[2] === 0x54 && h[3] === 0x46, isZip = h => h[0] === 0x50 && h[1] === 0x4b, isJson = h => h[0] === 0x7b;
+async function unzipBlob(blob) {
+  const u8 = new Uint8Array(await blob.arrayBuffer()), dv = new DataView(u8.buffer), files = new Map();
+  let eocd = -1; for (let i = u8.length - 22; i >= Math.max(0, u8.length - 65557); i--) if (dv.getUint32(i, true) === 0x06054b50) { eocd = i; break; }
+  if (eocd < 0) throw new Error('not a zip');
+  let p = dv.getUint32(eocd + 16, true); const n = dv.getUint16(eocd + 10, true);
+  for (let e = 0; e < n && p + 46 <= u8.length; e++) {
+    if (dv.getUint32(p, true) !== 0x02014b50) break;
+    const method = dv.getUint16(p + 10, true), csize = dv.getUint32(p + 20, true), nlen = dv.getUint16(p + 28, true), xlen = dv.getUint16(p + 30, true), clen = dv.getUint16(p + 32, true), off = dv.getUint32(p + 42, true);
+    const name = new TextDecoder().decode(u8.subarray(p + 46, p + 46 + nlen)); p += 46 + nlen + xlen + clen;
+    if (name.endsWith('/') || /(^|\/)(__MACOSX|\._)/.test(name)) continue;
+    const ds = off + 30 + dv.getUint16(off + 26, true) + dv.getUint16(off + 28, true), data = u8.subarray(ds, ds + csize);
+    let out = null;
+    if (method === 0) out = new Blob([data]);
+    else if (method === 8) out = await new Response(new Blob([data]).stream().pipeThrough(new DecompressionStream('deflate-raw'))).blob();
+    if (out) files.set(name.split('/').pop(), out);
+  }
+  return files;
+}
+async function loadScanGltf(T, s) {
+  const h = await scanHead(s.blob);
+  const parse = (data, mgr) => new Promise((ok, no) => new T.GLTFLoader(mgr).parse(data, '', ok, no));
+  if (isGlb(h)) return parse(await s.blob.arrayBuffer());
+  if (isJson(h)) return parse(await s.blob.text());
+  if (isZip(h) && !isUsdz(s)) {
+    const files = await unzipBlob(s.blob), names = [...files.keys()];
+    const glb = names.find(k => /\.glb$/i.test(k)); if (glb) return parse(await files.get(glb).arrayBuffer());
+    const gl = names.find(k => /\.gltf$/i.test(k)); if (!gl) throw new Error('no gltf in zip');
+    const urls = new Map(); for (const [k, b] of files) urls.set(k, URL.createObjectURL(b));
+    const mgr = new T.LoadingManager(); mgr.setURLModifier(u => urls.get(decodeURIComponent(String(u).split(/[\\/]/).pop().split('?')[0])) || u);
+    try { return await parse(await files.get(gl).text(), mgr); } finally { setTimeout(() => urls.forEach(u => URL.revokeObjectURL(u)), 60000); }
+  }
+  throw new Error(isUsdz(s) ? 'usdz' : 'format');
+}
+const scanErr = e => { const m = String(e?.message || e || '');
+  if (/draco|meshopt|basisu|KHR_|EXT_/i.test(m)) return 'This scan was exported compressed. In Polycam, export it again as GLB with compression turned off.';
+  if (/usdz/.test(m)) return 'USDZ files can only be viewed in AR. Export the scan from Polycam as GLB (or glTF) to read its sizes.';
+  if (/import|module|dynamically/i.test(m)) return "The 3D engine isn't saved on this phone yet. Open the app once with signal, then try again.";
+  return "This file isn't a 3D scan Point Survey can open. In Polycam, tap Share, Export, then GLB."; };
+
+// pick a scan file, keep it with the property, then read it and link it to rooms
+function uploadScan(P, roomId, floor) {
+  // no file-type filter: on iPhone it greys out .glb files in the Files picker
+  const i = document.createElement('input'); i.type = 'file'; i.style.display = 'none'; document.body.appendChild(i);
   i.addEventListener('cancel', () => i.remove());
   i.onchange = async () => {
     const f = i.files[0]; i.remove(); if (!f) return;
-    if (!/\.(glb|usdz)$/i.test(f.name)) { alert('Please choose a .glb file (or .usdz to view in AR). In Polycam: Share, Export, GLB.'); return; }
-    const mb = f.size / 1048576, usdz = /\.usdz$/i.test(f.name);
+    const h = await scanHead(f), usdz = /\.usdz$/i.test(f.name);
+    if (!usdz && !isGlb(h) && !isZip(h) && !isJson(h)) { alert("That file isn't a 3D scan. In Polycam, tap Share, Export, choose GLB, then Save to Files, and pick that file here."); return; }
+    const mb = f.size / 1048576;
     if (!usdz && mb > 80 && !confirm(`This scan is ${mb.toFixed(0)} MB. Big files can make the phone close the app. Export a lower-detail version from Polycam if you can. Upload anyway?`)) return;
-    const s = { id: uid(), propertyId: P.p.id, roomId: roomId || null, name: f.name, blob: new Blob([f], { type: usdz ? 'model/vnd.usdz+zip' : 'model/gltf-binary' }), created: new Date().toISOString() };
+    const s = { id: uid(), propertyId: P.p.id, roomId: roomId || null, floor: floor || null, name: f.name, blob: new Blob([f], { type: usdz ? 'model/vnd.usdz+zip' : isGlb(h) ? 'model/gltf-binary' : (f.type || 'application/octet-stream') }), created: new Date().toISOString() };
     try { await db.put('scans', s); } catch (e) { alert('Could not save the scan: ' + e.message); return; }
     if (usdz) { toast('Scan saved. Export it as GLB from Polycam to read its sizes.'); render(); return; }
-    readScanSizes(P, s, roomId);
+    linkScan(P, s, { roomId, floor });
   };
   i.click();
+}
+
+// rough size and shape of each room type, for matching scanned rooms to rooms not measured yet
+const TYPE_SIZE = { hall: [5, 2.8], landing: [4, 2.5], living: [14, 1.3], kitchen: [9, 1.4], bathroom: [4, 1.4], bedroom: [10, 1.3], utility: [3, 1.5], other: [8, 1.4], external: [20, 1.5] };
+const aspectOf = x => Math.max(x.L, x.W) / Math.max(.1, Math.min(x.L, x.W));
+function scanCost(room, sc) {
+  const d = dims(room), [A, a] = TYPE_SIZE[room.type] || TYPE_SIZE.other;
+  const byType = .6 + Math.abs(Math.log(sc.area / A)) + .5 * Math.abs(Math.log(aspectOf(sc) / a));
+  // a room typed in by hand may be well off, so its type still counts
+  return d.has ? Math.min(byType, Math.abs(Math.log(sc.area / d.floor)) + (d.lw ? .5 * Math.abs(Math.log(aspectOf(sc) / aspectOf(d))) : 0)) : byType;
+}
+// Read a scan, match its rooms to the property's rooms and apply the sizes straight away (with Undo).
+// From a room screen the scan goes into that room. From the Plan tab: a file named after a room goes in that room;
+// otherwise measured rooms are matched by size and shape, unmeasured ones by what that type of room is usually like,
+// and anything left over is added as a new room. A whole-floor scan also lays the rooms out on the plan.
+async function linkScan(P, s, { roomId = null, floor = null } = {}) {
+  const busy = modal(`<h3>Reading the scan…</h3><p class="hint">This takes a few seconds for a big scan.</p>`);
+  let res = null, err = null;
+  try { const T = await import('./vendor/three-bundle.js'); res = analyseScan(T, (await loadScanGltf(T, s)).scene); } catch (e) { err = e; }
+  if (!busy.open) return;
+  busy.close();
+  if (!res) { modal(`<h3>Couldn't read sizes</h3><p>${err ? scanErr(err) : "No floor or walls were found in this scan. Scan in Polycam's Room or LiDAR mode and include the floor."}</p><p class="hint">The scan is still saved${err ? '' : ' and you can view it in 3D'}.</p>`); render(); return; }
+  const fixed = roomId ? P.rooms.find(r => r.id === roomId) : null;
+  floor = fixed?.floor || floor || s.floor || FLOORS.find(f => P.rooms.some(r => r.floor === f)) || FLOORS[0];
+  const pool = P.rooms.filter(r => r.floor === floor);
+  const pairs = [];
+  if (fixed) pairs.push([0, fixed]);
+  else {
+    const used = new Set(), done = new Set();
+    if (res.single) {
+      const fn = normName(s.name.replace(/\.[a-z0-9]+$/i, ''));
+      const hit = pool.filter(r => normName(r.name).length > 1 && fn.includes(normName(r.name))).sort((a, b) => normName(b.name).length - normName(a.name).length)[0];
+      if (hit) { pairs.push([0, hit]); used.add(hit.id); done.add(0); }
+    }
+    const cand = [];
+    res.rooms.forEach((sc, i) => { if (done.has(i)) return; for (const r of pool) { if (used.has(r.id)) continue; const c = scanCost(r, sc); if (c < 1.6) cand.push([c, i, r]); } });
+    cand.sort((a, b) => a[0] - b[0]);
+    for (const [, i, r] of cand) if (!done.has(i) && !used.has(r.id)) { pairs.push([i, r]); done.add(i); used.add(r.id); }
+    res.rooms.forEach((_, i) => { if (!done.has(i)) pairs.push([i, null]); });
+  }
+  const whole = !res.single && !fixed, before = [], created = [], strip = ({ updatedAt, uploaded, ...x }) => x;
+  let order = P.rooms.length, n = 0;
+  try {
+    for (const [i, r0] of pairs) {
+      const sc = res.rooms[i];
+      let r = r0 ? await db.get('rooms', r0.id) : null;
+      if (r) before.push(strip({ ...r }));
+      else { n++; r = { id: uid(), propertyId: P.p.id, name: res.single ? 'Scanned room' : `Scanned room ${n}`, type: aspectOf(sc) > 2.2 && sc.W < 1.6 ? 'hall' : 'other', floor, height: 2.4, order: order++ }; created.push(r.id); }
+      if (whole) { r.length = f2(sc.u); r.width = f2(sc.w); r.px = sc.px; r.py = sc.py; }
+      else { const flip = dnum(r.length) && dnum(r.width) && dnum(r.length) < dnum(r.width); r.length = f2(flip ? sc.W : sc.L); r.width = f2(flip ? sc.L : sc.W); }
+      if (sc.H > 1.8 && sc.H < 5) r.height = f2(sc.H);
+      r.areaOverride = sc.irregular ? sc.area.toFixed(1) : '';
+      if (res.single && res.named) { if (res.doors) r.doors = String(res.doors); if (res.windows) r.windows = String(res.windows); }
+      await db.put('rooms', r);
+    }
+    if (whole) {
+      // rooms on this floor that weren't in the scan move to the right of it so nothing overlaps
+      const linked = new Set(pairs.map(p => p[1]?.id).filter(Boolean)); let x = Math.max(...res.rooms.map(sc => sc.px + sc.u)) + .6;
+      for (const r0 of pool) { if (linked.has(r0.id)) continue; const r = await db.get('rooms', r0.id); if (!r) continue; before.push(strip({ ...r })); r.px = Math.round(x * 100) / 100; r.py = 0; x += (dims(r).L || 3) + .3; await db.put('rooms', r); }
+    }
+  } catch (e) { alert('Could not save the sizes: ' + (e?.message || e)); }
+  const ids = pairs.map(([, r]) => r?.id).filter(Boolean).concat(created);
+  s.links = ids; s.roomId = res.single || fixed ? ids[0] : null; s.floor = floor;
+  await db.put('scans', s).catch(() => {});
+  routeState.floor = floor; scheduleSync(9000); render(); // hold the upload while Undo is on screen
+  const one = res.single || fixed ? (await db.get('rooms', ids[0]).catch(() => null))?.name || 'the room' : '';
+  toast(one ? `Sizes added to ${one}` : `Scan linked: ${pairs.length - created.length} room${pairs.length - created.length === 1 ? '' : 's'} updated, ${created.length} added`, { label: 'Undo', fn: async () => {
+    for (const id of created) await db.del('rooms', id);
+    for (const b of before) await db.put('rooms', b);
+    s.links = []; s.roomId = null; await db.put('scans', s).catch(() => {});
+    render();
+  } });
 }
 
 // Work out room sizes from a scan. glTF is Y-up and in metres.
 // Named parts (Wall, Door, Window, Floor, as Apple's RoomPlan-style exports use) are counted when present.
 // The floor is found (named Floor parts, or flat surfaces at the lowest level), drawn onto a 5 cm grid with gaps
 // under furniture filled in, and anything seen through a doorway (joined by a gap narrower than ~70 cm) is cut off.
-// Length and width come from the smallest rectangle around that floor; area from the floor itself.
+// A whole-floor scan is split into rooms at the doorways. Length and width come from the tightest rectangle around
+// each room (all rooms share one orientation so they line up on the plan); area from the floor itself.
 function analyseScan(T, root) {
   root.updateMatrixWorld(true);
   const KINDS = [['door', /door/], ['window', /window/], ['opening', /opening/], ['wall', /wall/], ['floor', /floor/]];
@@ -2642,7 +2761,7 @@ function analyseScan(T, root) {
   if (!ft.length && named) ft = null;
   // floor grid
   const cell = .05 * unit;
-  let region = null, nu = 0, nw = 0, x0 = 0, z0 = 0;
+  let region = null, regionN = 0, nu = 0, nw = 0, x0 = 0, z0 = 0;
   if (ft && ft.length) {
     let mnx = Infinity, mxx = -Infinity, mnz = Infinity, mxz = -Infinity;
     for (const t of ft) for (const i of [0, 3, 6]) { mnx = Math.min(mnx, t[i]); mxx = Math.max(mxx, t[i]); mnz = Math.min(mnz, t[i + 2]); mxz = Math.max(mxz, t[i + 2]); }
@@ -2668,55 +2787,83 @@ function analyseScan(T, root) {
       for (let j = 0; j < nw; j++) for (let i = 0; i < nu; i++) { const k = j * nu + i; if (!d[k]) continue; let m = d[k]; if (i > 0) m = Math.min(m, d[k - 1] + 1); if (j > 0) m = Math.min(m, d[k - nu] + 1); if (i > 0 && j > 0) m = Math.min(m, d[k - nu - 1] + 1.414); if (i < nu - 1 && j > 0) m = Math.min(m, d[k - nu + 1] + 1.414); d[k] = m; }
       for (let j = nw - 1; j >= 0; j--) for (let i = nu - 1; i >= 0; i--) { const k = j * nu + i; if (!d[k]) continue; let m = d[k]; if (i < nu - 1) m = Math.min(m, d[k + 1] + 1); if (j < nw - 1) m = Math.min(m, d[k + nu] + 1); if (i < nu - 1 && j < nw - 1) m = Math.min(m, d[k + nu + 1] + 1.414); if (i > 0 && j < nw - 1) m = Math.min(m, d[k + nu - 1] + 1.414); d[k] = m; }
       return d; };
-    region = fill;
-    if (!named) {
-      const R = 7; // ~35 cm: cuts through a doorway, keeps the room
-      const din = dist(fill, true), core = new Uint8Array(N); for (let k = 0; k < N; k++) core[k] = din[k] > R ? 1 : 0;
-      // keep the biggest piece of core (the room you stood in), drop what was seen through doors
-      const lab = new Int32Array(N); let bestL = 0, bestN = 0, cur = 0;
-      for (let s0 = 0; s0 < N; s0++) { if (!core[s0] || lab[s0]) continue; cur++; let cnt = 0; const q = [s0]; lab[s0] = cur;
-        while (q.length) { const k = q.pop(); cnt++; const i = k % nu; for (const nk of [i > 0 ? k - 1 : -1, i < nu - 1 ? k + 1 : -1, k - nu, k + nu]) if (nk >= 0 && nk < N && core[nk] && !lab[nk]) { lab[nk] = cur; q.push(nk); } }
-        if (cnt > bestN) { bestN = cnt; bestL = cur; } }
-      if (bestN) { const keep = new Uint8Array(N); for (let k = 0; k < N; k++) keep[k] = lab[k] === bestL ? 1 : 0; const dk = dist(keep, false); region = new Uint8Array(N); for (let k = 0; k < N; k++) region[k] = fill[k] && dk[k] <= R + 1 ? 1 : 0; }
+    // split the floor into rooms. Named scans: each separate floor piece is a room. Raw meshes: shrink the floor by
+    // ~40 cm so doorways (up to ~80 cm) break apart, label each piece, then grow the pieces back over the floor.
+    const lab = new Int32Array(N); let nl = 0;
+    const flood = (mask, k0, id) => { const q = [k0]; lab[k0] = id; while (q.length) { const k = q.pop(), i = k % nu; for (const nk of [i > 0 ? k - 1 : -1, i < nu - 1 ? k + 1 : -1, k - nu, k + nu]) if (nk >= 0 && nk < N && mask[nk] && !lab[nk]) { lab[nk] = id; q.push(nk); } } };
+    if (named) { for (let k = 0; k < N; k++) if (fill[k] && !lab[k]) flood(fill, k, ++nl); }
+    else {
+      const R = 8.5, din = dist(fill, true), core = new Uint8Array(N); for (let k = 0; k < N; k++) core[k] = din[k] > R ? 1 : 0;
+      for (let k = 0; k < N; k++) if (core[k] && !lab[k]) flood(core, k, ++nl);
+      let front = []; for (let k = 0; k < N; k++) if (lab[k]) front.push(k);
+      for (let step = 0; step < R + 2 && front.length; step++) { const nx = []; for (const k of front) { const i = k % nu; for (const nk of [i > 0 ? k - 1 : -1, i < nu - 1 ? k + 1 : -1, k - nu, k + nu]) if (nk >= 0 && nk < N && fill[nk] && !lab[nk]) { lab[nk] = lab[k]; nx.push(nk); } } front = nx; }
     }
-    var inRegion = (x, z) => { const i = Math.floor((x - x0) / cell), j = Math.floor((z - z0) / cell); return i >= 0 && j >= 0 && i < nu && j < nw && region[j * nu + i] === 1; };
+    region = lab; regionN = nl;
   }
-  // plan outline points: the floor region, or the walls if there is no floor
-  let px = [], pz = [];
-  if (region) { for (let k = 0; k < region.length; k++) if (region[k]) { const i = k % nu, j = (k - i) / nu; px.push(x0 + (i + .5) * cell); pz.push(z0 + (j + .5) * cell); } }
-  else { for (const t of tris) if (t[9] === 'wall') for (const i of [0, 3, 6]) { px.push(t[i]); pz.push(t[i + 2]); } }
-  if (!px.length) return null;
-  const ext = (ang, X, Z) => { const cs = Math.cos(ang), sn = Math.sin(ang); let u0 = Infinity, u1 = -Infinity, w0 = Infinity, w1 = -Infinity; for (let i = 0; i < X.length; i++) { const u = X[i] * cs + Z[i] * sn, w = -X[i] * sn + Z[i] * cs; if (u < u0) u0 = u; if (u > u1) u1 = u; if (w < w0) w0 = w; if (w > w1) w1 = w; } return { du: u1 - u0, dw: w1 - w0 }; };
-  let best = 0, bestA = Infinity;
-  for (let d = 0; d < 90; d += 1) { const e = ext(d * Math.PI / 180, px, pz), A = e.du * e.dw; if (A < bestA) { bestA = A; best = d; } }
-  const b0 = best; for (let d = b0 - 1; d <= b0 + 1; d += .1) { const e = ext(d * Math.PI / 180, px, pz), A = e.du * e.dw; if (A < bestA) { bestA = A; best = d; } }
-  const e = ext(best * Math.PI / 180, px, pz);
-  // floor area: the room's floor cells, including gaps filled under furniture
-  let area = 0, pad = 0;
-  if (region) { let n = 0; for (let k = 0; k < region.length; k++) n += region[k]; area = n * cell * cell / (unit * unit); pad = cell; }
-  // height: floor to ceiling over the room only
-  const hy = []; for (let i = 0; i < xs.length; i++) if (!region || inRegion(xs[i], zs[i])) hy.push(ys[i]);
-  const H = hy.length ? (pct(hy, named ? 1 : .99) - pct(hy, named ? 0 : .01)) / unit : 0;
-  const r2 = x => Math.round(x * 100) / 100;
-  const L = r2((Math.max(e.du, e.dw) + pad) / unit), W = r2((Math.min(e.du, e.dw) + pad) / unit);
-  return { L, W, H: r2(H), area: r2(area || L * W), rect: r2(L * W), floorFound: !!region, named, doors: named ? counts.door.size : null, windows: named ? counts.window.size : null, unit };
+  const r2 = x => Math.round(x * 100) / 100, cellA = cell * cell / (unit * unit);
+  let comps = [];
+  if (region) {
+    const cnt = new Array(regionN + 1).fill(0); for (let k = 0; k < region.length; k++) if (region[k]) cnt[region[k]]++;
+    for (let id = 1; id <= regionN; id++) if (cnt[id] * cellA >= .8) comps.push({ id, area: cnt[id] * cellA });
+    comps.sort((p, q) => q.area - p.area);
+    // one room plus scraps seen through doorways, or a whole floor of rooms
+    if (comps.length > 1 && (comps[1].area < 3 && comps[1].area < comps[0].area * .25)) comps = comps.slice(0, 1);
+    comps = comps.slice(0, 16);
+  }
+  // outline points: per room from the floor, or from the walls if there's no floor
+  const keep = new Map(comps.map((c, i) => [c.id, i])), pts = comps.map(() => ({ x: [], z: [], y: [] }));
+  if (region) { for (let k = 0; k < region.length; k++) { const ix = keep.get(region[k]); if (ix === undefined) continue; const i = k % nu, j = (k - i) / nu; pts[ix].x.push(x0 + (i + .5) * cell); pts[ix].z.push(z0 + (j + .5) * cell); } }
+  else { const p = { x: [], z: [], y: [] }; for (const t of tris) if (t[9] === 'wall') for (const i of [0, 3, 6]) { p.x.push(t[i]); p.z.push(t[i + 2]); } if (!p.x.length) return null; pts.push(p); comps = [{ id: 0, area: 0 }]; }
+  const ext = (ang, X, Z) => { const cs = Math.cos(ang), sn = Math.sin(ang); let u0 = Infinity, u1 = -Infinity, w0 = Infinity, w1 = -Infinity; for (let i = 0; i < X.length; i++) { const u = X[i] * cs + Z[i] * sn, w = -X[i] * sn + Z[i] * cs; if (u < u0) u0 = u; if (u > u1) u1 = u; if (w < w0) w0 = w; if (w > w1) w1 = w; } return { u0, u1, w0, w1, du: u1 - u0, dw: w1 - w0 }; };
+  // one shared orientation (the tightest fit around the biggest room) so rooms line up on the plan
+  const AX = pts[0].x, AZ = pts[0].z; let best = 0, bestA = Infinity;
+  for (let d = 0; d < 90; d += 1) { const e = ext(d * Math.PI / 180, AX, AZ), A = e.du * e.dw; if (A < bestA) { bestA = A; best = d; } }
+  const b0 = best; for (let d = b0 - 1; d <= b0 + 1; d += .1) { const e = ext(d * Math.PI / 180, AX, AZ), A = e.du * e.dw; if (A < bestA) { bestA = A; best = d; } }
+  const ang = best * Math.PI / 180, pad = region ? cell : 0;
+  // heights: floor-to-ceiling over each room's own footprint
+  if (region) for (let i = 0; i < xs.length; i++) { const ii = Math.floor((xs[i] - x0) / cell), jj = Math.floor((zs[i] - z0) / cell); if (ii < 0 || jj < 0 || ii >= nu || jj >= nw) continue; const ix = keep.get(region[jj * nu + ii]); if (ix !== undefined) pts[ix].y.push(ys[i]); }
+  // a doorway's strip of floor sticks out of the room by a wall's thickness: trim thin, short strips off each side
+  const trimmed = (X, Z) => {
+    const cs = Math.cos(ang), sn = Math.sin(ang), U = X.map((x, k) => x * cs + Z[k] * sn), Wv = X.map((x, k) => -x * sn + Z[k] * cs);
+    const cut = V => { let lo = Infinity, hi = -Infinity; for (const v of V) { if (v < lo) lo = v; if (v > hi) hi = v; }
+      const nb = Math.max(1, Math.ceil((hi - lo) / cell) + 1), h = new Array(nb).fill(0); for (const v of V) h[Math.floor((v - lo) / cell)]++;
+      const nz = h.filter(Boolean).sort((p, q) => p - q), med = nz[nz.length >> 1] || 0, lim = Math.ceil(.3 * unit / cell);
+      let a = 0, b = nb - 1; for (let k = 0; k < lim && k < nb && h[k] < med * .5; k++) if (h[k + 1] >= med * .5) { a = k + 1; break; }
+      for (let k = 0; k < lim && nb - 1 - k > 0 && h[nb - 1 - k] < med * .5; k++) if (h[nb - 2 - k] >= med * .5) { b = nb - 2 - k; break; }
+      return [lo + a * cell, lo + (b + 1) * cell - 1e-9]; };
+    const [ua, ub] = cut(U), [wa, wb] = cut(Wv); let kept = 0, u0 = Infinity, u1 = -Infinity, w0 = Infinity, w1 = -Infinity;
+    for (let k = 0; k < U.length; k++) if (U[k] >= ua - 1e-9 && U[k] <= ub && Wv[k] >= wa - 1e-9 && Wv[k] <= wb) { kept++; u0 = Math.min(u0, U[k]); u1 = Math.max(u1, U[k]); w0 = Math.min(w0, Wv[k]); w1 = Math.max(w1, Wv[k]); }
+    return { u0, w0, du: u1 - u0, dw: w1 - w0, kept };
+  };
+  const rooms = comps.map((c, i) => {
+    const e = region ? trimmed(pts[i].x, pts[i].z) : ext(ang, pts[i].x, pts[i].z), yy = region ? pts[i].y : ys;
+    if (region) c.area = e.kept * cellA;
+    const H = yy.length > 20 ? (pct(yy, named ? 1 : .99) - pct(yy, named ? 0 : .01)) / unit : 0;
+    const du = r2((e.du + pad) / unit), dw = r2((e.dw + pad) / unit), rect = r2(du * dw);
+    return { u: du, w: dw, L: Math.max(du, dw), W: Math.min(du, dw), H: r2(H), area: r2(c.area || rect), rect, u0: (e.u0 - pad / 2) / unit, w0: (e.w0 - pad / 2) / unit };
+  }).filter(r => r.L > 0 && r.W > 0);
+  if (!rooms.length) return null;
+  const mu = Math.min(...rooms.map(r => r.u0)), mw = Math.min(...rooms.map(r => r.w0));
+  for (const r of rooms) { r.px = r2(r.u0 - mu); r.py = r2(r.w0 - mw); r.irregular = !!region && r.rect - r.area > Math.max(r.rect * .06, .6); }
+  const single = rooms.length === 1;
+  return { rooms, single, floorFound: !!region, named, doors: named && single ? counts.door.size : null, windows: named && single ? counts.window.size : null, unit, ...rooms[0] };
 }
 
+
+// pick the room by hand (the scan card's Change room button)
 async function readScanSizes(P, s, roomId) {
   const m = modal(`<h3>Reading the scan…</h3><p class="hint">This takes a few seconds for a big scan.</p>`);
   let res = null, err = '';
   try {
     const T = await import('./vendor/three-bundle.js');
-    const buf = await s.blob.arrayBuffer();
-    const gltf = await new Promise((ok, no) => new T.GLTFLoader().parse(buf, '', ok, no));
-    res = analyseScan(T, gltf.scene);
-  } catch (e) { err = e?.message || String(e); }
+    res = analyseScan(T, (await loadScanGltf(T, s)).scene);
+  } catch (e) { err = e; }
   if (!m.open) return;
   if (!res || !res.L || !res.W) {
-    m.innerHTML = `<button class="mclose" aria-label="Close">${ic('x')}</button><h3>Couldn't read sizes</h3><p>${err && /load|import|fetch/i.test(err) ? 'The 3D engine isn\'t saved on this phone yet. Open the app once with signal, then try again.' : 'This file has no room shape Point Survey can measure. In Polycam, export the scan as <b>GLB</b>, and scan one room at a time.'}</p><p class="hint">The scan is still saved and you can view it in 3D.</p>`;
+    m.innerHTML = `<button class="mclose" aria-label="Close">${ic('x')}</button><h3>Couldn't read sizes</h3><p>${err ? scanErr(err) : 'No floor or walls were found in this scan. Scan in Polycam\'s Room or LiDAR mode and include the floor.'}</p><p class="hint">The scan is still saved and you can view it in 3D.</p>`;
     m.querySelector('.mclose').onclick = () => { m.close(); render(); }; return;
   }
-  const irregular = res.floorFound && res.area < res.rect * .94;
+  const irregular = !!res.irregular;
   const big = res.area > 45 || res.L > 12;
   const sel = roomId || s.roomId || '';
   m.innerHTML = `<button class="mclose" aria-label="Close">${ic('x')}</button><h3>Sizes from the scan</h3>
@@ -2758,10 +2905,11 @@ async function readScanSizes(P, s, roomId) {
     if (irregular && fd.useArea) r.areaOverride = res.area.toFixed(1); else if (irregular || fd.clearArea) r.areaOverride = '';
     if (res.named) { if (res.doors) r.doors = String(res.doors); if (res.windows) r.windows = String(res.windows); }
     try { await db.put('rooms', r); } catch (e) { alert('Could not save the sizes: ' + (e?.message || e)); saving = false; f.querySelector('button[type=submit]').disabled = false; return; }
-    s.roomId = r.id; await db.put('scans', s).catch(() => {});
+    s.roomId = r.id; s.links = [r.id]; await db.put('scans', s).catch(() => {});
     m.close(); toast(`Sizes added to ${r.name}`); render();
   };
 }
+
 
 // ---------- costs: actual spend against the estimate ----------
 const COST_CATS = [['labour', 'Labour'], ['materials', 'Materials'], ['skip', 'Skips and waste'], ['fees', 'Certificates and fees'], ['other', 'Other works costs'], ['purchase', 'Purchase: SDLT, legal, auction fees'], ['holding', 'Holding: council tax, utilities, insurance'], ['finance', 'Finance: bridge interest and fees']];
