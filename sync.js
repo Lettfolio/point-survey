@@ -1,6 +1,6 @@
 // Cloud sync with Supabase (plain fetch, no SDK). The phone stays the primary copy:
 // every change is saved locally first and pushed from the outbox when there's signal.
-import { db, SYNCED } from './db.js';
+import { db, SYNCED, setClockSkew, nowIso } from './db.js';
 import { CONFIG } from './config.js';
 
 const URL_ = CONFIG.supabaseUrl, KEY = CONFIG.supabaseKey, BUCKET = 'ps-photos';
@@ -113,12 +113,50 @@ async function push() {
       }
       row = { owner: me, store: it.store, id: it.id, property_id: x.propertyId || null, data: strip(it.store, x), deleted: false };
     }
-    await api('/rest/v1/ps_records?on_conflict=owner,store,id', { method: 'POST', headers: { 'Content-Type': 'application/json', Prefer: 'resolution=merge-duplicates,return=minimal' }, body: JSON.stringify(row) });
+    const t0 = Date.now();
+    const res = await api('/rest/v1/ps_records?on_conflict=owner,store,id&select=updated_at', { method: 'POST', headers: { 'Content-Type': 'application/json', Prefer: 'resolution=merge-duplicates,return=representation' }, body: JSON.stringify(row) });
+    const t1 = Date.now(), at = (await res.json().catch(() => null))?.[0]?.updated_at;
+    // the server stamps every write: compare with this phone's clock (taken mid-request) to correct edit times
+    if (at && t1 - t0 < 5000) { const sk = Date.parse(at) - (t0 + t1) / 2; setClockSkew(sk); await db.put('settings', { id: 'clockSkew', ms: sk }); }
+    if (row.deleted) await db.dropBase(it.key); else await db.setBase(it.key, row.data);
     await db.unqueue(it.key, it.at);
     state.pending = Math.max(0, state.pending - 1); emit();
    } catch (e) { firstErr ||= e; if (/timed out|Failed to fetch|NetworkError|Load failed/i.test(e.message)) break; } // offline: stop; other errors: skip this item
   }
   if (firstErr) throw firstErr;
+}
+
+// ---------- merge ----------
+const LOCAL_ONLY = new Set(['updatedAt', 'blob', 'thumb', 'uploaded']);
+const isObj = v => v && typeof v === 'object' && !Array.isArray(v) && !(v instanceof Blob);
+const byId = a => Array.isArray(a) && a.length > 0 && a.every(x => isObj(x) && x.id != null);
+const canon = v => Array.isArray(v) ? v.map(canon) : isObj(v) ? Object.fromEntries(Object.keys(v).sort().filter(k => !LOCAL_ONLY.has(k)).map(k => [k, canon(v[k])])) : v;
+export const same = (a, b) => JSON.stringify(canon(a)) === JSON.stringify(canon(b));
+// three-way merge of plain objects: b = last agreed copy (may be missing), l = this phone, r = cloud
+export function merge3(b, l, r, localWins) {
+  const out = { ...l };
+  for (const k of new Set([...Object.keys(l), ...Object.keys(r), ...Object.keys(b || {})])) {
+    if (LOCAL_ONLY.has(k)) continue;
+    const v = mergeVal(b ? b[k] : undefined, l[k], r[k], !!b, localWins);
+    if (v === undefined) delete out[k]; else out[k] = v;
+  }
+  return out;
+}
+function mergeVal(bv, lv, rv, hasBase, localWins) {
+  if (same(lv, rv)) return lv;
+  if (hasBase && same(lv, bv)) return rv; // only the cloud changed it
+  if (hasBase && same(rv, bv)) return lv; // only this phone changed it
+  if (isObj(lv) && isObj(rv)) return merge3(isObj(bv) ? bv : (hasBase ? {} : null), lv, rv, localWins);
+  // lists of items with ids (builders, payments, comparables...): merge item by item, so an item added on each side survives
+  const idList = a => Array.isArray(a) && (!a.length || byId(a));
+  if (idList(lv) && idList(rv) && (byId(lv) || byId(rv)) && (bv === undefined || idList(bv))) {
+    const m = a => Object.fromEntries((a || []).map(x => [x.id, x]));
+    const B = m(bv), L = m(lv), R = m(rv);
+    const merged = merge3(hasBase ? B : null, L, R, localWins);
+    const order = [...lv.map(x => x.id), ...rv.map(x => x.id).filter(id => !(id in L))];
+    return order.filter(id => merged[id] !== undefined).map(id => merged[id]);
+  }
+  return localWins ? lv : rv; // both changed the same field: the later edit wins
 }
 
 // ---------- pull ----------
@@ -140,16 +178,24 @@ async function pull() {
       if (row.deleted) {
         if (pend && !pend.deleted) continue; // edited here since: keep it (it will be re-uploaded)
         if (local) { await db.del(row.store, row.id, { sync: true }); changed++; }
+        await db.dropBase(key);
         if (row.store === 'properties') for (const x of await db.byProp('scans', row.id).catch(() => [])) await db.del('scans', x.id).catch(() => {}); // local-only scan files
         continue;
       }
       const remoteAt = row.data?.updatedAt || '', localAt = local?.updatedAt || '';
       if (pend) {
-        // both sides changed: the later edit wins
-        if (pend.deleted || localAt >= remoteAt) continue;
+        if (pend.deleted) continue; // deleted here since: the delete goes up
+        const base = await db.base(key);
+        if (local && base && base.updatedAt === remoteAt) continue; // the cloud hasn't changed since we last agreed: ours goes up
+        if (local) {
+          // both sides changed: merge field by field. A field changed on one side only keeps that change;
+          // a field changed on both keeps the later edit (edit times are on the server's clock).
+          const merged = merge3(base, local, row.data, localAt >= remoteAt);
+          if (!same(merged, row.data)) { merged.updatedAt = nowIso(); await db.put(row.store, merged, { keepStamp: true }); await db.setBase(key, row.data); changed++; continue; }
+        }
         await db.dropQueued(key);
       } else if (local && localAt > remoteAt) { await db.queue(row.store, row.id); continue; } // ours is newer: send it back up
-      else if (local && localAt === remoteAt) continue;
+      else if (local && localAt === remoteAt) { await db.setBase(key, row.data); continue; }
       const rec = { ...row.data };
       if (row.store === 'photos') {
         try {
@@ -163,7 +209,7 @@ async function pull() {
         catch (e) { if (e.status === 400 || e.status === 404) continue; throw e; }
         rec.uploaded = true;
       }
-      await db.put(row.store, rec, { sync: true }); changed++;
+      await db.put(row.store, rec, { sync: true }); await db.setBase(key, row.data); changed++;
     }
     if (rows.length < 200) break;
   }
@@ -204,6 +250,7 @@ export async function initSync() {
     await db.put('settings', { id: 'resync:v10', at: new Date().toISOString() });
   }
   state.lastSync = (await db.get('settings', 'lastSync'))?.at || null;
+  setClockSkew((await db.get('settings', 'clockSkew'))?.ms || 0);
   state.user = (await getAuth())?.user?.email || null;
   state.pending = (await db.outbox()).length; emit();
   window.addEventListener('online', () => scheduleSync(500));

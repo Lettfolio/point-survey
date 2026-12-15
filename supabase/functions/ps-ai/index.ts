@@ -130,14 +130,15 @@ Deno.serve(async (req) => {
   if (!key) return json({ error: "AI reading isn't set up yet: the Anthropic API key is missing on the server." }, 503);
   const client = new Anthropic({ apiKey: key, timeout: 110_000, maxRetries: 1 }); // finish inside the function's time limit
 
-  // A read that fails on the AI side gives its place in the daily cap back. Only this function can do that
+  // A read that fails on the AI side gives its place in the daily cap back (up to 20 a day). Only this function can do that
   // (service role), and only for the log row ps_ai_take created for this request.
   let refunded = false, logId = 0;
   const refund = async () => {
     if (refunded || !SERVICE || !logId) return; refunded = true;
     try {
-      const h = { apikey: SERVICE, Authorization: `Bearer ${SERVICE}` };
-      await fetch(`${SUPABASE_URL}/rest/v1/ps_ai_log?id=eq.${logId}`, { method: "DELETE", headers: h });
+      // the row is kept and marked, so ps_ai_take can limit free refunds to 20 a day
+      const h = { apikey: SERVICE, Authorization: `Bearer ${SERVICE}`, "Content-Type": "application/json", Prefer: "return=minimal" };
+      await fetch(`${SUPABASE_URL}/rest/v1/ps_ai_log?id=eq.${logId}`, { method: "PATCH", headers: h, body: JSON.stringify({ refunded: true }) });
     } catch (e) { console.error("refund", e); }
   };
 

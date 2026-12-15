@@ -1,7 +1,7 @@
 // Tiny IndexedDB wrapper. Data is stored on the device first; changes are queued in
 // 'outbox' so cloud sync (sync.js) can push them when there is signal.
 const DB_NAME = 'point-survey';
-const DB_VER = 5;
+const DB_VER = 6;
 export const STORES = ['properties', 'rooms', 'photos', 'utilities', 'works', 'snags', 'voice', 'receipts', 'scans', 'settings'];
 export const SYNCED = new Set(['properties', 'rooms', 'photos', 'utilities', 'works', 'snags', 'voice', 'receipts']);
 const SYNCED_SETTINGS = new Set(['rates', 'prefs']);
@@ -19,6 +19,8 @@ function open() {
         }
       }
       if (!db.objectStoreNames.contains('outbox')) db.createObjectStore('outbox', { keyPath: 'key' });
+      // the last copy of each record both this phone and the cloud agreed on, so sync can merge field by field
+      if (!db.objectStoreNames.contains('syncbase')) db.createObjectStore('syncbase', { keyPath: 'key' });
     };
     r.onsuccess = () => {
       const db = r.result;
@@ -44,6 +46,11 @@ function tx(stores, mode, fn) {
 const req = r => new Promise((res, rej) => { r.onsuccess = () => res(r.result); r.onerror = () => rej(r.error); });
 const queued = (s, id) => SYNCED.has(s) || (s === 'settings' && SYNCED_SETTINGS.has(id));
 let onChange = () => {};
+// Edit times use the server's clock: sync measures how far this phone's clock is out and sets it here,
+// so a phone with a wrong clock can't always win (or always lose) a conflict.
+let skew = 0;
+export const setClockSkew = ms => { if (Number.isFinite(ms) && Math.abs(ms) < 365 * 864e5) skew = ms; };
+export const nowIso = () => new Date(Date.now() + skew).toISOString();
 export function setOnChange(fn) { onChange = fn; }
 // Records from a backup file or the cloud are checked before they are saved: short code-like fields
 // (ids, types, statuses...) are put straight into the page's HTML, so quote and bracket characters are
@@ -71,7 +78,7 @@ export const db = {
   put: async (s, obj, opts = {}) => {
     if (opts.sync || opts.keepStamp) { badId = false; clean(obj); if (badId) { console.warn('Skipped a record with an invalid id', s); return; } }
     const q = !opts.sync && queued(s, obj.id);
-    if (q && !(opts.keepStamp && obj.updatedAt)) obj.updatedAt = new Date().toISOString();
+    if (q && !(opts.keepStamp && obj.updatedAt)) obj.updatedAt = nowIso();
     await tx(q ? [s, 'outbox'] : [s], 'readwrite', t => {
       t.objectStore(s).put(obj);
       if (q) t.objectStore('outbox').put({ key: s + ':' + obj.id, store: s, id: obj.id, deleted: false, at: obj.updatedAt });
@@ -82,7 +89,7 @@ export const db = {
     const q = !opts.sync && queued(s, id);
     await tx(q ? [s, 'outbox'] : [s], 'readwrite', t => {
       t.objectStore(s).delete(id);
-      if (q) t.objectStore('outbox').put({ key: s + ':' + id, store: s, id, deleted: true, at: new Date().toISOString() });
+      if (q) t.objectStore('outbox').put({ key: s + ':' + id, store: s, id, deleted: true, at: nowIso() });
     });
     if (q) onChange();
   },
@@ -96,6 +103,9 @@ export const db = {
     const os = t.objectStore('outbox'); const cur = await req(os.get(key));
     if (cur && cur.at === at) os.delete(key); // only if not changed again meanwhile
   }),
-  queue: (s, id) => tx(['outbox'], 'readwrite', t => req(t.objectStore('outbox').put({ key: s + ':' + id, store: s, id, deleted: false, at: new Date().toISOString() }))),
+  base: (key) => tx(['syncbase'], 'readonly', t => req(t.objectStore('syncbase').get(key))).then(x => x?.data),
+  setBase: (key, data) => tx(['syncbase'], 'readwrite', t => req(t.objectStore('syncbase').put({ key, data: JSON.parse(JSON.stringify(data)) }))),
+  dropBase: (key) => tx(['syncbase'], 'readwrite', t => req(t.objectStore('syncbase').delete(key))),
+  queue: (s, id) => tx(['outbox'], 'readwrite', t => req(t.objectStore('outbox').put({ key: s + ':' + id, store: s, id, deleted: false, at: nowIso() }))),
 };
 export const uid = () => Date.now().toString(36) + Math.random().toString(36).slice(2, 8);

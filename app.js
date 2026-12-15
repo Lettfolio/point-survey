@@ -284,7 +284,7 @@ async function renderHome() {
   const photos = await db.all('photos');
   const last = (await db.get('settings', 'lastBackup'))?.at;
   const synced = syncState.user && syncState.lastSync && Date.now() - new Date(syncState.lastSync) < 3 * 864e5;
-  const stale = photos.length && !synced && (!last || Date.now() - new Date(last) > 3 * 864e5);
+  const stale = (photos.length || props.length) && !synced && (!last || Date.now() - new Date(last) > 3 * 864e5);
   setTimeout(() => { const d = document.getElementById('demo'); if (d) d.onclick = async () => { if (demoBusy) return; d.disabled = true; d.textContent = 'Building demo…'; try { const id = await loadDemo(); location.hash = `#/p/${id}`; } catch (e) { alert('Could not build the demo: ' + e.message); render(); } }; });
   const groups = [['Pipeline', ['viewing', 'offer']], ['In works', ['bought', 'works']], ['Let', ['let']]];
   const view = props.length > 1 && localStorage.getItem('ps-homeview') === 'numbers' ? 'numbers' : 'cards';
@@ -292,7 +292,7 @@ async function renderHome() {
   const hour = new Date().getHours();
   $app.innerHTML = topbar('Point Survey', null, `${syncBadge()}<a class="icon-btn" href="#/settings" aria-label="Settings">${ic('settings')}</a>`) + `
   <main class="pad">
-    ${stale ? `<a class="callout a block-link" href="#/settings">${ic('triangle-alert')}<span><b>Back up your photos.</b> ${last ? 'Last backup ' + dmy(last) : 'No backup yet'}. Everything lives only on this phone until you back up or sign in to sync.</span></a>` : ''}
+    ${stale ? `<a class="callout a block-link" href="#/settings">${ic('triangle-alert')}<span><b>Back up this phone.</b> ${last ? 'Last backup ' + dmy(last) : 'No backup yet'}. Everything lives only on this phone until you back up or sign in to sync.</span></a>` : ''}
     <div class="hello"><h2>Good ${hour < 12 ? 'morning' : hour < 18 ? 'afternoon' : 'evening'}</h2><p>${props.length ? `${props.length} propert${props.length === 1 ? 'y' : 'ies'} on this phone` : 'Viewings, refurbs and reports in one place'}</p></div>
     ${props.length > 1 ? `<div class="summary">${groups.map(([l, ss]) => `<div><b>${props.filter(p => ss.includes(p.status)).length}</b>${l}</div>`).join('')}</div>` : ''}
     ${(() => { const due = []; for (const p of props) for (const c of COMPLIANCE) { const dd = certDue(c, (p.compliance || {})[c.key]); if (dd && (dd.over || dd.soon)) due.push({ p, c, dd }); }
@@ -1500,10 +1500,9 @@ async function renderSettings() {
       parts.push(']}');
       const blob = new Blob(parts, { type: 'application/json' });
       const name = `point-survey-backup-${today()}.json`;
-      await db.put('settings', { id: 'lastBackup', at: new Date().toISOString() });
       btn.textContent = 'Back up now'; btn.disabled = false;
       const ready = modal(`<h3>Backup ready</h3><p>${photos.length} photos, ${(blob.size / 1048576).toFixed(1)} MB. Tap Share, then <b>Save to Files</b> (iCloud Drive) or email it to yourself.</p><button class="btn primary block" id="shareb">Share backup</button>`);
-      ready.querySelector('#shareb').onclick = () => { downloadFile(blob, name); ready.close(); };
+      ready.querySelector('#shareb').onclick = async () => { downloadFile(blob, name); ready.close(); await db.put('settings', { id: 'lastBackup', at: new Date().toISOString() }); }; // counts once it has left the app
     } catch (err) {
       btn.textContent = 'Back up now'; btn.disabled = false;
       alert('Backup failed: ' + (err.message || err));
@@ -2217,13 +2216,20 @@ function builderGaps(P, b) {
   return g;
 }
 // ---------- deal appraisal ----------
-const DEAL_DEFAULTS = { reservation: 0, pack: 0, sdltOverride: '', legal: 2000, survey: 700, holdMonth: 290, months: 6, bridgeLtv: 70, bridgeRate: 0.69, bridgeFee: 2, bridgeCosts: 1300, gdv: '', refiLtv: 75, refiRate: 6.44, refiCosts: 1000, rent: '', running: 8, insurance: 350, licence: 199, target: 25000, worksSource: 'estimate', worksManual: '' };
+const DEAL_DEFAULTS = { reservation: 0, pack: 0, sdltOverride: '', legal: 2000, survey: 700, holdMonth: 290, months: 6, bridgeLtv: 70, bridgeRate: 0.69, bridgeFee: 2, bridgeCosts: 1300, gdv: '', refiLtv: 75, refiRate: 6.44, refiCosts: 1000, rent: '', running: 8, insurance: 350, licence: 199, stressRate: '', stressCover: 125, target: 25000, worksSource: 'estimate', worksManual: '' };
 // SDLT for a company buying residential property (higher rates: standard bands + 5% surcharge), England from April 2025.
 function sdltCompany(price) {
   if (price < 40000) return 0;
   const bands = [[125000, 0.05], [250000, 0.07], [925000, 0.10], [1500000, 0.15], [Infinity, 0.17]];
   let tax = 0, lo = 0; for (const [hi, r] of bands) { if (price > lo) tax += (Math.min(price, hi) - lo) * r; lo = hi; }
   return Math.floor(tax);
+}
+// lenders on short fixes often test the rent against a notional rate above the pay rate: blank = pay rate
+const stressAt = d => num(d.stressRate) || num(d.refiRate);
+// actual works cost so far plus what is still owed to the chosen builder, so a part-paid job isn't counted as cheaper than it is
+function worksActual(P, spentW) {
+  const paidChosen = (P.p.payments || []).filter(x => !x.builderId || x.builderId === P.p.contractor).reduce((t, x) => t + num(x.amount), 0);
+  return spentW + Math.max(0, contractSum(P) - paidChosen);
 }
 function appraise(d, price, works) {
   const v = k => num(d[k]);
@@ -2239,13 +2245,13 @@ function appraise(d, price, works) {
   const leftIn = allIn - refiLoan;
   const rentY = v('rent') * 12, interest = refiLoan * v('refiRate') / 100;
   const net = rentY - interest - rentY * v('running') / 100 - v('insurance') - v('licence');
-  return { sdlt, sdltBase, bridgeLoan, bridgeInterest, bridgeFee, holding, allIn, refiLoan, peak, leftIn, rentY, interest, net, roi: leftIn > 0 ? net / leftIn : Infinity, gross: allIn ? rentY / allIn : 0, stress: refiLoan * v('refiRate') / 100 * 1.25 / 12 };
+  return { sdlt, sdltBase, bridgeLoan, bridgeInterest, bridgeFee, holding, allIn, refiLoan, peak, leftIn, rentY, interest, net, roi: leftIn > 0 ? net / leftIn : Infinity, gross: allIn ? rentY / allIn : 0, stressAt: stressAt(d), stress: refiLoan * stressAt(d) / 100 * (v('stressCover') || 125) / 100 / 12 };
 }
 function dealCalc(P, prefs, spentW = 0) {
   const contract = contractSum(P), t = worksTotals(P, prefs), price = num(P.p.price);
   const d = { ...DEAL_DEFAULTS, ...(P.p.deal || {}) };
   d.worksSource = P.p.deal?.worksSource || (contract ? 'contract' : 'estimate'); // once a builder is chosen, their price is the default
-  const works = d.worksSource === 'manual' ? num(d.worksManual) : d.worksSource === 'actual' ? spentW : d.worksSource === 'contract' && contract ? contract * (1 + num(prefs.contingency) / 100) : t.total;
+  const works = d.worksSource === 'manual' ? num(d.worksManual) : d.worksSource === 'actual' ? worksActual(P, spentW) : d.worksSource === 'contract' && contract ? contract * (1 + num(prefs.contingency) / 100) : t.total;
   const a = appraise(d, price, works);
   // highest price that keeps cash left in at or under target
   let maxOffer = 0;
@@ -2279,7 +2285,7 @@ async function tabDeal(P, el) {
     ${maxOffer ? `<div class="stat good"><span>${gbp(maxOffer)}</span>max price for target</div>` : ''}
     <div class="stat"><span>${hasRent && price ? (a.gross * 100).toFixed(1) + '%' : dash}</span>gross yield on all-in</div>
   </div>
-  ${hasRent && a.refiLoan ? `<div class="callout ${num(d.rent) >= a.stress ? 'i' : 'r'}"><b>Lender stress test ${num(d.rent) >= a.stress ? 'passes' : 'fails'}.</b> Rent needs to be at least ${gbp(a.stress)} a month (125% of interest at ${d.refiRate}%).</div>` : ''}`;
+  ${hasRent && a.refiLoan ? `<div class="callout ${num(d.rent) >= a.stress ? 'i' : 'r'}"><b>Lender stress test ${num(d.rent) >= a.stress ? 'passes' : 'fails'}.</b> Rent needs to be at least ${gbp(a.stress)} a month (${num(d.stressCover) || 125}% of interest at ${a.stressAt}%${num(d.stressRate) ? ' stress rate' : ', the pay rate'}).</div>` : ''}`;
   };
   const workHtml = ({ works, a, d }) => `
     <div><span>SDLT (company rates on ${gbp(a.sdltBase)})</span>${gbp(a.sdlt)}</div>
@@ -2302,7 +2308,7 @@ async function tabDeal(P, el) {
     <div class="row2">${inp('pack', 'Pack / other fees £')}${inp('sdltOverride', `SDLT £ (blank = auto <span id="sdltauto">${gbp(sdltCompany(a.sdltBase))}</span>)`)}</div>
     <div class="row2">${inp('legal', 'Legal and searches £')}${inp('survey', 'Survey £')}</div></div>
     <h3>Works</h3><div class="formcard">
-    <label>Works figure<select data-d="worksSource"><option value="estimate" ${d.worksSource === 'estimate' ? 'selected' : ''}>Schedule estimate incl. contingency (${gbp(t.total)})</option>${contract ? `<option value="contract" ${d.worksSource === 'contract' ? 'selected' : ''}>Chosen builder + contingency (${gbp(contract * (1 + num(prefs.contingency) / 100))})</option>` : ''}${spentW ? `<option value="actual" ${d.worksSource === 'actual' ? 'selected' : ''}>Actual spend so far (${gbp(spentW)})</option>` : ''}<option value="manual" ${d.worksSource === 'manual' ? 'selected' : ''}>Type my own</option></select></label>
+    <label>Works figure<select data-d="worksSource"><option value="estimate" ${d.worksSource === 'estimate' ? 'selected' : ''}>Schedule estimate incl. contingency (${gbp(t.total)})</option>${contract ? `<option value="contract" ${d.worksSource === 'contract' ? 'selected' : ''}>Chosen builder + contingency (${gbp(contract * (1 + num(prefs.contingency) / 100))})</option>` : ''}${spentW ? `<option value="actual" ${d.worksSource === 'actual' ? 'selected' : ''}>Actual spend plus what's left on the contract (${gbp(worksActual(P, spentW))})</option>` : ''}<option value="manual" ${d.worksSource === 'manual' ? 'selected' : ''}>Type my own</option></select></label>
     ${d.worksSource === 'manual' ? inp('worksManual', 'Works £') : ''}
     <div class="row2">${inp('months', 'Months to refinance')}${inp('holdMonth', 'Holding cost £/month')}</div></div>
     <h3>Bridge</h3><div class="formcard">
@@ -2312,6 +2318,7 @@ async function tabDeal(P, el) {
     <div class="row2">${inp('gdv', 'End value £')}${inp('refiLtv', 'Refinance LTV %')}</div>
     <div class="row2">${inp('refiRate', 'Mortgage rate %')}${inp('refiCosts', 'Refinance costs £')}</div>
     <div class="row2">${inp('rent', 'Rent £/month')}${inp('running', 'Running costs % of rent')}</div>
+    <div class="row2">${inp('stressRate', 'Lender stress rate % (blank = mortgage rate)', 'placeholder="e.g. 5.5"')}${inp('stressCover', 'Rent cover needed %')}</div>
     <div class="row3">${inp('insurance', 'Insurance £/yr')}${inp('licence', 'Licence £/yr')}${inp('target', 'Left-in target £')}</div></div>
   </form>
   <h3>Comparables and valuation evidence</h3>
