@@ -624,3 +624,38 @@ label.tick input { width: auto; margin: 0; }
 .stage-row .pctl { display: flex; align-items: center; gap: 4px; margin: 0; }
 .stage-row .pctl input { width: 72px; margin: 0; text-align: right; }
 .stage-row .btn, .stage-row .okc { margin-left: auto; }
+
+/* v15: line-item quotes, defects, inventory, tenancy, portfolio */
+details.lines { margin: 10px 0; border: 1px solid var(--line); border-radius: var(--radius-s); padding: 8px 10px; background: var(--sunk); }
+details.lines > summary { font-weight: 600; cursor: pointer; display: flex; gap: 6px; align-items: center; flex-wrap: wrap; }
+.lsec { margin: 12px 0 4px; } .lsec > b { display: block; font-size: .85rem; color: var(--muted); text-transform: uppercase; letter-spacing: .05em; margin-bottom: 4px; }
+.lrow { display: grid; grid-template-columns: 1fr 92px; gap: 6px; align-items: center; padding: 6px 0; border-top: 1px solid var(--line-2); }
+.lrow > span { grid-column: 1 / -1; font-size: .92rem; line-height: 1.3; } .lrow > span small { display: block; }
+.lrow input, .lrow select { font-size: 16px; min-width: 0; margin: 0; }
+.lrow input { grid-column: 2; grid-row: 2; } .lrow select { grid-column: 1; grid-row: 2; }
+.lrow.exc > span { color: var(--muted); text-decoration: line-through; }
+.card.snag.sev3 { box-shadow: inset 4px 0 0 var(--bad), var(--sh-1); } .card.snag.sev2 { box-shadow: inset 4px 0 0 #f59e0b, var(--sh-1); } .card.snag.sev1 { box-shadow: inset 4px 0 0 var(--ok), var(--sh-1); }
+.card.snag.done { opacity: .7; }
+.sevb { display: inline-grid; place-items: center; width: 22px; height: 22px; border-radius: 6px; font-size: .8rem; color: #fff; margin-right: 4px; vertical-align: 1px; }
+.sevb.s3 { background: var(--bad); } .sevb.s2 { background: #f59e0b; } .sevb.s1 { background: var(--ok); }
+.sevseg label { flex: 1 0 auto; margin: 0; } .sevseg input { position: absolute; opacity: 0; width: 1px; height: 1px; }
+.sevseg span { display: block; text-align: center; padding: 8px 10px; border-radius: 9px; font-size: .86rem; font-weight: 600; color: var(--text-2); min-height: 24px; }
+.sevseg input:checked + span { background: #fff; color: var(--text); box-shadow: 0 1px 3px rgba(16, 24, 40, .12); }
+.sevseg input:focus-visible + span { outline: 2px solid var(--blue); }
+details.invroom { padding: 12px 14px; margin: 10px 0; display: block; }
+details.invroom > summary { display: flex; justify-content: space-between; gap: 8px; align-items: baseline; cursor: pointer; flex-wrap: wrap; }
+.invitems { margin: 8px 0; }
+.invit { padding: 10px 0; border-top: 1px solid var(--line-2); } .invit > b { display: block; font-size: .95rem; margin-bottom: 4px; } .invit > small { display: block; margin-bottom: 4px; }
+.invit select, .invit input { font-size: 16px; margin: 3px 0; }
+.invit.worse { background: var(--bad-soft); margin: 0 -14px; padding: 10px 14px; }
+.invadd { margin: 8px 0; }
+.pfsort { display: flex; align-items: center; gap: 8px; margin: 4px 0 10px; font-size: .9rem; color: var(--muted); } .pfsort select { flex: 1; font-size: 16px; margin: 0; }
+.card.pfrow { display: block; text-decoration: none; color: inherit; padding: 12px 14px; }
+.card.pfrow .prop-top { display: flex; justify-content: space-between; gap: 8px; align-items: center; }
+.pfgrid { display: grid; grid-template-columns: repeat(3, 1fr); gap: 8px 10px; margin-top: 8px; font-size: .78rem; color: var(--muted); }
+.pfgrid span { display: block; font-size: .95rem; font-weight: 650; color: var(--text); }
+.vb { flex: none; font-size: .72rem; font-weight: 800; padding: 3px 8px; border-radius: 7px; background: var(--sunk); color: var(--muted); }
+.vb.g { background: var(--ok); color: #fff; } .vb.a { background: #f59e0b; color: #fff; } .vb.r { background: var(--bad); color: #fff; }
+.tenchk label.tick { align-items: flex-start; } .tenchk label.tick input { margin-top: 4px; }
+.print tr.worse td { background: #fdeceb; }
+.hello ~ .seg { margin: 14px 0 12px; } .tab .seg + .formcard, #tab > .seg { margin-bottom: 12px; }
