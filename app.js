@@ -72,7 +72,7 @@ const ITEM = Object.fromEntries(WORK_ITEMS.map(w => [w.key, w]));
 const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 const num = v => { const n = parseFloat(String(v).replace(/[^0-9.\-]/g, '')); return isFinite(n) ? n : 0; };
 // "2,5" is a decimal comma, "1,200" is thousands
-const decNum = v => /^\s*-?\d+,\d{1,2}\s*$/.test(String(v ?? '')) ? parseFloat(String(v).replace(',', '.')) : num(v);
+const decNum = v => { const t = String(v ?? '').replace(/[^0-9.,\-]/g, ''); return /^-?\d+,\d{1,2}$/.test(t) ? parseFloat(t.replace(',', '.')) : num(t); };
 const gbp = n => { const r = Math.round(n) || 0; return (r < 0 ? '−£' : '£') + Math.abs(r).toLocaleString('en-GB'); };
 const f1 = n => (Math.round(n * 10) / 10).toLocaleString('en-GB');
 const f2 = n => (Math.round(n * 100) / 100).toFixed(2);
@@ -884,7 +884,8 @@ async function tabUtilities(P, el) {
   });
   el.querySelectorAll('[data-mdel]').forEach(b => b.onclick = async () => {
     const key = b.closest('[data-ut]').dataset.ut, u = byType[key]; u.readings.splice(+b.dataset.mdel, 1); openU.add(key);
-    const last = u.readings[u.readings.length - 1]; u.reading = last ? last.reading : ''; u.readingDate = last ? last.date : ''; // reports show the latest one left await db.put('utilities', u); render();
+    const last = u.readings[u.readings.length - 1]; u.reading = last ? last.reading : ''; u.readingDate = last ? last.date : ''; // reports show the latest one left
+    await db.put('utilities', u); render();
   });
   el.querySelectorAll('[data-shoot]').forEach(b => b.onclick = async () => {
     const f = await pickPhotos(); if (!f.length) return;
