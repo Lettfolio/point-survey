@@ -286,7 +286,7 @@ async function renderHome() {
   const synced = syncState.user && syncState.lastSync && Date.now() - new Date(syncState.lastSync) < 3 * 864e5;
   const stale = (photos.length || props.length) && !synced && (!last || Date.now() - new Date(last) > 3 * 864e5);
   setTimeout(() => { const d = document.getElementById('demo'); if (d) d.onclick = async () => { if (demoBusy) return; d.disabled = true; d.textContent = 'Building demo…'; try { const id = await loadDemo(); location.hash = `#/p/${id}`; } catch (e) { alert('Could not build the demo: ' + e.message); render(); } }; });
-  const groups = [['Pipeline', ['viewing', 'offer']], ['In works', ['bought', 'works']], ['Let', ['let']]];
+  const groups = [['Pipeline', ['viewing', 'offer', 'accepted']], ['In works', ['bought', 'works']], ['Let', ['let']]];
   const view = props.length > 1 && localStorage.getItem('ps-homeview') === 'numbers' ? 'numbers' : 'cards';
   const pf = view === 'numbers' ? await portfolioHtml(props) : '';
   const hour = new Date().getHours();
@@ -325,7 +325,7 @@ async function renderHome() {
   if (qi) qi.oninput = () => { const v = qi.value.trim().toLowerCase(); let n = 0; document.querySelectorAll('.card.prop').forEach(c => { const hit = !v || c.dataset.q.includes(v); c.hidden = !hit; n += hit; }); document.getElementById('qnone').hidden = n > 0; };
 }
 // Portfolio numbers: every property's deal figures side by side, and the cash tied up in the ones you own
-const PF_GROUPS = [['all', 'All', null], ['pipe', 'Pipeline', ['viewing', 'offer']], ['works', 'In works', ['bought', 'works']], ['let', 'Let', ['let']], ['passed', 'Passed', ['passed']]];
+const PF_GROUPS = [['all', 'All', null], ['pipe', 'Pipeline', ['viewing', 'offer', 'accepted']], ['works', 'In works', ['bought', 'works']], ['let', 'Let', ['let']], ['passed', 'Passed', ['passed']]];
 async function portfolioHtml(props) {
   const prefs = await getPrefs();
   const [rooms, works, receipts] = await Promise.all([db.all('rooms'), db.all('works'), db.all('receipts').catch(() => [])]);
@@ -355,7 +355,7 @@ async function portfolioHtml(props) {
     <div class="pfgrid"><div><span>${num(r.p.price) ? gbp(num(r.p.price)) : '—'}</span>price</div><div><span>${gbp(r.c.works)}</span>works</div><div><span>${r.ready ? gbp(r.c.a.leftIn) : '—'}</span>left in</div><div><span>${roiTxt(r)}</span>return</div><div><span>${r.c.maxOffer ? gbp(r.c.maxOffer) : '—'}</span>max bid</div><div><span class="pill ${r.p.status}">${esc(statusLabel(r.p.status))}</span></div></div></a>`).join('') || '<p class="muted">No properties here.</p>'}</div>
   <p class="hint">Figures come from each property's Deal tab. Return is net cash a year on cash left in after refinance.</p>`;
 }
-const statusLabel = s => ({ viewing: 'Viewing', offer: 'Offer made', bought: 'Bought', works: 'Works', let: 'Let', passed: 'Passed' }[s] || s);
+const statusLabel = s => ({ viewing: 'Viewing', offer: 'Offer made', accepted: 'Offer accepted', bought: 'Bought', works: 'Works', let: 'Let', passed: 'Passed' }[s] || s);
 const isStandalone = () => matchMedia('(display-mode: standalone)').matches || navigator.standalone;
 
 // ---------- property form ----------
@@ -366,7 +366,7 @@ async function renderPropForm(p) {
     <div class="formcard"><h4>Property</h4>
     <label>Address<input name="address" required value="${esc(p.address)}" placeholder="e.g. 11 Example Road" autocomplete="off"></label>
     <div class="row2"><label>Postcode<input name="postcode" value="${esc(p.postcode)}" autocapitalize="characters" placeholder="L13 8BP"></label>
-    <label>Status<select name="status">${['viewing', 'offer', 'bought', 'works', 'let', 'passed'].map(s => `<option value="${s}" ${p.status === s ? 'selected' : ''}>${statusLabel(s)}</option>`).join('')}</select></label></div>
+    <label>Status<select name="status">${['viewing', 'offer', 'accepted', 'bought', 'works', 'let', 'passed'].map(s => `<option value="${s}" ${p.status === s ? 'selected' : ''}>${statusLabel(s)}</option>`).join('')}</select></label></div>
     <label>Agent / contact<input name="agent" value="${esc(p.agent || '')}"></label></div>
     <div class="formcard"><h4>Money</h4>
     <div class="row2"><label>Price £<input name="price" inputmode="decimal" value="${esc(p.price || '')}" placeholder="Asking or agreed"></label>
