@@ -63,7 +63,14 @@ const ICONS = {
 const ic = (name, cls = '') => `<svg class="ic ${cls}" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${ICONS[name] || ''}</svg>`;
 
 const $app = document.getElementById('app');
-const APP_VERSION = '18'; // keep in step with VERSION in sw.js
+const APP_VERSION = '19'; // fallback only: the version shown comes from sw.js (VERSION), the one place to bump
+// Ask the running service worker for its VERSION ('ps-v19' -> '19'); falls back when there is none
+function swVersion() {
+  const c = navigator.serviceWorker?.controller; if (!c) return Promise.resolve(APP_VERSION);
+  return new Promise(res => { const ch = new MessageChannel(), t = setTimeout(() => res(APP_VERSION), 800);
+    ch.port1.onmessage = e => { clearTimeout(t); res(String(e.data || '').replace(/^ps-v/, '') || APP_VERSION); };
+    try { c.postMessage('version', [ch.port2]); } catch { clearTimeout(t); res(APP_VERSION); } });
+}
 const STAGES = [['viewing', 'Viewing'], ['before', 'Before'], ['during', 'During'], ['after', 'After']];
 const FLOORS = ['Ground', 'First', 'Second', 'Basement', 'External'];
 const ITEM = Object.fromEntries(WORK_ITEMS.map(w => [w.key, w]));
@@ -475,14 +482,16 @@ async function tabOverview(P, el) {
   const pStage = routeState.stage || defaultStage(P);
   const missing = P.rooms.reduce((s, r) => s + missingPrompts(r, P.photos, pStage).length, 0);
   const unsized = P.rooms.filter(r => r.type !== 'external' && !dims(r).has).length;
+  const planSized = P.rooms.filter(r => r.type !== 'external' && sizeFromPlan(r)).length;
   const utilDone = P.utils.filter(u => u.location).length;
   const issues = Object.values(P.p.checks || {}).filter(c => c.s === 'issue').length;
   const budget = num(P.p.budget);
   const next = [], go = (tab, n, text, tone = '', icon = 'circle') => next.push(`<a class="todo-row ${tone}" href="#/p/${P.p.id}/${tab}"><b>${n !== '' ? n : ic(icon)}</b><span>${text}</span>${ic('chevron-right')}</a>`);
   const allChecks = VIEWING_CHECKS.reduce((s, [, items]) => s + items.length, 0), answered = Object.values(P.p.checks || {}).filter(c => c.s).length;
   const after = ['bought', 'works', 'let'].includes(P.p.status);
-  if (missing || unsized) go('walk', '', 'Walk the house: photos and sizes, room by room', 'go', 'footprints');
+  if (missing || unsized || planSized) go('walk', '', 'Walk the house: photos and sizes, room by room', 'go', 'footprints');
   if (unsized) go('rooms', unsized, `room${unsized > 1 ? 's' : ''} not measured`);
+  if (planSized) go('walk', planSized, `room size${planSized > 1 ? 's' : ''} still from the agent's plan: confirm on site`);
   if (missing) go('rooms', missing, `${STAGE_WORD[pStage]} photo${missing > 1 ? 's' : ''} still to take`);
   if (allChecks - answered > 0 && !after) go('checks', allChecks - answered, 'viewing checks not answered');
   const unpriced = Object.entries(P.p.checks || {}).filter(([k, c]) => c.s === 'issue' && CHECK_WORKS[k] && !CHECK_WORKS[k].some(x => cwHave(P, k, x))).length;
@@ -557,7 +566,7 @@ async function tabRooms(P, el) {
     return `<a class="card room" href="#/p/${P.p.id}/r/${r.id}">
       ${cover ? `<img src="${photoUrl(cover)}" alt="">` : `<div class="ph">${ic('camera')}</div>`}
       <div><b>${esc(r.name)}</b><div class="muted">${d.has ? sizeTxt(d) : `${pc} photo${pc === 1 ? '' : 's'}`}</div>
-      <div class="tags">${r.type === 'external' ? '' : d.has ? `<span class="tag ok">${ic('ruler')}Measured</span>` : `<span class="tag warn">${ic('ruler')}Not measured</span>`}${miss.length ? `<span class="tag warn">${ic('camera')}${miss.length} to take</span>` : `<span class="tag ok">${ic('check')}${pc} photos</span>`}</div></div>${ic('chevron-right', 'chev')}</a>`;
+      <div class="tags">${r.type === 'external' ? '' : sizeFromPlan(r) ? `<span class="tag warn">${ic('ruler')}Confirm size</span>` : d.has ? `<span class="tag ok">${ic('ruler')}Measured</span>` : `<span class="tag warn">${ic('ruler')}Not measured</span>`}${Object.keys(r.cond || {}).length ? `<span class="tag ok">${ic('check')}Condition</span>` : ''}${miss.length ? `<span class="tag warn">${ic('camera')}${miss.length} to take</span>` : `<span class="tag ok">${ic('check')}${pc} photos</span>`}</div></div>${ic('chevron-right', 'chev')}</a>`;
   }).join('')}</div>`).join('')}
   <h3>Add a room</h3>
   <form id="addroom" class="form inline">
@@ -633,10 +642,13 @@ async function renderRoom(P, rid) {
       ${stage !== 'viewing' && stage !== 'before' && rp.some(p => p.stage === 'before' || p.stage === 'viewing') && sp.length ? `<a class="btn small" href="#/p/${P.p.id}/photos" data-cmproom="${esc(r.id)}">Compare before / after</a>` : ''}
     </section>
     <section>
+      <h3>Condition</h3>
+      <p class="hint">Tap how each part looks. Tired or Replace adds the usual works below; change your mind and they come off again.</p>
+      ${condHtml(r)}
       <h3>Works in this room</h3>
       <div id="rworks">${worksList(rw, r, rates)}</div>
       <div class="btnrow"><select id="addwork" aria-label="Add a works item"><option value="">+ Add a works item…</option>${WORK_ITEMS.filter(w => r.type === 'external' ? (w.scope === 'ext' || EXT_HOUSE.includes(w.key) || w.key === 'custom') : w.scope !== 'house' && w.scope !== 'ext').map(w => `<option value="${w.key}">${esc(w.desc)} (${gbp(rates[w.key])}/${w.unit})</option>`).join('')}</select>
-      <button class="btn tint" id="stdpack">${ic('sparkles')} Add standard refurb items</button></div>
+      <button class="btn" id="stdpack">${ic('sparkles')} Add every standard item</button></div>
       <form id="qadd" class="qadd"><input name="desc" placeholder="Quick add: e.g. replace front window sill" aria-label="Quick add item" required>
       <div class="row3"><input name="qty" inputmode="decimal" placeholder="Qty" aria-label="Quantity"><select name="unit" aria-label="Unit">${['item', 'each', 'm²', 'm', 'day'].map(u => `<option>${u}</option>`).join('')}</select><input name="rate" inputmode="decimal" placeholder="£ each" aria-label="Rate"></div>
       <button class="btn small">${ic('plus', 's')} Add</button></form>
@@ -655,7 +667,8 @@ async function renderRoom(P, rid) {
   };
   showDims();
   form.oninput = showDims;
-  form.onchange = async () => {
+  form.onchange = async e => {
+    if (['length', 'width', 'areaOverride'].includes(e?.target?.name)) r.sizeOk = true; // floor size typed on site (height alone doesn't confirm the plan's length and width)
     const conv = [];
     for (const k of ['length', 'width', 'height']) { const el = form.querySelector(`[name=${k}]`); const m = el && imperialToM(el.value); if (m != null) { conv.push(`${el.value.trim()} = ${m.toFixed(2)} m`); el.value = m.toFixed(2); } }
     if (conv.length) showDims();
@@ -673,6 +686,7 @@ async function renderRoom(P, rid) {
   };
   document.querySelectorAll('.seg button').forEach(b => b.onclick = () => { routeState.stage = b.dataset.stage; render(); });
   mountVoice(P, document.getElementById('rvoice'), r.id);
+  bindCond(P, $app, async () => { const y = scrollY; await render(); scrollTo(0, y); });
   const shoot = async (prompt, camera = true, multiple = false) => {
     const files = await pickPhotos({ camera, multiple });
     if (!files.length) return;
@@ -761,6 +775,96 @@ async function addWork(P, key, roomId, rates, extra = {}) {
   await db.put('works', { id, created: new Date().toISOString() + String(++workSeq).padStart(4, '0'), propertyId: P.p.id, roomId, key, desc: t.desc, unit: t.unit, qtyMode: auto ? 'auto' : 'manual', qty: 1, rate: rates[key], status: 'planned', trade: t.trade, ...extra });
   return id;
 }
+// ---------- condition taps: OK / Tired / Replace per element, which build the room's works ----------
+// An item is a works key, [key, qty] or a custom line. '$floor' is LVT in wet rooms and halls, carpet elsewhere.
+const CX = (desc, rate, trade) => ({ key: 'custom', desc, rate, trade });
+const COND_EL = {
+  walls:    { l: 'Walls', tired: ['paint'], replace: ['skimw', 'paint'] },
+  ceiling:  { l: 'Ceiling', tired: ['paint'], replace: ['skimc', 'paint'] },
+  floor:    { l: 'Floor', tired: ['$floor'], replace: ['subfloor', '$floor'] },
+  joinery:  { l: 'Door and skirting', tired: ['skirting'], replace: ['door', 'skirting'] },
+  heating:  { l: 'Radiator', tired: ['rad'], replace: ['rad'] },
+  electrics:{ l: 'Sockets and lights', tired: ['light'], replace: ['light', ['socket', 2]] },
+  window:   { l: 'Window', tired: [CX('Window repairs: seals, handles, easing', 120, 'Windows')], replace: ['window'] },
+  kitchen:  { l: 'Kitchen units', tired: [CX('Kitchen refresh: new doors and worktops', 1800, 'Kitchen')], replace: ['kitchen', 'fan'] },
+  bathroom: { l: 'Bathroom suite', tired: [CX('Bathroom refresh: reseal, regrout, new taps', 600, 'Plumber')], replace: ['bathroom', ['tiling', 8], 'fan'] },
+  roof:     { l: 'Roof', tired: ['roof'], replace: [['reroof', 45], 'scaffold'] },
+  chimney:  { l: 'Chimney', tired: ['chimney'], replace: ['chimney', 'flashing'] },
+  brick:    { l: 'Brickwork and pointing', tired: [['repoint', 10]], replace: [['repoint', 30]] },
+  gutters:  { l: 'Gutters and downpipes', tired: ['gutters'], replace: [['castgut', 20], 'gutters'] },
+  frontdoor:{ l: 'Front door', tired: [CX('Front door: ease, new lock and furniture', 150, 'Joiner')], replace: ['frontdoor'] },
+  backdoor: { l: 'Rear door', tired: [CX('Rear door: ease, new lock and furniture', 150, 'Joiner')], replace: ['backdoor'] },
+  yard:     { l: 'Yard and walls', tired: ['yard'], replace: ['yard', 'skip'] },
+};
+const COND_BY_TYPE = {
+  hall: ['walls', 'ceiling', 'floor', 'joinery', 'heating', 'electrics'],
+  living: ['walls', 'ceiling', 'floor', 'joinery', 'heating', 'electrics', 'window'],
+  bedroom: ['walls', 'ceiling', 'floor', 'joinery', 'heating', 'electrics', 'window'],
+  kitchen: ['kitchen', 'walls', 'ceiling', 'floor', 'joinery', 'electrics', 'window'],
+  bathroom: ['bathroom', 'walls', 'ceiling', 'floor', 'joinery', 'heating', 'window'],
+  landing: ['walls', 'ceiling', 'floor', 'electrics'],
+  utility: ['walls', 'ceiling', 'floor'], other: ['walls', 'ceiling', 'floor'],
+  external: ['roof', 'chimney', 'brick', 'gutters', 'frontdoor', 'backdoor', 'yard'],
+};
+const condEls = r => COND_BY_TYPE[r.type] || COND_BY_TYPE.other;
+function condItems(r, el, v) {
+  const list = (v && COND_EL[el]?.[v]) || [];
+  return list.map(x => { if (x === '$floor') x = ['kitchen', 'bathroom', 'hall', 'utility'].includes(r.type) ? 'lvt' : 'carpet';
+    return typeof x === 'string' ? { key: x } : Array.isArray(x) ? { key: x[0], qty: x[1] } : x; });
+}
+const sameItem = (w, x) => w.key === x.key && (x.key !== 'custom' || w.desc === x.desc);
+// Set one element's rating and bring the room's works in line: add what the rating needs (unless the room
+// already has it), and take away planned items an earlier rating added that nothing asks for now.
+// Taps are queued so two quick taps can't both add the same item
+let condQ = Promise.resolve();
+function setCond(...a) { const run = condQ.then(() => setCondNow(...a)); condQ = run.catch(() => {}); return run; }
+async function setCondNow(P, r, el, v, rates) {
+  const was = { ...(r.cond || {}) }; r.cond = { ...(r.cond || {}), [el]: v }; if (!v) delete r.cond[el];
+  try { return await condWorks(P, r, el, rates); } catch (e) { // the rating is only saved once its works are
+    r.cond = was; await condWorks(P, r, el, rates).catch(() => {}); throw e; } // best effort: put the works back in line with the old rating
+}
+async function condWorks(P, r, el, rates) {
+  const want = el => condItems(r, el, r.cond[el]);
+  const mine = (await db.byProp('works', P.p.id)).filter(w => w.roomId === r.id); // fresh: an earlier queued tap may have changed them
+  let added = 0, removed = 0;
+  for (const w of mine.filter(w => w.condKey === el && !want(el).some(x => sameItem(w, x)))) {
+    if (w.status && w.status !== 'planned') continue; // quoted or done: leave it alone
+    const other = Object.keys(r.cond).find(e => e !== el && want(e).some(x => sameItem(w, x)));
+    if (other) { w.condKey = other; await db.put('works', w); } else { await db.del('works', w.id); removed++; }
+  }
+  const left = (await db.byProp('works', P.p.id)).filter(w => w.roomId === r.id);
+  for (const x of want(el)) {
+    const ex = left.find(w => sameItem(w, x));
+    if (ex) { // already there: follow the quantity this rating asks for (e.g. repoint 10 m² Tired, 30 m² Replace) if it's still ours to change
+      if (x.qty && ex.condKey && +ex.qty !== x.qty && (!ex.status || ex.status === 'planned')) { ex.qty = x.qty; ex.qtyMode = 'manual'; await db.put('works', ex); }
+      continue;
+    }
+    await addWork(P, x.key, r.id, rates, { condKey: el, ...(x.key === 'custom' ? { desc: x.desc, rate: x.rate, trade: x.trade, unit: 'item' } : {}), ...(x.qty ? { qty: x.qty } : {}) }); added++;
+  }
+  await db.put('rooms', r);
+  return { added, removed };
+}
+function condHtml(r) {
+  return `<div class="cnd" data-room="${r.id}">${condEls(r).map(el => { const v = r.cond?.[el] || '';
+    return `<div class="cnd-row"><span>${COND_EL[el].l}</span><div class="tri3" role="group" aria-label="${COND_EL[el].l}">${[['ok', 'OK'], ['tired', 'Tired'], ['replace', 'Replace']].map(([k, l]) => `<button type="button" data-cel="${el}" data-cv="${k}" class="${v === k ? 'on ' + k : ''}" aria-pressed="${v === k}">${l}</button>`).join('')}</div></div>`; }).join('')}</div>`;
+}
+function bindCond(P, root, after) {
+  const paint = (box, el, v) => box.querySelectorAll(`[data-cel="${el}"]`).forEach(x => { const on = x.dataset.cv === v; x.className = on ? 'on ' + v : ''; x.setAttribute('aria-pressed', on); });
+  root.querySelectorAll('[data-cel]').forEach(b => b.onclick = async () => {
+    const box = b.closest('[data-room]'), r = P.rooms.find(x => x.id === box.dataset.room); if (!r) return;
+    // toggle against what's on screen (updated at tap time), so a quick second tap clears even while the first is still saving
+    const el = b.dataset.cel, shown = box.querySelector(`[data-cel="${el}"].on`)?.dataset.cv || '', v = shown === b.dataset.cv ? '' : b.dataset.cv;
+    paint(box, el, v);
+    let res; try { res = await setCond(P, r, el, v, await getRates()); }
+    catch { paint(box, el, r.cond?.[el] || ''); P.works = await db.byProp('works', P.p.id); toast("Couldn't save that. Check the phone has free space, then tap again."); return; }
+    P.works = await db.byProp('works', P.p.id);
+    toast(res.added || res.removed ? [res.added && `${res.added} added to works`, res.removed && `${res.removed} taken off`].filter(Boolean).join(', ') : 'Saved');
+    after?.();
+  });
+}
+// Sizes copied from the agent's plan (or read by AI) are estimates until confirmed on site
+const sizeFromPlan = r => !r.sizeOk && dims(r).has && (r.sizeSrc === 'plan' || /agent plan|measure on site|estimated from the agent/i.test(r.notes || ''));
+
 const STD = {
   hall: ['skimw', 'skimc', 'paint', 'lvt', 'skirting', 'light', 'alarm'],
   living: ['skimw', 'skimc', 'paint', 'carpet', 'skirting', 'door', 'rad', ['socket', 2], 'light'],
@@ -1517,6 +1621,7 @@ async function renderSettings() {
   let est = '';
   try { const e = await navigator.storage.estimate(); est = `${(e.usage / 1048576).toFixed(1)} MB used`; } catch {}
   const persisted = await navigator.storage?.persisted?.().catch(() => false);
+  swVersion().then(v => { const el = document.querySelector('.appver'); if (el) el.textContent = v; });
   $app.innerHTML = topbar('Settings', '#/') + `<main class="pad">
   <h3>${ic('cloud', 's')} Cloud sync</h3>
   <div id="syncbox"></div>
@@ -1538,7 +1643,7 @@ async function renderSettings() {
     ${WORK_ITEMS.filter(w => w.key !== 'custom').map(w => `<label class="rate"><span>${esc(w.desc)} <small>/${w.unit}</small></span><input name="r_${w.key}" inputmode="decimal" value="${esc(rates[w.key])}"></label>`).join('')}
     <p class="hint">New rates apply to items you add from now on. Existing items keep their own rate.</p></details>
   </form>
-  <div class="about"><span class="logo">P</span>Point Survey ${APP_VERSION}<br>Viewings, refurbs and reports. Works offline once opened.</div>
+  <div class="about"><span class="logo">P</span>Point Survey <span class="appver">${APP_VERSION}</span><br>Viewings, refurbs and reports. Works offline once opened.</div>
   </main>`;
   renderSyncBox();
   document.getElementById('sf').onchange = async e => {
@@ -2779,7 +2884,7 @@ async function linkScan(P, s, { roomId = null, floor = null } = {}) {
       if (sc.H > 1.8 && sc.H < 5) r.height = f2(sc.H);
       r.areaOverride = sc.irregular ? sc.area.toFixed(1) : '';
       if (res.single && res.named) { if (res.doors) r.doors = String(res.doors); if (res.windows) r.windows = String(res.windows); }
-      await db.put('rooms', r);
+      r.sizeOk = true; r.sizeSrc = 'scan'; await db.put('rooms', r);
     }
     if (whole) {
       // rooms on this floor that weren't in the scan move to the right of it so nothing overlaps
@@ -2983,6 +3088,7 @@ async function readScanSizes(P, s, roomId) {
     r.length = res.L.toFixed(2); r.width = res.W.toFixed(2); if (res.H > 1.8 && res.H < 5) r.height = res.H.toFixed(2);
     if (irregular && fd.useArea) r.areaOverride = res.area.toFixed(1); else if (irregular || fd.clearArea) r.areaOverride = '';
     if (res.named) { if (res.doors) r.doors = String(res.doors); if (res.windows) r.windows = String(res.windows); }
+    r.sizeOk = true; r.sizeSrc = 'scan';
     try { await db.put('rooms', r); } catch (e) { alert('Could not save the sizes: ' + (e?.message || e)); saving = false; f.querySelector('button[type=submit]').disabled = false; return; }
     s.roomId = r.id; s.links = [r.id]; await db.put('scans', s).catch(() => {});
     m.close(); toast(`Sizes added to ${r.name}`); render();
@@ -3120,16 +3226,23 @@ const TIPS = {
   'Boiler / appliances': 'Get the boiler data plate in focus if you can.',
 };
 const walkStage = P => routeState.stage || defaultStage(P);
+// The services stop at the end of a viewing or before walkthrough: where things are, a photo, and meter readings
+const SVC = { id: 'services', name: 'Services', type: 'services' };
+const SVC_KEYS = ['boiler', 'cu', 'gasmeter', 'elecmeter', 'water', 'stopcock'];
 function walkSteps(P, stage) {
-  const steps = [];
+  const steps = [], survey = stage === 'viewing' || stage === 'before';
   for (const r of P.rooms) {
     const prompts = ROOM_TYPES[r.type]?.prompts || [];
     prompts.forEach((pr, i) => steps.push({ r, i, pr }));
-    if (stage === 'viewing' || stage === 'before') if (r.type !== 'external') steps.push({ r, i: 'size' });
+    if (survey) steps.push({ r, i: 'size' }); // sizes (inside rooms) and condition
   }
+  if (survey && P.rooms.length) for (const k of SVC_KEYS) steps.push({ r: SVC, i: k, pr: UTILITY_TYPES.find(t => t.key === k).label });
   return steps;
 }
-const stepDone = (P, st, stage) => st.i === 'size' ? dims(st.r).has : P.photos.some(p => p.roomId === st.r.id && p.stage === stage && p.prompt === st.pr);
+const svcDone = (P, k) => !!P.utils.find(u => u.type === k)?.location || P.photos.some(p => p.utilityId === k);
+const stepDone = (P, st, stage) => st.r === SVC ? svcDone(P, st.i)
+  : st.i === 'size' ? (st.r.type === 'external' ? condEls(st.r).every(el => st.r.cond?.[el]) : dims(st.r).has && !sizeFromPlan(st.r))
+  : P.photos.some(p => p.roomId === st.r.id && p.stage === stage && p.prompt === st.pr);
 async function renderWalk(P, rid, step) {
   const stage = walkStage(P), steps = walkSteps(P, stage), base = `#/p/${P.p.id}/walk`;
   const done = steps.filter(st => stepDone(P, st, stage)).length;
@@ -3140,8 +3253,8 @@ async function renderWalk(P, rid, step) {
       <div class="seg" id="wstage">${[['viewing', 'Viewing'], ['before', 'Before'], ['during', 'During'], ['after', 'After']].map(([k, l]) => `<button data-v="${k}" class="${stage === k ? 'on' : ''}">${l}</button>`).join('')}</div>
       <div class="wprog"><i style="width:${steps.length ? Math.round(done / steps.length * 100) : 0}%"></i></div><p class="muted">${done} of ${steps.length} steps done</p>
       ${P.rooms.length ? `<a class="btn primary block big" href="${first ? `${base}/${first.r.id}/${first.i}` : `${base}/done/0`}">${first ? (done ? 'Carry on' : 'Start walkthrough') : 'All done'}${ic('chevron-right')}</a>` : `<p>Add rooms first.</p>`}
-      <div class="cards">${P.rooms.map(r => { const rs = steps.filter(st => st.r === r), rd = rs.filter(st => stepDone(P, st, stage)).length;
-        return `<a class="card wroomc" href="${base}/${r.id}/0"><b>${esc(r.name)}</b><span class="tag ${rd === rs.length ? 'ok' : rd ? 'warn' : ''}">${rd === rs.length ? ic('check') + 'Done' : `${rd}/${rs.length}`}</span></a>`; }).join('')}</div>
+      <div class="cards">${[...P.rooms, ...(steps.some(st => st.r === SVC) ? [SVC] : [])].map(r => { const rs = steps.filter(st => st.r === r), rd = rs.filter(st => stepDone(P, st, stage)).length;
+        return `<a class="card wroomc" href="${base}/${r.id}/${rs[0]?.i ?? 0}"><b>${esc(r.name)}</b><span class="tag ${rd === rs.length ? 'ok' : rd ? 'warn' : ''}">${rd === rs.length ? ic('check') + 'Done' : `${rd}/${rs.length}`}</span></a>`; }).join('')}</div>
     </main>`;
     document.querySelectorAll('#wstage [data-v]').forEach(b => b.onclick = () => { routeState.stage = b.dataset.v; render(); });
     return;
@@ -3149,9 +3262,11 @@ async function renderWalk(P, rid, step) {
   if (rid === 'done') {
     const miss = steps.filter(st => !stepDone(P, st, stage));
     $app.innerHTML = topbar('Walkthrough done', base) + `<main class="pad walk"><h2>${miss.length ? `${miss.length} step${miss.length > 1 ? 's' : ''} skipped` : 'Every room captured'}</h2>${miss.length ? '<p class="hint">Tap one to go back to it.</p>' : `<div class="allgood">${ic('circle-check')}Photos and sizes are in for every room.</div>`}
-      ${miss.length ? `<div class="todo-list">${miss.slice(0, 12).map(st => `<a class="todo-row" href="${base}/${st.r.id}/${st.i}"><b>${ic(st.i === 'size' ? 'ruler' : 'camera')}</b><span>${esc(st.r.name)}: ${st.i === 'size' ? 'sizes' : esc(st.pr)}</span>${ic('chevron-right')}</a>`).join('')}</div>` : ''}
+      ${miss.length ? `<div class="todo-list">${[...new Set(miss.map(st => st.r))].map(r => { const ms = miss.filter(st => st.r === r), ph = ms.filter(st => r !== SVC && st.i !== 'size').length;
+        const what = r === SVC ? ms.map(st => st.pr).join(', ') : [ph && `${ph} photo${ph > 1 ? 's' : ''}`, ms.some(st => st.i === 'size') && (r.type === 'external' ? 'condition' : 'sizes and condition')].filter(Boolean).join(', ');
+        return `<a class="todo-row" href="${base}/${r.id}/${ms[0].i}"><b>${ic(r === SVC ? 'plug' : ph ? 'camera' : 'ruler')}</b><span>${esc(r.name)}: ${esc(what)}</span>${ic('chevron-right')}</a>`; }).join('')}</div>` : ''}
       <h3>Next</h3><div class="todo-list">
-      <a class="todo-row" href="#/p/${P.p.id}/utilities"><b>${ic('plug')}</b><span>Find the stopcock, meters, fuse board and boiler</span>${ic('chevron-right')}</a>
+      <a class="todo-row" href="#/p/${P.p.id}/works"><b>${ic('hammer')}</b><span>Check the works your condition taps added</span>${ic('chevron-right')}</a>
       <a class="todo-row" href="#/p/${P.p.id}/checks"><b>${ic('list-checks')}</b><span>Run through the viewing checklist</span>${ic('chevron-right')}</a>
       <a class="todo-row" href="#/p/${P.p.id}/overview"><b>${ic('house')}</b><span>Back to the property</span>${ic('chevron-right')}</a></div></main>`;
     return;
@@ -3161,28 +3276,59 @@ async function renderWalk(P, rid, step) {
   const st = steps[idx], r = st.r, nextSt = steps[idx + 1], prevSt = steps[idx - 1];
   const href = x => x ? `${base}/${x.r.id}/${x.i}` : `${base}/done/0`;
   const rs = steps.filter(x => x.r === r), ri = rs.indexOf(st);
-  const head = `<div class="whead"><a class="back" href="${base}" aria-label="Exit walkthrough">${ic('x')}</a><div><b>${esc(r.name)}</b><small>Room ${P.rooms.indexOf(r) + 1} of ${P.rooms.length} · step ${ri + 1} of ${rs.length}</small></div><a class="wexit" href="#/p/${P.p.id}/r/${r.id}">Room${ic('chevron-right')}</a></div>
+  const head = `<div class="whead"><a class="back" href="${base}" aria-label="Exit walkthrough">${ic('x')}</a><div><b>${esc(r.name)}</b><small>${r === SVC ? 'Last stop' : `Room ${P.rooms.indexOf(r) + 1} of ${P.rooms.length}`} · step ${ri + 1} of ${rs.length}</small></div>${r === SVC ? '' : `<a class="wexit" href="#/p/${P.p.id}/r/${r.id}">Room${ic('chevron-right')}</a>`}</div>
     <div class="wprog"><i style="width:${Math.round((idx + 1) / steps.length * 100)}%"></i></div>`;
+  const foot = `<div class="wfoot"><a class="btn" href="${href(prevSt)}">${ic('chevron-left', 's')} Back</a><a class="btn" href="${href(nextSt)}">Skip${ic('chevron-right', 's')}</a></div>`;
+  if (r === SVC) {
+    const t = UTILITY_TYPES.find(x => x.key === st.i), u = P.utils.find(x => x.type === st.i) || {}, ph = P.photos.filter(p => p.utilityId === st.i);
+    $app.innerHTML = `<div class="walkfs">${head}<main class="pad walk"><p class="wstage">Services</p><h2>${esc(t.label)}</h2>
+      <p class="hint">${esc({ boiler: 'Photo the data plate if you can: make, model and age.', cu: 'Photo it with the cover open. Note any old rewireable fuses or no RCD.', gasmeter: 'Photo the dial so the reading and serial number show.', elecmeter: 'Photo the display and the serial number.', water: 'Often in the pavement outside, or under the kitchen sink.', stopcock: 'Usually under the kitchen sink or by the front door.' }[t.key] || '')}</p>
+      ${ph.length ? `<div class="wshot"><img src="${photoUrl(ph[ph.length - 1])}" data-view="${ph[ph.length - 1].id}" alt=""><span class="okc">${ic('check')}Taken</span></div>` : ''}
+      <button class="btn ${ph.length ? '' : 'primary'} block big" id="wcam">${ic('camera')} ${ph.length ? 'Another photo' : 'Take photo'}</button>
+      <form id="wsv" class="form"><div class="row2"><label>Room<select name="roomId"><option value="">Choose…</option>${P.rooms.map(x => `<option value="${x.id}" ${u.roomId === x.id ? 'selected' : ''}>${esc(x.name)}</option>`).join('')}</select></label>
+      <label>Where exactly<input name="location" value="${esc(u.location || '')}" placeholder="e.g. under the stairs"></label></div>
+      ${t.meter ? `<label>Reading<input name="reading" inputmode="decimal" value="${esc(u.reading || '')}"></label>` : ''}
+      ${t.key === 'boiler' ? `<div class="row2"><label>Make / model<input name="model" value="${esc(u.model || '')}"></label><label>Age / year<input name="age" value="${esc(u.age || '')}"></label></div>` : ''}</form>
+      <button class="btn primary block big" id="wnext">${nextSt ? 'Save and next' : 'Save and finish'}${ic('chevron-right')}</button>
+      </main>${foot}</div>`;
+    const f = document.getElementById('wsv');
+    const save = async () => {
+      const fd = Object.fromEntries(new FormData(f)); const cur = (await db.get('utilities', P.p.id + ':' + st.i)) || { id: P.p.id + ':' + st.i, propertyId: P.p.id, type: st.i };
+      if (!fd.location && fd.roomId) fd.location = P.rooms.find(x => x.id === fd.roomId)?.name || ''; // a room is enough to count as found
+      Object.assign(cur, fd); if (fd.reading && fd.reading !== u.reading) cur.readingDate = today();
+      await db.put('utilities', cur);
+    };
+    f.onchange = save;
+    document.getElementById('wcam').onclick = async () => { const files = await pickPhotos({ camera: true }); if (!files.length) return; await save(); toast('Saving…');
+      await savePhotoFiles(files.slice(0, 1), { propertyId: P.p.id, roomId: f.roomId.value || null, utilityId: st.i, stage: 'utility', prompt: t.label }); render(); };
+    document.getElementById('wnext').onclick = async () => { await save(); location.hash = href(nextSt); };
+    bindViewer(P);
+    return;
+  }
   if (st.i === 'size') {
-    const d = dims(r);
-    $app.innerHTML = `<div class="walkfs">${head}<main class="pad walk"><h2>Sizes</h2><p class="hint">Metres, e.g. 3.65. Use a laser or the Measure app. Skip if you can't get in.</p>
+    const d = dims(r), ext = r.type === 'external', fromPlan = sizeFromPlan(r);
+    $app.innerHTML = `<div class="walkfs">${head}<main class="pad walk"><h2>${ext ? 'Condition' : 'Sizes and condition'}</h2>
+      ${ext ? '' : `${fromPlan ? `<div class="callout a">${ic('ruler')}<span>These sizes came from the agent's plan. Check them, then tap <b>Sizes are right</b> or type what you measure.</span></div>` : `<p class="hint">Metres, e.g. 3.65. Use a laser or the Measure app. Skip if you can't get in.</p>`}
       <form id="wsz" class="wsz"><label>Length<input name="length" inputmode="decimal" value="${esc(r.length || '')}"></label><label>Width<input name="width" inputmode="decimal" value="${esc(r.width || '')}"></label><label>Height<input name="height" inputmode="decimal" value="${esc(r.height || '')}"></label></form>
       <p id="wszout" class="muted"></p>
-      <label class="form">Condition notes<textarea id="wnote" rows="3" placeholder="Tap the mic on the keyboard to dictate">${esc(r.notes || '')}</textarea></label>
+      ${fromPlan ? `<button class="btn block" id="wszok">${ic('check')} Sizes are right</button>` : ''}`}
+      ${ext ? '' : '<h3>Condition</h3>'}<p class="hint">Tired or Replace adds the usual works for it. Tap again to clear.</p>
+      ${condHtml(r)}
+      <label class="form">Notes<textarea id="wnote" rows="3" placeholder="Tap the mic on the keyboard to dictate">${esc(r.notes || '')}</textarea></label>
       <div id="wvoice"></div>
       <button class="btn primary block big" id="wnext">${nextSt && nextSt.r !== r ? `Save, next: ${esc(nextSt.r.name)}` : 'Save and next'}${ic('chevron-right')}</button>
-      </main><div class="wfoot"><a class="btn" href="${href(prevSt)}">${ic('chevron-left', 's')} Back</a><a class="btn" href="${href(nextSt)}">Skip${ic('chevron-right', 's')}</a></div></div>`;
+      </main>${foot}</div>`;
     mountVoice(P, document.getElementById('wvoice'), r.id);
+    bindCond(P, $app);
     const f = document.getElementById('wsz'), out = document.getElementById('wszout');
-    const show = () => { const x = dims(Object.fromEntries(new FormData(f))); out.innerHTML = x.big ? '<span class="bad">Check the units: sizes are in metres (e.g. 3.65). This looks too big, so it is left out of totals.</span>' : x.has ? `<b>${f1(x.floor)} m²</b> · walls ${f1(x.walls)} m²${r.type === 'bedroom' && x.floor < ROOM_MIN.single ? ' · <span class="bad">below bedroom minimum</span>' : ''}` : ''; };
-    show(); f.oninput = show;
-    const metric = () => { let c = 0; for (const k of ['length', 'width', 'height']) { const el = f.querySelector(`[name=${k}]`); const m = el && imperialToM(el.value); if (m != null) { el.value = m.toFixed(2); c++; } } if (c) { show(); toast('Converted feet and inches to metres'); } };
-    const keep = async () => { metric(); Object.assign(r, Object.fromEntries(new FormData(f))); r.notes = document.getElementById('wnote').value; await db.put('rooms', r); };
-    f.onchange = keep; document.getElementById('wnote').onchange = keep; // saved as you go, so a voice note re-render loses nothing
-    document.getElementById('wnext').onclick = async () => {
-      metric(); Object.assign(r, Object.fromEntries(new FormData(f))); r.notes = document.getElementById('wnote').value;
-      await db.put('rooms', r); location.hash = href(nextSt);
-    };
+    const show = () => { if (!f) return; const x = dims(Object.fromEntries(new FormData(f))); out.innerHTML = x.big ? '<span class="bad">Check the units: sizes are in metres (e.g. 3.65). This looks too big, so it is left out of totals.</span>' : x.has ? `<b>${f1(x.floor)} m²</b> · walls ${f1(x.walls)} m²${r.type === 'bedroom' && x.floor < ROOM_MIN.single ? ' · <span class="bad">below bedroom minimum</span>' : ''}` : ''; };
+    show(); if (f) f.oninput = show;
+    const metric = () => { if (!f) return; let c = 0; for (const k of ['length', 'width', 'height']) { const el = f.querySelector(`[name=${k}]`); const m = el && imperialToM(el.value); if (m != null) { el.value = m.toFixed(2); c++; } } if (c) { show(); toast('Converted feet and inches to metres'); } };
+    const keep = async e => { metric(); const cur = (await db.get('rooms', r.id)) || r; if (f) Object.assign(cur, Object.fromEntries(new FormData(f))); if (e?.target?.form === f && ['length', 'width'].includes(e.target.name)) cur.sizeOk = true;
+      cur.notes = document.getElementById('wnote').value; Object.assign(r, cur); await db.put('rooms', cur); };
+    if (f) f.onchange = keep; document.getElementById('wnote').onchange = keep; // saved as you go, so a voice note re-render loses nothing
+    const ok = document.getElementById('wszok'); if (ok) ok.onclick = async () => { await keep(); r.sizeOk = true; await db.put('rooms', r); ok.remove(); document.querySelector('.walk .callout')?.remove(); toast('Sizes confirmed'); };
+    document.getElementById('wnext').onclick = async () => { await keep(); location.hash = href(nextSt); };
     return;
   }
   const have = P.photos.filter(p => p.roomId === r.id && p.stage === stage && p.prompt === st.pr);
@@ -3195,6 +3341,7 @@ async function renderWalk(P, rid, step) {
     ${last ? `<div class="wshot"><img src="${photoUrl(last)}" data-view="${last.id}" alt=""><span class="okc">${ic('check')}Taken</span></div>` : ''}
     <button class="btn ${last ? '' : 'primary'} block big" id="wcam">${ic('camera')} ${last ? 'Retake' : 'Take photo'}</button>
     <button class="btn ghost block" id="wlib">${ic('image')} From library</button>
+    <div id="wvoice" class="wvoice"></div>
     </main><div class="wfoot"><a class="btn" href="${href(prevSt)}">${ic('chevron-left', 's')} Back</a><a class="btn ${last ? 'primary' : ''}" href="${href(nextSt)}">${last ? 'Next' : 'Skip'}${ic('chevron-right', 's')}</a></div></div>`;
   const go = async camera => {
     const files = await pickPhotos({ camera }); if (!files.length) return;
@@ -3204,6 +3351,7 @@ async function renderWalk(P, rid, step) {
   };
   document.getElementById('wcam').onclick = () => go(true);
   document.getElementById('wlib').onclick = () => go(false);
+  mountVoice(P, document.getElementById('wvoice'), r.id);
   bindViewer(P);
 }
 
@@ -3346,11 +3494,11 @@ async function reviewPlan(P, out) {
       if (p.into) {
         const cur = await db.get('rooms', p.into); // fresh copy: the room may have changed while the plan was read
         if (!cur || !Object.keys(sizes).length) continue;
-        before.push({ id: cur.id, length: cur.length ?? '', width: cur.width ?? '', areaOverride: cur.areaOverride ?? '' });
-        await db.put('rooms', { ...cur, ...sizes });
+        before.push({ id: cur.id, length: cur.length ?? '', width: cur.width ?? '', areaOverride: cur.areaOverride ?? '', sizeSrc: cur.sizeSrc ?? '', sizeOk: !!cur.sizeOk });
+        await db.put('rooms', { ...cur, ...sizes, sizeSrc: 'plan', sizeOk: false });
       } else {
         const id = uid();
-        await db.put('rooms', { id, propertyId: P.p.id, name: p.name, type: p.type, floor: p.floor, height: 2.4, order: order++, ...sizes });
+        await db.put('rooms', { id, propertyId: P.p.id, name: p.name, type: p.type, floor: p.floor, height: 2.4, order: order++, ...sizes, sizeSrc: 'plan' });
         created.push(id);
       }
     }
@@ -3358,7 +3506,7 @@ async function reviewPlan(P, out) {
     scheduleSync(9000); render(); // hold the upload while Undo is on screen
     toast(`${created.length} room${created.length === 1 ? '' : 's'} added, ${before.length} updated`, { label: 'Undo', fn: async () => {
       for (const id of created) await db.del('rooms', id);
-      for (const b of before) { const cur = await db.get('rooms', b.id); if (cur) await db.put('rooms', { ...cur, length: b.length, width: b.width, areaOverride: b.areaOverride }); }
+      for (const b of before) { const cur = await db.get('rooms', b.id); if (cur) await db.put('rooms', { ...cur, length: b.length, width: b.width, areaOverride: b.areaOverride, sizeSrc: b.sizeSrc, sizeOk: b.sizeOk }); }
       render();
     } });
   };
@@ -3469,7 +3617,22 @@ setOnChange(() => scheduleSync());
 document.addEventListener('click', e => { const a = e.target.closest?.('[data-cmproom]'); if (a) sessionStorage.cmpRoom = a.dataset.cmproom; });
 
 // ---------- boot ----------
-if ('serviceWorker' in navigator) navigator.serviceWorker.register('./sw.js').catch(() => {});
+if ('serviceWorker' in navigator) {
+  const hadSw = !!navigator.serviceWorker.controller;
+  navigator.serviceWorker.register('./sw.js').then(reg => {
+    // iPhone home-screen apps rarely look for updates on their own: check each time the app comes back
+    document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'visible') reg.update().catch(() => {}); });
+  }).catch(() => {});
+  // A new version took over: the page still runs the old code until it reloads, so say so
+  navigator.serviceWorker.addEventListener('controllerchange', async () => {
+    if (!hadSw || document.getElementById('updbar')) return;
+    const v = await swVersion(), bar = document.createElement('div');
+    bar.id = 'updbar'; bar.className = 'updbar'; bar.setAttribute('role', 'status');
+    bar.innerHTML = `${ic('refresh-cw')}<span>Update ready (version ${esc(v)}). Reload to use it.</span><button class="btn primary" type="button">Reload</button>`;
+    bar.querySelector('button').onclick = () => location.reload();
+    document.body.appendChild(bar);
+  });
+}
 navigator.storage?.persist?.().catch(() => {});
 render();
 initSync();
