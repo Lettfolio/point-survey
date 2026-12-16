@@ -996,7 +996,7 @@ function cwHtml(P, k, rates) {
     if (have && !x.room) { const w = P.works.find(w => w.checkKey === k && w.key === x.key) || P.works.find(w => !w.roomId && (w.key === x.key || (x.covers || []).includes(w.key)));
       return `<span class="cw-in">${ic('check', 's')} In works: ${esc(w?.desc || cwLabel(x))}</span>`; }
     const n = P.works.filter(w => w.checkKey === k && w.key === x.key).length;
-    return `<div class="cw-add">${n ? `<span class="cw-in">${ic('check', 's')} In works for ${n} room${n > 1 ? 's' : ''}</span>` : ''}${x.room ? `<select data-cwroom="${i}" aria-label="Room for ${esc(cwLabel(x))}"><option value="">Pick a room…</option>${rooms.map(r => `<option value="${r.id}">${esc(r.name)}</option>`).join('')}</select>` : ''}
+    return `<div class="cw-add">${n ? `<span class="cw-in">${ic('check', 's')} In works for ${n} room${n > 1 ? 's' : ''}</span>` : ''}${x.room ? `<select data-cwroom="${i}" aria-label="Room for ${esc(cwLabel(x))}"><option value="">Pick a room…</option>${rooms.filter(r => !P.works.some(w => w.checkKey === k && w.key === x.key && w.roomId === r.id)).map(r => `<option value="${r.id}">${esc(r.name)}</option>`).join('')}</select>` : ''}
       <button class="btn small" data-cw="${i}">${ic('plus', 's')} ${esc(cwLabel(x))}${price ? ` · ${gbp(price)}${ITEM[x.key]?.unit && !['item', 'each'].includes(ITEM[x.key].unit) ? '/' + ITEM[x.key].unit : ''}` : ''}</button></div>`;
   }).join('')}</div>`;
 }
@@ -1027,7 +1027,8 @@ async function tabChecks(P, el) {
     if (cwb) {
       const k = cwb.closest('[data-k]').dataset.k, x = CHECK_WORKS[k][+cwb.dataset.cw];
       let roomId = null;
-      if (x.room) { roomId = cwb.closest('.cw-add').querySelector('select')?.value; if (!roomId) { toast('Pick the room first'); return; } }
+      if (x.room) { roomId = cwb.closest('.cw-add').querySelector('select')?.value; if (!roomId) { toast('Pick the room first'); return; }
+        if (P.works.some(w => w.checkKey === k && w.key === x.key && w.roomId === roomId)) { toast('Already in the works for that room'); return; } }
       else if (ITEM[x.key]?.scope === 'ext') roomId = P.rooms.find(r => r.type === 'external')?.id || null;
       chkKeep.add(k);
       const extra = { checkKey: k, ...(x.key === 'custom' ? { desc: x.desc, rate: x.rate, trade: x.trade, unit: 'item' } : {}), ...(x.qty ? { qty: x.qty } : {}) };
