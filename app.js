@@ -820,7 +820,8 @@ let condQ = Promise.resolve();
 function setCond(...a) { const run = condQ.then(() => setCondNow(...a)); condQ = run.catch(() => {}); return run; }
 async function setCondNow(P, r, el, v, rates) {
   const was = r.cond; r.cond = { ...(r.cond || {}), [el]: v }; if (!v) delete r.cond[el];
-  try { return await condWorks(P, r, el, rates); } catch (e) { r.cond = was; throw e; } // the rating is only saved once its works are
+  try { return await condWorks(P, r, el, rates); } catch (e) { // the rating is only saved once its works are
+    r.cond = was; await condWorks(P, r, el, rates).catch(() => {}); throw e; } // best effort: put the works back in line with the old rating
 }
 async function condWorks(P, r, el, rates) {
   const want = el => condItems(r, el, r.cond[el]);
@@ -833,7 +834,11 @@ async function condWorks(P, r, el, rates) {
   }
   const left = (await db.byProp('works', P.p.id)).filter(w => w.roomId === r.id);
   for (const x of want(el)) {
-    if (left.some(w => sameItem(w, x))) continue;
+    const ex = left.find(w => sameItem(w, x));
+    if (ex) { // already there: follow the quantity this rating asks for (e.g. repoint 10 m² Tired, 30 m² Replace) if it's still ours to change
+      if (x.qty && ex.condKey && +ex.qty !== x.qty && (!ex.status || ex.status === 'planned')) { ex.qty = x.qty; ex.qtyMode = 'manual'; await db.put('works', ex); }
+      continue;
+    }
     await addWork(P, x.key, r.id, rates, { condKey: el, ...(x.key === 'custom' ? { desc: x.desc, rate: x.rate, trade: x.trade, unit: 'item' } : {}), ...(x.qty ? { qty: x.qty } : {}) }); added++;
   }
   await db.put('rooms', r);
