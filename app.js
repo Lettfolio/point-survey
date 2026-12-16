@@ -849,12 +849,14 @@ function condHtml(r) {
     return `<div class="cnd-row"><span>${COND_EL[el].l}</span><div class="tri3" role="group" aria-label="${COND_EL[el].l}">${[['ok', 'OK'], ['tired', 'Tired'], ['replace', 'Replace']].map(([k, l]) => `<button type="button" data-cel="${el}" data-cv="${k}" class="${v === k ? 'on ' + k : ''}" aria-pressed="${v === k}">${l}</button>`).join('')}</div></div>`; }).join('')}</div>`;
 }
 function bindCond(P, root, after) {
+  const paint = (box, el, v) => box.querySelectorAll(`[data-cel="${el}"]`).forEach(x => { const on = x.dataset.cv === v; x.className = on ? 'on ' + v : ''; x.setAttribute('aria-pressed', on); });
   root.querySelectorAll('[data-cel]').forEach(b => b.onclick = async () => {
     const box = b.closest('[data-room]'), r = P.rooms.find(x => x.id === box.dataset.room); if (!r) return;
-    const el = b.dataset.cel, v = r.cond?.[el] === b.dataset.cv ? '' : b.dataset.cv;
+    // toggle against what's on screen (updated at tap time), so a quick second tap clears even while the first is still saving
+    const el = b.dataset.cel, shown = box.querySelector(`[data-cel="${el}"].on`)?.dataset.cv || '', v = shown === b.dataset.cv ? '' : b.dataset.cv;
+    paint(box, el, v);
     let res; try { res = await setCond(P, r, el, v, await getRates()); }
-    catch { P.works = await db.byProp('works', P.p.id); toast("Couldn't save that. Check the phone has free space, then tap again."); return; }
-    box.querySelectorAll(`[data-cel="${el}"]`).forEach(x => { const on = x.dataset.cv === v; x.className = on ? 'on ' + v : ''; x.setAttribute('aria-pressed', on); });
+    catch { paint(box, el, r.cond?.[el] || ''); P.works = await db.byProp('works', P.p.id); toast("Couldn't save that. Check the phone has free space, then tap again."); return; }
     P.works = await db.byProp('works', P.p.id);
     toast(res.added || res.removed ? [res.added && `${res.added} added to works`, res.removed && `${res.removed} taken off`].filter(Boolean).join(', ') : 'Saved');
     after?.();
