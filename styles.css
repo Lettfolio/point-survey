@@ -857,3 +857,47 @@ input[type=date], input[type=time], input[type=datetime-local] { display: block;
 .tile b, .tile span, .card b, .stat span, .top h1, td, th { overflow-wrap: anywhere; }
 dialog { max-width: calc(100vw - 24px); box-sizing: border-box; }
 pre, code { white-space: pre-wrap; word-break: break-word; }
+/* v18: checklist issue -> works, "More" tabs */
+.chk .cw { grid-column: 1/-1; display: flex; flex-direction: column; gap: 6px; margin: 0 6px 4px 0; }
+.chk .cw-add { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; }
+.chk .cw-add select { flex: 1 1 140px; margin: 0; }
+.chk .cw-add .btn { flex: 0 1 auto; white-space: normal; text-align: left; }
+.chk .cw-in { display: inline-flex; gap: 6px; align-items: center; color: var(--ok); font-size: .88rem; font-weight: 600; width: 100%; }
+.tabs a.more { color: var(--text-2); border-style: dashed; }
+.hint.bad { color: var(--bad); }
+
+/* v18: printed reports, calmer and better spaced */
+@media print {
+  :root { color-scheme: light; }
+  html, body { background: #fff !important; }
+  @page { size: A4; margin: 16mm 15mm 18mm; @bottom-right { content: "Page " counter(page) " of " counter(pages); font: 8.5pt -apple-system, "Segoe UI", sans-serif; color: #98a2b3; } }
+  .print { font-size: 11.5px; line-height: 1.55; }
+  .print h2 { margin: 30px 0 12px; }
+  .print h3 { margin: 22px 0 8px; break-after: avoid; }
+  .print .kpis, .print .gantt, .print .ready, .print table.keep { break-inside: avoid; }
+  .print .wt thead { display: table-header-group; }
+  .print .room-sec { break-inside: auto; }
+  .print .room-sec h3, .print .room-sec .cond { break-after: avoid; }
+  .print .pgrid { break-inside: avoid; }
+}
+.print .phead { padding: 26px 26px 22px; margin-bottom: 22px; }
+.print .phead h1 { font-size: 24px; margin-bottom: 8px; }
+.print .phead .meta { display: flex; flex-wrap: wrap; gap: 4px 18px; margin-top: 10px; font-size: 11px; color: #c3d2e8; }
+.print .phead .meta b { color: #fff; font-weight: 600; }
+.print .kpis { gap: 10px; margin: 0 0 8px; }
+.print .kpi { padding: 12px 14px; }
+.print .kpi span { font-size: 20px; margin-bottom: 3px; }
+.print .two { gap: 22px; }
+.print .wt { margin: 8px 0 4px; }
+.print .wt th, .print .wt td { padding: 7px 9px; }
+.print .wt td small { color: #667085; }
+.print .toc { display: grid; grid-template-columns: 1fr 1fr; gap: 2px 22px; margin: 14px 0 4px; padding: 12px 14px; border: 1px solid #e4e7ec; border-radius: 6px; font-size: 11px; color: #344054; }
+.print .toc b { color: var(--navy); margin-right: 6px; }
+.print .room-sec { margin: 0 0 26px; padding-top: 2px; }
+.print .room-sec h3 { border-bottom: 1px solid #d0d5dd; padding-bottom: 6px; margin-top: 0; }
+.print .room-sec .cond { margin: 6px 0 8px; }
+.print .pgrid.three { gap: 8px; margin-top: 10px; }
+.print .pgrid img { border-radius: 4px; }
+.print .chip.done { background: #dcf3e6; color: #116b3c; }
+.print .pfoot { margin-top: 36px; }
+.print .wt thead th { white-space: nowrap; }
