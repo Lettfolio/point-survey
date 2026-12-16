@@ -668,7 +668,7 @@ async function renderRoom(P, rid) {
   showDims();
   form.oninput = showDims;
   form.onchange = async e => {
-    if (['length', 'width', 'height', 'areaOverride'].includes(e?.target?.name)) r.sizeOk = true; // typed on site
+    if (['length', 'width', 'areaOverride'].includes(e?.target?.name)) r.sizeOk = true; // floor size typed on site (height alone doesn't confirm the plan's length and width)
     const conv = [];
     for (const k of ['length', 'width', 'height']) { const el = form.querySelector(`[name=${k}]`); const m = el && imperialToM(el.value); if (m != null) { conv.push(`${el.value.trim()} = ${m.toFixed(2)} m`); el.value = m.toFixed(2); } }
     if (conv.length) showDims();
@@ -815,11 +815,14 @@ function condItems(r, el, v) {
 const sameItem = (w, x) => w.key === x.key && (x.key !== 'custom' || w.desc === x.desc);
 // Set one element's rating and bring the room's works in line: add what the rating needs (unless the room
 // already has it), and take away planned items an earlier rating added that nothing asks for now.
-async function setCond(P, r, el, v, rates) {
+// Taps are queued so two quick taps can't both add the same item
+let condQ = Promise.resolve();
+function setCond(...a) { const run = condQ.then(() => setCondNow(...a)); condQ = run.catch(() => {}); return run; }
+async function setCondNow(P, r, el, v, rates) {
   r.cond = { ...(r.cond || {}), [el]: v }; if (!v) delete r.cond[el];
   await db.put('rooms', r);
   const want = el => condItems(r, el, r.cond[el]);
-  const mine = P.works.filter(w => w.roomId === r.id);
+  const mine = (await db.byProp('works', P.p.id)).filter(w => w.roomId === r.id); // fresh: an earlier queued tap may have changed them
   let added = 0, removed = 0;
   for (const w of mine.filter(w => w.condKey === el && !want(el).some(x => sameItem(w, x)))) {
     if (w.status && w.status !== 'planned') continue; // quoted or done: leave it alone
@@ -3227,7 +3230,7 @@ function walkSteps(P, stage) {
 }
 const svcDone = (P, k) => !!P.utils.find(u => u.type === k)?.location || P.photos.some(p => p.utilityId === k);
 const stepDone = (P, st, stage) => st.r === SVC ? svcDone(P, st.i)
-  : st.i === 'size' ? (st.r.type === 'external' ? !!Object.keys(st.r.cond || {}).length : dims(st.r).has && !sizeFromPlan(st.r))
+  : st.i === 'size' ? (st.r.type === 'external' ? condEls(st.r).every(el => st.r.cond?.[el]) : dims(st.r).has && !sizeFromPlan(st.r))
   : P.photos.some(p => p.roomId === st.r.id && p.stage === stage && p.prompt === st.pr);
 async function renderWalk(P, rid, step) {
   const stage = walkStage(P), steps = walkSteps(P, stage), base = `#/p/${P.p.id}/walk`;
@@ -3310,7 +3313,7 @@ async function renderWalk(P, rid, step) {
     const show = () => { if (!f) return; const x = dims(Object.fromEntries(new FormData(f))); out.innerHTML = x.big ? '<span class="bad">Check the units: sizes are in metres (e.g. 3.65). This looks too big, so it is left out of totals.</span>' : x.has ? `<b>${f1(x.floor)} m²</b> · walls ${f1(x.walls)} m²${r.type === 'bedroom' && x.floor < ROOM_MIN.single ? ' · <span class="bad">below bedroom minimum</span>' : ''}` : ''; };
     show(); if (f) f.oninput = show;
     const metric = () => { if (!f) return; let c = 0; for (const k of ['length', 'width', 'height']) { const el = f.querySelector(`[name=${k}]`); const m = el && imperialToM(el.value); if (m != null) { el.value = m.toFixed(2); c++; } } if (c) { show(); toast('Converted feet and inches to metres'); } };
-    const keep = async e => { metric(); const cur = (await db.get('rooms', r.id)) || r; if (f) Object.assign(cur, Object.fromEntries(new FormData(f))); if (e?.target?.form === f) cur.sizeOk = true;
+    const keep = async e => { metric(); const cur = (await db.get('rooms', r.id)) || r; if (f) Object.assign(cur, Object.fromEntries(new FormData(f))); if (e?.target?.form === f && ['length', 'width'].includes(e.target.name)) cur.sizeOk = true;
       cur.notes = document.getElementById('wnote').value; Object.assign(r, cur); await db.put('rooms', cur); };
     if (f) f.onchange = keep; document.getElementById('wnote').onchange = keep; // saved as you go, so a voice note re-render loses nothing
     const ok = document.getElementById('wszok'); if (ok) ok.onclick = async () => { await keep(); r.sizeOk = true; await db.put('rooms', r); ok.remove(); document.querySelector('.walk .callout')?.remove(); toast('Sizes confirmed'); };
