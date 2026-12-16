@@ -487,7 +487,7 @@ async function tabOverview(P, el) {
   if (allChecks - answered > 0 && !after) go('checks', allChecks - answered, 'viewing checks not answered');
   const unpriced = Object.entries(P.p.checks || {}).filter(([k, c]) => c.s === 'issue' && CHECK_WORKS[k] && !CHECK_WORKS[k].some(x => cwHave(P, k, x))).length;
   if (unpriced) go('checks', unpriced, `flagged issue${unpriced > 1 ? 's' : ''} not in the works yet`, 'bad');
-  else if (issues) go('checks', issues, `issue${issues > 1 ? 's' : ''} flagged on the checklist`, 'bad');
+  if (issues > unpriced) go('checks', issues, `issue${issues > 1 ? 's' : ''} flagged on the checklist`, 'bad');
   if (UTILITY_TYPES.length - utilDone > 0 && tabShown(P.p, 'utilities')) go('utilities', UTILITY_TYPES.length - utilDone, `utilit${UTILITY_TYPES.length - utilDone > 1 ? 'ies' : 'y'} not located yet`);
   if (!P.works.length) go('works', '', 'Build the schedule of works', '', 'hammer');
   if (!num(P.p.price) || !P.p.deal?.gdv) go('deal', '', 'Run the deal numbers for a go / no-go', '', 'pound-sterling');
