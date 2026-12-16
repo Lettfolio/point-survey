@@ -819,7 +819,7 @@ const sameItem = (w, x) => w.key === x.key && (x.key !== 'custom' || w.desc === 
 let condQ = Promise.resolve();
 function setCond(...a) { const run = condQ.then(() => setCondNow(...a)); condQ = run.catch(() => {}); return run; }
 async function setCondNow(P, r, el, v, rates) {
-  const was = r.cond; r.cond = { ...(r.cond || {}), [el]: v }; if (!v) delete r.cond[el];
+  const was = { ...(r.cond || {}) }; r.cond = { ...(r.cond || {}), [el]: v }; if (!v) delete r.cond[el];
   try { return await condWorks(P, r, el, rates); } catch (e) { // the rating is only saved once its works are
     r.cond = was; await condWorks(P, r, el, rates).catch(() => {}); throw e; } // best effort: put the works back in line with the old rating
 }
