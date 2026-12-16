@@ -819,8 +819,10 @@ const sameItem = (w, x) => w.key === x.key && (x.key !== 'custom' || w.desc === 
 let condQ = Promise.resolve();
 function setCond(...a) { const run = condQ.then(() => setCondNow(...a)); condQ = run.catch(() => {}); return run; }
 async function setCondNow(P, r, el, v, rates) {
-  r.cond = { ...(r.cond || {}), [el]: v }; if (!v) delete r.cond[el];
-  await db.put('rooms', r);
+  const was = r.cond; r.cond = { ...(r.cond || {}), [el]: v }; if (!v) delete r.cond[el];
+  try { return await condWorks(P, r, el, rates); } catch (e) { r.cond = was; throw e; } // the rating is only saved once its works are
+}
+async function condWorks(P, r, el, rates) {
   const want = el => condItems(r, el, r.cond[el]);
   const mine = (await db.byProp('works', P.p.id)).filter(w => w.roomId === r.id); // fresh: an earlier queued tap may have changed them
   let added = 0, removed = 0;
@@ -834,6 +836,7 @@ async function setCondNow(P, r, el, v, rates) {
     if (left.some(w => sameItem(w, x))) continue;
     await addWork(P, x.key, r.id, rates, { condKey: el, ...(x.key === 'custom' ? { desc: x.desc, rate: x.rate, trade: x.trade, unit: 'item' } : {}), ...(x.qty ? { qty: x.qty } : {}) }); added++;
   }
+  await db.put('rooms', r);
   return { added, removed };
 }
 function condHtml(r) {
@@ -844,7 +847,8 @@ function bindCond(P, root, after) {
   root.querySelectorAll('[data-cel]').forEach(b => b.onclick = async () => {
     const box = b.closest('[data-room]'), r = P.rooms.find(x => x.id === box.dataset.room); if (!r) return;
     const el = b.dataset.cel, v = r.cond?.[el] === b.dataset.cv ? '' : b.dataset.cv;
-    const res = await setCond(P, r, el, v, await getRates());
+    let res; try { res = await setCond(P, r, el, v, await getRates()); }
+    catch { P.works = await db.byProp('works', P.p.id); toast("Couldn't save that. Check the phone has free space, then tap again."); return; }
     box.querySelectorAll(`[data-cel="${el}"]`).forEach(x => { const on = x.dataset.cv === v; x.className = on ? 'on ' + v : ''; x.setAttribute('aria-pressed', on); });
     P.works = await db.byProp('works', P.p.id);
     toast(res.added || res.removed ? [res.added && `${res.added} added to works`, res.removed && `${res.removed} taken off`].filter(Boolean).join(', ') : 'Saved');
