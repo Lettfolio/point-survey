@@ -147,7 +147,7 @@ const cwRate = (x, rates) => x.key === 'custom' ? x.rate : num(rates[x.key] ?? I
 // is this suggestion already in the schedule? Room items count once they're added from this check.
 function cwHave(P, k, x) {
   return P.works.some(w => w.checkKey === k && (w.key === x.key && (x.key !== 'custom' || w.desc === x.desc)))
-    || (x.auto && P.works.some(w => w.roomId && w.key === x.key && (x.auto !== 'bedrooms' || P.rooms.find(r => r.id === w.roomId)?.type === 'bedroom'))) // e.g. windows already priced room by room
+    || (x.auto && autoRooms(P, x) && P.rooms.filter(r => x.auto === 'bedrooms' ? r.type === 'bedroom' : winCount(r) > 0).every(r => P.works.some(w => w.roomId === r.id && w.key === x.key))) // e.g. windows already priced in every room that has one
     || (!x.room && P.works.some(w => (!w.roomId || ITEM[x.key]?.scope === 'ext') && (w.key === x.key && x.key !== 'custom' || (x.covers || []).includes(w.key))));
 }
 
@@ -2276,6 +2276,7 @@ async function tabDefects(P, el) {
     render();
   };
   el.querySelectorAll('[data-dact]').forEach(b => b.onclick = async () => {
+    if (b.disabled) return; b.disabled = true; // one tap at a time: a double tap can't schedule twice
     const id = b.closest('[data-did]').dataset.did, a = b.dataset.dact;
     const list = P.p.defects || [], d = list.find(x => x.id === id); if (!d) return;
     if (a === 'del') { // its works go too, unless they've been quoted or done
