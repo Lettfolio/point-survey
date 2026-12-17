@@ -2252,14 +2252,17 @@ async function tabDefects(P, el) {
   f.onsubmit = async e => {
     e.preventDefault(); const fd = Object.fromEntries(new FormData(f));
     routeState.lastEl = fd.element; routeState.lastDRoom = fd.roomId;
-    const d = { id: uid(), element: fd.element, roomId: fd.roomId || null, desc: fd.desc.trim(), sev: +fd.sev || 2, created: new Date().toISOString(), ...(num(fd.cost) > 0 ? { cost: num(fd.cost) } : {}) };
+    const d = { id: uid(), element: fd.element, roomId: fd.roomId || null, desc: fd.desc.trim(), sev: +fd.sev || 2, created: new Date().toISOString(), ...(decNum(fd.cost) > 0 ? { cost: decNum(fd.cost) } : {}) };
     if (e.submitter?.value === 'photo') {
       const files = await pickPhotos();
       if (files.length) { const pid = uid(); if (await savePhotoFiles(files.slice(0, 1), { id: pid, propertyId: P.p.id, roomId: d.roomId, stage: defaultStage(P), prompt: 'Defect: ' + d.element, caption: d.desc, defectId: d.id })) d.photoId = pid; }
     }
     let ids = [];
     if (d.sev >= 2) { ids = await scheduleDefect(P, d, await getRates()); if (ids.length) d.workIds = ids; }
-    P.p.defects = [...(P.p.defects || []), d]; await saveProp(P, ['defects']);
+    P.p.defects = [...(P.p.defects || []), d];
+    try { await saveProp(P, ['defects']); } catch (err) { // don't leave works pointing at a defect that wasn't saved
+      for (const id of ids) { const w = await db.get('works', id); if (w?.defectId === d.id) await db.del('works', id); }
+      P.p.defects = P.p.defects.filter(x => x !== d); toast("Couldn't save that. Check the phone has free space, then try again."); return render(); }
     P.works = await db.byProp('works', P.p.id);
     if (ids.length) { const t = defectWorks(P, d).reduce((s, x) => s + workQty(x, roomById[x.roomId]) * num(x.rate), 0);
       toast(defectToast(P, d, ids, t)); }
@@ -2269,8 +2272,8 @@ async function tabDefects(P, el) {
     const id = b.closest('[data-did]').dataset.did, a = b.dataset.dact;
     const list = P.p.defects || [], d = list.find(x => x.id === id); if (!d) return;
     if (a === 'del') { // its works go too, unless they've been quoted or done
-      const gone = defectWorks(P, d).filter(w => (w.defectId === d.id || w.id === d.workId) && (!w.status || w.status === 'planned')
-        && !list.some(o => o !== d && (o.workIds || []).includes(w.id))); // not works it was only linked to, or another defect also uses
+      const gone = defectWorks(P, d).filter(w => (w.defectId === d.id || w.id === d.workId) && (!w.status || w.status === 'planned') && !(P.p.builders || []).some(b => b.lines?.[w.id])
+        && !list.some(o => o !== d && (o.workIds || []).includes(w.id))); // not works it was only linked to, another defect also uses, or a builder has priced
       for (const w of gone) await db.del('works', w.id);
       P.p.defects = list.filter(x => x !== d); await saveProp(P, ['defects']); render();
       return toast(gone.length ? `Defect and ${gone.length} works item${gone.length > 1 ? 's' : ''} deleted` : 'Defect deleted', { label: 'Undo', fn: async () => { const cur = await db.get('properties', P.p.id); if (!cur) return; cur.defects = [...(cur.defects || []), d]; await db.put('properties', cur);
