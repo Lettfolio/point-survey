@@ -2269,7 +2269,8 @@ async function tabDefects(P, el) {
     const id = b.closest('[data-did]').dataset.did, a = b.dataset.dact;
     const list = P.p.defects || [], d = list.find(x => x.id === id); if (!d) return;
     if (a === 'del') { // its works go too, unless they've been quoted or done
-      const gone = defectWorks(P, d).filter(w => (w.defectId === d.id || w.id === d.workId) && (!w.status || w.status === 'planned')); // not works it was only linked to
+      const gone = defectWorks(P, d).filter(w => (w.defectId === d.id || w.id === d.workId) && (!w.status || w.status === 'planned')
+        && !list.some(o => o !== d && (o.workIds || []).includes(w.id))); // not works it was only linked to, or another defect also uses
       for (const w of gone) await db.del('works', w.id);
       P.p.defects = list.filter(x => x !== d); await saveProp(P, ['defects']); render();
       return toast(gone.length ? `Defect and ${gone.length} works item${gone.length > 1 ? 's' : ''} deleted` : 'Defect deleted', { label: 'Undo', fn: async () => { const cur = await db.get('properties', P.p.id); if (!cur) return; cur.defects = [...(cur.defects || []), d]; await db.put('properties', cur);
