@@ -2265,7 +2265,11 @@ async function tabDefects(P, el) {
       if (files.length) { const pid = uid(); if (await savePhotoFiles(files.slice(0, 1), { id: pid, propertyId: P.p.id, roomId: d.roomId, stage: defaultStage(P), prompt: 'Defect: ' + d.element, caption: d.desc, defectId: d.id })) d.photoId = pid; }
     }
     let ids = [];
-    if (d.sev >= 2) { ids = await scheduleDefect(P, d, await getRates()); if (ids.length) d.workIds = ids; }
+    if (d.sev >= 2) {
+      try { ids = await scheduleDefect(P, d, await getRates()); } catch { // a write failed partway: take back what was added
+        for (const w of await db.byProp('works', P.p.id)) if (w.defectId === d.id) await db.del('works', w.id).catch(() => {});
+        toast("Couldn't save that. Check the phone has free space, then try again."); return render(); }
+      if (ids.length) d.workIds = ids; }
     P.p.defects = [...(P.p.defects || []), d];
     try { await saveProp(P, ['defects']); } catch (err) { // don't leave works pointing at a defect that wasn't saved
       for (const id of ids) { const w = await db.get('works', id); if (w?.defectId === d.id) await db.del('works', id); }
