@@ -145,7 +145,7 @@ const cwRate = (x, rates) => x.key === 'custom' ? x.rate : num(rates[x.key] ?? I
 // is this suggestion already in the schedule? Room items count once they're added from this check.
 function cwHave(P, k, x) {
   return P.works.some(w => w.checkKey === k && (w.key === x.key && (x.key !== 'custom' || w.desc === x.desc)))
-    || (x.auto && P.works.some(w => w.roomId && w.key === x.key)) // e.g. windows already priced room by room
+    || (x.auto && P.works.some(w => w.roomId && w.key === x.key && (x.auto !== 'bedrooms' || P.rooms.find(r => r.id === w.roomId)?.type === 'bedroom'))) // e.g. windows already priced room by room
     || (!x.room && P.works.some(w => (!w.roomId || ITEM[x.key]?.scope === 'ext') && (w.key === x.key && x.key !== 'custom' || (x.covers || []).includes(w.key))));
 }
 
@@ -1197,10 +1197,10 @@ async function tabChecks(P, el) {
     const was = c.s; c.s = c.s === b.dataset.s ? '' : b.dataset.s; await saveProp(P, ['checks']);
     // an issue puts its usual fix straight into the works (and the estimate); clearing it takes off what it added and nobody has quoted or done
     if (CHECK_WORKS[k] && c.s === 'issue' && was !== 'issue') {
-      const ids = await addSuggested(P, CHECK_WORKS[k], await getRates(), { checkKey: k });
+      const ids = await addSuggested(P, CHECK_WORKS[k], await getRates(), { checkKey: k, cwAuto: true });
       if (ids.length) toast(`${ids.length} added to works`);
     } else if (CHECK_WORKS[k] && was === 'issue' && c.s !== 'issue') {
-      const mine = (await db.byProp('works', P.p.id)).filter(w => w.checkKey === k && (!w.status || w.status === 'planned'));
+      const mine = (await db.byProp('works', P.p.id)).filter(w => w.checkKey === k && w.cwAuto && (!w.status || w.status === 'planned')); // only what the tap added
       for (const w of mine) await db.del('works', w.id);
       if (mine.length) toast(`${mine.length} taken off works`);
     }
@@ -1208,7 +1208,7 @@ async function tabChecks(P, el) {
   };
   el.querySelector('#cwall')?.addEventListener('click', async () => {
     const rates = await getRates(); let n = 0;
-    for (const [k, c] of Object.entries(P.p.checks || {})) if (c.s === 'issue' && CHECK_WORKS[k]) n += (await addSuggested(P, CHECK_WORKS[k], rates, { checkKey: k })).length;
+    for (const [k, c] of Object.entries(P.p.checks || {})) if (c.s === 'issue' && CHECK_WORKS[k]) n += (await addSuggested(P, CHECK_WORKS[k], rates, { checkKey: k, cwAuto: true })).length;
     toast(n ? `${n} added to works` : 'Nothing new to add: pick a room for the rest'); render();
   });
   el.onchange = async e => {
@@ -2216,13 +2216,13 @@ function defectToast(P, d, ids, t) {
 }
 async function scheduleDefect(P, d, rates) {
   const tag = { defectId: d.id };
-  const list = num(d.cost) ? null : DEFECT_WORKS[d.element];
+  const cost = Math.max(0, num(d.cost)), list = cost ? null : DEFECT_WORKS[d.element];
   let ids = list ? await addSuggested(P, list, rates, tag, d.roomId || null) : [];
   if (!ids.length && list) { // already in the schedule (e.g. roof repairs from the standard items): link the defect to those works
     const hasRoom = list.some(x => x.room), all = await db.byProp('works', P.p.id);
     ids = all.filter(w => list.some(x => sameItem(w, x) && (d.roomId && hasRoom ? x.room && w.roomId === d.roomId : true))).map(w => w.id);
   }
-  if (!ids.length) ids = [await addWork(P, 'custom', d.roomId || null, rates, { desc: `${d.element}: ${d.desc}`, qty: 1, unit: 'item', rate: num(d.cost), trade: '', ...tag })];
+  if (!ids.length) ids = [await addWork(P, 'custom', d.roomId || null, rates, { desc: `${d.element}: ${d.desc}`, qty: 1, unit: 'item', rate: cost, trade: '', ...tag })];
   return ids;
 }
 async function tabDefects(P, el) {
@@ -2252,7 +2252,7 @@ async function tabDefects(P, el) {
   f.onsubmit = async e => {
     e.preventDefault(); const fd = Object.fromEntries(new FormData(f));
     routeState.lastEl = fd.element; routeState.lastDRoom = fd.roomId;
-    const d = { id: uid(), element: fd.element, roomId: fd.roomId || null, desc: fd.desc.trim(), sev: +fd.sev || 2, created: new Date().toISOString(), ...(num(fd.cost) ? { cost: num(fd.cost) } : {}) };
+    const d = { id: uid(), element: fd.element, roomId: fd.roomId || null, desc: fd.desc.trim(), sev: +fd.sev || 2, created: new Date().toISOString(), ...(num(fd.cost) > 0 ? { cost: num(fd.cost) } : {}) };
     if (e.submitter?.value === 'photo') {
       const files = await pickPhotos();
       if (files.length) { const pid = uid(); if (await savePhotoFiles(files.slice(0, 1), { id: pid, propertyId: P.p.id, roomId: d.roomId, stage: defaultStage(P), prompt: 'Defect: ' + d.element, caption: d.desc, defectId: d.id })) d.photoId = pid; }
