@@ -1202,13 +1202,15 @@ async function tabChecks(P, el) {
       const ids = await addSuggested(P, CHECK_WORKS[k], await getRates(), { checkKey: k, cwAuto: true });
       if (ids.length) toast(`${ids.length} added to works`);
     } else if (CHECK_WORKS[k] && was === 'issue' && c.s !== 'issue') {
-      const mine = (await db.byProp('works', P.p.id)).filter(w => w.checkKey === k && w.cwAuto && (!w.status || w.status === 'planned')); // only what the tap added
+      const mine = (await db.byProp('works', P.p.id)).filter(w => w.checkKey === k && w.cwAuto && (!w.status || w.status === 'planned') // only what the tap added,
+        && !(P.p.builders || []).some(b => b.lines?.[w.id]) && !(P.p.defects || []).some(d => (d.workIds || []).includes(w.id))); // and not priced by a builder or used by a defect
       for (const w of mine) await db.del('works', w.id);
       if (mine.length) toast(`${mine.length} taken off works`);
     }
     render();
   };
-  el.querySelector('#cwall')?.addEventListener('click', async () => {
+  el.querySelector('#cwall')?.addEventListener('click', async e => {
+    if (e.currentTarget.disabled) return; e.currentTarget.disabled = true; // one run at a time
     const rates = await getRates(); let n = 0;
     for (const [k, c] of Object.entries(P.p.checks || {})) if (c.s === 'issue' && CHECK_WORKS[k]) n += (await addSuggested(P, CHECK_WORKS[k], rates, { checkKey: k, cwAuto: true })).length;
     toast(n ? `${n} added to works` : 'Nothing new to add: pick a room for the rest'); render();
