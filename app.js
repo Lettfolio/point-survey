@@ -2218,9 +2218,9 @@ async function scheduleDefect(P, d, rates) {
   const tag = { defectId: d.id };
   const cost = Math.max(0, num(d.cost)), list = cost ? null : DEFECT_WORKS[d.element];
   let ids = list ? await addSuggested(P, list, rates, tag, d.roomId || null) : [];
-  if (!ids.length && list) { // already in the schedule (e.g. roof repairs from the standard items): link the defect to those works
+  if (list) { // also link what was already in the schedule (e.g. roof repairs from the standard items), so the card shows the full cost
     const hasRoom = list.some(x => x.room), all = await db.byProp('works', P.p.id);
-    ids = all.filter(w => list.some(x => sameItem(w, x) && (d.roomId && hasRoom ? x.room && w.roomId === d.roomId : true))).map(w => w.id);
+    ids = [...new Set([...ids, ...all.filter(w => list.some(x => sameItem(w, x) && (d.roomId && hasRoom ? x.room && w.roomId === d.roomId : true))).map(w => w.id)])];
   }
   if (!ids.length) ids = [await addWork(P, 'custom', d.roomId || null, rates, { desc: `${d.element}: ${d.desc}`, qty: 1, unit: 'item', rate: cost, trade: '', ...tag })];
   return ids;
