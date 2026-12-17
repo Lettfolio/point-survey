@@ -117,7 +117,9 @@ const winCount = r => r.windows != null && String(r.windows).trim() !== '' ? Mat
 // Put suggested works in the schedule, skipping anything already there. room items go in the given room, or for
 // auto items in every room with a window (or every bedroom); room items with no room can't be placed and are skipped.
 // Returns the ids of the works added.
-async function addSuggested(P, list, rates, tag = {}, roomId = null) {
+let suggQ = Promise.resolve(); // runs one at a time, so two quick taps can't both add the same item
+function addSuggested(...a) { const run = suggQ.then(() => addSuggestedNow(...a)); suggQ = run.catch(() => {}); return run; }
+async function addSuggestedNow(P, list, rates, tag = {}, roomId = null) {
   const have = await db.byProp('works', P.p.id), ids = [];
   const hasRoomItems = list.some(x => x.room);
   for (const x of list) {
