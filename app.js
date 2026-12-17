@@ -2210,12 +2210,19 @@ const openDefects = P => (P.p.defects || []).filter(d => !d.done);
 const defectWorks = (P, d) => P.works.filter(w => w.defectId === d.id || w.id === d.workId || (d.workIds || []).includes(w.id));
 // Put a defect's fix in the schedule: the cost typed for it, else the usual works for its element at your rates,
 // else one line to price in Works. Returns the ids added.
+function defectToast(P, d, ids, t) {
+  const n = P.works.filter(w => ids.includes(w.id) && w.defectId === d.id).length;
+  return !t ? 'Added to works: set its price there' : n ? `${n} added to works · ${gbp(t)}` : `Already in the works · ${gbp(t)}`;
+}
 async function scheduleDefect(P, d, rates) {
   const tag = { defectId: d.id };
   const list = num(d.cost) ? null : DEFECT_WORKS[d.element];
   let ids = list ? await addSuggested(P, list, rates, tag, d.roomId || null) : [];
-  if (!ids.length && !(list && (await db.byProp('works', P.p.id)).some(w => list.some(x => sameItem(w, x) && (!d.roomId || w.roomId === d.roomId)))))
-    ids = [await addWork(P, 'custom', d.roomId || null, rates, { desc: `${d.element}: ${d.desc}`, qty: 1, unit: 'item', rate: num(d.cost), trade: '', ...tag })];
+  if (!ids.length && list) { // already in the schedule (e.g. roof repairs from the standard items): link the defect to those works
+    const hasRoom = list.some(x => x.room), all = await db.byProp('works', P.p.id);
+    ids = all.filter(w => list.some(x => sameItem(w, x) && (d.roomId && hasRoom ? x.room && w.roomId === d.roomId : true))).map(w => w.id);
+  }
+  if (!ids.length) ids = [await addWork(P, 'custom', d.roomId || null, rates, { desc: `${d.element}: ${d.desc}`, qty: 1, unit: 'item', rate: num(d.cost), trade: '', ...tag })];
   return ids;
 }
 async function tabDefects(P, el) {
@@ -2255,23 +2262,23 @@ async function tabDefects(P, el) {
     P.p.defects = [...(P.p.defects || []), d]; await saveProp(P, ['defects']);
     P.works = await db.byProp('works', P.p.id);
     if (ids.length) { const t = defectWorks(P, d).reduce((s, x) => s + workQty(x, roomById[x.roomId]) * num(x.rate), 0);
-      toast(t ? `${ids.length} added to works · ${gbp(t)}` : 'Added to works: set its price there'); }
+      toast(defectToast(P, d, ids, t)); }
     render();
   };
   el.querySelectorAll('[data-dact]').forEach(b => b.onclick = async () => {
     const id = b.closest('[data-did]').dataset.did, a = b.dataset.dact;
     const list = P.p.defects || [], d = list.find(x => x.id === id); if (!d) return;
     if (a === 'del') { // its works go too, unless they've been quoted or done
-      const gone = defectWorks(P, d).filter(w => !w.status || w.status === 'planned');
+      const gone = defectWorks(P, d).filter(w => (w.defectId === d.id || w.id === d.workId) && (!w.status || w.status === 'planned')); // not works it was only linked to
       for (const w of gone) await db.del('works', w.id);
       P.p.defects = list.filter(x => x !== d); await saveProp(P, ['defects']); render();
       return toast(gone.length ? `Defect and ${gone.length} works item${gone.length > 1 ? 's' : ''} deleted` : 'Defect deleted', { label: 'Undo', fn: async () => { const cur = await db.get('properties', P.p.id); if (!cur) return; cur.defects = [...(cur.defects || []), d]; await db.put('properties', cur);
         for (const w of gone) { const { updatedAt, ...rest } = w; await db.put('works', rest); } render(); } }); }
     if (a === 'done') { d.done = true; d.doneAt = new Date().toISOString(); }
     if (a === 'reopen') { d.done = false; }
-    if (a === 'sched') { const ids = await scheduleDefect(P, d, await getRates()); d.workIds = [...(d.workIds || []), ...ids];
+    if (a === 'sched') { const ids = await scheduleDefect(P, d, await getRates()); d.workIds = [...new Set([...(d.workIds || []), ...ids])];
       P.works = await db.byProp('works', P.p.id); const t = defectWorks(P, d).reduce((s, x) => s + workQty(x, roomById[x.roomId]) * num(x.rate), 0);
-      toast(!ids.length ? 'Already in the works' : t ? `${ids.length} added to works · ${gbp(t)}` : 'Added to the schedule: set its price in Works'); }
+      toast(defectToast(P, d, ids, t)); }
     await saveProp(P, ['defects']); render();
   });
   bindViewer(P);
