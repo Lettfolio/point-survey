@@ -63,7 +63,7 @@ const ICONS = {
 const ic = (name, cls = '') => `<svg class="ic ${cls}" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${ICONS[name] || ''}</svg>`;
 
 const $app = document.getElementById('app');
-const APP_VERSION = '19'; // fallback only: the version shown comes from sw.js (VERSION), the one place to bump
+const APP_VERSION = '20'; // fallback only: the version shown comes from sw.js (VERSION), the one place to bump
 // Ask the running service worker for its VERSION ('ps-v19' -> '19'); falls back when there is none
 function swVersion() {
   const c = navigator.serviceWorker?.controller; if (!c) return Promise.resolve(APP_VERSION);
@@ -92,17 +92,66 @@ const CHECK_WORKS = {
   'Services|Consumer unit type (RCD? old fuse wire?)': [{ key: 'cu', covers: ['rewire'] }],
   'Services|Lead or old galvanised pipework': [{ key: 'custom', desc: 'Replace lead water main and old pipework', rate: 1200, trade: 'Plumber' }],
   'Services|Drains run freely': [{ key: 'custom', desc: 'Drain survey (CCTV) and clear', rate: 250, trade: 'Drainage' }],
-  'Windows and doors|Window condition (uPVC / timber / single glazed)': [{ key: 'window', room: true }],
+  'Windows and doors|Window condition (uPVC / timber / single glazed)': [{ key: 'window', room: true, auto: 'windows' }],
   'Windows and doors|Front and rear door security': [{ key: 'frontdoor' }, { key: 'backdoor' }],
-  'Windows and doors|Fire escape windows in bedrooms': [{ key: 'window', room: true }],
+  'Windows and doors|Fire escape windows in bedrooms': [{ key: 'window', room: true, auto: 'bedrooms' }],
 };
+// A logged defect -> the works that usually fix it. Elements not listed go in as one line at the cost typed (or unpriced).
+const DEFECT_WORKS = {
+  'Roof': [{ key: 'roof' }],
+  'Chimney': [{ key: 'chimney' }],
+  'Gutters and downpipes': [{ key: 'gutters' }],
+  'External walls and pointing': [{ key: 'repoint', qty: 10 }],
+  'Lintels and structure': [{ key: 'lintel' }],
+  'Windows and doors': [{ key: 'window', room: true, auto: 'windows' }, { key: 'frontdoor' }, { key: 'backdoor' }],
+  'Damp': [{ key: 'hackoff', room: true }],
+  'Floors and joists': [{ key: 'subfloor', room: true }],
+  'Heating and gas': [{ key: 'boiler' }],
+  'Kitchen': [{ key: 'kitchen', room: true }],
+  'Bathroom': [{ key: 'bathroom', room: true }],
+  'Yard, walls and paths': [{ key: 'yard' }],
+};
+// Rooms that have windows, and how many: the count typed on the room, else 1 for rooms that usually have one
+const WIN_TYPES = ['living', 'bedroom', 'kitchen', 'bathroom'];
+const winCount = r => r.windows != null && String(r.windows).trim() !== '' ? Math.max(0, Math.round(num(r.windows))) : WIN_TYPES.includes(r.type) ? 1 : 0;
+// Put suggested works in the schedule, skipping anything already there. room items go in the given room, or for
+// auto items in every room with a window (or every bedroom); room items with no room can't be placed and are skipped.
+// Returns the ids of the works added.
+async function addSuggested(P, list, rates, tag = {}, roomId = null) {
+  const have = await db.byProp('works', P.p.id), ids = [];
+  const hasRoomItems = list.some(x => x.room);
+  for (const x of list) {
+    const extra = { ...tag, ...(x.key === 'custom' ? { desc: x.desc, rate: x.rate, trade: x.trade, unit: 'item' } : {}), ...(x.qty ? { qty: x.qty } : {}) };
+    if (x.room) {
+      const rooms = roomId ? P.rooms.filter(r => r.id === roomId) : x.auto ? P.rooms.filter(r => x.auto === 'bedrooms' ? r.type === 'bedroom' : winCount(r) > 0) : [];
+      for (const r of rooms) {
+        if (have.some(w => w.roomId === r.id && sameItem(w, x))) continue;
+        const n = x.key === 'window' ? Math.max(1, winCount(r)) : 0;
+        const id = await addWork(P, x.key, r.id, rates, { ...extra, ...(n > 1 ? { qty: n } : {}) });
+        ids.push(id); have.push({ id, roomId: r.id, key: x.key, desc: x.desc });
+      }
+    } else {
+      if (roomId && hasRoomItems) continue; // a defect in one room: only that room's items
+      if (have.some(w => sameItem(w, x) || (x.covers || []).includes(w.key))) continue;
+      const rid = ITEM[x.key]?.scope === 'ext' ? P.rooms.find(r => r.type === 'external')?.id || null : null;
+      const id = await addWork(P, x.key, rid, rates, extra);
+      ids.push(id); have.push({ id, roomId: rid, key: x.key, desc: x.desc });
+    }
+  }
+  return ids;
+}
 const cwLabel = x => x.desc || ITEM[x.key]?.desc || x.key;
 const cwRate = (x, rates) => x.key === 'custom' ? x.rate : num(rates[x.key] ?? ITEM[x.key]?.rate);
 // is this suggestion already in the schedule? Room items count once they're added from this check.
 function cwHave(P, k, x) {
   return P.works.some(w => w.checkKey === k && (w.key === x.key && (x.key !== 'custom' || w.desc === x.desc)))
-    || (!x.room && P.works.some(w => !w.roomId && (w.key === x.key && x.key !== 'custom' || (x.covers || []).includes(w.key))));
+    || (x.auto && P.works.some(w => w.roomId && w.key === x.key)) // e.g. windows already priced room by room
+    || (!x.room && P.works.some(w => (!w.roomId || ITEM[x.key]?.scope === 'ext') && (w.key === x.key && x.key !== 'custom' || (x.covers || []).includes(w.key))));
 }
+
+const unpricedIssues = P => Object.entries(P.p.checks || {}).filter(([k, c]) => c.s === 'issue' && CHECK_WORKS[k] && !CHECK_WORKS[k].some(x => cwHave(P, k, x))).length;
+// flagged issues the app can price in one tap (the rest need a room picking)
+const autoIssues = P => Object.entries(P.p.checks || {}).filter(([k, c]) => c.s === 'issue' && CHECK_WORKS[k] && CHECK_WORKS[k].some(x => (!x.room || x.auto) && !cwHave(P, k, x))).length;
 
 // ---------- helpers ----------
 const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
@@ -494,8 +543,9 @@ async function tabOverview(P, el) {
   if (planSized) go('walk', planSized, `room size${planSized > 1 ? 's' : ''} still from the agent's plan: confirm on site`);
   if (missing) go('rooms', missing, `${STAGE_WORD[pStage]} photo${missing > 1 ? 's' : ''} still to take`);
   if (allChecks - answered > 0 && !after) go('checks', allChecks - answered, 'viewing checks not answered');
-  const unpriced = Object.entries(P.p.checks || {}).filter(([k, c]) => c.s === 'issue' && CHECK_WORKS[k] && !CHECK_WORKS[k].some(x => cwHave(P, k, x))).length;
+  const unpriced = unpricedIssues(P);
   if (unpriced) go('checks', unpriced, `flagged issue${unpriced > 1 ? 's' : ''} not in the works yet`, 'bad');
+  { const nd = openDefects(P).filter(d => d.sev >= 2 && !defectWorks(P, d).length).length; if (nd) go('defects', nd, `defect${nd > 1 ? 's' : ''} not in the works yet`, 'bad'); }
   if (issues > unpriced) go('checks', issues, `issue${issues > 1 ? 's' : ''} flagged on the checklist`, 'bad');
   if (UTILITY_TYPES.length - utilDone > 0 && tabShown(P.p, 'utilities')) go('utilities', UTILITY_TYPES.length - utilDone, `utilit${UTILITY_TYPES.length - utilDone > 1 ? 'ies' : 'y'} not located yet`);
   if (!P.works.length) go('works', '', 'Build the schedule of works', '', 'hammer');
@@ -1112,6 +1162,7 @@ async function tabChecks(P, el) {
   el.innerHTML = `<h3>Viewing checklist <small class="muted">${done} of ${tot} answered</small></h3>
   <div class="meter ${done === tot ? 'done' : ''}" style="margin:0 0 10px"><i style="width:${Math.round(done / tot * 100)}%"></i></div>
   <p class="hint">Mark each one fine, issue or not applicable. Add a note to anything flagged: it goes into the reports.</p>
+  ${autoIssues(P) ? `<button class="btn primary block" id="cwall">${ic('plus', 's')} Add works for ${autoIssues(P)} flagged issue${autoIssues(P) > 1 ? 's' : ''} not priced</button>` : ''}
   <div class="seg" id="chkf">${[['all', 'All'], ['todo', `Not answered (${tot - done})`], ['issues', `Issues (${nIss})`]].map(([k, l]) => `<button data-v="${k}" class="${(routeState.chk || 'all') === k ? 'on' : ''}">${l}</button>`).join('')}</div>
   ${VIEWING_CHECKS.map(([grp, items]) => { const its = items.filter(it => show(grp + '|' + it, checks[grp + '|' + it] || {})); return its.length ? `<h4>${grp}</h4>${its.map(it => { const k = grp + '|' + it, c = checks[k] || {};
     return `<div class="chk ${c.s || ''}" data-k="${esc(k)}"><span>${esc(it)}</span><div class="tri" role="group" aria-label="${esc(it)}">${[['ok', ic('check'), 'Fine'], ['issue', ic('triangle-alert'), 'Issue'], ['na', '<b>N/A</b>', 'Not applicable']].map(([s, l, a]) => `<button data-s="${s}" class="${c.s === s ? 'on' : ''}" aria-label="${a}" aria-pressed="${c.s === s}">${l}</button>`).join('')}</div>
@@ -1143,8 +1194,23 @@ async function tabChecks(P, el) {
     chkKeep.add(b.closest('[data-k]')?.dataset.k); // keep the row on screen while filtered, so a note can be added
     const checks = P.p.checks || (P.p.checks = {}); // P.p is replaced on each save, so look the objects up afresh
     const k = b.closest('[data-k]').dataset.k; const c = checks[k] || (checks[k] = {});
-    c.s = c.s === b.dataset.s ? '' : b.dataset.s; await saveProp(P, ['checks']); render();
+    const was = c.s; c.s = c.s === b.dataset.s ? '' : b.dataset.s; await saveProp(P, ['checks']);
+    // an issue puts its usual fix straight into the works (and the estimate); clearing it takes off what it added and nobody has quoted or done
+    if (CHECK_WORKS[k] && c.s === 'issue' && was !== 'issue') {
+      const ids = await addSuggested(P, CHECK_WORKS[k], await getRates(), { checkKey: k });
+      if (ids.length) toast(`${ids.length} added to works`);
+    } else if (CHECK_WORKS[k] && was === 'issue' && c.s !== 'issue') {
+      const mine = (await db.byProp('works', P.p.id)).filter(w => w.checkKey === k && (!w.status || w.status === 'planned'));
+      for (const w of mine) await db.del('works', w.id);
+      if (mine.length) toast(`${mine.length} taken off works`);
+    }
+    render();
   };
+  el.querySelector('#cwall')?.addEventListener('click', async () => {
+    const rates = await getRates(); let n = 0;
+    for (const [k, c] of Object.entries(P.p.checks || {})) if (c.s === 'issue' && CHECK_WORKS[k]) n += (await addSuggested(P, CHECK_WORKS[k], rates, { checkKey: k })).length;
+    toast(n ? `${n} added to works` : 'Nothing new to add: pick a room for the rest'); render();
+  });
   el.onchange = async e => {
     const checks = P.p.checks || (P.p.checks = {}), comp = P.p.compliance || (P.p.compliance = {});
     const row = e.target.closest('[data-k]');
@@ -2141,22 +2207,35 @@ async function tabLet(P, el) {
 const ELEMENTS = ['Roof', 'Chimney', 'Gutters and downpipes', 'External walls and pointing', 'Lintels and structure', 'Windows and doors', 'Damp', 'Floors and joists', 'Walls and ceilings (inside)', 'Stairs', 'Electrics', 'Heating and gas', 'Plumbing and drainage', 'Kitchen', 'Bathroom', 'Fire safety', 'Yard, walls and paths', 'Other'];
 const SEV = { 3: ['Urgent', 'Serious or urgent: repair, replace or investigate now'], 2: ['Repair', 'Needs repair or replacing, not urgent'], 1: ['Monitor', 'No repair needed now: keep an eye on it'] };
 const openDefects = P => (P.p.defects || []).filter(d => !d.done);
+const defectWorks = (P, d) => P.works.filter(w => w.defectId === d.id || w.id === d.workId || (d.workIds || []).includes(w.id));
+// Put a defect's fix in the schedule: the cost typed for it, else the usual works for its element at your rates,
+// else one line to price in Works. Returns the ids added.
+async function scheduleDefect(P, d, rates) {
+  const tag = { defectId: d.id };
+  const list = num(d.cost) ? null : DEFECT_WORKS[d.element];
+  let ids = list ? await addSuggested(P, list, rates, tag, d.roomId || null) : [];
+  if (!ids.length && !(list && (await db.byProp('works', P.p.id)).some(w => list.some(x => sameItem(w, x) && (!d.roomId || w.roomId === d.roomId)))))
+    ids = [await addWork(P, 'custom', d.roomId || null, rates, { desc: `${d.element}: ${d.desc}`, qty: 1, unit: 'item', rate: num(d.cost), trade: '', ...tag })];
+  return ids;
+}
 async function tabDefects(P, el) {
   const D = P.p.defects || [];
   const room = id => P.rooms.find(r => r.id === id)?.name || 'Whole house';
   const byEl = ELEMENTS.map(e => [e, D.filter(d => d.element === e).sort((a, b) => (b.sev - a.sev) || a.created.localeCompare(b.created))]).filter(([, l]) => l.length);
-  const card = d => { const ph = P.photos.find(p => p.id === d.photoId), w = P.works.find(x => x.id === d.workId);
+  const roomById = Object.fromEntries(P.rooms.map(r => [r.id, r]));
+  const card = d => { const ph = P.photos.find(p => p.id === d.photoId), ws = defectWorks(P, d), w = ws[0], cost = ws.reduce((s, x) => s + workQty(x, roomById[x.roomId]) * num(x.rate), 0);
     return `<div class="card snag sev${d.sev} ${d.done ? 'done' : ''}" data-did="${d.id}">${ph ? `<img src="${photoUrl(ph)}" data-view="${ph.id}" alt="">` : ''}
       <div class="snag-b"><b><span class="sevb s${d.sev}">${d.sev}</span> ${esc(d.desc)}</b><div class="muted">${esc(room(d.roomId))} · ${SEV[d.sev][0]} · ${dmy(d.created)}</div>
-      ${w ? `<div class="tags"><span class="tag ok">${ic('hammer')}In schedule: ${esc(w.desc)}</span></div>` : ''}
+      ${w ? `<div class="tags"><span class="tag ${cost ? 'ok' : 'warn'}">${ic('hammer')}${ws.length > 1 ? `In schedule: ${ws.length} items` : `In schedule: ${esc(w.desc)}`}${cost ? ` · ${gbp(cost)}` : ': set its price in Works'}</span></div>` : ''}
       <div class="btnrow">${w ? '' : `<button class="btn small primary" data-dact="sched">${ic('plus', 's')} Add to schedule</button>`}${d.done ? `<span class="tag ok">${ic('check')}Dealt with ${dmy(d.doneAt)}</span><button class="btn small" data-dact="reopen">Reopen</button>` : `<button class="btn small" data-dact="done">Dealt with</button>`}<button class="x" data-dact="del" aria-label="Delete defect">${ic('trash-2')}</button></div></div></div>`; };
   const n3 = openDefects(P).filter(d => d.sev === 3).length;
-  el.innerHTML = `<p class="hint">Log what's wrong with the building as you survey it, element by element. 3 = urgent, 2 = repair, 1 = monitor. They print in the builder pack and owner report, and one tap puts a defect in the schedule of works to be priced.</p>
-  ${D.length ? `<div class="stats"><div class="stat ${n3 ? 'bad' : ''}"><span>${n3}</span>urgent open</div><div class="stat"><span>${openDefects(P).length}</span>open in total</div><div class="stat"><span>${D.filter(d => d.workId).length}</span>in the schedule</div></div>` : ''}
+  el.innerHTML = `<p class="hint">Log what's wrong with the building as you survey it, element by element. 3 = urgent, 2 = repair, 1 = monitor. Urgent and repair defects go straight into the schedule of works and the estimate, at the cost you type or your usual rates. They print in the builder pack and owner report.</p>
+  ${D.length ? `<div class="stats"><div class="stat ${n3 ? 'bad' : ''}"><span>${n3}</span>urgent open</div><div class="stat"><span>${openDefects(P).length}</span>open in total</div><div class="stat"><span>${D.filter(d => defectWorks(P, d).length).length}</span>in the schedule</div></div>` : ''}
   <form id="dff" class="form inline">
     <div class="row2"><select name="element" aria-label="Element">${ELEMENTS.map(e => `<option ${routeState.lastEl === e ? 'selected' : ''}>${e}</option>`).join('')}</select>
     <select name="roomId" aria-label="Room"><option value="">Whole house</option>${P.rooms.map(r => `<option value="${r.id}" ${routeState.lastDRoom === r.id ? 'selected' : ''}>${esc(r.name)}</option>`).join('')}</select></div>
     <input name="desc" placeholder="What's wrong? e.g. slipped slates rear pitch, cracked lintel over back door" required>
+    <input name="cost" inputmode="decimal" placeholder="Cost £ (optional, else your rates)" aria-label="Cost to fix">
     <div class="seg sevseg" role="radiogroup" aria-label="Severity">${[3, 2, 1].map(k => `<label><input type="radio" name="sev" value="${k}" ${k === 2 ? 'checked' : ''}><span>${k} ${SEV[k][0]}</span></label>`).join('')}</div>
     <div class="btnrow grow"><button class="btn primary" name="act" value="photo">${ic('camera')} Add with photo</button><button class="btn" name="act" value="nophoto">Add without</button></div>
   </form>
@@ -2166,21 +2245,33 @@ async function tabDefects(P, el) {
   f.onsubmit = async e => {
     e.preventDefault(); const fd = Object.fromEntries(new FormData(f));
     routeState.lastEl = fd.element; routeState.lastDRoom = fd.roomId;
-    const d = { id: uid(), element: fd.element, roomId: fd.roomId || null, desc: fd.desc.trim(), sev: +fd.sev || 2, created: new Date().toISOString() };
+    const d = { id: uid(), element: fd.element, roomId: fd.roomId || null, desc: fd.desc.trim(), sev: +fd.sev || 2, created: new Date().toISOString(), ...(num(fd.cost) ? { cost: num(fd.cost) } : {}) };
     if (e.submitter?.value === 'photo') {
       const files = await pickPhotos();
       if (files.length) { const pid = uid(); if (await savePhotoFiles(files.slice(0, 1), { id: pid, propertyId: P.p.id, roomId: d.roomId, stage: defaultStage(P), prompt: 'Defect: ' + d.element, caption: d.desc, defectId: d.id })) d.photoId = pid; }
     }
-    P.p.defects = [...(P.p.defects || []), d]; await saveProp(P, ['defects']); render();
+    let ids = [];
+    if (d.sev >= 2) { ids = await scheduleDefect(P, d, await getRates()); if (ids.length) d.workIds = ids; }
+    P.p.defects = [...(P.p.defects || []), d]; await saveProp(P, ['defects']);
+    P.works = await db.byProp('works', P.p.id);
+    if (ids.length) { const t = defectWorks(P, d).reduce((s, x) => s + workQty(x, roomById[x.roomId]) * num(x.rate), 0);
+      toast(t ? `${ids.length} added to works · ${gbp(t)}` : 'Added to works: set its price there'); }
+    render();
   };
   el.querySelectorAll('[data-dact]').forEach(b => b.onclick = async () => {
     const id = b.closest('[data-did]').dataset.did, a = b.dataset.dact;
     const list = P.p.defects || [], d = list.find(x => x.id === id); if (!d) return;
-    if (a === 'del') { P.p.defects = list.filter(x => x !== d); await saveProp(P, ['defects']); render();
-      return toast('Defect deleted', { label: 'Undo', fn: async () => { const cur = await db.get('properties', P.p.id); if (!cur) return; cur.defects = [...(cur.defects || []), d]; await db.put('properties', cur); render(); } }); }
+    if (a === 'del') { // its works go too, unless they've been quoted or done
+      const gone = defectWorks(P, d).filter(w => !w.status || w.status === 'planned');
+      for (const w of gone) await db.del('works', w.id);
+      P.p.defects = list.filter(x => x !== d); await saveProp(P, ['defects']); render();
+      return toast(gone.length ? `Defect and ${gone.length} works item${gone.length > 1 ? 's' : ''} deleted` : 'Defect deleted', { label: 'Undo', fn: async () => { const cur = await db.get('properties', P.p.id); if (!cur) return; cur.defects = [...(cur.defects || []), d]; await db.put('properties', cur);
+        for (const w of gone) { const { updatedAt, ...rest } = w; await db.put('works', rest); } render(); } }); }
     if (a === 'done') { d.done = true; d.doneAt = new Date().toISOString(); }
     if (a === 'reopen') { d.done = false; }
-    if (a === 'sched') { const rates = await getRates(); d.workId = await addWork(P, 'custom', d.roomId || null, rates, { desc: `${d.element}: ${d.desc}`, qty: 1, unit: 'item', rate: 0, trade: '', defectId: d.id }); toast('Added to the schedule: set its price in Works'); }
+    if (a === 'sched') { const ids = await scheduleDefect(P, d, await getRates()); d.workIds = [...(d.workIds || []), ...ids];
+      P.works = await db.byProp('works', P.p.id); const t = defectWorks(P, d).reduce((s, x) => s + workQty(x, roomById[x.roomId]) * num(x.rate), 0);
+      toast(!ids.length ? 'Already in the works' : t ? `${ids.length} added to works · ${gbp(t)}` : 'Added to the schedule: set its price in Works'); }
     await saveProp(P, ['defects']); render();
   });
   bindViewer(P);
