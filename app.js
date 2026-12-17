@@ -151,7 +151,8 @@ function cwHave(P, k, x) {
 
 const unpricedIssues = P => Object.entries(P.p.checks || {}).filter(([k, c]) => c.s === 'issue' && CHECK_WORKS[k] && !CHECK_WORKS[k].some(x => cwHave(P, k, x))).length;
 // flagged issues the app can price in one tap (the rest need a room picking)
-const autoIssues = P => Object.entries(P.p.checks || {}).filter(([k, c]) => c.s === 'issue' && CHECK_WORKS[k] && CHECK_WORKS[k].some(x => (!x.room || x.auto) && !cwHave(P, k, x))).length;
+const autoRooms = (P, x) => P.rooms.some(r => x.auto === 'bedrooms' ? r.type === 'bedroom' : winCount(r) > 0);
+const autoIssues = P => Object.entries(P.p.checks || {}).filter(([k, c]) => c.s === 'issue' && CHECK_WORKS[k] && CHECK_WORKS[k].some(x => (!x.room || (x.auto && autoRooms(P, x))) && !cwHave(P, k, x))).length;
 
 // ---------- helpers ----------
 const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
@@ -1186,7 +1187,8 @@ async function tabChecks(P, el) {
         if (P.works.some(w => w.checkKey === k && w.key === x.key && w.roomId === roomId)) { toast('Already in the works for that room'); return; } }
       else if (ITEM[x.key]?.scope === 'ext') roomId = P.rooms.find(r => r.type === 'external')?.id || null;
       chkKeep.add(k);
-      const extra = { checkKey: k, ...(x.key === 'custom' ? { desc: x.desc, rate: x.rate, trade: x.trade, unit: 'item' } : {}), ...(x.qty ? { qty: x.qty } : {}) };
+      const wn = x.key === 'window' && roomId ? winCount(P.rooms.find(r => r.id === roomId) || {}) : 0;
+      const extra = { checkKey: k, ...(x.key === 'custom' ? { desc: x.desc, rate: x.rate, trade: x.trade, unit: 'item' } : {}), ...(x.qty ? { qty: x.qty } : wn > 1 ? { qty: wn } : {}) };
       await addWork(P, x.key, roomId, rates, extra);
       toast(`Added to works: ${cwLabel(x)}`); render(); return;
     }
@@ -2274,8 +2276,9 @@ async function tabDefects(P, el) {
     if (a === 'del') { // its works go too, unless they've been quoted or done
       const gone = defectWorks(P, d).filter(w => (w.defectId === d.id || w.id === d.workId) && (!w.status || w.status === 'planned') && !(P.p.builders || []).some(b => b.lines?.[w.id])
         && !list.some(o => o !== d && (o.workIds || []).includes(w.id))); // not works it was only linked to, another defect also uses, or a builder has priced
+      P.p.defects = list.filter(x => x !== d); await saveProp(P, ['defects']); // save first: if this fails the works are untouched
       for (const w of gone) await db.del('works', w.id);
-      P.p.defects = list.filter(x => x !== d); await saveProp(P, ['defects']); render();
+      render();
       return toast(gone.length ? `Defect and ${gone.length} works item${gone.length > 1 ? 's' : ''} deleted` : 'Defect deleted', { label: 'Undo', fn: async () => { const cur = await db.get('properties', P.p.id); if (!cur) return; cur.defects = [...(cur.defects || []), d]; await db.put('properties', cur);
         for (const w of gone) { const { updatedAt, ...rest } = w; await db.put('works', rest); } render(); } }); }
     if (a === 'done') { d.done = true; d.doneAt = new Date().toISOString(); }
