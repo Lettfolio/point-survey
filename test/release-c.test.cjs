@@ -43,11 +43,13 @@ let b;
   await pg.fill(`details[data-tr="${bid}"] [data-bt="${tr[0]}"]`, '5000'); await pg.dispatchEvent(`details[data-tr="${bid}"] [data-bt="${tr[0]}"]`, 'change'); await pg.waitForTimeout(800);
   const pb = (await prop()).builders.find(x => x.id === bid);
   ok('trade price saves and the By trade table shows', pb.trades?.[tr[0]] === 5000 && /By trade/.test(await body()), pb.trades);
-  ok('builder total comes from trade prices', /by trade, partial/.test(await pg.$eval('.cmpq', t => t.textContent)) || tr.length === 1);
+  const vf = 1 + ([5, 20].includes(+pb.vat) ? +pb.vat : 0) / 100, want = '£' + Math.round(5000 * vf).toLocaleString('en-GB');
+  const totCell = await pg.$eval('.cmpq tr.tot', (r, i) => r.children[i].textContent, 2 + (await prop()).builders.findIndex(x => x.id === bid));
+  ok('builder total comes from trade prices', totCell.startsWith(want) && /by trade/.test(totCell), { totCell, want });
 
   // update rates from the chosen builder's line prices
   p = await prop(); const ws = await pg.evaluate(async pid => { const { db } = await import('/db.js'); return db.byProp('works', pid); }, pid);
-  const pw = ws.find(w => w.key === 'paint' && w.roomId) || ws.find(w => w.key && w.roomId);
+  const pw = ws.find(w => w.roomId && w.qtyMode !== 'auto' && +w.qty > 0 && w.key !== 'custom'); // quantity typed, so price ÷ qty is known here
   const lines = { [pw.id]: { p: 9999, s: 'inc' } };
   await patch({ builders: p.builders.map(x => x.id === p.contractor ? { ...x, lump: '', lines } : x) });
   await go('builders');
@@ -55,7 +57,9 @@ let b;
   const rq = await pg.$$eval('#rqf label.tick', xs => xs.length);
   await pg.click('#rqf .btn.primary'); await pg.waitForTimeout(600);
   const rates = await pg.evaluate(async () => { const { db } = await import('/db.js'); return (await db.get('settings', 'rates'))?.values || {}; });
-  ok('rates update from the quote after review', rq === 1 && rates[pw.key] > 0, { rq, rate: rates[pw.key] });
+  const q = +pw.qty;
+  const pv = (await prop()).builders.find(x => x.id === p.contractor), vf2 = 1 + ([5, 20].includes(+pv.vat) ? +pv.vat : 0) / 100;
+  ok('rates update from the quote after review', rq === 1 && Math.abs(rates[pw.key] - 9999 * vf2 / q) < 0.02, { rq, rate: rates[pw.key], q });
 
   // works status labels
   await go('works');
@@ -81,7 +85,7 @@ let b;
   ok('let stage: last group is "Let" with Tenancy first', nav.includes('Let') && T[0] === 'Tenancy', { nav, T });
   await pg.click('#tenendb'); await pg.waitForTimeout(700);
   p = await prop();
-  ok('end tenancy archives and clears', p.pastTen?.length === 1 && p.pastTen[0].tenants === 'A Tenant' && !p.tenancy.tenants && /^2032/.test(p.pastTen[0].deleteAfter), p.pastTen);
+  ok('end tenancy archives and clears', p.pastTen?.length === 1 && p.pastTen[0].tenants === 'A Tenant' && !p.tenancy.tenants && p.pastTen[0].deleteAfter?.startsWith(String(new Date().getFullYear() + 6)), p.pastTen);
 
   // portfolio: owned rows show net a month, not max bid
   await patch({ status: 'let', tenancy: { tenants: 'B', rent: 950, docs: {} } });
@@ -91,6 +95,7 @@ let b;
   await pg.reload(); await pg.waitForTimeout(800);
   await pg.click('[data-hv=numbers]'); await pg.waitForTimeout(800);
   ok('portfolio shows net a month for owned', /net a month/.test(await body()));
+  ok('let rent a year uses the tenancy rent (£950 x 12)', /£11,400\s*rent a year/.test(await body()), (await body()).match(/£[\d,]+\s*rent a year/)?.[0]);
 
   // per-property backup
   await pg.goto(U + '#/settings'); await pg.waitForTimeout(900);
