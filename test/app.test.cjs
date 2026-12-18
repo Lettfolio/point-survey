@@ -21,7 +21,7 @@ let b;
   const setD = async (k, v) => { await pg.fill(`[data-d=${k}]`, String(v)); await pg.dispatchEvent(`[data-d=${k}]`, 'change'); await pg.waitForTimeout(300); };
 
   // every tab and print view opens without errors
-  for (const t of ['overview', 'rooms', 'plan', 'works', 'builders', 'costs', 'deal', 'utilities', 'checks', 'defects', 'snags', 'inventory', 'let', 'photos', 'report', 'walk', 'edit', 'print/sow', 'print/builder', 'print/owner', 'print/refi', 'print/inventory']) await go(t);
+  for (const t of ['overview', 'buy', 'rooms', 'plan', 'works', 'builders', 'costs', 'deal', 'utilities', 'checks', 'defects', 'snags', 'inventory', 'let', 'photos', 'report', 'walk', 'edit', 'print/sow', 'print/builder', 'print/owner', 'print/refi', 'print/inventory']) await go(t);
   ok('every tab and PDF opens without a page error', !errs.length, errs);
 
   // failed save shows the red bar, and a later save still goes through
