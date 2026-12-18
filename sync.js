@@ -172,7 +172,8 @@ async function pull() {
     const rows = await r.json();
     for (const row of rows) {
       last = row.updated_at; if (row.updated_at > maxSeen) maxSeen = row.updated_at;
-      if (row.store !== 'settings' && !SYNCED.has(row.store)) continue;
+      if (row.store === 'settings' ? !['rates', 'prefs'].includes(row.id) : !SYNCED.has(row.store)) continue; // only shared settings: never the sign-in or sync cursors
+      if (row.data && row.data.id !== undefined && row.data.id !== row.id) continue; // a row must describe itself
       const key = row.store + ':' + row.id, pend = await db.pending(key); // re-read: the user may have just undone a delete
       const local = await db.get(row.store, row.id);
       if (row.deleted) {
@@ -222,10 +223,11 @@ let again = false;
 export async function syncNow() {
   if (!syncConfigured()) return;
   if (state.running) { again = true; return; }
-  const a = await getAuth(); state.user = a?.user?.email || null;
-  if (!a) { emit(); return; }
-  if (!navigator.onLine) { state.error = 'Offline: changes are saved on the phone and will upload later'; emit(); return; }
-  state.running = true; state.error = null; state.pending = (await db.outbox()).length; emit();
+  state.running = true; // claimed before the first await, so two syncs can't start together
+  const a = await getAuth().catch(() => null); state.user = a?.user?.email || null;
+  if (!a) { state.running = false; emit(); return; }
+  if (!navigator.onLine) { state.running = false; state.error = 'Offline: changes are saved on the phone and will upload later'; emit(); return; }
+  state.error = null; state.pending = (await db.outbox()).length; emit();
   let changed = 0;
   try {
     let pushErr = null;

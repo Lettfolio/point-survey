@@ -1,5 +1,5 @@
 import { db, uid, setOnChange } from './db.js';
-import { syncConfigured, onSyncState, state as syncState, signIn, signUp, signOut, syncNow, scheduleSync, initSync } from './sync.js';
+import { syncConfigured, onSyncState, state as syncState, signIn, signOut, syncNow, scheduleSync, initSync } from './sync.js';
 import { CONFIG } from './config.js';
 import { ROOM_TYPES, TERRACE_PRESET, WORK_ITEMS, UTILITY_TYPES, VIEWING_CHECKS, COMPLIANCE, ROOM_MIN } from './data.js';
 
@@ -63,7 +63,7 @@ const ICONS = {
 const ic = (name, cls = '') => `<svg class="ic ${cls}" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${ICONS[name] || ''}</svg>`;
 
 const $app = document.getElementById('app');
-const APP_VERSION = '20'; // fallback only: the version shown comes from sw.js (VERSION), the one place to bump
+const APP_VERSION = '21'; // fallback only: the version shown comes from sw.js (VERSION), the one place to bump
 // Ask the running service worker for its VERSION ('ps-v19' -> '19'); falls back when there is none
 function swVersion() {
   const c = navigator.serviceWorker?.controller; if (!c) return Promise.resolve(APP_VERSION);
@@ -151,6 +151,8 @@ function cwHave(P, k, x) {
     || (!x.room && P.works.some(w => (!w.roomId || ITEM[x.key]?.scope === 'ext') && (w.key === x.key && x.key !== 'custom' || (x.covers || []).includes(w.key))));
 }
 
+// for reports: an issue counts as priced if its kind of work is anywhere in the schedule, even if added by hand
+const cwPriced = (P, k, x) => cwHave(P, k, x) || (x.key !== 'custom' && P.works.some(w => w.key === x.key || (x.covers || []).includes(w.key)));
 const unpricedIssues = P => Object.entries(P.p.checks || {}).filter(([k, c]) => c.s === 'issue' && CHECK_WORKS[k] && !CHECK_WORKS[k].some(x => cwHave(P, k, x))).length;
 // flagged issues the app can price in one tap (the rest need a room picking)
 const autoRooms = (P, x) => P.rooms.some(r => x.auto === 'bedrooms' ? r.type === 'bedroom' : winCount(r) > 0);
@@ -158,7 +160,8 @@ const autoIssues = P => Object.entries(P.p.checks || {}).filter(([k, c]) => c.s 
 
 // ---------- helpers ----------
 const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
-const num = v => { const n = parseFloat(String(v).replace(/[^0-9.\-]/g, '')); return isFinite(n) ? n : 0; };
+// "85k" and "£1.2m" are read as £85,000 and £1,200,000; anything else non-numeric is ignored
+const num = v => { const t = String(v ?? '').trim().toLowerCase(); const n = parseFloat(t.replace(/[^0-9.\-]/g, '')); if (!isFinite(n)) return 0; return /\dk$/.test(t) ? n * 1e3 : /£.*\dm$/.test(t) ? n * 1e6 : n; };
 // "2,5" is a decimal comma, "1,200" is thousands
 const decNum = v => { const t = String(v ?? '').replace(/[^0-9.,\-]/g, ''); return /^-?\d+,\d{1,2}$/.test(t) ? parseFloat(t.replace(',', '.')) : num(t); };
 const gbp = n => { const r = Math.round(n) || 0; return (r < 0 ? '−£' : '£') + Math.abs(r).toLocaleString('en-GB'); };
@@ -175,6 +178,17 @@ function toast(msg, action) {
   if (action) { t.classList.add('act'); const b = document.createElement('button'); b.textContent = action.label; b.onclick = () => { t.remove(); action.fn(); }; t.appendChild(b); }
   document.body.appendChild(t); setTimeout(() => t.remove(), action ? 6000 : 2200);
 }
+// A save that fails (phone storage full, database error) gets a red bar that stays until closed,
+// so typed figures never vanish without a word. Toasts hide themselves, so they aren't used for this.
+function saveErr(e) {
+  console.error(e);
+  const why = e?.name === 'QuotaExceededError' ? 'the phone is out of storage. Back up, then delete an old property or some photos' : (e?.message || e?.name || 'unknown error');
+  let bar = document.getElementById('saveerr');
+  if (!bar) { bar = document.createElement('div'); bar.id = 'saveerr'; bar.className = 'saveerr'; bar.setAttribute('role', 'alert'); document.body.appendChild(bar); }
+  bar.innerHTML = `<span><b>Not saved:</b> ${esc(why)}. Your last change may be missing, so check it.</span><button aria-label="Close">${ic('x')}</button>`;
+  bar.querySelector('button').onclick = () => bar.remove();
+}
+addEventListener('unhandledrejection', e => { if (e.reason?.psSave) { e.preventDefault(); saveErr(e.reason); } });
 // delete with an Undo button instead of a confirm box
 async function delUndo(store, obj, what) {
   await db.del(store, obj.id); scheduleSync(9000); render(); // hold the upload while Undo is on screen
@@ -187,6 +201,9 @@ addEventListener('focusout', () => setTimeout(() => { if (!document.activeElemen
 // Feet and inches (12'2", 12' 2, 12ft 2in, 12 ft) -> metres; null if the text isn't imperial
 export function imperialToM(v) {
   const t = String(v ?? '').trim().toLowerCase().replace(/[’′]/g, "'").replace(/[”″]/g, '"').replace(/''/g, '"');
+  // "12 2" is how 12 ft 2 in gets typed one-handed: two whole numbers, the second under 12
+  const sp = t.match(/^(\d{1,2})\s+(\d{1,2})$/);
+  if (sp && +sp[2] < 12) return Math.round((+sp[1] * 12 + +sp[2]) * 0.0254 * 100) / 100 || null;
   if (!/['"]|ft|feet|foot|in\b|inch/.test(t)) return null;
   const m = t.match(/^(\d+(?:[.,]\d+)?)\s*(?:'|ft|feet|foot)\s*(?:(\d+(?:[.,]\d+)?)\s*(?:"|in|inch|inches)?)?\s*$/) || t.match(/^()(\d+(?:[.,]\d+)?)\s*(?:"|in|inch|inches)\s*$/);
   if (!m) return null;
@@ -273,7 +290,10 @@ async function getRates() {
   return { ...Object.fromEntries(WORK_ITEMS.map(w => [w.key, w.rate])), ...(s?.values || {}) };
 }
 async function getPrefs() {
-  return { contingency: 10, dayRate: 220, company: 'Point Property Management Ltd', preparer: '', contact: '', ...((await db.get('settings', 'prefs'))?.values || {}), vat: 0 };
+  const p = { contingency: 10, dayRate: 220, company: 'Point Property Management Ltd', preparer: '', contact: '', ...((await db.get('settings', 'prefs'))?.values || {}), vat: 0 };
+  // numbers are put straight into page HTML, so a tampered backup or cloud row can't smuggle markup through them
+  for (const k of ['contingency', 'dayRate']) p[k] = num(p[k]);
+  return p;
 }
 
 // ---------- data loading ----------
@@ -282,7 +302,7 @@ async function loadProp(pid) {
     db.get('properties', pid), db.byProp('rooms', pid), db.byProp('photos', pid), db.byProp('utilities', pid), db.byProp('works', pid)]);
   if (!p) return null;
   rooms.sort((a, b) => (a.order ?? 0) - (b.order ?? 0));
-  photos.sort((a, b) => a.created.localeCompare(b.created));
+  photos.sort((a, b) => (a.created || '').localeCompare(b.created || ''));
   works.sort((a, b) => (a.created || a.id).localeCompare(b.created || b.id));
   return { p, rooms, photos, utils, works };
 }
@@ -359,7 +379,7 @@ async function route() {
       return await renderProp(P, parts[2] || 'overview');
     }
     renderHome();
-  } catch (e) { console.error(e); $app.innerHTML = `<div class="pad"><h2>Something went wrong</h2><pre>${esc(e.stack || e)}</pre><a class="btn" href="#/">Home</a></div>`; }
+  } catch (e) { console.error(e); $app.innerHTML = `<div class="pad"><h2>This screen couldn't open</h2><p class="muted">Your data is safe. Go back and try again; if it keeps happening, send Claude a screenshot of the details.</p><a class="btn primary" href="#/">Home</a><details style="margin-top:16px"><summary>Details</summary><pre>${esc(e.stack || e)}</pre></details></div>`; }
 }
 
 function topbar(title, back, right = '', sub = '') {
@@ -368,7 +388,7 @@ function topbar(title, back, right = '', sub = '') {
 
 // ---------- home ----------
 async function renderHome() {
-  const props = (await db.all('properties')).sort((a, b) => b.created.localeCompare(a.created));
+  const props = (await db.all('properties')).sort((a, b) => (b.created || '').localeCompare(a.created || ''));
   const photos = await db.all('photos');
   const last = (await db.get('settings', 'lastBackup'))?.at;
   const synced = syncState.user && syncState.lastSync && Date.now() - new Date(syncState.lastSync) < 3 * 864e5;
@@ -473,6 +493,7 @@ async function renderPropForm(p) {
     const fd = Object.fromEntries(new FormData(e.target));
     const fields = { ...fd, price: num(fd.price) || '', budget: num(fd.budget) || '' };
     delete fields.preset;
+    for (const k of ['price', 'budget']) if (fields[k] > 0 && fields[k] < 1000 && confirm(`${k === 'price' ? 'Price' : 'Budget'} ${gbp(fields[k])} looks low. Did you mean ${gbp(fields[k] * 1000)}?`)) fields[k] *= 1000;
     let rec;
     if (isNew) { rec = { ...fields, id: uid(), created: new Date().toISOString(), checks: {}, compliance: {} }; await db.put('properties', rec); }
     else { const cur = (await db.get('properties', p.id)) || p; rec = Object.assign(cur, fields); await db.put('properties', rec); } // re-read so a sync mid-edit isn't overwritten
@@ -503,10 +524,14 @@ const GROUPS = [
 // Only the tabs that fit the property's stage are shown; the rest sit behind "More" in each group.
 const STAGE_TABS = {
   pre: ['overview', 'rooms', 'plan', 'checks', 'works', 'deal', 'photos', 'report'],
+  // offer accepted: the survey comes back and builders quote, so defects, builders and costs are needed
+  accepted: ['overview', 'rooms', 'plan', 'utilities', 'checks', 'defects', 'works', 'builders', 'costs', 'deal', 'photos', 'report'],
   works: ['overview', 'rooms', 'plan', 'utilities', 'checks', 'defects', 'works', 'builders', 'costs', 'snags', 'deal', 'photos', 'report'],
 };
-const stageOf = p => ['bought', 'works'].includes(p.status) ? 'works' : p.status === 'let' ? 'let' : 'pre';
-const showAllTabs = new Set(); // property ids where the user tapped "More"
+const stageOf = p => ['bought', 'works'].includes(p.status) ? 'works' : p.status === 'let' ? 'let' : p.status === 'accepted' ? 'accepted' : 'pre';
+// property ids where the user tapped "More": kept on the phone so it survives a reload
+const showAllTabs = new Set((() => { try { return JSON.parse(localStorage.getItem('ps-alltabs')) || []; } catch { return []; } })());
+const saveAllTabs = () => localStorage.setItem('ps-alltabs', JSON.stringify([...showAllTabs]));
 function tabShown(p, k) { const s = stageOf(p); return s === 'let' || showAllTabs.has(p.id) || STAGE_TABS[s].includes(k); }
 const lastTab = {};
 let viewPid = null;
@@ -517,12 +542,13 @@ async function renderProp(P, tab) {
   lastTab[P.p.id + grp.k] = tab;
   const label = k => TABS.find(t => t[0] === k)[1];
   const vis = grp.tabs.filter(k => k === tab || tabShown(P.p, k)), hidden = grp.tabs.length - vis.length;
-  const sub = grp.tabs.length > 1 ? `<nav class="tabs">${vis.map(k => `<a href="#/p/${P.p.id}/${k}" class="${k === tab ? 'on' : ''}">${label(k)}</a>`).join('')}${hidden ? `<a href="#" id="moretabs" class="more">More (${hidden})</a>` : ''}</nav>` : '';
+  const sub = grp.tabs.length > 1 ? `<nav class="tabs">${vis.map(k => `<a href="#/p/${P.p.id}/${k}" class="${k === tab ? 'on' : ''}">${label(k)}</a>`).join('')}${hidden ? `<a href="#" id="moretabs" class="more">More (${hidden})</a>` : showAllTabs.has(P.p.id) && stageOf(P.p) !== 'let' ? `<a href="#" id="lesstabs" class="more">Fewer</a>` : ''}</nav>` : '';
   const bottom = `<nav class="bnav">${GROUPS.map(g => `<a href="#/p/${P.p.id}/${lastTab[P.p.id + g.k] || g.tabs.find(k => tabShown(P.p, k)) || g.tabs[0]}" class="${g === grp ? 'on' : ''}" ${g === grp ? 'aria-current="page"' : ''}>${ic(g.i)}${g.l}</a>`).join('')}</nav>`;
   $app.innerHTML = topbar(P.p.address, '#/', `${syncBadge()}<a class="icon-btn" href="#/p/${P.p.id}/edit" aria-label="Edit property details">${ic('pencil')}</a>`, P.p.postcode || '') + sub + `<main class="pad has-bnav ${tab === 'works' ? 'has-wbar' : ''}" id="tab"></main>` + bottom;
   const el = document.getElementById('tab');
   const fn = { costs: tabCosts, overview: tabOverview, rooms: tabRooms, plan: tabPlan, works: tabWorks, builders: tabBuilders, deal: tabDeal, snags: tabSnags, defects: tabDefects, inventory: tabInventory, let: tabLet, utilities: tabUtilities, checks: tabChecks, photos: tabPhotos, report: tabReport }[tab] || tabOverview;
-  const mt = document.getElementById('moretabs'); if (mt) mt.onclick = e => { e.preventDefault(); showAllTabs.add(P.p.id); render(); };
+  const mt = document.getElementById('moretabs'); if (mt) mt.onclick = e => { e.preventDefault(); showAllTabs.add(P.p.id); saveAllTabs(); render(); };
+  const lt = document.getElementById('lesstabs'); if (lt) lt.onclick = e => { e.preventDefault(); showAllTabs.delete(P.p.id); saveAllTabs(); render(); };
   await fn(P, el);
   const on = document.querySelector('.tabs .on'); if (on) on.scrollIntoView({ inline: 'center', block: 'nearest' });
 }
@@ -714,7 +740,7 @@ async function renderRoom(P, rid) {
   const showDims = () => {
     const x = Object.fromEntries(new FormData(form)); const dd = dims(x);
     if (dd.big) { document.getElementById('dimout').innerHTML = `<span class="bad">Check the units: sizes are in metres (e.g. 3.65), and this looks too big. It's left out of totals and works quantities until it's fixed.</span>`; return; }
-    let warn = dnum(x.height) > 5 ? `<span class="warn">Height looks too big for metres, so 2.4 m is used.</span>` : '';
+    let warn = dnum(x.height) > 5 ? `<span class="warn">Height looks too big for metres, so 2.4 m is used.</span>` : Math.max(dd.L, dd.W) > 6.5 ? `<span class="warn">Over 6.5 m a side is unusual for a terrace room: check it's in metres.</span>` : '';
     if (!warn && isBed && dd.has) warn = dd.floor < ROOM_MIN.single ? `<span class="bad">Below ${ROOM_MIN.single} m² minimum for a bedroom</span>` : dd.floor < ROOM_MIN.double ? `<span class="warn">Single bedroom size (under ${ROOM_MIN.double} m² for a double)</span>` : `<span class="okc">Double bedroom size</span>`;
     document.getElementById('dimout').innerHTML = dd.has ? `<b>${f1(dd.floor)} m²</b> (${Math.round(dd.floor * 10.764)} ft²) · walls ${f1(dd.walls)} m² · perimeter ${f1(dd.perim)} m ${warn ? '<br>' + warn : ''}` : '<span class="muted">Enter length and width in metres (e.g. 3.65)</span>';
   };
@@ -1387,8 +1413,9 @@ const rateTxt = r => num(r) % 1 ? '£' + num(r).toFixed(2) : gbp(r);
 const slug = s => String(s).toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '');
 async function downloadFile(blob, name) {
   const file = new File([blob], name, { type: blob.type });
-  if (navigator.canShare?.({ files: [file] })) { try { await navigator.share({ files: [file] }); return; } catch (e) { if (e.name === 'AbortError') return; } }
+  if (navigator.canShare?.({ files: [file] })) { try { await navigator.share({ files: [file] }); return true; } catch (e) { if (e.name === 'AbortError') return false; } }
   const a = document.createElement('a'); a.href = URL.createObjectURL(blob); a.download = name; a.click();
+  return true; // a download can't report back, so count it
 }
 
 async function renderPrint(P, mode) {
@@ -1420,10 +1447,10 @@ async function renderPrint(P, mode) {
     const issues = Object.entries(P.p.checks || {}).filter(([, c]) => c.s === 'issue');
     const snagRows = (await db.byProp('snags', P.p.id).catch(() => [])).filter(x => x.status === 'open').sort((a, b) => ({ r: 0, a: 1, g: 2 }[a.rag] ?? 3) - ({ r: 0, a: 1, g: 2 }[b.rag] ?? 3));
     const dlog = openDefects(P).sort((a, b) => (b.sev - a.sev) || ELEMENTS.indexOf(a.element) - ELEMENTS.indexOf(b.element));
-    const defectsHtml = issues.length || snagRows.length || dlog.length ? `<h2>Defects found on survey</h2>${!prices ? '<p class="small">Please include these in your price, or list them separately if they are not covered by the schedule above.</p>' : ''}
-    ${dlog.length ? `<table class="wt"><thead><tr><th>Rating</th><th>Element</th><th>Where</th><th>Defect</th><th>Photo</th></tr></thead><tbody>${dlog.map(x => { const ph = P.photos.find(q => q.id === x.photoId); return `<tr><td><b>${x.sev}</b> ${SEV[x.sev][0]}</td><td>${esc(x.element)}</td><td>${esc(P.rooms.find(r => r.id === x.roomId)?.name || 'Whole house')}</td><td>${esc(x.desc)}${x.workId && P.works.some(w => w.id === x.workId) ? ' <small>(in the schedule)</small>' : ''}</td><td>${ph ? `<img class="sthumb" src="${photoUrl(ph, true)}">` : ''}</td></tr>`; }).join('')}</tbody></table><p class="small">Ratings: 3 serious or urgent, 2 needs repair, 1 monitor.</p>` : ''}
+    const defectsHtml = (issues.length || dlog.length ? `<h2>Defects found on survey</h2>${!prices ? '<p class="small">Please include these in your price, or list them separately if they are not covered by the schedule above.</p>' : ''}
+    ${dlog.length ? `<table class="wt"><thead><tr><th>Rating</th><th>Element</th><th>Where</th><th>Defect</th><th>Photo</th></tr></thead><tbody>${dlog.map(x => { const ph = P.photos.find(q => q.id === x.photoId); return `<tr><td><b>${x.sev}</b> ${SEV[x.sev][0]}</td><td>${esc(x.element)}</td><td>${esc(P.rooms.find(r => r.id === x.roomId)?.name || 'Whole house')}</td><td>${esc(x.desc)}${P.works.some(w => w.defectId === x.id || w.id === x.workId || (x.workIds || []).includes(w.id)) ? ' <small>(in the schedule)</small>' : ''}</td><td>${ph ? `<img class="sthumb" src="${photoUrl(ph, true)}">` : ''}</td></tr>`; }).join('')}</tbody></table><p class="small">Ratings: 3 serious or urgent, 2 needs repair, 1 monitor.</p>` : ''}
     ${issues.length ? `<ul>${issues.map(([k, c]) => `<li><b>${esc(k.split('|')[1])}</b>${c.note ? ': ' + esc(c.note) : ''}</li>`).join('')}</ul>` : ''}
-    ${snagRows.length ? `<table class="wt"><thead><tr><th>Priority</th><th>Room</th><th>Defect</th><th>Photo</th></tr></thead><tbody>${snagRows.map(x => { const ph = P.photos.find(q => q.id === x.photoId); return `<tr><td>${{ r: 'Must fix', a: 'Fix soon', g: 'Cosmetic' }[x.rag] || ''}</td><td>${esc(P.rooms.find(r => r.id === x.roomId)?.name || 'General')}</td><td>${esc(x.desc || '')}${x.trade ? ` <small>(${esc(x.trade)})</small>` : ''}</td><td>${ph ? `<img class="sthumb" src="${photoUrl(ph, true)}">` : ''}</td></tr>`; }).join('')}</tbody></table>` : ''}` : '';
+` : '') + (snagRows.length ? `<h2>Open snags</h2><table class="wt"><thead><tr><th>Priority</th><th>Room</th><th>Defect</th><th>Photo</th></tr></thead><tbody>${snagRows.map(x => { const ph = P.photos.find(q => q.id === x.photoId); return `<tr><td>${{ r: 'Must fix', a: 'Fix soon', g: 'Cosmetic' }[x.rag] || ''}</td><td>${esc(P.rooms.find(r => r.id === x.roomId)?.name || 'General')}</td><td>${esc(x.desc || '')}${x.trade ? ` <small>(${esc(x.trade)})</small>` : ''}</td><td>${ph ? `<img class="sthumb" src="${photoUrl(ph, true)}">` : ''}</td></tr>`; }).join('')}</tbody></table>` : '');
     const askTo = [prefs.preparer, prefs.contact].filter(Boolean).join(', ');
     const brief = !prices ? `<div class="kv"><div><span>Return prices to</span>${askTo ? esc(askTo) : '—'}</div><div><span>Prices back by</span>${P.p.quoteBy ? dmy(P.p.quoteBy) : '—'}</div><div><span>Access and keys</span>${P.p.access ? esc(P.p.access) : '—'}</div></div>` : '';
     body = `
@@ -1746,8 +1773,8 @@ async function renderSettings() {
       const blob = new Blob(parts, { type: 'application/json' });
       const name = `point-survey-backup-${today()}.json`;
       btn.textContent = 'Back up now'; btn.disabled = false;
-      const ready = modal(`<h3>Backup ready</h3><p>${photos.length} photos, ${(blob.size / 1048576).toFixed(1)} MB. Tap Share, then <b>Save to Files</b> (iCloud Drive) or email it to yourself.</p><button class="btn primary block" id="shareb">Share backup</button>`);
-      ready.querySelector('#shareb').onclick = async () => { downloadFile(blob, name); ready.close(); await db.put('settings', { id: 'lastBackup', at: new Date().toISOString() }); }; // counts once it has left the app
+      const ready = modal(`<h3>Backup ready</h3><p>${photos.length} photos, ${(blob.size / 1048576).toFixed(1)} MB. Tap Share, then <b>Save to Files</b> (iCloud Drive). It holds tenant details, so keep it somewhere private${blob.size > 2e7 ? ', and it is too big to email' : ''}.</p><button class="btn primary block" id="shareb">Share backup</button>`);
+      ready.querySelector('#shareb').onclick = async () => { const sent = await downloadFile(blob, name); if (!sent) return toast('Backup not saved: tap Share again'); ready.close(); await db.put('settings', { id: 'lastBackup', at: new Date().toISOString() }); }; // counts only once it has left the app
     } catch (err) {
       btn.textContent = 'Back up now'; btn.disabled = false;
       alert('Backup failed: ' + (err.message || err));
@@ -1959,7 +1986,7 @@ async function renderSow(P, rates, prefs) {
       ${ph.length ? `<div class="pgrid three">${ph.map(photoFig).join('')}</div>` : ''}</section>`; }).join('')}
     ${materials(P).length ? `<h3>Materials estimate</h3><p class="small">Rough take-off from the measured rooms, including waste allowances.</p>${materialsHtml(P)}` : ''}
     <h2 class="pbb">4. Risks and issues</h2>
-    ${issues.length ? `<p class="small">Flagged on the viewing checklist. "In the schedule" means works to deal with it are priced above.</p><table class="wt"><thead><tr><th>Issue</th><th>Note</th><th>In the schedule</th></tr></thead><tbody>${issues.map(([k, c]) => { const cw = CHECK_WORKS[k], inS = cw && cw.some(x => cwHave(P, k, x)); return `<tr><td>${esc(k.split('|')[1])}<br><small>${esc(k.split('|')[0])}</small></td><td>${esc(c.note || '')}</td><td>${inS ? '<span class="chip done">Priced</span>' : cw ? '<span class="chip red">Not priced</span>' : '<small>Not a works item</small>'}</td></tr>`; }).join('')}</tbody></table>` : '<p class="small">No issues flagged on the viewing checklist.</p>'}
+    ${issues.length ? `<p class="small">Flagged on the viewing checklist. "In the schedule" means works to deal with it are priced above.</p><table class="wt"><thead><tr><th>Issue</th><th>Note</th><th>In the schedule</th></tr></thead><tbody>${issues.map(([k, c]) => { const cw = CHECK_WORKS[k], inS = cw && cw.some(x => cwPriced(P, k, x)); return `<tr><td>${esc(k.split('|')[1])}<br><small>${esc(k.split('|')[0])}</small></td><td>${esc(c.note || '')}</td><td>${inS ? '<span class="chip done">Priced</span>' : cw ? '<span class="chip red">Not priced</span>' : '<small>Not a works item</small>'}</td></tr>`; }).join('')}</tbody></table>` : '<p class="small">No issues flagged on the viewing checklist.</p>'}
     ${openDefects(P).length ? `<h3>Defects logged on survey</h3><table class="wt"><thead><tr><th>Rating</th><th>Element</th><th>Defect</th></tr></thead><tbody>${openDefects(P).sort((a, b) => b.sev - a.sev).map(x => `<tr><td><span class="chip ${x.sev === 3 ? 'red' : x.sev === 2 ? 'recommended' : 'optional'}">${x.sev} ${SEV[x.sev][0]}</span></td><td>${esc(x.element)}<br><small>${esc(P.rooms.find(r => r.id === x.roomId)?.name || 'Whole house')}</small></td><td>${esc(x.desc)}</td></tr>`).join('')}</tbody></table>` : ''}
     <h2>5. Assumptions and exclusions</h2>
     <ul class="small">
@@ -2447,7 +2474,7 @@ function contractHtml(P, chosen) {
     <b>Practical completion</b>
     <label>Date the works were finished<input type="date" data-cf="pcDate" value="${esc(c.pcDate || '')}"></label>
     ${HANDOVER_DOCS.map(([k, l]) => `<label class="tick"><input type="checkbox" data-hd="${k}" ${c.handover?.[k] ? 'checked' : ''}> ${esc(l)}</label>`).join('')}
-    ${c.pcDate && ret && !retPaid ? `<button type="button" class="btn small" id="retpay">Mark retention paid (${gbp(ret)})</button>` : ''}
+    ${c.pcDate && ret && !retPaid ? `<p class="hint">Retention is due ${dmy(retDue)}, once the defects period is over and the snags are signed off.</p><label>Date paid<input type="date" id="retdate" value="${today()}"></label><button type="button" class="btn small" id="retpay">Mark retention paid (${gbp(ret)})</button>` : ''}
   </div>`;
 }
 function bindContract(P, chosen, save) {
@@ -2476,7 +2503,13 @@ function bindContract(P, chosen, save) {
   const pc = document.getElementById('pc');
   pc.onchange = async e => { const t = e.target; if (t.dataset.hd) (c.handover ||= {})[t.dataset.hd] = t.checked; else if (t.dataset.cf === 'pcDate') c.pcDate = t.value; await save(); if (!t.dataset.hd) render(); else toast('Saved'); };
   const rp = document.getElementById('retpay');
-  if (rp) rp.onclick = async () => { const amt = Math.round(sum() * num(c.retentionPct) / 100); const pay = { id: uid(), date: today(), amount: amt, desc: 'Retention released', builderId: chosen.id }; (P.p.payments ||= []).push(pay); c.retPayId = pay.id; await save(); render(); };
+  if (rp) rp.onclick = async () => {
+    // retention is the only hold the builder has to come back: check before letting it go
+    const due = addMonths(c.pcDate, num(c.retentionMonths) || 3), when = document.getElementById('retdate')?.value || today();
+    const open = (await db.byProp('snags', P.p.id)).filter(x => x.status !== 'signed' && (x.rag === 'r' || x.rag === 'a')).length;
+    const why = [when < due ? `it isn't due until ${dmy(due)}` : '', open ? `${open} red or amber snag${open === 1 ? ' is' : 's are'} still open` : ''].filter(Boolean);
+    if (why.length && !confirm(`Release retention early? ${why.join(' and ').replace(/^./, c => c.toUpperCase())}. Once paid, the builder has less reason to come back.`)) return;
+    const amt = Math.round(sum() * num(c.retentionPct) / 100); const pay = { id: uid(), date: when, amount: amt, desc: 'Retention released', builderId: chosen.id }; (P.p.payments ||= []).push(pay); c.retPayId = pay.id; await save(); render(); };
 }
 
 function quoteSections(P) { return ['house', ...P.rooms.filter(r => P.works.some(w => w.roomId === r.id)).map(r => r.id)]; }
@@ -2572,14 +2605,14 @@ async function tabDeal(P, el) {
     const dash = '—';
     return `<div class="verdict ${rag}"><span class="vbadge">${rag ? { g: 'GO', a: 'MAYBE', r: 'NO' }[rag] : dash}</span><div>
     <b>${!rag ? `Add ${missing.join(', ').replace(/, ([^,]*)$/, ' and $1')} to get a verdict` : rag === 'g' ? 'Works against your target' : rag === 'a' ? 'Close: check the numbers' : 'Misses your target'}</b>
-    <p>${rag ? `${gbp(a.leftIn)} left in after refinance against a ${gbp(num(d.target))} target, ${gbp(a.net)} net cash a year.` : 'The verdict compares cash left in after refinance with your target, and needs the rent to check the cash flow.'}</p></div></div>
+    <p>${rag ? `${a.leftIn < 0 ? gbp(-a.leftIn) + ' cash out' : gbp(a.leftIn) + ' left in'} after refinance against a ${gbp(num(d.target))} target, ${gbp(a.net)} net cash a year.` : 'The verdict compares cash left in after refinance with your target, and needs the rent to check the cash flow.'}</p></div></div>
   <div class="stats">
     <div class="stat"><span>${price ? gbp(a.allIn) : dash}</span>all-in cost</div>
     <div class="stat"><span>${price ? gbp(a.peak) : dash}</span>cash needed before refinance</div>
-    <div class="stat ${hasGdv ? (a.leftIn > num(d.target) ? 'bad' : 'good') : ''}"><span>${hasGdv && price ? gbp(a.leftIn) : dash}</span>left in after refinance</div>
+    <div class="stat ${hasGdv ? (a.leftIn > num(d.target) ? 'bad' : 'good') : ''}"><span>${hasGdv && price ? gbp(Math.abs(a.leftIn)) : dash}</span>${hasGdv && price && a.leftIn < 0 ? 'cash out at refinance' : 'left in after refinance'}</div>
     <div class="stat ${hasRent && a.net < 0 ? 'bad' : ''}"><span>${hasRent && hasGdv ? gbp(a.net) : dash}</span>net cash a year</div>
     <div class="stat"><span>${!hasRent || !hasGdv || !price ? dash : a.leftIn > 0 ? (a.roi * 100).toFixed(1) + '%' : a.net > 0 ? 'All cash out' : dash}</span>return on cash left in</div>
-    ${maxOffer ? `<div class="stat good"><span>${gbp(maxOffer)}</span>max price for target</div>` : ''}
+    ${maxOffer ? `<div class="stat ${price && maxOffer < price ? 'bad' : 'good'}"><span>${gbp(maxOffer)}</span>max price for target${price && maxOffer < price ? `<br><small>${gbp(price - maxOffer)} under your price</small>` : ''}</div>` : ''}
     <div class="stat"><span>${hasRent && price ? (a.gross * 100).toFixed(1) + '%' : dash}</span>gross yield on all-in</div>
   </div>
   ${hasRent && a.refiLoan ? `<div class="callout ${num(d.rent) >= a.stress ? 'i' : 'r'}"><b>Lender stress test ${num(d.rent) >= a.stress ? 'passes' : 'fails'}.</b> Rent needs to be at least ${gbp(a.stress)} a month (${num(d.stressCover) || 125}% of interest at ${a.stressAt}%${num(d.stressRate) ? ' stress rate' : ', the pay rate'}).</div>` : ''}`;
@@ -2643,8 +2676,10 @@ async function tabDeal(P, el) {
     const k = e.target.dataset.d; if (!k) return;
     const v = k === 'worksSource' ? e.target.value : (e.target.value === '' ? '' : num(e.target.value));
     // saves run one after another, each on the latest record, so quick edits across fields can't overwrite each other
-    queue = queue.then(async () => { P.p.deal = { ...(P.p.deal || {}), [k]: v }; await saveProp(P, ['deal']); });
+    let ok = true;
+    queue = queue.then(async () => { P.p.deal = { ...(P.p.deal || {}), [k]: v }; await saveProp(P, ['deal']); }).catch(err => { ok = false; saveErr(err); }); // one failure mustn't block later saves
     await queue;
+    if (!ok || !document.getElementById('dealout')) return; // not saved, or the screen has changed meanwhile
     if (k === 'worksSource') return render();
     const n = calc();
     document.getElementById('dealout').innerHTML = outHtml(n);
@@ -3242,10 +3277,10 @@ async function tabCosts(P, el) {
     <div class="stat"><span>${gbp(t.total)}</span>estimate incl. contingency</div>
     <div class="stat"><span>${gbp(spent)}</span>spent so far<br><small>${gbp(paid)} builder · ${gbp(rec)} receipts</small></div>
     <div class="stat ${forecast > t.total ? 'bad' : 'good'}"><span>${gbp(forecast)}</span>forecast final cost<br><small>${chosen ? 'contract + extras' : 'no builder chosen yet'}</small></div>
-    <div class="stat ${forecast > t.total ? 'bad' : 'good'}"><span>${gbp(Math.abs(t.total - forecast))}</span>${forecast > t.total ? 'over' : 'under'} estimate</div>
-    ${num(P.p.budget) ? `<div class="stat ${forecast > num(P.p.budget) ? 'bad' : 'good'}"><span>${gbp(num(P.p.budget))}</span>works budget<br><small>forecast ${forecast > num(P.p.budget) ? 'over' : 'under'} by ${gbp(Math.abs(num(P.p.budget) - forecast))}</small></div>` : ''}
+    ${chosen ? `<div class="stat ${forecast > t.total ? 'bad' : 'good'}"><span>${gbp(Math.abs(t.total - forecast))}</span>${forecast > t.total ? 'over' : 'under'} estimate</div>` : `<div class="stat"><span>${t.total ? Math.round(spent / t.total * 100) : 0}%</span>of the estimate spent<br><small>choose a builder for a forecast</small></div>`}
+    ${num(P.p.budget) ? `<div class="stat ${(chosen ? forecast : t.total) > num(P.p.budget) ? 'bad' : 'good'}"><span>${gbp(num(P.p.budget))}</span>works budget<br><small>${chosen ? `forecast ${forecast > num(P.p.budget) ? 'over' : 'under'} by ${gbp(Math.abs(num(P.p.budget) - forecast))}` : `estimate ${t.total > num(P.p.budget) ? 'over' : 'under'} by ${gbp(Math.abs(num(P.p.budget) - t.total))}`}</small></div>` : ''}
   </div>
-  ${Rnon.length ? `<div class="kv">${NON_WORKS.filter(k => nonBy[k]).map(k => `<div><span>${esc(COST_CATS.find(c => c[0] === k)[1])}</span>${gbp(nonBy[k])}</div>`).join('')}</div><p class="hint">Purchase, holding and finance costs are kept out of the works figures above. The Deal tab can use them.</p>` : ''}
+  ${Rnon.length ? `<div class="kv">${NON_WORKS.filter(k => nonBy[k]).map(k => `<div><span>${esc(COST_CATS.find(c => c[0] === k)[1])}</span>${gbp(nonBy[k])}</div>`).join('')}</div><p class="hint">Purchase, holding and finance costs are kept out of the works figures above. The Deal tab shows them as "Actual so far" next to its estimates.</p>` : ''}
   <form id="rcf" class="card form rcf">
     <b>Add a receipt or invoice</b>
     <div class="row2"><label>Amount £<input name="amount" inputmode="decimal" required></label><label>Date<input name="date" type="date" value="${today()}"></label></div>
@@ -3699,11 +3734,10 @@ function renderSyncBox() {
     const f = document.getElementById('authf');
     f.onsubmit = async e => {
       e.preventDefault();
-      const fd = Object.fromEntries(new FormData(f)); const act = e.submitter?.value || 'in';
+      const fd = Object.fromEntries(new FormData(f));
       const err = document.getElementById('autherr'); err.textContent = '';
       try {
-        if (act === 'up') { const r = await signUp(fd.email.trim(), fd.password); if (r === 'confirm') { err.className = 'okc'; err.textContent = 'Account created. Open the confirmation email (any browser), then come back and sign in.'; return; } }
-        else await signIn(fd.email.trim(), fd.password);
+        await signIn(fd.email.trim(), fd.password);
         renderSyncBox();
       } catch (x) { err.className = 'bad'; err.textContent = x.message; }
     };
