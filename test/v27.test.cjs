@@ -96,11 +96,32 @@ let b;
     await pg.mouse.move(bb.x + bb.width * 0.5, bb.y + bb.height / 2); await pg.mouse.down(); await pg.mouse.move(bb.x + bb.width * 0.2, bb.y + bb.height / 2, { steps: 4 }); await pg.mouse.up();
     const x = parseFloat(await box.evaluate(e => e.style.getPropertyValue('--x')));
     ok('dragging moves the wipe', x > 10 && x < 30, x);
+    // a drag released outside the box ends: moving over it afterwards does nothing
+    await pg.mouse.move(bb.x + bb.width * 0.5, bb.y + bb.height / 2); await pg.mouse.down(); await pg.mouse.move(bb.x + bb.width * 0.7, bb.y - 40, { steps: 3 }); await pg.mouse.up();
+    const x1 = parseFloat(await box.evaluate(e => e.style.getPropertyValue('--x')));
+    await pg.mouse.move(bb.x + bb.width * 0.1, bb.y + bb.height / 2, { steps: 3 });
+    ok('drag released outside the photo stops', parseFloat(await box.evaluate(e => e.style.getPropertyValue('--x'))) === x1, x1);
+    await pg.keyboard.press('Tab'); await box.evaluate(e => e.querySelector('input').focus());
+    await pg.keyboard.press('ArrowRight');
+    ok('wipe shows a focus ring for the keyboard', await box.evaluate(e => getComputedStyle(e).outlineStyle !== 'none'), null);
   }
 
   // deal verdict wipes in when the tab opens
   await go('deal');
   ok('deal verdict reveals', await pg.evaluate(() => { const v = document.querySelector('.verdict'); return !v || getComputedStyle(v).animationName === 'ps-reveal'; }));
+
+  // a walkthrough photo that fails to save doesn't stay on screen looking saved
+  await go('walk'); await pg.click('main.walk a.btn.primary'); await pg.waitForTimeout(800);
+  const cam = await pg.$('#wcamb, #wcam');
+  if (cam) {
+    await pg.evaluate(() => { window.__put = IDBObjectStore.prototype.put; IDBObjectStore.prototype.put = function (v) { if (v && v.blob) throw new DOMException('full', 'QuotaExceededError'); return window.__put.apply(this, arguments); }; });
+    const [fc] = await Promise.all([pg.waitForEvent('filechooser'), cam.click()]);
+    const jpg = Buffer.from((await pg.evaluate(() => { const c = document.createElement('canvas'); c.width = 400; c.height = 300; return c.toDataURL('image/jpeg', .8); })).split(',')[1], 'base64');
+    await fc.setFiles({ name: 'w.jpg', mimeType: 'image/jpeg', buffer: jpg });
+    await pg.waitForTimeout(1500);
+    ok('failed walkthrough save clears the preview', !(await pg.$('.wshot.saving')));
+    await pg.evaluate(() => { IDBObjectStore.prototype.put = window.__put; });
+  } else ok('walkthrough has a camera button', false);
 
   // reduced motion: no transitions or pulses
   await pg.emulateMedia({ reducedMotion: 'reduce' });
