@@ -42,7 +42,7 @@ function tx(stores, mode, fn) {
     const stop = e => { try { t.abort(); } catch { /* already finished */ } fail(e); };
     try { Promise.resolve(fn(t)).then(v => { out = v; }, stop); } catch (e) { stop(e); }
     t.oncomplete = () => { if (!failed) res(out); };
-    t.onerror = () => fail(t.error);
+    t.onerror = e => fail(e?.target?.error || t.error); // the failing request's error: t.error is only set once the transaction aborts
     t.onabort = () => fail(t.error);
   }));
 }
@@ -80,7 +80,7 @@ export const db = {
   // opts.sync = true when the change came from the cloud (don't queue it again)
   put: async (s, obj, opts = {}) => {
     if (opts.sync || opts.keepStamp) { badId = false; clean(obj); if (badId) { console.warn('Skipped a record with an invalid id', s); return; } }
-    if ((opts.sync || opts.keepStamp) && s !== 'settings' && typeof obj.created !== 'string') obj.created = obj.updatedAt || nowIso(); // lists sort by it
+    if ((opts.sync || opts.keepStamp) && s !== 'settings' && typeof obj.created !== 'string') obj.created = typeof obj.updatedAt === 'string' && !Number.isNaN(Date.parse(obj.updatedAt)) ? obj.updatedAt : nowIso(); // lists sort by it
     const q = !opts.sync && queued(s, obj.id);
     if (q && !(opts.keepStamp && obj.updatedAt)) obj.updatedAt = nowIso();
     await tx(q ? [s, 'outbox'] : [s], 'readwrite', t => {

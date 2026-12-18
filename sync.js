@@ -224,7 +224,8 @@ export async function syncNow() {
   if (!syncConfigured()) return;
   if (state.running) { again = true; return; }
   state.running = true; // claimed before the first await, so two syncs can't start together
-  const a = await getAuth().catch(() => null); state.user = a?.user?.email || null;
+  const a = await getAuth().catch(() => undefined); // undefined = couldn't read it; null = signed out state.user = a?.user?.email || null;
+  if (a === undefined) { state.running = false; state.error = 'Could not read the sign-in on this phone. Close and reopen the app.'; emit(); return; }
   if (!a) { state.running = false; emit(); return; }
   if (!navigator.onLine) { state.running = false; state.error = 'Offline: changes are saved on the phone and will upload later'; emit(); return; }
   state.error = null; state.pending = (await db.outbox()).length; emit();
