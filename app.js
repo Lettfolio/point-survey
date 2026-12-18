@@ -1504,6 +1504,7 @@ function bindPhotoDrag(P, r) {
     img.addEventListener('contextmenu', e => e.preventDefault());
     img.addEventListener('dragstart', e => e.preventDefault()); // not the browser's own image drag
     img.addEventListener('pointerdown', e => {
+      if (!e.isPrimary || timer || ghost) return; // one finger drags; a second press doesn't start another
       start = { x: e.clientX, y: e.clientY, id: e.pointerId };
       timer = setTimeout(() => {
         try { img.setPointerCapture(start.id); } catch {}

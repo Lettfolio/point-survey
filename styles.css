@@ -1032,5 +1032,5 @@ body.navin .verdict { animation: ps-reveal .5s cubic-bezier(.2, .8, .2, 1) both;
 img[data-drag] { -webkit-touch-callout: none; -webkit-user-select: none; user-select: none; touch-action: pan-x pan-y; }
 .dragghost { position: fixed; z-index: 200; width: 96px; aspect-ratio: 4/3; object-fit: cover; border-radius: 10px; pointer-events: none; transform: translate(-50%, -60%) scale(1.05); box-shadow: 0 12px 30px rgba(0, 0, 0, .5); opacity: .92; }
 body.dragging .prompt .shoot { outline: 2px dashed var(--blue); outline-offset: -4px; }
-.prompt .shoot.dropon { background: var(--blue); color: #fff; outline-style: solid; transform: scale(1.04); transition: transform .12s; }
+body.dragging .prompt .shoot.dropon, .prompt .shoot.dropon { background: var(--blue); color: #fff; outline-style: solid; transform: scale(1.04); transition: transform .12s; }
 body.dragging { -webkit-user-select: none; user-select: none; }
