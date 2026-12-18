@@ -39,7 +39,7 @@ export const WORK_ITEMS = [
   { key: 'socket',   desc: 'Additional double socket',                 unit: 'each', q: 'each', rate: 75,  trade: 'Electrician', scope: 'room' },
   { key: 'light',    desc: 'Light point / LED downlights',             unit: 'each', q: 'each', rate: 65,  trade: 'Electrician', scope: 'room' },
   { key: 'alarm',    desc: 'Mains interlinked smoke / heat alarm',     unit: 'each', q: 'each', rate: 70,  trade: 'Electrician', scope: 'room' },
-  { key: 'damp',     desc: 'Damp proof course injection and replaster', unit: 'm', q: 'perim', rate: 85,  trade: 'Damp',       scope: 'room' },
+  { key: 'damp',     desc: 'DPC injection with 1 m replaster (damp walls only)', unit: 'm', q: 'perim', rate: 85,  trade: 'Damp',       scope: 'room' },
   { key: 'kitchen',  desc: 'Kitchen supply and fit',                   unit: 'each', q: 'each', rate: 4500, trade: 'Kitchen',   scope: 'room' },
   { key: 'bathroom', desc: 'Bathroom supply and fit',                  unit: 'each', q: 'each', rate: 3800, trade: 'Plumber',   scope: 'room' },
   { key: 'tiling',   desc: 'Wall tiling',                              unit: 'm²', q: 'manual', rate: 45,  trade: 'Tiler',      scope: 'room' },

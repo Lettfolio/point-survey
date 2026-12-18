@@ -91,9 +91,11 @@ export const db = {
   },
   del: async (s, id, opts = {}) => {
     const q = !opts.sync && queued(s, id);
-    await tx(q ? [s, 'outbox'] : [s], 'readwrite', t => {
+    await tx(q ? [s, 'outbox'] : [s], 'readwrite', async t => {
+      // the last copy goes up with the delete, so anything deleted by mistake can still be recovered from the cloud
+      const cur = q ? await req(t.objectStore(s).get(id)) : null;
       t.objectStore(s).delete(id);
-      if (q) t.objectStore('outbox').put({ key: s + ':' + id, store: s, id, deleted: true, at: nowIso() });
+      if (q) { const { blob, thumb, uploaded, ...last } = cur || {}; t.objectStore('outbox').put({ key: s + ':' + id, store: s, id, deleted: true, at: nowIso(), last: cur ? last : null }); }
     });
     if (q) onChange();
   },
