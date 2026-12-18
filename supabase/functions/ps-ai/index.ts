@@ -1,7 +1,7 @@
 // Point Survey: read a floor plan or room photos with Claude and return suggestions.
 // Nothing is saved here. The app shows the suggestions and only writes what the user ticks.
 // Access: a signed-in Point Survey user on the allow-list (checked by the ps_ai_take database
-// function, which also caps use at 100 reads a day). The Anthropic key stays in the function's secrets.
+// function, which also caps use at 40 reads a day). The Anthropic key stays in the function's secrets.
 import Anthropic from "npm:@anthropic-ai/sdk@1.20.0";
 
 const SUPABASE_URL = Deno.env.get("SUPABASE_URL")!;
@@ -150,7 +150,7 @@ Deno.serve(async (req) => {
   });
   if (!take.ok) {
     const t = await take.text();
-    if (/daily limit/.test(t)) return json({ error: "Daily limit of 100 reads reached. Try again tomorrow." }, 429);
+    if (/daily limit/.test(t)) return json({ error: "Daily limit of 40 reads reached. Try again tomorrow." }, 429);
     if (take.status === 401 || /JWT|not allowed/i.test(t)) return json({ error: "This account isn't allowed to use AI reading. Sign in again in Settings." }, 403);
     console.error("ps_ai_take", take.status, t.slice(0, 300));
     return json({ error: "Couldn't check your account" }, 502);
@@ -165,7 +165,7 @@ Deno.serve(async (req) => {
   try {
     const response: any = await client.beta.messages.create({
       model: MODEL,
-      max_tokens: 16000,
+      max_tokens: 6000, // a 40-room plan fits in about 4-6k; a smaller ceiling caps the cost of one read
       betas: ["server-side-fallback-2026-07-01"],
       fallbacks: "default",
       output_config: { effort: "medium", format: { type: "json_schema", schema } },
@@ -179,7 +179,8 @@ Deno.serve(async (req) => {
     } as any);
     const fail = async (msg: string, status: number) => { await refund(); return json({ error: msg }, status); };
     if (response.stop_reason === "refusal") return await fail("The AI declined to read this image.", 422);
-    if (response.stop_reason === "max_tokens") return await fail("The answer was too long. Try fewer photos.", 422);
+    // an over-long answer is billed in full, so it is not refunded: it still counts towards the daily cap
+    if (response.stop_reason === "max_tokens") return json({ error: "The answer was too long. Try fewer photos." }, 422);
     const text = (response.content || []).filter((b: any) => b.type === "text").map((b: any) => b.text).join("");
     let result: unknown;
     try { result = JSON.parse(text); } catch { return await fail("The AI's answer couldn't be read. Try again.", 502); }
