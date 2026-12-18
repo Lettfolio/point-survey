@@ -390,10 +390,10 @@ function bindWipes() {
     r.oninput = () => set(+r.value);
     const at = e => { const b = box.getBoundingClientRect(); set((e.clientX - b.left) / b.width * 100); };
     let drag = false;
-    box.addEventListener('pointerdown', e => { drag = true; box.classList.add('drag'); at(e); });
+    box.addEventListener('pointerdown', e => { drag = true; box.classList.add('drag'); try { box.setPointerCapture(e.pointerId); } catch {} at(e); }); // capture: a release outside the box still ends the drag
     box.addEventListener('pointermove', e => { if (drag) at(e); });
     const end = () => { drag = false; box.classList.remove('drag'); };
-    box.addEventListener('pointerup', end); box.addEventListener('pointercancel', end);
+    box.addEventListener('pointerup', end); box.addEventListener('pointercancel', end); box.addEventListener('lostpointercapture', end);
     // first time on screen after opening the tab: sweep across once to show it can be dragged
     if (document.body.classList.contains('navin') && !reduceMotion()) { set(100); requestAnimationFrame(() => { box.classList.add('sweep'); set(50); setTimeout(() => box.classList.remove('sweep'), 700); }); }
   });
@@ -892,10 +892,12 @@ async function renderRoom(P, rid) {
     if (!files.length) return;
     if (tile) previewInto(tile, files[0]); else toast('Saving…');
     const id = files.length === 1 ? uid() : undefined;
-    await savePhotoFiles(files, { ...(id ? { id } : {}), propertyId: P.p.id, roomId: r.id, stage, prompt: prompt || '' });
-    if (id) pulseAfter(`img[data-view="${id}"]`);
-    pulseAfter('.rbar .tag');
-    render();
+    try {
+      if (await savePhotoFiles(files, { ...(id ? { id } : {}), propertyId: P.p.id, roomId: r.id, stage, prompt: prompt || '' })) {
+        if (id) pulseAfter(`img[data-view="${id}"]`);
+        pulseAfter('.rbar .tag');
+      }
+    } finally { render(); } // redraw even if the save failed, so the tile never looks saved when it isn't
   };
   document.querySelectorAll('[data-prompt]').forEach(b => b.onclick = () => shoot(b.dataset.prompt, true, false, b.classList.contains('shoot') ? b : null));
   document.getElementById('extra').onclick = () => shoot('');

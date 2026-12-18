@@ -96,6 +96,14 @@ let b;
     await pg.mouse.move(bb.x + bb.width * 0.5, bb.y + bb.height / 2); await pg.mouse.down(); await pg.mouse.move(bb.x + bb.width * 0.2, bb.y + bb.height / 2, { steps: 4 }); await pg.mouse.up();
     const x = parseFloat(await box.evaluate(e => e.style.getPropertyValue('--x')));
     ok('dragging moves the wipe', x > 10 && x < 30, x);
+    // a drag released outside the box ends: moving over it afterwards does nothing
+    await pg.mouse.move(bb.x + bb.width * 0.5, bb.y + bb.height / 2); await pg.mouse.down(); await pg.mouse.move(bb.x + bb.width * 0.7, bb.y - 40, { steps: 3 }); await pg.mouse.up();
+    const x1 = parseFloat(await box.evaluate(e => e.style.getPropertyValue('--x')));
+    await pg.mouse.move(bb.x + bb.width * 0.1, bb.y + bb.height / 2, { steps: 3 });
+    ok('drag released outside the photo stops', parseFloat(await box.evaluate(e => e.style.getPropertyValue('--x'))) === x1, x1);
+    await pg.keyboard.press('Tab'); await box.evaluate(e => e.querySelector('input').focus());
+    await pg.keyboard.press('ArrowRight');
+    ok('wipe shows a focus ring for the keyboard', await box.evaluate(e => getComputedStyle(e).outlineStyle !== 'none'), null);
   }
 
   // deal verdict wipes in when the tab opens
