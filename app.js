@@ -5,6 +5,7 @@ import { ROOM_TYPES, TERRACE_PRESET, WORK_ITEMS, UTILITY_TYPES, VIEWING_CHECKS, 
 
 // Line icons from Lucide (ISC licence, see vendor/LUCIDE-LICENSE.txt), inlined so they work offline.
 const ICONS = {
+  'tag': '<path d="M12.586 2.586A2 2 0 0 0 11.172 2H4a2 2 0 0 0-2 2v7.172a2 2 0 0 0 .586 1.414l8.704 8.704a2.426 2.426 0 0 0 3.42 0l6.58-6.58a2.426 2.426 0 0 0 0-3.42z"/><circle cx="7.5" cy="7.5" r=".5" fill="currentColor"/>',
   'house': '<path d="M15 21v-8a1 1 0 0 0-1-1h-4a1 1 0 0 0-1 1v8"/><path d="M3 10a2 2 0 0 1 .709-1.528l7-6a2 2 0 0 1 2.582 0l7 6A2 2 0 0 1 21 10v9a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"/>',
   'hammer': '<path d="m15 12-9.373 9.373a1 1 0 0 1-3.001-3L12 9"/><path d="m18 15 4-4"/><path d="m21.5 11.5-1.914-1.914A2 2 0 0 1 19 8.172v-.344a2 2 0 0 0-.586-1.414l-1.657-1.657A6 6 0 0 0 12.516 3H9l1.243 1.243A6 6 0 0 1 12 8.485V10l2 2h1.172a2 2 0 0 1 1.414.586L18.5 14.5"/>',
   'wrench': '<path d="M14.7 6.3a1 1 0 0 0 0 1.4l1.6 1.6a1 1 0 0 0 1.4 0l3.106-3.105c.32-.322.863-.22.983.218a6 6 0 0 1-8.259 7.057l-7.91 7.91a1 1 0 0 1-2.999-3l7.91-7.91a6 6 0 0 1 7.057-8.259c.438.12.54.662.219.984z"/>',
@@ -67,7 +68,7 @@ const ICONS = {
 const ic = (name, cls = '') => `<svg class="ic ${cls}" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${ICONS[name] || ''}</svg>`;
 
 const $app = document.getElementById('app');
-const APP_VERSION = '27.1'; // fallback only: the version shown comes from sw.js (VERSION), the one place to bump
+const APP_VERSION = '28'; // fallback only: the version shown comes from sw.js (VERSION), the one place to bump
 // Ask the running service worker for its VERSION ('ps-v19' -> '19'); falls back when there is none
 function swVersion() {
   const c = navigator.serviceWorker?.controller; if (!c) return Promise.resolve(APP_VERSION);
@@ -836,7 +837,9 @@ async function renderRoom(P, rid) {
             ${ph.length ? `<button class="re" data-prompt="${esc(pr)}" aria-label="Add another ${esc(pr)} photo">${ic('plus')}</button>` : ''}
           </div>`; }).join('')}
       </div>
-      <div class="thumbs">${sp.filter(p => !prompts.includes(p.prompt)).map(p => `<img src="${photoUrl(p)}" data-view="${p.id}" alt="">`).join('')}</div>
+      ${(() => { const un = sp.filter(p => !prompts.includes(p.prompt)), miss = missingPrompts(r, P.photos, stage).length;
+        return `<div class="thumbs" id="unlab">${un.map(p => `<img src="${photoUrl(p)}" data-view="${p.id}" data-drag="${p.id}" draggable="false" alt="">`).join('')}</div>`
+          + (un.length && miss ? `<div class="labelbar"><button class="btn tint" id="labelph">${ic('tag')} Label ${un.length} photo${un.length > 1 ? 's' : ''} to the ${miss} missing shot${miss > 1 ? 's' : ''}</button><p class="hint">Or press and hold a photo, then drag it onto a missing shot.</p></div>` : ''); })()}
       <div class="btnrow grow"><button class="btn" id="extra">${ic('camera')} Extra photo</button><button class="btn" id="lib">${ic('image')} From library</button></div>
       ${stage !== 'viewing' && stage !== 'before' && rp.some(p => p.stage === 'before' || p.stage === 'viewing') && sp.length ? `<a class="btn small" href="#/p/${P.p.id}/photos" data-cmproom="${esc(r.id)}">Compare before / after</a>` : ''}
     </section>
@@ -891,17 +894,24 @@ async function renderRoom(P, rid) {
     const files = await pickPhotos({ camera, multiple });
     if (!files.length) return;
     if (tile) previewInto(tile, files[0]); else toast('Saving…');
-    const id = files.length === 1 ? uid() : undefined;
+    const id = files.length === 1 ? uid() : undefined, t0 = new Date().toISOString();
     try {
       if (await savePhotoFiles(files, { ...(id ? { id } : {}), propertyId: P.p.id, roomId: r.id, stage, prompt: prompt || '' })) {
         if (id) pulseAfter(`img[data-view="${id}"]`);
         pulseAfter('.rbar .tag');
       }
-    } finally { render(); } // redraw even if the save failed, so the tile never looks saved when it isn't
+    } finally { await render(); } // redraw even if the save failed, so the tile never looks saved when it isn't
+    // photos from the library have no shot yet: offer to put them on the missing ones
+    if (!prompt && !camera && missingPrompts(r, await db.byProp('photos', P.p.id), stage).length) {
+      const fresh = (await db.byProp('photos', P.p.id)).filter(p => p.roomId === r.id && p.stage === stage && !p.prompt && p.created >= t0);
+      if (fresh.length) labelPhotos(P, r, stage, fresh);
+    }
   };
   document.querySelectorAll('[data-prompt]').forEach(b => b.onclick = () => shoot(b.dataset.prompt, true, false, b.classList.contains('shoot') ? b : null));
   document.getElementById('extra').onclick = () => shoot('');
   document.getElementById('lib').onclick = () => shoot('', false, true);
+  document.getElementById('labelph')?.addEventListener('click', () => labelPhotos(P, r, stage, sp.filter(p => !prompts.includes(p.prompt))));
+  bindPhotoDrag(P, r);
   bindViewer(P);
   bindWorks(P, rw, r, rates, () => document.getElementById('rworks'));
   const dampf = document.getElementById('dampf');
@@ -1459,11 +1469,75 @@ async function tabPhotos(P, el) {
   bindViewer(P);
 }
 
+// Put photos (from the library, or extras) on a room's required shots, with a dropdown for each
+function labelPhotos(P, r, stage, photos) {
+  const prompts = ROOM_TYPES[r.type]?.prompts || [];
+  const miss = () => new Set(missingPrompts(r, P.photos, stage));
+  const m = modal(`<h3>Label ${photos.length === 1 ? 'this photo' : 'these photos'}</h3>
+    <p class="hint">Pick the shot each photo shows. Missing shots are listed first. Leave a photo as Extra if it isn't one of them.</p>
+    <div class="lablist">${photos.map(p => `<div class="labrow"><img src="${photoUrl(p)}" alt=""><select data-lp="${p.id}" aria-label="Shot for this photo"><option value="">Extra (no shot)</option>
+      <optgroup label="Still needed">${[...miss()].map(x => `<option value="${esc(x)}">${esc(x)}</option>`).join('')}</optgroup>
+      <optgroup label="Already taken (adds another)">${prompts.filter(x => !miss().has(x)).map(x => `<option value="${esc(x)}">${esc(x)}</option>`).join('')}</optgroup></select></div>`).join('')}</div>
+    <div class="btnrow grow"><button class="btn" id="labskip">Leave as extras</button><button class="btn primary" id="labsave">${ic('check', 's')} Save labels</button></div>`);
+  // a shot picked for one photo is marked on the others, so the same shot isn't picked twice by mistake
+  const sels = [...m.querySelectorAll('select[data-lp]')];
+  const mark = () => { const used = new Set(sels.map(x => x.value).filter(Boolean)); sels.forEach(x => x.querySelectorAll('optgroup:first-of-type option').forEach(o => { o.textContent = o.value + (used.has(o.value) && x.value !== o.value ? ' (picked)' : ''); })); };
+  sels.forEach(x => x.onchange = mark);
+  m.querySelector('#labskip').onclick = () => m.close();
+  m.querySelector('#labsave').onclick = async () => {
+    let n = 0;
+    for (const x of sels) { if (!x.value) continue; const p = photos.find(q => q.id === x.dataset.lp); p.prompt = x.value; await db.put('photos', p); pulseAfter(`img[data-view="${p.id}"]`); n++; }
+    m.close(); if (n) { toast(`${n} photo${n > 1 ? 's' : ''} labelled`); render(); }
+  };
+  return m;
+}
+// Press and hold an unlabelled photo, then drag it onto a missing shot's tile
+function bindPhotoDrag(P, r) {
+  document.querySelectorAll('img[data-drag]').forEach(img => {
+    let timer = null, ghost = null, start = null, over = null, pos = null, raf = 0;
+    const clear = () => { clearTimeout(timer); timer = null; cancelAnimationFrame(raf); raf = 0; ghost?.remove(); ghost = null; over?.classList.remove('dropon'); over = null; document.body.classList.remove('dragging'); };
+    // which missing shot is under the finger
+    const hover = () => { ghost.style.visibility = 'hidden'; const t = document.elementFromPoint(pos.x, pos.y)?.closest('.shoot[data-prompt]'); ghost.style.visibility = '';
+      if (t !== over) { over?.classList.remove('dropon'); over = t; over?.classList.add('dropon'); } };
+    // near the top or bottom of the screen the page scrolls, so shots out of view can be reached
+    const edge = () => { if (!ghost) return; const dy = pos.y < 110 ? -(110 - pos.y) / 6 : pos.y > innerHeight - 150 ? (pos.y - innerHeight + 150) / 6 : 0; if (dy) { scrollBy(0, dy); hover(); } raf = requestAnimationFrame(edge); };
+    img.addEventListener('contextmenu', e => e.preventDefault());
+    img.addEventListener('dragstart', e => e.preventDefault()); // not the browser's own image drag
+    img.addEventListener('pointerdown', e => {
+      start = { x: e.clientX, y: e.clientY, id: e.pointerId };
+      timer = setTimeout(() => {
+        try { img.setPointerCapture(start.id); } catch {}
+        ghost = img.cloneNode(); ghost.className = 'dragghost'; ghost.removeAttribute('data-view'); document.body.appendChild(ghost);
+        ghost.style.left = start.x + 'px'; ghost.style.top = start.y + 'px';
+        document.body.classList.add('dragging'); navigator.vibrate?.(15);
+        pos = { x: start.x, y: start.y }; raf = requestAnimationFrame(edge);
+      }, 350);
+    });
+    img.addEventListener('pointermove', e => {
+      if (!ghost) { if (timer && start && Math.hypot(e.clientX - start.x, e.clientY - start.y) > 8) { clearTimeout(timer); timer = null; } return; }
+      e.preventDefault(); pos = { x: e.clientX, y: e.clientY }; ghost.style.left = pos.x + 'px'; ghost.style.top = pos.y + 'px'; hover();
+    });
+    img.addEventListener('pointerup', async () => {
+      const target = over?.dataset.prompt, dragged = !!ghost; clear();
+      if (!dragged) return;
+      img.dataset.dragged = '1'; setTimeout(() => delete img.dataset.dragged, 400); // the release isn't a tap that opens the viewer
+      if (!target) return;
+      const p = P.photos.find(x => x.id === img.dataset.drag); if (!p) return;
+      p.prompt = target; await db.put('photos', p); pulseAfter(`img[data-view="${p.id}"]`); toast(`Labelled: ${target}`); render();
+    });
+    img.addEventListener('pointercancel', clear);
+    img.addEventListener('touchmove', e => { if (ghost) e.preventDefault(); }, { passive: false }); // once dragging, the page mustn't scroll instead
+  });
+}
 function bindViewer(P) {
   document.querySelectorAll('img[data-view]').forEach(img => img.onclick = () => {
+    if (img.dataset.dragged) return;
     const p = P.photos.find(x => x.id === img.dataset.view); if (!p) return;
     const m = modal(`<img class="full" src="${photoUrl(p, true)}"><div class="form">
       <label>Caption<input id="cap" value="${esc(p.caption)}"></label>
+      ${(() => { const rm = P.rooms.find(x => x.id === p.roomId), pr = ROOM_TYPES[rm?.type]?.prompts || []; if (!rm || !pr.length) return '';
+        const miss = new Set(missingPrompts(rm, P.photos, p.stage));
+        return `<label>Shot<select id="shotp"><option value="">Extra (no shot)</option>${pr.map(x => `<option value="${esc(x)}" ${p.prompt === x ? 'selected' : ''}>${esc(x)}${miss.has(x) ? ' (missing)' : ''}</option>`).join('')}${p.prompt && !pr.includes(p.prompt) ? `<option selected value="${esc(p.prompt)}">${esc(p.prompt)}</option>` : ''}</select></label>`; })()}
       <label>Stage<select id="stg">${(o => STAGES.map(o).join('') + `<optgroup label="Other uses">${[['checkout', 'Check-out'], ['utility', 'Utility'], ['plan', 'Plan'], ['receipt', 'Receipt']].map(o).join('')}</optgroup>`)(([k, l]) => `<option value="${k}" ${p.stage === k ? 'selected' : ''}>${l}</option>`)}</select></label>
       <p class="muted">${dmy(p.created)}</p>
       ${p.stage === 'plan' ? `<button class="btn tint block" id="aiplan">${ic('sparkles')} Read rooms from this plan</button>` : p.roomId && P.rooms.some(r => r.id === p.roomId) ? `<button class="btn tint block" id="aione">${ic('sparkles')} Suggest notes and works from this photo</button>` : ''}
@@ -1478,6 +1552,7 @@ function bindViewer(P) {
     let changed = false;
     m.querySelector('#cap').onchange = async e => { p.caption = e.target.value; await db.put('photos', p); };
     m.querySelector('#stg').onchange = async e => { p.stage = e.target.value; changed = true; await db.put('photos', p); };
+    const sh = m.querySelector('#shotp'); if (sh) sh.onchange = async e => { p.prompt = e.target.value; changed = true; await db.put('photos', p); pulseAfter(`img[data-view="${p.id}"]`); toast(p.prompt ? `Labelled: ${p.prompt}` : 'Now an extra photo'); };
     m.querySelector('#pdel').onclick = async () => { m.remove(); await delUndo('photos', p, 'Photo'); };
     m.querySelector('#share').onclick = async () => {
       const file = new File([p.blob], `photo-${p.id}.jpg`, { type: 'image/jpeg' });
