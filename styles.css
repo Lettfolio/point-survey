@@ -1022,3 +1022,15 @@ body.navin .verdict { animation: ps-reveal .5s cubic-bezier(.2, .8, .2, 1) both;
 @keyframes ps-reveal { from { clip-path: inset(0 100% 0 0 round 16px); } to { clip-path: inset(0 0 0 0 round 16px); } }
 /* the slider underneath the wipe takes keyboard focus (arrow keys move it), so show where focus is */
 .wipebox:has(input:focus-visible) { outline: 3px solid var(--blue); outline-offset: 2px; }
+
+/* ---------- v28: label library photos to the required shots ---------- */
+.labelbar { margin: 6px 0 10px; } .labelbar .btn { width: 100%; } .labelbar .hint { margin: 6px 2px 0; }
+.lablist { display: grid; gap: 10px; margin: 10px 0 14px; }
+.labrow { display: grid; grid-template-columns: 96px 1fr; gap: 10px; align-items: center; }
+.labrow img { width: 96px; aspect-ratio: 4/3; object-fit: cover; border-radius: 10px; display: block; }
+.labrow select { margin: 0; }
+img[data-drag] { -webkit-touch-callout: none; -webkit-user-select: none; user-select: none; touch-action: pan-x pan-y; }
+.dragghost { position: fixed; z-index: 200; width: 96px; aspect-ratio: 4/3; object-fit: cover; border-radius: 10px; pointer-events: none; transform: translate(-50%, -60%) scale(1.05); box-shadow: 0 12px 30px rgba(0, 0, 0, .5); opacity: .92; }
+body.dragging .prompt .shoot { outline: 2px dashed var(--blue); outline-offset: -4px; }
+body.dragging .prompt .shoot.dropon, .prompt .shoot.dropon { background: var(--blue); color: #fff; outline-style: solid; transform: scale(1.04); transition: transform .12s; }
+body.dragging { -webkit-user-select: none; user-select: none; }
