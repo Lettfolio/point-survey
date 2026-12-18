@@ -67,7 +67,7 @@ const ICONS = {
 const ic = (name, cls = '') => `<svg class="ic ${cls}" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${ICONS[name] || ''}</svg>`;
 
 const $app = document.getElementById('app');
-const APP_VERSION = '27'; // fallback only: the version shown comes from sw.js (VERSION), the one place to bump
+const APP_VERSION = '27.1'; // fallback only: the version shown comes from sw.js (VERSION), the one place to bump
 // Ask the running service worker for its VERSION ('ps-v19' -> '19'); falls back when there is none
 function swVersion() {
   const c = navigator.serviceWorker?.controller; if (!c) return Promise.resolve(APP_VERSION);
@@ -449,9 +449,9 @@ async function viewTransition(draw, prev) {
       drawn = true; await draw();
       if (src) name(document.querySelector('main'), 'ps-expand');
       else if (vtBack && prev) {
-        const card = [...document.querySelectorAll('a[href]')].find(a => a.getAttribute('href') === prev && !a.closest(VT_SKIP));
-        const r = card?.getBoundingClientRect();
-        if (r && r.bottom > 0 && r.top < innerHeight) name(card, 'ps-expand');
+        // the first link to that screen that's on view (a property can be linked twice on Home)
+        const card = [...document.querySelectorAll('a[href]')].find(a => { if (a.getAttribute('href') !== prev || a.closest(VT_SKIP)) return false; const r = a.getBoundingClientRect(); return r.width && r.bottom > 0 && r.top < innerHeight; });
+        if (card) name(card, 'ps-expand');
       }
     });
     await t.updateCallbackDone;
@@ -4160,6 +4160,7 @@ async function renderWalk(P, rid, step) {
     previewInto(shot, files[0]); shot.scrollIntoView?.({ block: 'nearest' });
     const n = await savePhotoFiles(files.slice(0, 1), { propertyId: P.p.id, roomId: r.id, stage, prompt: st.pr });
     if (n) { if (replace) for (const old of have) await db.del('photos', old.id); location.replace(replace || !last ? href(nextSt) : location.hash); if (!replace && last) render(); }
+    else render(); // not saved: take the preview off so the screen shows what's really stored
   };
   document.getElementById('wcam')?.addEventListener('click', () => go(true, true));
   document.getElementById('wcamb')?.addEventListener('click', () => go(true, false));

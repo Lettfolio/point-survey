@@ -110,6 +110,19 @@ let b;
   await go('deal');
   ok('deal verdict reveals', await pg.evaluate(() => { const v = document.querySelector('.verdict'); return !v || getComputedStyle(v).animationName === 'ps-reveal'; }));
 
+  // a walkthrough photo that fails to save doesn't stay on screen looking saved
+  await go('walk'); await pg.click('main.walk a.btn.primary'); await pg.waitForTimeout(800);
+  const cam = await pg.$('#wcamb, #wcam');
+  if (cam) {
+    await pg.evaluate(() => { window.__put = IDBObjectStore.prototype.put; IDBObjectStore.prototype.put = function (v) { if (v && v.blob) throw new DOMException('full', 'QuotaExceededError'); return window.__put.apply(this, arguments); }; });
+    const [fc] = await Promise.all([pg.waitForEvent('filechooser'), cam.click()]);
+    const jpg = Buffer.from((await pg.evaluate(() => { const c = document.createElement('canvas'); c.width = 400; c.height = 300; return c.toDataURL('image/jpeg', .8); })).split(',')[1], 'base64');
+    await fc.setFiles({ name: 'w.jpg', mimeType: 'image/jpeg', buffer: jpg });
+    await pg.waitForTimeout(1500);
+    ok('failed walkthrough save clears the preview', !(await pg.$('.wshot.saving')));
+    await pg.evaluate(() => { IDBObjectStore.prototype.put = window.__put; });
+  } else ok('walkthrough has a camera button', false);
+
   // reduced motion: no transitions or pulses
   await pg.emulateMedia({ reducedMotion: 'reduce' });
   await go('rooms'); await pg.click('a.card.room'); await pg.waitForTimeout(400);
