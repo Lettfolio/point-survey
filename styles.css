@@ -548,6 +548,8 @@ body.kb .bnav, body.kb .wbar, body.kb .rbar, body.kb .wfoot { display: none; }
 .print .callout { font-size: 11px; }
 .pfoot { margin-top: 28px; border-top: 1px solid #e4e7ec; padding-top: 8px; font-size: 9.5px; color: #667085; text-align: center; }
 .snagimg { width: 90px; height: 68px; object-fit: cover; border-radius: 3px; }
+.print .nw, .wt .nw { white-space: nowrap; }
+.snagt td.sign { min-width: 80px; border-bottom: 1px solid #999; }
 .wt.inv td.blank, .wt.sign td.blank { min-width: 120px; height: 28px; }
 .wt.inv td:first-child { width: 38%; }
 @media print {

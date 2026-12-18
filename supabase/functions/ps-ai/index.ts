@@ -106,9 +106,18 @@ Deno.serve(async (req) => {
   const auth = req.headers.get("Authorization") || "";
   if (!auth.startsWith("Bearer ")) return json({ error: "Sign in to cloud sync first" }, 401);
 
+  // check who is calling before reading up to 12 MB of body (a cheap token check)
   if (Number(req.headers.get("content-length") || 0) > 12_000_000) return json({ error: "Images too large" }, 413);
+  const who = await fetch(`${SUPABASE_URL}/auth/v1/user`, { headers: { apikey: ANON, Authorization: auth } }).catch(() => null);
+  if (!who) return json({ error: "Couldn't check your account" }, 502);
+  if (!who.ok) { await who.body?.cancel(); return json({ error: "This account isn't allowed to use AI reading. Sign in again in Settings." }, 403); }
+  await who.body?.cancel();
   let body: any;
-  try { body = await req.json(); } catch { return json({ error: "Bad request" }, 400); }
+  try {
+    const raw = await req.text(); // a chunked upload has no content-length, so size it here too
+    if (raw.length > 12_000_000) return json({ error: "Images too large" }, 413);
+    body = JSON.parse(raw);
+  } catch { return json({ error: "Bad request" }, 400); }
   const mode = body?.mode;
   const images: string[] = Array.isArray(body?.images) ? body.images : [];
   if (mode !== "plan" && mode !== "photo") return json({ error: "Bad mode" }, 400);
