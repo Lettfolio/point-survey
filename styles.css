@@ -953,3 +953,10 @@ h3.first { margin-top: 14px; }
 .top, .tabs, .whead { background: rgba(0, 0, 0, .9); }
 .wbar { background: rgba(28, 28, 30, .95); }
 label.tick { min-height: 48px; }
+
+/* v24 walkthrough: Problem here, camera at thumb height */
+.wfoot .btn.grow2 { flex: 2 1 0; }
+.wfoot .btn[aria-label=Skip] { flex: 0 0 52px; }
+.btn.warnb { color: var(--warn); border-color: var(--warn-line); }
+.phthumb { width: 56px; height: 42px; object-fit: cover; border-radius: 8px; margin-left: auto; }
+ul.terms li { margin: 3px 0; }
