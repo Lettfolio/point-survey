@@ -32,7 +32,8 @@ export async function signUp(email, password) {
   return 'confirm'; // email confirmation needed
 }
 let authEpoch = 0; // bumped on sign out, so a refresh still in flight can't save the session back
-export async function signOut() {
+// scope 'local' ends this phone's session; 'global' ends every session for the account (use it from another phone if one is lost)
+export async function signOut(scope = 'local') {
   // clear this device first, so signing out never waits on the network
   const a = await getAuth();
   authEpoch++; await setAuth(null); state.user = null; emit();
@@ -45,7 +46,7 @@ export async function signOut() {
       const r = await fetch(`${URL_}/auth/v1/token?grant_type=refresh_token`, { method: 'POST', signal: t(), headers: { apikey: KEY, 'Content-Type': 'application/json' }, body: JSON.stringify({ refresh_token: a.refresh }) });
       access = r.ok ? (await r.json()).access_token : null;
     }
-    if (access) await fetch(`${URL_}/auth/v1/logout`, { method: 'POST', signal: t(), headers: { apikey: KEY, Authorization: `Bearer ${access}` } });
+    if (access) await fetch(`${URL_}/auth/v1/logout?scope=${scope === 'global' ? 'global' : 'local'}`, { method: 'POST', signal: t(), headers: { apikey: KEY, Authorization: `Bearer ${access}` } });
   })().catch(() => {});
 }
 async function token() {
