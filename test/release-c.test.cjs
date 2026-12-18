@@ -45,6 +45,8 @@ let b;
   ok('trade price saves and the By trade table shows', pb.trades?.[tr[0]] === 5000 && /By trade/.test(await body()), pb.trades);
   const vf = 1 + ([5, 20].includes(+pb.vat) ? +pb.vat : 0) / 100, want = '£' + Math.round(5000 * vf).toLocaleString('en-GB');
   const totCell = await pg.$eval('.cmpq tr.tot', (r, i) => r.children[i].textContent, 2 + (await prop()).builders.findIndex(x => x.id === bid));
+  const lfl = await pg.$$eval('.cmpq tr.tot', (rs, i) => rs.map(r => r.children[i]?.textContent || ''), 2 + (await prop()).builders.findIndex(x => x.id === bid));
+  ok('blank trades are added back in the like-for-like total', lfl.length === 2 && +lfl[1].replace(/[^0-9]/g, '') > Math.round(5000 * vf), lfl);
   ok('builder total comes from trade prices', totCell.startsWith(want) && /by trade/.test(totCell), { totCell, want });
 
   // update rates from the chosen builder's line prices
