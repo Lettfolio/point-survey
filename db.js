@@ -36,11 +36,14 @@ function open() {
 function tx(stores, mode, fn) {
   return open().then(db => new Promise((res, rej) => {
     const t = db.transaction(stores, mode);
-    let out;
-    Promise.resolve(fn(t)).then(v => { out = v; });
-    t.oncomplete = () => res(out);
-    t.onerror = () => rej(t.error);
-    t.onabort = () => rej(t.error);
+    let out, failed;
+    // a failed write is tagged so the app can say "Not saved" instead of failing silently
+    const fail = e => { if (failed) return; failed = true; e = e || new Error('The save was cancelled'); if (mode === 'readwrite') try { e.psSave = true; } catch { /* frozen error */ } rej(e); };
+    const stop = e => { try { t.abort(); } catch { /* already finished */ } fail(e); };
+    try { Promise.resolve(fn(t)).then(v => { out = v; }, stop); } catch (e) { stop(e); }
+    t.oncomplete = () => { if (!failed) res(out); };
+    t.onerror = e => fail(e?.target?.error || t.error); // the failing request's error: t.error is only set once the transaction aborts
+    t.onabort = () => fail(t.error);
   }));
 }
 const req = r => new Promise((res, rej) => { r.onsuccess = () => res(r.result); r.onerror = () => rej(r.error); });
@@ -77,6 +80,7 @@ export const db = {
   // opts.sync = true when the change came from the cloud (don't queue it again)
   put: async (s, obj, opts = {}) => {
     if (opts.sync || opts.keepStamp) { badId = false; clean(obj); if (badId) { console.warn('Skipped a record with an invalid id', s); return; } }
+    if ((opts.sync || opts.keepStamp) && s !== 'settings' && typeof obj.created !== 'string') obj.created = typeof obj.updatedAt === 'string' && !Number.isNaN(Date.parse(obj.updatedAt)) ? obj.updatedAt : nowIso(); // lists sort by it
     const q = !opts.sync && queued(s, obj.id);
     if (q && !(opts.keepStamp && obj.updatedAt)) obj.updatedAt = nowIso();
     await tx(q ? [s, 'outbox'] : [s], 'readwrite', t => {
