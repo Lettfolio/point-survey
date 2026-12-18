@@ -4,8 +4,9 @@
 const { chromium, devices } = require('playwright');
 const U = process.env.URL || 'http://localhost:8123/';
 let fails = 0; const ok = (name, cond, got) => { console.log(`${cond ? 'PASS' : 'FAIL'}  ${name}${cond ? '' : '  got: ' + JSON.stringify(got)}`); if (!cond) fails++; };
+let b;
 (async () => {
-  const b = await chromium.launch();
+  b = await chromium.launch();
   const ctx = await b.newContext({ ...devices['iPhone 14'], serviceWorkers: 'block' });
   const pg = await ctx.newPage();
   const errs = []; pg.on('pageerror', e => errs.push(e.message));
@@ -60,7 +61,7 @@ let fails = 0; const ok = (name, cond, got) => { console.log(`${cond ? 'PASS' : 
   const rid = await pg.evaluate(async pid => { const { db } = await import('/db.js'); return (await db.byProp('rooms', pid)).find(x => x.type === 'bedroom').id; }, pid);
   await pg.goto(`${U}#/p/${pid}/r/${rid}`); await pg.waitForTimeout(700);
   await pg.fill('#rf input[name=length]', '12 2'); await pg.dispatchEvent('#rf input[name=length]', 'change'); await pg.waitForTimeout(500);
-  ok('"12 2" reads as 12 ft 2 in', (await pg.$eval('#rf input[name=length]', x => x.value)) === '3.71');
+  ok('"12 2" reads as 12 ft 2 in (3.71 m)', (await pg.$eval('#rf input[name=length]', x => x.value)) === '3.71');
 
   // stage payments never exceed the contract
   onDialog = d => d.accept();
@@ -79,18 +80,19 @@ let fails = 0; const ok = (name, cond, got) => { console.log(`${cond ? 'PASS' : 
   await go('defects');
   await pg.selectOption('#dff select[name=element]', 'Windows and doors'); await pg.fill('#dff input[name=desc]', 'Rear door sticks');
   await pg.click('#dff button[value=nophoto]'); await pg.waitForTimeout(600);
-  ok('defect works picker opens with nothing big pre-ticked', await pg.$eval('#dwf', f => [...f.querySelectorAll('input')].filter(i => i.checked).every(i => i.name === 'custom')));
+  const pick = await pg.$eval('#dwf', f => ({ opts: f.querySelectorAll('label.tick input:not([name=custom])').length, ticked: [...f.querySelectorAll('label.tick input:not([name=custom])')].filter(i => i.checked).length }));
+  ok('defect works picker lists works with none pre-ticked', pick.opts > 0 && pick.ticked === 0, pick);
   await pg.evaluate(() => { const f = document.getElementById('dwf'); for (const l of f.querySelectorAll('label.tick')) l.querySelector('input').checked = /rear door/i.test(l.textContent); });
   await pg.click('#dwf .btn.primary'); await pg.waitForTimeout(900);
   const dw = (await works()).filter(w => w.defectId);
   ok('only the ticked work is added', dw.length === 1 && dw[0].key === 'backdoor', dw.map(w => w.key));
 
   // double counting
-  await pg.evaluate(async pid => { const { db } = await import('/db.js'); await db.put('works', { id: 'tst-eicr', propertyId: pid, roomId: null, key: 'eicr', desc: 'EICR certificate', qty: 1, rate: 150, unit: 'item', status: 'planned', created: new Date().toISOString() }); await db.put('works', { id: 'tst-rw', propertyId: pid, roomId: null, key: 'rewire', desc: 'Full rewire', qty: 1, rate: 4800, unit: 'item', status: 'planned', created: new Date().toISOString() }); }, pid);
+  await pg.evaluate(async pid => { const { db } = await import('/db.js'); await db.put('works', { id: 'tst-eicr', propertyId: pid, roomId: null, key: 'eicr', desc: 'EICR certificate', qty: 1, rate: 150, unit: 'item', status: 'planned', created: new Date().toISOString() }); await db.put('works', { id: 'tst-cu', propertyId: pid, roomId: null, key: 'cu', desc: 'Consumer unit', qty: 1, rate: 450, unit: 'item', status: 'quoted', created: new Date().toISOString() }); await db.put('works', { id: 'tst-rw', propertyId: pid, roomId: null, key: 'rewire', desc: 'Full rewire', qty: 1, rate: 4800, unit: 'item', status: 'planned', created: new Date().toISOString() }); }, pid);
   await go('works');
   ok('Works flags items counted twice', !!(await pg.$('#dedupe')));
   await pg.click('#dedupe'); await pg.waitForTimeout(600);
-  ok('duplicates removed', !(await works()).some(w => w.key === 'eicr'));
+  ok('planned duplicates removed, quoted ones kept', !(await works()).some(w => w.id === 'tst-eicr') && (await works()).some(w => w.id === 'tst-cu'));
 
   // builder pack readiness
   await patch({ quoteBy: '', access: '' }); await go('print/builder');
@@ -105,4 +107,4 @@ let fails = 0; const ok = (name, cond, got) => { console.log(`${cond ? 'PASS' : 
   await b.close();
   console.log(fails ? `\n${fails} check(s) failed` : '\nAll checks passed');
   process.exit(fails ? 1 : 0);
-})();
+})().catch(async e => { console.log(`FAIL  test run stopped: ${e.message}`); await b?.close(); process.exit(1); });

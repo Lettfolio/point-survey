@@ -1030,10 +1030,10 @@ async function tabWorks(P, el) {
   <a class="btn primary block" href="#/p/${P.p.id}/print/sow">${ic('file-text')} Schedule of works report (PDF)</a>`;
   const dd = document.getElementById('dedupe');
   if (dd) dd.onclick = async () => {
-    const gone = overlaps(P).map(o => o.w);
+    const all = overlaps(P).map(o => o.w), gone = all.filter(w => !w.status || w.status === 'planned'), kept = all.length - gone.length; // quoted or done: leave it alone
     for (const w of gone) await db.del('works', w.id);
     scheduleSync(9000); render();
-    toast(`${gone.length} duplicate${gone.length === 1 ? '' : 's'} removed`, { label: 'Undo', fn: async () => { for (const w of gone) { const { updatedAt, uploaded, ...rest } = w; await db.put('works', rest); } render(); } });
+    toast(`${gone.length} duplicate${gone.length === 1 ? '' : 's'} removed${kept ? `, ${kept} quoted or done left for you to check` : ''}`, { label: 'Undo', fn: async () => { for (const w of gone) { const { updatedAt, uploaded, ...rest } = w; await db.put('works', rest); } render(); } });
   };
   const g = document.getElementById('genall');
   if (g) g.onclick = async () => {
@@ -2666,8 +2666,8 @@ function appraise(d, price, works) {
   const holding = v('holdMonth') * v('months');
   const allIn = price + v('reservation') + v('pack') + sdlt + v('legal') + v('survey') + works + holding + bridgeFee + v('bridgeCosts') + bridgeInterest + v('refiCosts');
   // the lender lends the lower of LTV and what the rent covers at the stress rate
-  const ltvLoan = v('gdv') * v('refiLtv') / 100, sAt = stressAt(d), cover = (v('stressCover') || 125) / 100;
-  const rentLoan = v('rent') && sAt ? v('rent') * 12 / (cover * sAt / 100) : Infinity;
+  const ltvLoan = v('gdv') * v('refiLtv') / 100, sAt = stressAt(d), cover = (v('stressCover') > 0 ? v('stressCover') : 125) / 100;
+  const rentLoan = v('rent') > 0 && sAt > 0 ? v('rent') * 12 / (cover * sAt / 100) : Infinity;
   const refiLoan = Math.min(ltvLoan, rentLoan), loanBy = rentLoan < ltvLoan ? 'rent' : 'ltv';
   const peak = allIn - bridgeInterest - v('refiCosts') - bridgeLoan;
   const leftIn = allIn - refiLoan;

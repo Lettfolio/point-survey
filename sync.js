@@ -28,7 +28,7 @@ export async function signIn(email, password) {
 }
 export async function signUp(email, password) {
   const j = await authCall('signup', { email, password });
-  if (j.access_token) { authEpoch++; await setAuth(keep(j)); state.user = email; await seedOutbox(); return syncNow(); }
+  if (j.access_token) { authEpoch++; await setAuth(keep(j)); state.user = email; state.signedOut = false; emit(); await seedOutbox(); return syncNow(); }
   return 'confirm'; // email confirmation needed
 }
 let authEpoch = 0; // bumped on sign out, so a refresh still in flight can't save the session back
@@ -97,7 +97,7 @@ async function push() {
       // the row keeps the last copy (recoverable with SQL); photo and audio files are kept 30 days, then purged
       row = { owner: me, store: it.store, id: it.id, property_id: it.last?.propertyId || (it.store === 'properties' ? it.id : null), data: it.last || null, deleted: true };
       const files = it.store === 'photos' ? [`${me}/${it.id}.jpg`, `${me}/${it.id}_t.jpg`] : it.store === 'voice' ? ['m4a', 'webm', 'ogg'].map(e => `${me}/${it.id}.${e}`) : [];
-      if (files.length) { const tr = (await db.get('settings', 'fileTrash'))?.items || []; await db.put('settings', { id: 'fileTrash', items: [...tr, { store: it.store, id: it.id, files, at: new Date().toISOString() }] }); }
+      if (files.length) { const tr = (await db.get('settings', 'fileTrash'))?.items || []; await db.put('settings', { id: 'fileTrash', items: [...tr.filter(t => !(t.store === it.store && t.id === it.id)), { store: it.store, id: it.id, files, at: tr.find(t => t.store === it.store && t.id === it.id)?.at || new Date().toISOString() }] }); } // a retry after a failed push must not add it twice
     } else {
       const x = await db.get(it.store, it.id);
       if (!x) { await db.unqueue(it.key, it.at); continue; }

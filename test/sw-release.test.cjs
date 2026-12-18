@@ -32,7 +32,9 @@ const booted = pg => pg.evaluate(() => !!document.querySelector('.hello, .top'))
   // the next release: a new sibling file and a bumped sw.js
   fs.writeFileSync(`${dir}/extra.js`, 'window.__extra = "next";\n');
   fs.writeFileSync(`${dir}/app.js`, `import './extra.js';\n` + fs.readFileSync(`${dir}/app.js`, 'utf8'));
-  fs.writeFileSync(`${dir}/sw.js`, fs.readFileSync(`${dir}/sw.js`, 'utf8').replace(/const VERSION = '[^']+'/, "const VERSION = 'ps-next'").replace("'./app.js',", "'./app.js', './extra.js',"));
+  const sw0 = fs.readFileSync(`${dir}/sw.js`, 'utf8'), sw1 = sw0.replace(/const VERSION = '[^']+'/, "const VERSION = 'ps-next'").replace("'./app.js',", "'./app.js', './extra.js',");
+  if (!/'ps-next'/.test(sw1) || !sw1.includes("'./extra.js'")) { console.log('FAIL  could not edit sw.js for the next release (VERSION or FILES changed shape)'); await b.close(); srv.kill(); process.exit(1); }
+  fs.writeFileSync(`${dir}/sw.js`, sw1);
   fs.writeFileSync(block, '1');
   await pg.close(); pg = await ctx.newPage(); await pg.goto(URL); await pg.waitForTimeout(2500);
   ok('opens online while the update check fails', await booted(pg));
