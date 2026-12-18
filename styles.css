@@ -966,3 +966,57 @@ ul.terms li { margin: 3px 0; }
 .sigs { display: grid; grid-template-columns: 1fr 1fr; gap: 24px; margin-top: 22px; }
 .sigl { border-bottom: 1px solid #667085; height: 34px; position: relative; }
 .sigl span { position: absolute; bottom: -18px; left: 0; font-size: 10px; color: #667085; }
+
+/* ---------- v27: touch targets and motion ---------- */
+/* Fitts's law: every tap target at least 44px tall */
+.seg button, .chips button, .btn.small { min-height: 44px; }
+.icon-btn { min-width: 44px; height: 44px; }
+.dangerzone { display: flex; justify-content: flex-end; margin-top: 22px; padding-top: 14px; border-top: 1px solid var(--line-2); }
+/* a button that opens a native picker straight away: the select sits invisibly over it */
+.selbtn { position: relative; overflow: hidden; flex: none; }
+.rbar .selbtn { max-width: none; }
+.selbtn select { position: absolute; inset: 0; width: 100%; height: 100%; min-height: 0; margin: 0; padding: 0; opacity: 0; font-size: 16px; cursor: pointer; }
+/* Doherty threshold: instant press feedback */
+.bnav a, .tabs a { -webkit-tap-highlight-color: transparent; transition: background-color .1s, color .1s, transform .1s; }
+.bnav a:active { transform: scale(.94); }
+.tabs a:active, .wrow:active, a.card:active { opacity: .75; }
+.shoot.saving, .wshot.saving { position: relative; overflow: hidden; padding: 0; }
+.shoot.saving img, .wshot.saving img { width: 100%; height: 100%; object-fit: cover; display: block; margin: 0; }
+.saving::after { content: ""; position: absolute; inset: 0; border-radius: inherit; background: linear-gradient(100deg, transparent 30%, rgba(255, 255, 255, .32) 50%, transparent 70%); background-size: 250% 100%; animation: ps-shimmer 1s linear infinite; }
+@keyframes ps-shimmer { from { background-position: 150% 0; } to { background-position: -100% 0; } }
+.aisteps { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; margin: 10px 0 8px; font-size: .8rem; color: var(--faint); }
+.aisteps span { padding: 4px 10px; border-radius: 99px; background: var(--sunk); }
+.aisteps span.on { background: var(--blue-soft); color: var(--blue-2); font-weight: 700; }
+.aisteps span.done { color: var(--ok); }
+.aisteps b { margin-left: auto; color: var(--text-2); font-variant-numeric: tabular-nums; }
+.aibar { height: 4px; border-radius: 4px; background: var(--sunk); overflow: hidden; }
+.aibar i { display: block; width: 0; height: 100%; background: var(--blue); transition: width .5s linear; }
+/* Pulse to confirm: what you just changed swells briefly with a green ring */
+.pulse { animation: ps-pulse .55s cubic-bezier(.2, .8, .2, 1); }
+@keyframes ps-pulse { 0% { transform: scale(1); box-shadow: 0 0 0 0 rgba(48, 209, 88, .6); } 35% { transform: scale(1.035); } 100% { transform: scale(1); box-shadow: 0 0 0 12px rgba(48, 209, 88, 0); } }
+/* Expand the same element: screen changes as view transitions */
+::view-transition-old(root), ::view-transition-new(root) { animation-duration: .16s; }
+::view-transition-group(ps-expand) { animation-duration: .3s; animation-timing-function: cubic-bezier(.2, .8, .2, 1); overflow: clip; border-radius: 18px; }
+::view-transition-old(ps-expand), ::view-transition-new(ps-expand) { width: 100%; height: 100%; object-fit: cover; object-position: top; animation-duration: .3s; }
+/* keep the bars above the growing card while it moves */
+.vt-expand .top, .vt-expand .whead { view-transition-name: ps-top; }
+.vt-expand .tabs { view-transition-name: ps-tabs; }
+.vt-expand .bnav { view-transition-name: ps-bnav; }
+.vt-expand .rbar { view-transition-name: ps-rbar; }
+.vt-expand .wfoot { view-transition-name: ps-wfoot; }
+::view-transition-group(ps-top), ::view-transition-group(ps-tabs), ::view-transition-group(ps-bnav), ::view-transition-group(ps-rbar), ::view-transition-group(ps-wfoot) { animation-duration: .3s; }
+/* Reveal with masks: before/after wipe, and the deal verdict wipes in */
+.cmp.wipe { grid-template-columns: 1fr; }
+.wipebox { position: relative; overflow: hidden; aspect-ratio: 4/3; border-radius: 10px; touch-action: pan-y; -webkit-user-select: none; user-select: none; cursor: ew-resize; }
+.wipebox img { position: absolute; inset: 0; width: 100%; height: 100%; aspect-ratio: auto; object-fit: cover; border-radius: 0; pointer-events: none; }
+.wipebox img.wb { clip-path: inset(0 calc(100% - var(--x)) 0 0); }
+.wipebox .wh { position: absolute; top: 0; bottom: 0; left: var(--x); width: 3px; margin-left: -1.5px; background: #fff; box-shadow: 0 0 8px rgba(0, 0, 0, .45); pointer-events: none; }
+.wipebox .wh::after { content: ""; position: absolute; top: 50%; left: 50%; width: 38px; height: 38px; margin: -19px 0 0 -19px; border-radius: 50%; box-shadow: 0 2px 8px rgba(0, 0, 0, .35); background: #fff url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='%23101828' stroke-width='2.4' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='m9 18-6-6 6-6M15 6l6 6-6 6'/%3E%3C/svg%3E") center/20px no-repeat; }
+.wipebox.sweep img.wb { transition: clip-path .65s cubic-bezier(.2, .8, .2, 1); }
+.wipebox.sweep .wh { transition: left .65s cubic-bezier(.2, .8, .2, 1); }
+.wipebox small { position: absolute; top: 8px; padding: 3px 9px; border-radius: 99px; background: rgba(0, 0, 0, .55); color: #fff !important; pointer-events: none; }
+.wipebox .wl { left: 8px; } .wipebox .wr { right: 8px; }
+.wipebox input[type=range] { position: absolute; inset: 0; width: 100%; height: 100%; min-height: 0; margin: 0; opacity: 0; pointer-events: none; }
+.cmp.wipe p { display: flex; align-items: center; gap: 6px; } .cmp.wipe .wopen { margin-left: auto; display: flex; gap: 4px; }
+body.navin .verdict { animation: ps-reveal .5s cubic-bezier(.2, .8, .2, 1) both; }
+@keyframes ps-reveal { from { clip-path: inset(0 100% 0 0 round 16px); } to { clip-path: inset(0 0 0 0 round 16px); } }

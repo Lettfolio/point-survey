@@ -67,7 +67,7 @@ const ICONS = {
 const ic = (name, cls = '') => `<svg class="ic ${cls}" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${ICONS[name] || ''}</svg>`;
 
 const $app = document.getElementById('app');
-const APP_VERSION = '26'; // fallback only: the version shown comes from sw.js (VERSION), the one place to bump
+const APP_VERSION = '27'; // fallback only: the version shown comes from sw.js (VERSION), the one place to bump
 // Ask the running service worker for its VERSION ('ps-v19' -> '19'); falls back when there is none
 function swVersion() {
   const c = navigator.serviceWorker?.controller; if (!c) return Promise.resolve(APP_VERSION);
@@ -355,6 +355,63 @@ async function saveProp(P, keys) {
   await db.put('properties', cur); P.p = cur; P.base = structuredClone(cur);
 }
 
+// ---------- motion (v27): pulse to confirm, expand in place, instant tap feedback ----------
+// All motion is short (under 0.3s) and switched off when the phone asks for reduced motion.
+const reduceMotion = () => matchMedia('(prefers-reduced-motion: reduce)').matches;
+let pulseQ = [];
+// pulse the element(s) a selector finds once the next render has drawn them
+function pulseAfter(sel) { pulseQ.push(sel); }
+function pulse(el) {
+  if (!el || reduceMotion()) return;
+  el.classList.remove('pulse'); void el.offsetWidth; el.classList.add('pulse');
+  el.addEventListener('animationend', () => el.classList.remove('pulse'), { once: true });
+}
+function runPulses() { const q = pulseQ; pulseQ = []; for (const sel of q) document.querySelectorAll(sel).forEach(pulse); }
+// Expand the same element: the card or row you tap grows into the screen it opens, and shrinks back
+// into it on the way back. Uses the browser's view transitions (Safari 18+); without them screens just swap.
+let vtSrc = null, vtBack = false;
+const VT_SKIP = '.bnav, .tabs, .top, .rbar, .wfoot, .wbar, .btn, .icon-btn, .seg, .chips, dialog';
+document.addEventListener('click', e => {
+  const a = e.target.closest('a[href^="#"]');
+  vtSrc = a && !a.closest(VT_SKIP) ? a : null;
+  vtBack = !!e.target.closest('.back');
+}, true);
+window.addEventListener('popstate', () => { vtBack = true; });
+// Doherty threshold: light up the tab you touch at once, before its screen has loaded
+document.addEventListener('pointerdown', e => {
+  const a = e.target.closest('.bnav a, .tabs a:not(.more)'); if (!a) return;
+  a.parentElement.querySelectorAll('a.on').forEach(x => x.classList.remove('on')); a.classList.add('on');
+}, true);
+// Reveal with masks: drag across a before/after pair to wipe one photo into the other
+function bindWipes() {
+  document.querySelectorAll('.wipebox:not([data-b])').forEach(box => {
+    box.dataset.b = '1';
+    const r = box.querySelector('input'), set = v => { v = Math.max(0, Math.min(100, v)); box.style.setProperty('--x', v + '%'); r.value = v; };
+    r.oninput = () => set(+r.value);
+    const at = e => { const b = box.getBoundingClientRect(); set((e.clientX - b.left) / b.width * 100); };
+    let drag = false;
+    box.addEventListener('pointerdown', e => { drag = true; box.classList.add('drag'); at(e); });
+    box.addEventListener('pointermove', e => { if (drag) at(e); });
+    const end = () => { drag = false; box.classList.remove('drag'); };
+    box.addEventListener('pointerup', end); box.addEventListener('pointercancel', end);
+    // first time on screen after opening the tab: sweep across once to show it can be dragged
+    if (document.body.classList.contains('navin') && !reduceMotion()) { set(100); requestAnimationFrame(() => { box.classList.add('sweep'); set(50); setTimeout(() => box.classList.remove('sweep'), 700); }); }
+  });
+  document.querySelectorAll('[data-vb]').forEach(b => { if (!b.onclick) b.onclick = () => b.parentElement.querySelector(`img[data-view="${b.dataset.vb}"]`)?.click(); });
+}
+function expandFrom(fromEl, d) {
+  if (!fromEl || reduceMotion() || !d.animate) return;
+  const a = fromEl.getBoundingClientRect(), b = d.getBoundingClientRect();
+  if (!a.width || !b.width) return;
+  const s = a.width / b.width;
+  d.animate([{ transformOrigin: 'top left', transform: `translate(${a.left - b.left}px, ${a.top - b.top}px) scale(${s})`, opacity: .3 }, { transformOrigin: 'top left', transform: 'none', opacity: 1 }], { duration: 260, easing: 'cubic-bezier(.2, .8, .2, 1)' });
+}
+// show a just-taken photo in the tile you tapped straight away; the app shrinks and saves it after
+function previewInto(el, file) {
+  if (!el || !file) return;
+  try { const u = URL.createObjectURL(file); el.classList.add('saving'); el.innerHTML = `<img src="${u}" alt="" onload="setTimeout(() => URL.revokeObjectURL(this.src), 5000)">`; } catch {}
+}
+
 // ---------- router ----------
 window.addEventListener('hashchange', render);
 let routeState = {};
@@ -367,14 +424,39 @@ function render() {
     try {
       do {
         renderAgain = false;
-        const same = location.hash === lastHash, y = window.scrollY;
+        const same = location.hash === lastHash, y = window.scrollY, prev = lastHash;
         lastHash = location.hash;
-        await route();
-        window.scrollTo(0, same ? y : 0);
+        const draw = async () => { document.body.classList.toggle('navin', !same); await route(); window.scrollTo(0, same ? y : 0); bindWipes(); };
+        if (!same && prev !== null && document.startViewTransition && !reduceMotion() && !document.querySelector('dialog[open]')) await viewTransition(draw, prev);
+        else await draw();
+        runPulses();
       } while (renderAgain);
-    } finally { rendering = null; }
+    } finally { rendering = null; vtSrc = null; vtBack = false; }
   })();
   return rendering;
+}
+async function viewTransition(draw, prev) {
+  const named = [];
+  const name = (el, n) => { if (el) { el.style.viewTransitionName = n; named.push(el); } };
+  const src = vtSrc && vtSrc.isConnected ? vtSrc : null;
+  if (src) name(src, 'ps-expand'); // forward: the tapped card becomes the new screen
+  else if (vtBack) name(document.querySelector('main'), 'ps-expand'); // back: the screen shrinks into its card
+  document.documentElement.classList.toggle('vt-expand', !!(src || vtBack));
+  let drawn = false;
+  try {
+    const t = document.startViewTransition(async () => {
+      named.forEach(el => { el.style.viewTransitionName = ''; });
+      drawn = true; await draw();
+      if (src) name(document.querySelector('main'), 'ps-expand');
+      else if (vtBack && prev) {
+        const card = [...document.querySelectorAll('a[href]')].find(a => a.getAttribute('href') === prev && !a.closest(VT_SKIP));
+        const r = card?.getBoundingClientRect();
+        if (r && r.bottom > 0 && r.top < innerHeight) name(card, 'ps-expand');
+      }
+    });
+    await t.updateCallbackDone;
+    t.finished.finally(() => { named.forEach(el => { el.style.viewTransitionName = ''; }); document.documentElement.classList.remove('vt-expand'); });
+  } catch (e) { named.forEach(el => { el.style.viewTransitionName = ''; }); document.documentElement.classList.remove('vt-expand'); if (!drawn) await draw(); }
 }
 async function route() {
   dispose3d();
@@ -764,7 +846,7 @@ async function renderRoom(P, rid) {
       ${condHtml(r)}
       <h3>Works in this room</h3>
       <div id="rworks">${worksList(rw, r, rates)}</div>
-      <div class="btnrow"><select id="addwork" aria-label="Add a works item"><option value="">+ Add a works item…</option>${WORK_ITEMS.filter(w => r.type === 'external' ? (w.scope === 'ext' || EXT_HOUSE.includes(w.key) || w.key === 'custom') : w.scope !== 'house' && w.scope !== 'ext').map(w => `<option value="${w.key}">${esc(w.desc)} (${gbp(rates[w.key])}/${w.unit})</option>`).join('')}</select>
+      <div class="btnrow"><select id="addwork" aria-label="Add a works item"><option value="">+ Add a works item…</option>${addWorkOptions(r, rates, rw)}</select>
       <button class="btn" id="stdpack">${ic('sparkles')} Add every standard item</button></div>
       <form id="qadd" class="qadd"><input name="desc" placeholder="Quick add: e.g. replace front window sill" aria-label="Quick add item" required>
       <div class="row3"><input name="qty" inputmode="decimal" placeholder="Qty" aria-label="Quantity"><select name="unit" aria-label="Unit">${['item', 'each', 'm²', 'm', 'day'].map(u => `<option>${u}</option>`).join('')}</select><input name="rate" inputmode="decimal" placeholder="£ each" aria-label="Rate"></div>
@@ -772,6 +854,7 @@ async function renderRoom(P, rid) {
     </section>
   </main>
   <div class="rbar"><span>${(() => { const m = missingPrompts(r, P.photos, stage).length, tot = prompts.length; return `${r.type === 'external' ? '' : `<span class="tag ${d.has ? 'ok' : 'warn'}">${ic('ruler')}${d.has ? 'Sized' : 'No size'}</span>`}<span class="tag ${m ? 'warn' : 'ok'}">${ic('camera')}${tot - m}/${tot}</span>`; })()}</span>
+    <span class="btn small selbtn">${ic('plus', 's')}Work<select id="addwork2" aria-label="Add a works item to this room"><option value="">Add a works item…</option>${addWorkOptions(r, rates, rw)}</select></span>
     ${nextR ? `<a class="btn primary small" href="#/p/${P.p.id}/r/${nextR.id}"><span>Next: ${esc(nextR.name)}</span>${ic('chevron-right', 's')}</a>` : `<a class="btn primary small" href="#/p/${P.p.id}/utilities"><span>Utilities</span>${ic('chevron-right', 's')}</a>`}</div>`;
 
   const form = document.getElementById('rf');
@@ -804,14 +887,17 @@ async function renderRoom(P, rid) {
   document.querySelectorAll('.seg button').forEach(b => b.onclick = () => { routeState.stage = b.dataset.stage; render(); });
   mountVoice(P, document.getElementById('rvoice'), r.id);
   bindCond(P, $app, async () => { const y = scrollY; await render(); scrollTo(0, y); });
-  const shoot = async (prompt, camera = true, multiple = false) => {
+  const shoot = async (prompt, camera = true, multiple = false, tile = null) => {
     const files = await pickPhotos({ camera, multiple });
     if (!files.length) return;
-    toast('Saving…');
-    await savePhotoFiles(files, { propertyId: P.p.id, roomId: r.id, stage, prompt: prompt || '' });
+    if (tile) previewInto(tile, files[0]); else toast('Saving…');
+    const id = files.length === 1 ? uid() : undefined;
+    await savePhotoFiles(files, { ...(id ? { id } : {}), propertyId: P.p.id, roomId: r.id, stage, prompt: prompt || '' });
+    if (id) pulseAfter(`img[data-view="${id}"]`);
+    pulseAfter('.rbar .tag');
     render();
   };
-  document.querySelectorAll('[data-prompt]').forEach(b => b.onclick = () => shoot(b.dataset.prompt));
+  document.querySelectorAll('[data-prompt]').forEach(b => b.onclick = () => shoot(b.dataset.prompt, true, false, b.classList.contains('shoot') ? b : null));
   document.getElementById('extra').onclick = () => shoot('');
   document.getElementById('lib').onclick = () => shoot('', false, true);
   bindViewer(P);
@@ -826,10 +912,10 @@ async function renderRoom(P, rid) {
     await addWork(P, 'custom', r.id, rates, { desc: fd.desc.trim(), qty: decNum(fd.qty) || 1, unit: fd.unit, rate: decNum(fd.rate), trade: '' });
     toast('Added'); render();
   };
-  document.getElementById('addwork').onchange = async e => {
+  document.querySelectorAll('#addwork, #addwork2').forEach(sel => sel.onchange = async e => {
     if (!e.target.value) return;
-    await addWork(P, e.target.value, r.id, rates); render();
-  };
+    const wid = await addWork(P, e.target.value, r.id, rates); toast(`Added ${ITEM[e.target.value]?.desc || "item"}`); pulseAfter(`[data-wid="${wid}"]`); render();
+  });
   document.getElementById('stdpack').onclick = async () => { const n = await addStandardPack(P, r, rates); toast(`${n} items added`); render(); };
   document.getElementById('polyroom').onclick = () => uploadScan(P, r.id);
   document.getElementById('ruler').onclick = () => photoRuler(sp.length ? sp : rp, r, form);
@@ -874,7 +960,7 @@ function bindWorks(P, ws, room, rates, container, roomOf) {
     else if (f === 'rate') w.rate = decNum(e.target.value);
     else w[f] = e.target.value;
     await db.put('works', w);
-    if (f === 'desc' || f === 'spec' || f === 'trade') toast('Saved'); else render();
+    if (f === 'desc' || f === 'spec' || f === 'trade') { toast('Saved'); pulse(row.querySelector('summary')); } else { pulseAfter(`[data-wid="${w.id}"] > summary`); render(); }
   };
   root.onclick = async e => {
     const sp = e.target.closest('[data-spec]');
@@ -883,7 +969,11 @@ function bindWorks(P, ws, room, rates, container, roomOf) {
     const w = ws.find(x => x.id === id); openW.delete(id);
     if (w) await delUndo('works', w, 'Item');
   };
-  root.addEventListener('toggle', e => { const d = e.target; if (d.dataset?.wid) d.open ? openW.add(d.dataset.wid) : openW.delete(d.dataset.wid);
+  root.addEventListener('click', e => { const sm = e.target.closest('summary'); if (sm) sm.parentElement.dataset.tapped = '1'; }, true);
+  root.addEventListener('toggle', e => { const d = e.target;
+    if (d.dataset?.tapped && d.open && !reduceMotion()) { const body = d.querySelector(':scope > :not(summary)'); body?.animate?.([{ opacity: 0, transform: 'translateY(-8px) scaleY(.96)', transformOrigin: 'top' }, { opacity: 1, transform: 'none', transformOrigin: 'top' }], { duration: 200, easing: 'cubic-bezier(.2, .8, .2, 1)' }); }
+    if (d.dataset) delete d.dataset.tapped;
+    if (d.dataset?.wid) d.open ? openW.add(d.dataset.wid) : openW.delete(d.dataset.wid);
     if (d.dataset?.wroom && !(wf.st !== 'all' || wf.pr)) { d.open ? openRooms.add(d.dataset.wroom) : openRooms.delete(d.dataset.wroom); const b = document.getElementById('wexp'); if (b) b.textContent = openRooms.size ? 'Fold all' : 'Open all'; } }, true);
 }
 let workSeq = 0;
@@ -1015,6 +1105,23 @@ async function addStandardPack(P, r, rates, added = []) {
   }
   return n;
 }
+// Hick's law: a flat list of ~50 items is slow to scan, so the few items that suit this room type
+// (and aren't in the room yet) come first, then the rest grouped by trade.
+function addWorkOptions(r, rates, rw = []) {
+  const items = WORK_ITEMS.filter(w => r.type === 'external' ? (w.scope === 'ext' || EXT_HOUSE.includes(w.key) || w.key === 'custom') : w.scope !== 'house' && w.scope !== 'ext');
+  return groupedWorkOptions(items, STD[r.type] || [], rw, `Suggested for ${ROOM_TYPES[r.type]?.label || 'this room'}`, w => `${gbp(rates[w.key])}/${w.unit}`);
+}
+function groupedWorkOptions(items, std, have, label, price) {
+  const opt = w => `<option value="${w.key}">${esc(w.desc)} (${price(w)})</option>`;
+  const got = new Set(have.map(w => w.key));
+  const sugg = std.map(it => Array.isArray(it) ? it[0] : it).filter(k => !got.has(k)).map(k => items.find(w => w.key === k)).filter(Boolean).slice(0, 6);
+  const byTrade = {};
+  for (const w of items) if (w.key !== 'custom') (byTrade[w.trade || 'Other'] ||= []).push(w);
+  const custom = items.find(w => w.key === 'custom');
+  return (sugg.length ? `<optgroup label="${esc(label)}">${sugg.map(opt).join('')}</optgroup>` : '')
+    + Object.keys(byTrade).sort().map(t => `<optgroup label="${esc(t)}">${byTrade[t].map(opt).join('')}</optgroup>`).join('')
+    + (custom ? `<optgroup label="Other">${opt(custom)}</optgroup>` : '');
+}
 const EXT_HOUSE = ['roof', 'gutters', 'yard', 'frontdoor', 'backdoor', 'window'];
 const HOUSE_STD = ['rewire', 'boiler', 'ch', 'skip', 'clear', 'eicr', 'gsc', 'epc', 'clean'];
 
@@ -1051,7 +1158,7 @@ async function tabWorks(P, el) {
     if (filtering && !shown.length) return '';
     return `<details class="wroom" data-wroom="${g.id}" ${openRooms.has(g.id) || filtering ? 'open' : ''}><summary><b>${esc(g.name)}</b><span class="muted">${all.length} item${all.length === 1 ? '' : 's'}</span><span class="wtot">${gbp(st)}</span></summary>
       <div ${g.r ? `data-room="${g.id}"` : 'id="hw"'}>${worksList(shown, g.r, rates)}</div>
-      ${g.r ? `<a class="btn small ghost" href="#/p/${P.p.id}/r/${g.id}">Open ${esc(g.name)}${ic('chevron-right', 's')}</a>` : `<div class="btnrow"><select id="addhouse" aria-label="Add a whole-house item"><option value="">+ Add whole-house item…</option>${WORK_ITEMS.filter(w => w.scope !== 'room').map(w => `<option value="${w.key}">${esc(w.desc)} (${gbp(rates[w.key])})</option>`).join('')}</select></div>`}
+      ${g.r ? `<a class="btn small ghost" href="#/p/${P.p.id}/r/${g.id}">Open ${esc(g.name)}${ic('chevron-right', 's')}</a>` : `<div class="btnrow"><select id="addhouse" aria-label="Add a whole-house item"><option value="">+ Add whole-house item…</option>${groupedWorkOptions(WORK_ITEMS.filter(w => w.scope !== 'room'), HOUSE_STD, house, 'Usually needed', w => gbp(rates[w.key]))}</select></div>`}
     </details>`; }).join('')}
   </div>
   ${P.works.length ? `<div class="wbar"><span>Total incl. ${prefs.contingency}% contingency</span><b>${gbp(t.total)}</b>${budget ? `<small class="${t.total > budget ? 'bad' : 'okc'}">${t.total > budget ? 'over' : 'under'} by ${gbp(Math.abs(budget - t.total))}</small>` : ''}</div>` : ''}
@@ -1341,8 +1448,9 @@ async function tabPhotos(P, el) {
     const before = ps.filter(p => p.stage === 'before' || p.stage === 'viewing'), after = ps.filter(p => p.stage === 'after');
     const prompts = [...new Set([...before, ...after].map(p => p.prompt))];
     out.innerHTML = prompts.map(pr => { const b = before.filter(p => p.prompt === pr).pop(), a = after.filter(p => p.prompt === pr).pop();
+      if (a && b) return `<div class="cmp wipe"><div class="wipebox" style="--x:50%"><img src="${photoUrl(a)}" alt="After"><img class="wb" src="${photoUrl(b)}" alt="Before"><small class="wl">Before</small><small class="wr">After</small><i class="wh" aria-hidden="true"></i><input type="range" min="0" max="100" value="50" aria-label="Slide between before and after"></div><p>${esc(pr || 'Other')}<span class="wopen"><button class="btn ghost small" data-vb="${b.id}">Before</button><button class="btn ghost small" data-vb="${a.id}">After</button><img data-view="${b.id}" src="${photoUrl(b)}" alt="" hidden><img data-view="${a.id}" src="${photoUrl(a)}" alt="" hidden></span></p></div>`;
       return `<div class="cmp"><div>${b ? `<img src="${photoUrl(b)}" data-view="${b.id}">` : '<div class="ph">no before</div>'}<small>Before</small></div><div>${a ? `<img src="${photoUrl(a)}" data-view="${a.id}">` : '<div class="ph">no after</div>'}<small>After</small></div><p>${esc(pr || 'Other')}</p></div>`; }).join('') || '<p class="muted">No photos for this room yet.</p>';
-    bindViewer(P);
+    bindViewer(P); bindWipes();
   };
   document.getElementById('cmp').onchange = e => showCmp(e.target.value);
   showCmp(cmpRoom);
@@ -1354,10 +1462,11 @@ function bindViewer(P) {
     const p = P.photos.find(x => x.id === img.dataset.view); if (!p) return;
     const m = modal(`<img class="full" src="${photoUrl(p, true)}"><div class="form">
       <label>Caption<input id="cap" value="${esc(p.caption)}"></label>
-      <label>Stage<select id="stg">${[...STAGES, ['checkout', 'Check-out'], ['utility', 'Utility'], ['plan', 'Plan'], ['receipt', 'Receipt']].map(([k, l]) => `<option value="${k}" ${p.stage === k ? 'selected' : ''}>${l}</option>`).join('')}</select></label>
+      <label>Stage<select id="stg">${(o => STAGES.map(o).join('') + `<optgroup label="Other uses">${[['checkout', 'Check-out'], ['utility', 'Utility'], ['plan', 'Plan'], ['receipt', 'Receipt']].map(o).join('')}</optgroup>`)(([k, l]) => `<option value="${k}" ${p.stage === k ? 'selected' : ''}>${l}</option>`)}</select></label>
       <p class="muted">${dmy(p.created)}</p>
       ${p.stage === 'plan' ? `<button class="btn tint block" id="aiplan">${ic('sparkles')} Read rooms from this plan</button>` : p.roomId && P.rooms.some(r => r.id === p.roomId) ? `<button class="btn tint block" id="aione">${ic('sparkles')} Suggest notes and works from this photo</button>` : ''}
-      <div class="btnrow grow"><button class="btn" id="mkup">${ic('pencil')} Mark up</button><button class="btn" id="share">${ic('share')} Share</button><button class="btn danger" id="pdel">${ic('trash-2')} Delete</button></div></div>`, true);
+      <div class="btnrow grow"><button class="btn" id="mkup">${ic('pencil')} Mark up</button><button class="btn" id="share">${ic('share')} Share</button></div><div class="dangerzone"><button class="btn danger" id="pdel">${ic('trash-2')} Delete photo</button></div></div>`, true);
+    expandFrom(img, m);
     m.querySelector('#mkup').onclick = () => { m.close(); markupPhoto(P, p); };
     const a1 = m.querySelector('#aione'); if (a1) a1.onclick = () => { m.close(); aiSuggestRoom(P, P.rooms.find(r => r.id === p.roomId), [p]); };
     const a2 = m.querySelector('#aiplan'); if (a2) a2.onclick = async () => {
@@ -4044,7 +4153,9 @@ async function renderWalk(P, rid, step) {
   // the camera button sits at thumb height; Retake replaces, Add another keeps both
   const go = async (camera, replace) => {
     const files = await pickPhotos({ camera }); if (!files.length) return;
-    toast('Saving…');
+    let shot = document.querySelector('main .wshot');
+    if (!shot) { shot = document.createElement('div'); shot.className = 'wshot'; document.querySelector('main')?.prepend(shot); }
+    previewInto(shot, files[0]); shot.scrollIntoView?.({ block: 'nearest' });
     const n = await savePhotoFiles(files.slice(0, 1), { propertyId: P.p.id, roomId: r.id, stage, prompt: st.pr });
     if (n) { if (replace) for (const old of have) await db.del('photos', old.id); location.replace(replace || !last ? href(nextSt) : location.hash); if (!replace && last) render(); }
   };
@@ -4098,8 +4209,11 @@ async function aiRead(mode, blobs, extra = {}, signal) {
 // Busy dialog. Closing it cancels the read, so a late answer never pops up on another screen.
 async function aiRun(title, sub, mode, blobs, extra) {
   const ac = new AbortController(); let finished = false;
-  const m = modal(`<h3>${esc(title)}</h3><div class="aibusy">${ic('sparkles', 'spin')}<p>${esc(sub)}</p></div><p class="hint">Usually 20–60 seconds, longer if the app syncs first. Keep the app open.</p>`);
-  m.addEventListener('close', () => { if (!finished) ac.abort(); });
+  const m = modal(`<h3>${esc(title)}</h3><div class="aibusy">${ic('sparkles', 'spin')}<p>${esc(sub)}</p></div><div class="aisteps"><span class="on">Sending</span><span>Reading</span><span>Writing suggestions</span><b id="aisec">0s</b></div><div class="aibar"><i></i></div><p class="hint">Usually 20–60 seconds, longer if the app syncs first. Keep the app open.</p>`);
+  // Doherty threshold: a read takes far longer than 0.4s, so show it moving: a clock and the likely step (by time taken, not reported by the server)
+  const t0 = Date.now(), steps = m.querySelectorAll('.aisteps span'), sec = m.querySelector('#aisec'), bar = m.querySelector('.aibar i');
+  const tick = setInterval(() => { const s = Math.round((Date.now() - t0) / 1000); sec.textContent = s + 's'; const k = s < 4 ? 0 : s < 30 ? 1 : 2; steps.forEach((x, i) => { x.classList.toggle('on', i === k); x.classList.toggle('done', i < k); }); bar.style.width = Math.min(92, 100 * (1 - Math.exp(-s / 25))) + '%'; }, 500);
+  m.addEventListener('close', () => { clearInterval(tick); if (!finished) ac.abort(); });
   try { return await aiRead(mode, blobs, extra, ac.signal); }
   catch (e) { if (ac.signal.aborted && e.name === 'AbortError') return null; finished = true; m.close(); modal(`<h3>Couldn't read ${mode === 'plan' ? 'the plan' : 'the photos'}</h3><p>${esc(e.message)}</p>`); return null; }
   finally { if (!finished) { finished = true; m.close(); } }
@@ -4320,9 +4434,13 @@ function renderSyncBox() {
     location.replace(location.pathname);
   };
 }
+let wasSyncing = false;
 onSyncState(() => {
   renderSyncBox();
   const b = document.querySelector('.icon-btn.sync'); if (b) b.outerHTML = syncBadge();
+  const done = wasSyncing && !syncState.running && !syncState.error;
+  wasSyncing = !!syncState.running;
+  if (done) pulse(document.querySelector('.icon-btn.sync'));
 });
 // pulled changes from another device: refresh, unless you're mid-typing
 window.addEventListener('sync-changed', () => {
