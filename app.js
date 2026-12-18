@@ -506,7 +506,7 @@ async function renderPropForm(p) {
     delete fields.preset;
     for (const k of ['price', 'budget']) if (fields[k] > 0 && fields[k] < 1000 && confirm(`${k === 'price' ? 'Price' : 'Budget'} ${gbp(fields[k])} looks low. Did you mean ${gbp(fields[k] * 1000)}?`)) fields[k] *= 1000;
     let rec;
-    if (isNew) { rec = { ...fields, id: uid(), created: new Date().toISOString(), checks: {}, compliance: {} }; await db.put('properties', rec); }
+    if (isNew) { rec = { ...fields, id: uid(), created: new Date().toISOString(), checks: {}, compliance: {}, ...(fields.status === 'accepted' ? { purchase: { ...buyOf({}), ms: { accepted: { date: today(), done: true } } } } : {}) }; await db.put('properties', rec); }
     else { const cur = (await db.get('properties', p.id)) || p; rec = Object.assign(cur, fields);
       if (fields.status === 'accepted' && !cur.purchase?.ms?.accepted?.date) { const b = buyOf(cur); rec.purchase = { ...b, ms: { ...b.ms, accepted: { date: today(), done: true } } }; } // the purchase clock starts today
       await db.put('properties', rec); } // re-read so a sync mid-edit isn't overwritten
@@ -2922,7 +2922,8 @@ async function tabBuy(P, el) {
   document.getElementById('bms').onchange = async e => {
     const k = e.target.closest('[data-k]').dataset.k, f = e.target.dataset.f, v = f === 'done' ? e.target.checked : e.target.value;
     if (k === 'completion' && f === 'date') { P.p.completion = v; await saveProp(P, ['completion']); return render(); }
-    await save(b => { const m = { ...(b.ms[k] || {}), [f]: v }; if (f === 'done' && v && !m.date) m.date = now; b.ms = { ...b.ms, [k]: m }; }); // ticking a step with no date records today
+    if (k === 'completion' && f === 'done' && v && !P.p.completion) { P.p.completion = now; await saveProp(P, ['completion']); } // completion's date lives on the property
+    await save(b => { const m = { ...(b.ms[k] || {}), [f]: v }; if (f === 'done' && v && !m.date && k !== 'completion') m.date = now; b.ms = { ...b.ms, [k]: m }; }); // ticking a step with no date records today
   };
   for (const id of ['bbx', 'bq']) document.getElementById(id).onchange = async e => {
     const f = e.target.dataset.f; if (!f) return; const row = e.target.closest('[data-id]'), list = id === 'bbx' ? 'before' : 'qs';
