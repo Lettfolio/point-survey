@@ -7,7 +7,7 @@ const URL_ = CONFIG.supabaseUrl, KEY = CONFIG.supabaseKey, BUCKET = 'ps-photos';
 export const syncConfigured = () => !!(URL_ && KEY);
 const listeners = new Set();
 export const onSyncState = fn => { listeners.add(fn); return () => listeners.delete(fn); };
-export const state = { running: false, pending: 0, lastSync: null, error: null, user: null };
+export const state = { running: false, pending: 0, lastSync: null, error: null, user: null, signedOut: false }; // signedOut: the sign-in expired, not a sign-out the user chose
 const emit = () => listeners.forEach(f => { try { f(state); } catch {} });
 
 // ---------- auth ----------
@@ -22,13 +22,13 @@ async function authCall(path, body) {
 const keep = j => ({ access: j.access_token, refresh: j.refresh_token, exp: Date.now() + (j.expires_in || 3600) * 1000, user: { id: j.user?.id, email: j.user?.email } });
 export async function signIn(email, password) {
   const j = await authCall('token?grant_type=password', { email, password });
-  authEpoch++; await setAuth(keep(j)); state.user = j.user?.email; emit(); // a refresh for an earlier session must not overwrite this one
+  authEpoch++; await setAuth(keep(j)); state.user = j.user?.email; state.signedOut = false; emit(); // a refresh for an earlier session must not overwrite this one
   await seedOutbox();
   return syncNow();
 }
 export async function signUp(email, password) {
   const j = await authCall('signup', { email, password });
-  if (j.access_token) { authEpoch++; await setAuth(keep(j)); state.user = email; await seedOutbox(); return syncNow(); }
+  if (j.access_token) { authEpoch++; await setAuth(keep(j)); state.user = email; state.signedOut = false; emit(); await seedOutbox(); return syncNow(); }
   return 'confirm'; // email confirmation needed
 }
 let authEpoch = 0; // bumped on sign out, so a refresh still in flight can't save the session back
@@ -53,7 +53,7 @@ async function token() {
   if (Date.now() > a.exp - 60000) {
     const ep = authEpoch;
     try { a = keep(await authCall('token?grant_type=refresh_token', { refresh_token: a.refresh })); if (ep !== authEpoch || !(await getAuth()) || ep !== authEpoch) return null; await setAuth(a); }
-    catch (e) { if (/invalid|expired|not found/i.test(e.message)) { await setAuth(null); state.user = null; } throw e; }
+    catch (e) { if (/invalid|expired|not found/i.test(e.message)) { await setAuth(null); state.user = null; state.signedOut = true; emit(); } throw e; }
   }
   return a;
 }
@@ -94,11 +94,10 @@ async function push() {
    try {
     let row;
     if (it.deleted) {
-      row = { owner: me, store: it.store, id: it.id, property_id: null, data: null, deleted: true };
-      if (it.store === 'photos') {
-        await api(`/storage/v1/object/${BUCKET}`, { method: 'DELETE', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ prefixes: [`${me}/${it.id}.jpg`, `${me}/${it.id}_t.jpg`] }) }).catch(() => {});
-      }
-      if (it.store === 'voice') await api(`/storage/v1/object/${BUCKET}`, { method: 'DELETE', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ prefixes: ['m4a', 'webm', 'ogg'].map(e => `${me}/${it.id}.${e}`) }) }).catch(() => {});
+      // the row keeps the last copy (recoverable with SQL); photo and audio files are kept 30 days, then purged
+      row = { owner: me, store: it.store, id: it.id, property_id: it.last?.propertyId || (it.store === 'properties' ? it.id : null), data: it.last || null, deleted: true };
+      const files = it.store === 'photos' ? [`${me}/${it.id}.jpg`, `${me}/${it.id}_t.jpg`] : it.store === 'voice' ? ['m4a', 'webm', 'ogg'].map(e => `${me}/${it.id}.${e}`) : [];
+      if (files.length) { const tr = (await db.get('settings', 'fileTrash'))?.items || []; await db.put('settings', { id: 'fileTrash', items: [...tr.filter(t => !(t.store === it.store && t.id === it.id)), { store: it.store, id: it.id, files, at: tr.find(t => t.store === it.store && t.id === it.id)?.at || new Date().toISOString() }] }); } // a retry after a failed push must not add it twice
     } else {
       const x = await db.get(it.store, it.id);
       if (!x) { await db.unqueue(it.key, it.at); continue; }
@@ -159,6 +158,15 @@ function mergeVal(bv, lv, rv, hasBase, localWins) {
   return localWins ? lv : rv; // both changed the same field: the later edit wins
 }
 
+// files of deleted photos and voice notes are removed from storage 30 days after the delete
+async function purgeFiles() {
+  const tr = (await db.get('settings', 'fileTrash'))?.items || [], cut = Date.now() - 30 * 864e5;
+  const back = []; for (const x of tr) if (x.id && await db.get(x.store, x.id)) back.push(x); // restored since (Undo or backup): keep its files
+  const due = tr.filter(x => Date.parse(x.at) < cut && !back.includes(x));
+  if (!due.length) { if (back.length) await db.put('settings', { id: 'fileTrash', items: tr.filter(x => !back.includes(x)) }); return; }
+  const r = await api(`/storage/v1/object/${BUCKET}`, { method: 'DELETE', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ prefixes: due.flatMap(x => x.files) }) });
+  if (r.ok) await db.put('settings', { id: 'fileTrash', items: tr.filter(x => !due.includes(x) && !back.includes(x)) });
+}
 // ---------- pull ----------
 async function pull() {
   const a = await getAuth(); const me = a.user.id;
@@ -236,6 +244,7 @@ export async function syncNow() {
     try { await push(); } catch (e) { pushErr = e; }
     changed += await pull().catch(() => 0);
     if (pushErr) throw pushErr;
+    await purgeFiles().catch(() => {});
     state.lastSync = new Date().toISOString();
     await db.put('settings', { id: 'lastSync', at: state.lastSync });
   } catch (e) { const m = e.message || String(e); state.error = /^(401|403)|row-level security|42501/.test(m) ? 'This account is not approved for sync, or the sign-in expired. Sign out and in again.' : m; }

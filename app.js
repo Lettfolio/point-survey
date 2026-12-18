@@ -1,5 +1,5 @@
 import { db, uid, setOnChange } from './db.js';
-import { syncConfigured, onSyncState, state as syncState, signIn, signOut, syncNow, scheduleSync, initSync } from './sync.js';
+import { syncConfigured, onSyncState, state as syncState, signIn, signOut, syncNow, scheduleSync, initSync, merge3 } from './sync.js';
 import { CONFIG } from './config.js';
 import { ROOM_TYPES, TERRACE_PRESET, WORK_ITEMS, UTILITY_TYPES, VIEWING_CHECKS, COMPLIANCE, ROOM_MIN } from './data.js';
 
@@ -63,7 +63,7 @@ const ICONS = {
 const ic = (name, cls = '') => `<svg class="ic ${cls}" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${ICONS[name] || ''}</svg>`;
 
 const $app = document.getElementById('app');
-const APP_VERSION = '21'; // fallback only: the version shown comes from sw.js (VERSION), the one place to bump
+const APP_VERSION = '22'; // fallback only: the version shown comes from sw.js (VERSION), the one place to bump
 // Ask the running service worker for its VERSION ('ps-v19' -> '19'); falls back when there is none
 function swVersion() {
   const c = navigator.serviceWorker?.controller; if (!c) return Promise.resolve(APP_VERSION);
@@ -304,7 +304,7 @@ async function loadProp(pid) {
   rooms.sort((a, b) => (a.order ?? 0) - (b.order ?? 0));
   photos.sort((a, b) => (a.created || '').localeCompare(b.created || ''));
   works.sort((a, b) => (a.created || a.id).localeCompare(b.created || b.id));
-  return { p, rooms, photos, utils, works };
+  return { p, rooms, photos, utils, works, base: structuredClone(p) }; // base: the copy this screen started from
 }
 function workQty(w, room) {
   if (w.qtyMode !== 'auto' || !room) return num(w.qty);
@@ -332,10 +332,17 @@ function missingPrompts(room, photos, stage = 'viewing') {
 }
 
 // Save only some fields of a property, re-reading it first so changes from another tab or device aren't overwritten.
+// Save some fields of the property. The screen's copy can be stale (a sync or a server-side fix may have
+// landed since it opened), so each field is merged against the copy the screen started from: only what was
+// edited here is written, and changes that arrived meanwhile are kept.
 async function saveProp(P, keys) {
   const cur = (await db.get('properties', P.p.id)) || P.p;
-  for (const k of keys) cur[k] = P.p[k];
-  await db.put('properties', cur); P.p = cur;
+  for (const k of keys) {
+    const b = P.base && k in P.base ? { v: P.base[k] } : P.base ? {} : null;
+    const m = merge3(b, P.p[k] === undefined ? {} : { v: P.p[k] }, cur[k] === undefined ? {} : { v: cur[k] }, true);
+    if ('v' in m) cur[k] = m.v; else delete cur[k];
+  }
+  await db.put('properties', cur); P.p = cur; P.base = structuredClone(cur);
 }
 
 // ---------- router ----------
@@ -505,7 +512,10 @@ async function renderPropForm(p) {
   };
   const d = document.getElementById('delp');
   if (d) d.onclick = async () => {
-    if (!confirm('Delete this property, its rooms, photos and works? This cannot be undone.')) return;
+    const word = String(p.address || '').trim().split(/\s+/).find(w => /[a-z]/i.test(w)) || 'DELETE';
+    const typed = prompt(`Delete ${p.address || 'this property'} with its rooms, photos and works? It goes from this phone and from sync (a copy is kept in the cloud for recovery, and photo files for 30 days). Type "${word}" to confirm.`);
+    if (typed == null) return;
+    if (typed.trim().toLowerCase() !== word.toLowerCase()) return toast('Not deleted: the word didn\'t match');
     for (const s of ['rooms', 'photos', 'utilities', 'works', 'snags', 'voice', 'receipts', 'scans']) { let xs = []; try { xs = await db.byProp(s, p.id); } catch {} for (const x of xs) await db.del(s, x.id); }
     await db.del('properties', p.id); location.hash = '#/';
   };
@@ -780,7 +790,7 @@ async function renderRoom(P, rid) {
   bindWorks(P, rw, r, rates, () => document.getElementById('rworks'));
   const dampf = document.getElementById('dampf');
   if (dampf) {
-    dampf.onsubmit = async e => { e.preventDefault(); const fd = Object.fromEntries(new FormData(dampf)); (r.damp ||= []).push({ wall: fd.wall, h: fd.h || '', v: fd.v, at: today() }); await db.put('rooms', r); render(); };
+    dampf.onsubmit = async e => { e.preventDefault(); const fd = Object.fromEntries(new FormData(dampf)); r.damp = (r.damp || []).map(x => x.id ? x : { ...x, id: uid() }); r.damp.push({ id: uid(), wall: fd.wall, h: fd.h || '', v: fd.v, at: today() }); await db.put('rooms', r); render(); };
     dampf.closest('details').querySelectorAll('[data-ddel]').forEach(b => b.onclick = async () => { r.damp.splice(+b.dataset.ddel, 1); await db.put('rooms', r); render(); });
   }
   document.getElementById('qadd').onsubmit = async e => {
@@ -955,12 +965,21 @@ const STD = {
   external: ['scaffold', 'roof', 'chimney', 'gutters', 'yard'],
   other: ['skimw', 'paint'],
 };
-async function addStandardPack(P, r, rates) {
-  const have = new Set(P.works.filter(w => w.roomId === r.id).map(w => w.key));
+// Work that another item already pays for: a rewire comes with sockets, lights, alarms, a new consumer
+// unit and its own certificate (which stands in for an EICR); hacking off and replastering a room's walls
+// leaves nothing to skim. Counting both doubles the cost.
+const COVERS = { rewire: { keys: ['socket', 'light', 'alarm', 'cu', 'eicr'], room: false, what: 'the full rewire' }, hackoff: { keys: ['skimw'], room: true, what: 'hacking off and replastering' } };
+function coveredBy(works, w) {
+  for (const [by, c] of Object.entries(COVERS)) if (c.keys.includes(w.key) && works.some(x => x.key === by && (!c.room || x.roomId === w.roomId))) return by;
+  return null;
+}
+const overlaps = P => P.works.map(w => ({ w, by: coveredBy(P.works, w) })).filter(o => o.by);
+async function addStandardPack(P, r, rates, added = []) {
+  const have = new Set(P.works.filter(w => w.roomId === r.id).map(w => w.key)), all = [...P.works, ...added];
   let n = 0;
   for (const it of STD[r.type] || []) {
     const [k, q] = Array.isArray(it) ? it : [it, 1];
-    if (have.has(k)) continue;
+    if (have.has(k) || coveredBy([...all, ...[...have].map(key => ({ key, roomId: r.id }))], { key: k, roomId: r.id })) continue;
     await addWork(P, k, r.id, rates, k === 'tiling' ? { qty: 8 } : q > 1 ? { qty: q } : {}); n++;
   }
   return n;
@@ -986,6 +1005,8 @@ async function tabWorks(P, el) {
     <div class="stat"><span>${gbp(t.done)}</span>marked done<br><small>${t.sub ? Math.round(t.done / t.sub * 100) : 0}% of the work</small></div>
     <div class="stat"><span>${P.works.filter(w => w.status === 'quoted').length}</span>items quoted</div>
   </div>
+  ${(() => { const ov = overlaps(P); if (!ov.length) return ''; const cost = ov.reduce((t, o) => t + workQty(o.w, roomById[o.w.roomId]) * num(o.w.rate), 0);
+    return `<div class="callout r"><b>${ov.length} item${ov.length === 1 ? ' is' : 's are'} counted twice (${gbp(cost)}).</b> ${[...new Set(ov.map(o => o.by))].map(by => `${esc(ov.filter(o => o.by === by).map(o => o.w.desc || ITEM[o.w.key]?.desc).filter((v, i, a) => a.indexOf(v) === i).join(', '))}: already part of ${COVERS[by].what}`).join('. ')}.<br><button class="btn small" id="dedupe">Remove the ${ov.length} duplicate${ov.length === 1 ? '' : 's'}</button></div>`; })()}
   ${P.works.length ? '' : `<div class="empty" style="margin-top:14px">${ic('hammer')}<b>No schedule yet</b><p>Generate one from the rooms you've measured, then delete what you don't need.</p></div>`}
   <button class="btn ${P.works.length ? 'tint' : 'primary big'} block" id="genall">${ic('sparkles')} ${P.works.length ? 'Add standard items to rooms missing them' : 'Generate a full schedule from the rooms'}</button>
   <p class="hint">Rates are rough Liverpool guide prices: replace them with your builders' prices, or change the defaults in Settings. Quantities marked <i>auto</i> come from the room sizes.</p>
@@ -1007,12 +1028,20 @@ async function tabWorks(P, el) {
   ${P.works.length ? programmeHtml(P, prefs, roomById) : ''}
   ${P.works.length && materials(P).length ? `<details class="card"><summary><b>Materials list</b> <span class="muted">from room sizes</span></summary><div class="tablewrap">${materialsHtml(P)}</div><p class="hint">Rough take-off for ordering and checking builder quotes. Allow for waste and confirm on site.</p></details>` : ''}
   <a class="btn primary block" href="#/p/${P.p.id}/print/sow">${ic('file-text')} Schedule of works report (PDF)</a>`;
+  const dd = document.getElementById('dedupe');
+  if (dd) dd.onclick = async () => {
+    const all = overlaps(P).map(o => o.w), gone = all.filter(w => !w.status || w.status === 'planned'), kept = all.length - gone.length; // quoted or done: leave it alone
+    for (const w of gone) await db.del('works', w.id);
+    scheduleSync(9000); render();
+    toast(`${gone.length} duplicate${gone.length === 1 ? '' : 's'} removed${kept ? `, ${kept} quoted or done left for you to check` : ''}`, { label: 'Undo', fn: async () => { for (const w of gone) { const { updatedAt, uploaded, ...rest } = w; await db.put('works', rest); } render(); } });
+  };
   const g = document.getElementById('genall');
   if (g) g.onclick = async () => {
     const haveH = new Set(P.works.filter(w => !w.roomId).map(w => w.key));
     let n = 0;
-    for (const k of HOUSE_STD) if (!haveH.has(k)) { await addWork(P, k, null, rates); n++; }
-    for (const r of P.rooms) n += await addStandardPack(P, r, rates);
+    const added = [];
+    for (const k of HOUSE_STD) if (!haveH.has(k) && !coveredBy([...P.works, ...added], { key: k, roomId: null })) { await addWork(P, k, null, rates); added.push({ key: k, roomId: null }); n++; }
+    for (const r of P.rooms) n += await addStandardPack(P, r, rates, added);
     toast(`${n} items added. Delete what you don't need.`); render();
   };
   if (P.works.length) {
@@ -1153,7 +1182,7 @@ async function tabUtilities(P, el) {
     const key = b.dataset.madd, card = b.closest('[data-ut]'), v = card.querySelector('.mval').value.trim(); if (!v) { toast('Enter the reading'); return; }
     const u = byType[key] || (byType[key] = { id: P.p.id + ':' + key, propertyId: P.p.id, type: key });
     const x = { label: card.querySelector('.mlabel').value, reading: v, date: card.querySelector('.mdate').value || today() };
-    (u.readings ||= []).push(x); u.readings.sort((a, b) => a.date.localeCompare(b.date));
+    u.readings = (u.readings || []).map(y => y.id ? y : { ...y, id: uid() }); u.readings.push({ id: uid(), ...x }); u.readings.sort((a, b) => a.date.localeCompare(b.date));
     const last = u.readings[u.readings.length - 1]; u.reading = last.reading; u.readingDate = last.date; // the latest reading is the one reports show
     openU.add(key); await db.put('utilities', u); render();
   });
@@ -1375,7 +1404,7 @@ async function tabReport(P, el) {
   ${readinessHtml(P)}
   <h3>For the builder pack</h3>
   <form id="qbrief" class="formcard"><div class="row2"><label>Prices back by<input type="date" name="quoteBy" value="${esc(P.p.quoteBy || '')}"></label><label>Access and keys<input name="access" value="${esc(P.p.access || '')}" placeholder="e.g. keys from Daniel, call first"></label></div>
-  ${prefs0.contact ? '' : `<p class="bad small">Your phone or email isn't set, so builders won't know where to send prices. Add it in <a href="#/settings">Settings</a>.</p>`}</form>
+  ${packGaps(P, prefs0).length ? `<p class="bad small"><b>Builder pack not ready to send.</b> Add ${packGaps(P, prefs0).join(', ').replace(/, ([^,]*)$/, ' and $1')}.${prefs0.contact ? '' : ' <a href="#/settings">Open Settings</a>'}</p>` : `<p class="okc small">Builder pack has your contact, a return date and access details.</p>`}</form>
   <h3>Reports</h3>
   <div class="cards">
     ${rc('sow', 'file-text', 'Schedule of works report', 'The full report: cost estimate with contingency, programme and timeline, spend by month for funding, costs by trade and room, risks and photos.', true)}
@@ -1391,7 +1420,7 @@ async function tabReport(P, el) {
   <div class="btnrow grow"><button class="btn" id="csv">${ic('download')} Works CSV</button><button class="btn" id="summ">${ic('clipboard-check')} Copy summary</button></div>`;
   const rates = await getRates(), prefs = prefs0;
   const roomById = Object.fromEntries(P.rooms.map(r => [r.id, r]));
-  document.getElementById('qbrief').onchange = async e => { P.p[e.target.name] = e.target.value; await saveProp(P, [e.target.name]); toast('Saved'); };
+  document.getElementById('qbrief').onchange = async e => { P.p[e.target.name] = e.target.value; await saveProp(P, [e.target.name]); toast('Saved'); render(); };
   document.getElementById('csv').onclick = () => {
     const rows = [['Room', 'Item', 'Qty', 'Unit', 'Rate', 'Total', 'Trade', 'Status']];
     for (const w of P.works) { const q = workQty(w, roomById[w.roomId]); rows.push([roomById[w.roomId]?.name || 'Whole house', w.desc, f2(q), w.unit, w.rate, Math.round(q * num(w.rate)), w.trade, w.status]); }
@@ -1452,7 +1481,8 @@ async function renderPrint(P, mode) {
     ${issues.length ? `<ul>${issues.map(([k, c]) => `<li><b>${esc(k.split('|')[1])}</b>${c.note ? ': ' + esc(c.note) : ''}</li>`).join('')}</ul>` : ''}
 ` : '') + (snagRows.length ? `<h2>Open snags</h2><table class="wt"><thead><tr><th>Priority</th><th>Room</th><th>Defect</th><th>Photo</th></tr></thead><tbody>${snagRows.map(x => { const ph = P.photos.find(q => q.id === x.photoId); return `<tr><td>${{ r: 'Must fix', a: 'Fix soon', g: 'Cosmetic' }[x.rag] || ''}</td><td>${esc(P.rooms.find(r => r.id === x.roomId)?.name || 'General')}</td><td>${esc(x.desc || '')}${x.trade ? ` <small>(${esc(x.trade)})</small>` : ''}</td><td>${ph ? `<img class="sthumb" src="${photoUrl(ph, true)}">` : ''}</td></tr>`; }).join('')}</tbody></table>` : '');
     const askTo = [prefs.preparer, prefs.contact].filter(Boolean).join(', ');
-    const brief = !prices ? `<div class="kv"><div><span>Return prices to</span>${askTo ? esc(askTo) : '—'}</div><div><span>Prices back by</span>${P.p.quoteBy ? dmy(P.p.quoteBy) : '—'}</div><div><span>Access and keys</span>${P.p.access ? esc(P.p.access) : '—'}</div></div>` : '';
+    const gaps = !prices ? packGaps(P, prefs) : [];
+    const brief = !prices ? `${gaps.length ? `<div class="callout r noprint"><b>Not ready to send.</b> This pack has no ${gaps.join(', ').replace(/, ([^,]*)$/, ' or $1')}, so a builder would have to ring you. Fix it on the Report tab.</div>` : ''}<div class="kv"><div><span>Return prices to</span>${askTo ? esc(askTo) : '—'}</div><div><span>Prices back by</span>${P.p.quoteBy ? dmy(P.p.quoteBy) : '—'}</div><div><span>Access and keys</span>${P.p.access ? esc(P.p.access) : '—'}</div></div>` : '';
     body = `
     <div class="pstats"><div><b>${P.rooms.filter(r => r.type !== 'external').length}</b>rooms</div><div><b>${f1(gia)} m²</b>internal (sum of rooms)</div><div><b>${P.rooms.filter(r => r.type === 'bedroom').length}</b>bedrooms</div>${prices ? `<div><b>${gbp(t.total)}</b>works incl. ${prefs.contingency}% contingency</div>` : ''}</div>
     ${prices && P.p.budget ? `<p class="${t.total > P.p.budget ? 'bad' : 'okc'}">Budget ${gbp(P.p.budget)}: estimate is ${t.total > P.p.budget ? 'over' : 'under'} by ${gbp(Math.abs(P.p.budget - t.total))}.</p>` : ''}
@@ -1786,11 +1816,19 @@ async function renderSettings() {
       try {
         const data = JSON.parse(await i.files[0].text());
         if (data.app !== 'point-survey') throw new Error('Not a Point Survey backup');
-        if (!confirm('Restore? Items in the backup replace the same items on this phone. Nothing else is deleted.')) return;
-        for (const s of ['properties', 'rooms', 'utilities', 'works', 'snags', 'receipts', 'settings']) for (const x of data[s] || []) if (s !== 'settings' || ['rates', 'prefs'].includes(x.id)) await db.put(s, x, { keepStamp: true });
-        for (const p of data.photos || []) if (p.blob) { const { uploaded, ...rest } = p; await db.put('photos', { ...rest, blob: unb64(p.blob), thumb: p.thumb ? unb64(p.thumb) : null }, { keepStamp: true }); }
-        for (const v of data.voice || []) if (v.blob) { const { uploaded, ...rest } = v; await db.put('voice', { ...rest, blob: unb64(v.blob) }, { keepStamp: true }); }
-        toast('Restored'); location.hash = '#/';
+        const mode = await new Promise(res => {
+          const m = modal(`<h3>Restore from backup</h3><p>Backup from ${esc(dmy(data.exported) || 'an earlier date')}.</p>
+            <button class="btn primary block" id="rsmiss">Add only what's missing</button><p class="hint">Brings back deleted rooms, photos, works and so on. Nothing on this phone is changed.</p>
+            <button class="btn block" id="rsall">Replace with the backup</button><p class="hint">Every item in the backup overwrites the same item on this phone${syncState.user ? ' and in the cloud' : ''}, undoing later edits to it.</p>`);
+          m.querySelector('#rsmiss').onclick = () => { res('missing'); m.close(); }; m.querySelector('#rsall').onclick = () => { res(confirm('Replace items with the backup copies? Later edits to them are lost.') ? 'all' : null); m.close(); };
+          m.addEventListener('close', () => res(null));
+        });
+        if (!mode) return;
+        let n = 0; const want = async (s, x) => mode === 'all' || !(await db.get(s, x.id));
+        for (const s of ['properties', 'rooms', 'utilities', 'works', 'snags', 'receipts', 'settings']) for (const x of data[s] || []) if ((s !== 'settings' || ['rates', 'prefs'].includes(x.id)) && await want(s, x)) { await db.put(s, x, { keepStamp: true }); n++; }
+        for (const p of data.photos || []) if (p.blob && await want('photos', p)) { const { uploaded, ...rest } = p; await db.put('photos', { ...rest, blob: unb64(p.blob), thumb: p.thumb ? unb64(p.thumb) : null }, { keepStamp: true }); n++; }
+        for (const v of data.voice || []) if (v.blob && await want('voice', v)) { const { uploaded, ...rest } = v; await db.put('voice', { ...rest, blob: unb64(v.blob) }, { keepStamp: true }); n++; }
+        toast(n ? `Restored ${n} item${n === 1 ? '' : 's'}` : 'Nothing was missing'); location.hash = '#/';
       } catch (e) { alert('Restore failed: ' + e.message); }
     };
     i.click();
@@ -1910,6 +1948,8 @@ function readiness(P) {
   out.push(P.p.budget ? ['g', 'Budget set'] : ['a', 'No works budget set, so the report can\'t show variance']);
   return out;
 }
+// what a builder needs to price without ringing: where to send prices, by when, and how to get in
+const packGaps = (P, prefs) => [!prefs.contact && 'your phone or email (Settings)', !P.p.quoteBy && 'a prices-back-by date', !P.p.access && 'access and keys'].filter(Boolean);
 function readinessHtml(P) {
   const r = readiness(P);
   const reds = r.filter(x => x[0] === 'r').length, ambers = r.filter(x => x[0] === 'a').length;
@@ -2248,16 +2288,54 @@ function defectToast(P, d, ids, t) {
   const n = P.works.filter(w => ids.includes(w.id) && w.defectId === d.id).length;
   return !t ? 'Added to works: set its price there' : n ? `${n} added to works · ${gbp(t)}` : `Already in the works · ${gbp(t)}`;
 }
-async function scheduleDefect(P, d, rates) {
-  const tag = { defectId: d.id };
-  const cost = Math.max(0, num(d.cost)), list = cost ? null : DEFECT_WORKS[d.element];
-  let ids = list ? await addSuggested(P, list, rates, tag, d.roomId || null) : [];
-  if (list) { // also link what was already in the schedule (e.g. roof repairs from the standard items), so the card shows the full cost
-    const hasRoom = list.some(x => x.room), all = await db.byProp('works', P.p.id);
-    ids = [...new Set([...ids, ...all.filter(w => list.some(x => sameItem(w, x) && (d.roomId && hasRoom ? x.room && w.roomId === d.roomId : true))).map(w => w.id)])];
+// The works a defect could need, for the user to tick before anything is added: one defect ("rear door
+// sticks") must never quietly add every window and door. Items already in the schedule are offered for
+// linking instead of adding. Whole-house defects never pick up another room's items by default.
+const ELEMENT_COVERED_BY = { 'Electrics': ['rewire'], 'Heating and gas': ['ch', 'boiler'] };
+function defectOptions(P, d) {
+  const list = DEFECT_WORKS[d.element] || [], opts = [], house = P.rooms.filter(r => r.type !== 'external');
+  const single = list.length === 1 && !list[0].room;
+  for (const x of list) {
+    if (x.room) {
+      const rooms = d.roomId ? P.rooms.filter(r => r.id === d.roomId) : x.auto ? P.rooms.filter(r => x.auto === 'bedrooms' ? r.type === 'bedroom' : winCount(r) > 0) : house;
+      for (const r of rooms) {
+        const have = P.works.find(w => w.roomId === r.id && sameItem(w, x)), n = x.key === 'window' ? Math.max(1, winCount(r)) : 0;
+        opts.push({ x, roomId: r.id, have: have?.id || null, label: `${cwLabel(x)}${n > 1 ? ` (${n})` : ''} · ${r.name}`, tick: !!have || !!d.roomId });
+      }
+    } else {
+      const have = P.works.find(w => sameItem(w, x) || (x.covers || []).includes(w.key));
+      opts.push({ x, roomId: null, have: have?.id || null, label: `${cwLabel(x)}${d.roomId ? ' (whole house)' : ''}`, tick: !!have || single || (!!d.roomId && list.every(y => !y.room)) });
+    }
   }
-  if (!ids.length) ids = [await addWork(P, 'custom', d.roomId || null, rates, { desc: `${d.element}: ${d.desc}`, qty: 1, unit: 'item', rate: cost, trade: '', ...tag })];
-  return ids;
+  for (const k of ELEMENT_COVERED_BY[d.element] || []) { const w = P.works.find(w => w.key === k); if (w && !opts.some(o => o.have === w.id)) opts.push({ x: { key: k }, roomId: w.roomId || null, have: w.id, label: `${w.desc || cwLabel({ key: k })}`, tick: true }); }
+  return opts;
+}
+function pickDefectWorks(P, d) {
+  const opts = defectOptions(P, d), anyTick = opts.some(o => o.tick);
+  return new Promise(res => {
+    let done = false; const finish = v => { if (!done) { done = true; res(v); } };
+    const m = modal(`<h3>Works for this defect</h3><p class="hint">${esc(d.element)}: ${esc(d.desc || '')}. Tick what the fix needs. Items already in the schedule are linked, not added twice.</p>
+      <form id="dwf" class="form">${opts.map((o, i) => `<label class="tick"><input type="checkbox" name="o${i}" ${o.tick ? 'checked' : ''}> ${esc(o.label)}${o.have ? ' <small class="muted">(already in the schedule)</small>' : ''}</label>`).join('')}
+      <label class="tick"><input type="checkbox" name="custom" ${anyTick ? '' : 'checked'}> One line to price later: ${esc(d.element)}</label>
+      ${opts.length > 2 ? '<div class="btnrow"><button type="button" class="btn small" id="dwall">Tick all</button><button type="button" class="btn small" id="dwnone">Untick all</button></div>' : ''}
+      <button class="btn primary block">Save works</button><button type="button" class="btn block" id="dwskip">No works for now</button></form>`);
+    const f = m.querySelector('#dwf'), boxes = () => [...f.querySelectorAll('input[type=checkbox]')];
+    m.querySelector('#dwall')?.addEventListener('click', () => boxes().forEach(b => { if (b.name !== 'custom') b.checked = true; }));
+    m.querySelector('#dwnone')?.addEventListener('click', () => boxes().forEach(b => { b.checked = false; }));
+    m.querySelector('#dwskip').onclick = () => { finish({ opts: [], custom: false }); m.close(); };
+    f.onsubmit = e => { e.preventDefault(); finish({ opts: opts.filter((o, i) => f.elements['o' + i].checked), custom: f.elements.custom.checked }); m.close(); };
+    m.addEventListener('close', () => finish(null));
+  });
+}
+// Put a defect's fix in the schedule: the cost typed for it as one line, else what was ticked. Returns the ids.
+async function scheduleDefect(P, d, rates, pick) {
+  const tag = { defectId: d.id }, cost = Math.max(0, num(d.cost));
+  if (cost) return [await addWork(P, 'custom', d.roomId || null, rates, { desc: `${d.element}: ${d.desc}`, qty: 1, unit: 'item', rate: cost, trade: '', ...tag })];
+  if (!pick) return [];
+  const ids = pick.opts.filter(o => o.have).map(o => o.have);
+  for (const o of pick.opts.filter(o => !o.have)) ids.push(...await addSuggested(P, [o.x], rates, tag, o.roomId));
+  if (pick.custom) ids.push(await addWork(P, 'custom', d.roomId || null, rates, { desc: `${d.element}: ${d.desc}`, qty: 1, unit: 'item', rate: 0, trade: '', ...tag }));
+  return [...new Set(ids)];
 }
 async function tabDefects(P, el) {
   const D = P.p.defects || [];
@@ -2293,7 +2371,8 @@ async function tabDefects(P, el) {
     }
     let ids = [];
     if (d.sev >= 2) {
-      try { ids = await scheduleDefect(P, d, await getRates()); } catch { // a write failed partway: take back what was added
+      const pick = num(d.cost) > 0 ? null : await pickDefectWorks(P, d);
+      try { ids = await scheduleDefect(P, d, await getRates(), pick); } catch { // a write failed partway: take back what was added
         for (const w of await db.byProp('works', P.p.id)) if (w.defectId === d.id) await db.del('works', w.id).catch(() => {});
         toast("Couldn't save that. Check the phone has free space, then try again."); return render(); }
       if (ids.length) d.workIds = ids; }
@@ -2320,9 +2399,9 @@ async function tabDefects(P, el) {
         for (const w of gone) { const { updatedAt, ...rest } = w; await db.put('works', rest); } render(); } }); }
     if (a === 'done') { d.done = true; d.doneAt = new Date().toISOString(); }
     if (a === 'reopen') { d.done = false; }
-    if (a === 'sched') { const ids = await scheduleDefect(P, d, await getRates()); d.workIds = [...new Set([...(d.workIds || []), ...ids])];
+    if (a === 'sched') { const pick = num(d.cost) > 0 ? null : await pickDefectWorks(P, d); const ids = await scheduleDefect(P, d, await getRates(), pick); d.workIds = [...new Set([...(d.workIds || []), ...ids])];
       P.works = await db.byProp('works', P.p.id); const t = defectWorks(P, d).reduce((s, x) => s + workQty(x, roomById[x.roomId]) * num(x.rate), 0);
-      toast(defectToast(P, d, ids, t)); }
+      if (ids.length) toast(defectToast(P, d, ids, t)); }
     await saveProp(P, ['defects']); render();
   });
   bindViewer(P);
@@ -2433,12 +2512,29 @@ function contractOf(P) { return P.p.contract || (P.p.contract = { stages: [], re
 function extrasAgreed(P) { return (P.p.contract?.variations || []).filter(v => v.status === 'agreed').reduce((t, v) => t + num(v.amount), 0); }
 // contract sum = chosen builder's price plus agreed extras
 function contractSum(P) { const b = (P.p.builders || []).find(x => x.id === P.p.contractor); return b ? builderTotal(P, b) + extrasAgreed(P) : 0; }
+// What each stage costs and what is still to pay. Stages are shares of the contract sum (quote plus agreed
+// extras). Money already paid to this builder outside the stages (e.g. a deposit) counts towards the
+// first unpaid stages, so the stages can't add up to more than the contract.
+function stagePlan(P, chosen) {
+  const c = contractOf(P), sum = contractSum(P), ret = Math.round(sum * num(c.retentionPct) / 100), pays = P.p.payments || [];
+  const paidFor = st => pays.find(x => x.id === st.payId) || (st.coveredAt ? { date: st.coveredAt, covered: true, amount: 0 } : null);
+  const mine = pays.filter(x => x.builderId === chosen.id);
+  // everything paid to this builder so far (except retention) is set against the stages in order
+  const paidExRet = mine.filter(x => x.id !== c.retPayId).reduce((t, x) => t + num(x.amount), 0);
+  const looseTotal = mine.filter(x => !x.stageId && x.id !== c.retPayId).reduce((t, x) => t + num(x.amount), 0);
+  let cum = 0;
+  const rows = c.stages.map((st, i) => {
+    const last = i === c.stages.length - 1, amt = (num(st.amount) || Math.round(sum * num(st.pct) / 100)) - (last ? ret : 0), pd = paidFor(st);
+    cum += amt;
+    const due = pd ? 0 : Math.max(0, Math.min(amt, cum - paidExRet));
+    return { st, last, amt, pd, credit: pd ? 0 : amt - due, due };
+  });
+  const paidTotal = mine.reduce((t, x) => t + num(x.amount), 0);
+  return { c, sum, ret, rows, paidFor, looseTotal, paidTotal, next: rows.find(r => !r.pd) };
+}
 function contractHtml(P, chosen) {
-  const c = contractOf(P), sum = contractSum(P), base = builderTotal(P, chosen), ret = sum * num(c.retentionPct) / 100;
-  const pays = P.p.payments || [];
-  const stageAmt = st => num(st.amount) || Math.round(base * num(st.pct) / 100);
-  const paidFor = st => pays.find(x => x.id === st.payId);
-  const next = c.stages.find(st => !paidFor(st));
+  const c = contractOf(P), base = builderTotal(P, chosen), pays = P.p.payments || [];
+  const { sum, ret, rows, looseTotal, paidTotal, next: nx } = stagePlan(P, chosen), next = nx?.st;
   const retDue = c.pcDate ? addMonths(c.pcDate, num(c.retentionMonths) || 3) : '';
   const retPaid = pays.find(x => x.id === c.retPayId);
   const vars = c.variations || [];
@@ -2446,20 +2542,22 @@ function contractHtml(P, chosen) {
   return `<h3>Contract with ${esc(chosen.name || 'builder')}</h3>
   <div class="stats">
     <div class="stat"><span>${gbp(sum)}</span>contract sum<br><small>${gbp(base)} quote${extrasAgreed(P) ? ` + ${gbp(extrasAgreed(P))} extras` : ''}</small></div>
-    <div class="stat ${next ? '' : 'good'}"><span>${next ? gbp(stageAmt(next)) : '—'}</span>${next ? `next payment<br><small>when: ${esc(next.trigger || next.name)}</small>` : c.stages.length ? 'all stages paid' : 'no stages set'}</div>
+    <div class="stat ${next ? '' : 'good'}"><span>${next ? gbp(nx.due) : '—'}</span>${next ? `next payment<br><small>when: ${esc(next.trigger || next.name)}</small>` : c.stages.length ? 'all stages paid' : 'no stages set'}</div>
     <div class="stat"><span>${gbp(ret)}</span>retention ${num(c.retentionPct)}%<br><small>${retPaid ? 'released ' + dmy(retPaid.date) : retDue ? 'release ' + dmy(retDue) : 'held after completion'}</small></div>
   </div>
   <div class="card form" id="ctr">
     <b>Stage payments</b>
-    <p class="hint">Pay only when a stage is finished and you've seen it. Retention is held back from the last stage and paid once the defects period ends.</p>
-    ${c.stages.length ? `<div class="stages">
-    ${c.stages.map((st, i) => { const pd = paidFor(st), last = i === c.stages.length - 1, amt = stageAmt(st) - (last ? Math.round(ret) : 0); return `<div class="stage ${pd ? 'paid' : st === next ? 'next' : ''}" data-st="${st.id}">
+    <p class="hint">Pay only when a stage is finished and you've seen it. Stages are shares of the contract sum, extras included. Retention is held back from the last stage and paid once the defects period ends.</p>
+    ${looseTotal ? `<p class="small">${gbp(looseTotal)} already paid to ${esc(chosen.name || 'this builder')} outside the stages counts towards the first unpaid stages.</p>` : ''}
+    <p class="small ${paidTotal > sum ? 'bad' : 'muted'}">Paid so far ${gbp(paidTotal)} of ${gbp(sum)}${paidTotal > sum ? `: ${gbp(paidTotal - sum)} more than the contract sum` : ''}.</p>
+    ${c.stages.length ? `<label>Date for the next payment<input type="date" id="spdate" value="${today()}"></label><div class="stages">
+    ${rows.map(({ st, last, amt, pd, credit, due }) => { return `<div class="stage ${pd ? 'paid' : st === next ? 'next' : ''}" data-st="${st.id}">
       <input data-sf="name" value="${esc(st.name)}" aria-label="Stage name">
       <small class="muted">${esc(st.trigger || '')}</small>
-      <div class="stage-row"><label class="pctl"><input data-sf="pct" inputmode="decimal" value="${esc(st.pct)}" aria-label="Percent of quote"> %</label><b>${gbp(amt)}</b>${last && ret ? `<small class="muted">less ${gbp(ret)} retention</small>` : ''}
-      ${pd ? `<span class="okc small">${ic('check', 's')} Paid ${dmy(pd.date)}</span>` : `<button type="button" class="btn small ${st === next ? 'primary' : ''}" data-spay="${st.id}" data-amt="${amt}">Mark paid</button>`}</div></div>`; }).join('')}
+      <div class="stage-row"><label class="pctl"><input data-sf="pct" inputmode="decimal" value="${esc(st.pct)}" aria-label="Percent of contract sum"> %</label><b>${gbp(pd || !credit ? amt : due)}</b>${last && ret ? `<small class="muted">less ${gbp(ret)} retention</small>` : ''}${credit ? `<small class="muted">${gbp(amt)} less ${gbp(credit)} paid earlier</small>` : ''}
+      ${pd ? `<span class="okc small">${ic('check', 's')} ${pd.covered ? 'Covered by earlier payments' : 'Paid'} ${dmy(pd.date)}</span>` : `<button type="button" class="btn small ${st === next ? 'primary' : ''}" data-spay="${st.id}" data-amt="${due}">${due > 0 ? 'Mark paid' : 'Mark done (already paid)'}</button>`}</div></div>`; }).join('')}
     </div>
-    <p class="small ${Math.round(c.stages.reduce((t, st) => t + num(st.pct), 0)) === 100 ? 'muted' : 'bad'}">Stages add up to ${c.stages.reduce((t, st) => t + num(st.pct), 0)}% of the quote.</p>` : `<button type="button" class="btn primary block" id="ststd">${ic('list-checks')} Set up standard stage payments</button>`}
+    <p class="small ${Math.round(c.stages.reduce((t, st) => t + num(st.pct), 0)) === 100 ? 'muted' : 'bad'}">Stages add up to ${c.stages.reduce((t, st) => t + num(st.pct), 0)}% of the contract sum.</p>` : `<button type="button" class="btn primary block" id="ststd">${ic('list-checks')} Set up standard stage payments</button>`}
     <div class="row2"><label>Retention %<input data-cf="retentionPct" inputmode="decimal" value="${esc(c.retentionPct ?? 5)}"></label><label>Defects period (months)<input data-cf="retentionMonths" inputmode="decimal" value="${esc(c.retentionMonths ?? 3)}"></label></div>
   </div>
   <div class="card form" id="vars">
@@ -2489,8 +2587,12 @@ function bindContract(P, chosen, save) {
     await save(); render();
   };
   ctr.querySelectorAll('[data-spay]').forEach(b => b.onclick = async () => {
-    const st = c.stages.find(x => x.id === b.dataset.spay);
-    const pay = { id: uid(), date: today(), amount: num(b.dataset.amt), desc: st.name, builderId: chosen.id, stageId: st.id };
+    const st = c.stages.find(x => x.id === b.dataset.spay), when = document.getElementById('spdate')?.value || today();
+    const plan = stagePlan(P, chosen), row = plan.rows.find(r => r.st === st), amt = row ? row.due : num(b.dataset.amt);
+    if (amt <= 0) { st.coveredAt = when; await save(); render(); return toast(`${st.name}: covered by earlier payments`); }
+    const cap = plan.sum - (c.retPayId ? 0 : plan.ret);
+    if (plan.paidTotal + amt > cap + 1 && !confirm(`This takes payments to ${chosen.name || 'the builder'} to ${gbp(plan.paidTotal + amt)}, more than the ${gbp(cap)} due before retention. Pay it anyway?`)) return;
+    const pay = { id: uid(), date: when, amount: amt, desc: st.name, builderId: chosen.id, stageId: st.id };
     (P.p.payments ||= []).push(pay); st.payId = pay.id; await save(); render(); toast(`${st.name}: ${gbp(pay.amount)} recorded`);
   });
   const vars = document.getElementById('vars');
@@ -2539,7 +2641,7 @@ function builderGaps(P, b) {
   return g;
 }
 // ---------- deal appraisal ----------
-const DEAL_DEFAULTS = { reservation: 0, pack: 0, sdltOverride: '', legal: 2000, survey: 700, holdMonth: 290, months: 6, bridgeLtv: 70, bridgeRate: 0.69, bridgeFee: 2, bridgeCosts: 1300, gdv: '', refiLtv: 75, refiRate: 6.44, refiCosts: 1000, rent: '', running: 8, insurance: 350, licence: 199, stressRate: '', stressCover: 125, target: 25000, worksSource: 'estimate', worksManual: '' };
+const DEAL_DEFAULTS = { reservation: 0, pack: 0, sdltOverride: '', legal: 2000, survey: 700, holdMonth: 290, months: 6, bridgeLtv: 70, bridgeRate: 0.69, bridgeFee: 2, bridgeCosts: 1300, gdv: '', refiLtv: 75, refiRate: 6.44, refiCosts: 1000, rent: '', running: 8, insurance: 350, licence: 199, stressRate: '', stressCover: 125, target: 25000, minNet: 100, worksSource: 'estimate', worksManual: '' };
 // SDLT for a company buying residential property (higher rates: standard bands + 5% surcharge), England from April 2025.
 function sdltCompany(price) {
   if (price < 40000) return 0;
@@ -2563,12 +2665,15 @@ function appraise(d, price, works) {
   const bridgeFee = bridgeLoan * v('bridgeFee') / 100;
   const holding = v('holdMonth') * v('months');
   const allIn = price + v('reservation') + v('pack') + sdlt + v('legal') + v('survey') + works + holding + bridgeFee + v('bridgeCosts') + bridgeInterest + v('refiCosts');
-  const refiLoan = v('gdv') * v('refiLtv') / 100;
+  // the lender lends the lower of LTV and what the rent covers at the stress rate
+  const ltvLoan = v('gdv') * v('refiLtv') / 100, sAt = stressAt(d), cover = (v('stressCover') > 0 ? v('stressCover') : 125) / 100;
+  const rentLoan = v('rent') > 0 && sAt > 0 ? v('rent') * 12 / (cover * sAt / 100) : Infinity;
+  const refiLoan = Math.min(ltvLoan, rentLoan), loanBy = rentLoan < ltvLoan ? 'rent' : 'ltv';
   const peak = allIn - bridgeInterest - v('refiCosts') - bridgeLoan;
   const leftIn = allIn - refiLoan;
   const rentY = v('rent') * 12, interest = refiLoan * v('refiRate') / 100;
   const net = rentY - interest - rentY * v('running') / 100 - v('insurance') - v('licence');
-  return { sdlt, sdltBase, bridgeLoan, bridgeInterest, bridgeFee, holding, allIn, refiLoan, peak, leftIn, rentY, interest, net, roi: leftIn > 0 ? net / leftIn : Infinity, gross: allIn ? rentY / allIn : 0, stressAt: stressAt(d), stress: refiLoan * stressAt(d) / 100 * (v('stressCover') || 125) / 100 / 12 };
+  return { sdlt, sdltBase, bridgeLoan, bridgeInterest, bridgeFee, holding, allIn, refiLoan, peak, leftIn, rentY, interest, net, roi: leftIn > 0 ? net / leftIn : Infinity, gross: allIn ? rentY / allIn : 0, stressAt: sAt, stress: refiLoan * sAt / 100 * cover / 12, ltvLoan, loanBy };
 }
 // One works number: say how the figure the deal uses compares with the budget and the schedule.
 function worksNote(P, d, works, t) {
@@ -2581,14 +2686,23 @@ function dealCalc(P, prefs, spentW = 0) {
   const contract = contractSum(P), t = worksTotals(P, prefs), price = num(P.p.price);
   const d = { ...DEAL_DEFAULTS, ...(P.p.deal || {}) };
   d.worksSource = P.p.deal?.worksSource || (contract ? 'contract' : 'estimate'); // once a builder is chosen, their price is the default
-  const works = d.worksSource === 'manual' ? num(d.worksManual) : d.worksSource === 'actual' ? worksActual(P, spentW) : d.worksSource === 'contract' && contract ? contract * (1 + num(prefs.contingency) / 100) : t.total;
+  let works = d.worksSource === 'manual' ? num(d.worksManual) : d.worksSource === 'actual' ? worksActual(P, spentW) : d.worksSource === 'contract' && contract ? contract * (1 + num(prefs.contingency) / 100) : t.total;
+  const onBudget = !(works > 0) && d.worksSource !== 'manual' && num(P.p.budget) > 0; // nothing priced yet: the budget stands in
+  if (onBudget) works = num(P.p.budget);
   const a = appraise(d, price, works);
   // highest price that keeps cash left in at or under target
   let maxOffer = 0;
   if (num(d.gdv)) { let lo = 0, hi = num(d.gdv) * 1.5; for (let i = 0; i < 40; i++) { const mid = (lo + hi) / 2; if (appraise(d, mid, works).leftIn <= num(d.target)) lo = mid; else hi = mid; } maxOffer = Math.floor(lo / 500) * 500; }
   const hasGdv = !!num(d.gdv), hasRent = !!num(d.rent);
-  const rag = !hasGdv || !price || !hasRent ? '' : a.leftIn <= num(d.target) && a.net > 0 ? 'g' : a.leftIn <= num(d.target) * 1.5 && a.net > 0 ? 'a' : 'r';
-  return { d, works, a, maxOffer, hasGdv, hasRent, rag };
+  const noWorks = !(works > 0) && d.worksSource !== 'manual'; // an empty schedule isn't a £0 refurb
+  const minNetY = num(d.minNet) * 12, cashOk = a.net > 0 && a.net >= minNetY;
+  let rag = !hasGdv || !price || !hasRent || noWorks ? '' : a.leftIn <= num(d.target) && cashOk ? 'g' : a.leftIn <= num(d.target) * 1.5 && a.net > 0 ? 'a' : 'r';
+  // unknown costs: hold a GO at MAYBE until they're priced
+  const zeroLines = P.works.filter(w => !(num(w.rate) > 0)).length;
+  const urgent = openDefects(P).filter(x => num(x.sev) === 3 && !num(x.cost) && !defectWorks(P, x).some(w => num(w.rate) > 0)).length;
+  const capped = rag === 'g' && (zeroLines || urgent) ? [zeroLines && `${zeroLines} works line${zeroLines === 1 ? ' has' : 's have'} no price`, urgent && `${urgent} urgent defect${urgent === 1 ? ' is' : 's are'} not priced`].filter(Boolean) : [];
+  if (capped.length) rag = 'a';
+  return { d, works, a, maxOffer, hasGdv, hasRent, rag, noWorks, capped, cashOk, minNetY, onBudget };
 }
 async function tabDeal(P, el) {
   const prefs = await getPrefs();
@@ -2600,12 +2714,12 @@ async function tabDeal(P, el) {
   const Rnon = (await db.byProp('receipts', P.p.id).catch(() => [])).filter(x => !isWorksCost(x));
   const actualBy = k => Rnon.filter(x => x.cat === k).reduce((s, x) => s + num(x.amount), 0);
   const calc = () => dealCalc(P, prefs, spentW);
-  const outHtml = ({ d, a, maxOffer, hasGdv, hasRent, rag }) => {
-    const missing = [!price && 'the price', !hasGdv && 'the end value', !hasRent && 'the rent'].filter(Boolean);
+  const outHtml = ({ d, a, maxOffer, hasGdv, hasRent, rag, noWorks, capped, cashOk, minNetY, onBudget, works }) => {
+    const missing = [!price && 'the price', !hasGdv && 'the end value', !hasRent && 'the rent', noWorks && 'a works cost'].filter(Boolean);
     const dash = '—';
     return `<div class="verdict ${rag}"><span class="vbadge">${rag ? { g: 'GO', a: 'MAYBE', r: 'NO' }[rag] : dash}</span><div>
-    <b>${!rag ? `Add ${missing.join(', ').replace(/, ([^,]*)$/, ' and $1')} to get a verdict` : rag === 'g' ? 'Works against your target' : rag === 'a' ? 'Close: check the numbers' : 'Misses your target'}</b>
-    <p>${rag ? `${a.leftIn < 0 ? gbp(-a.leftIn) + ' cash out' : gbp(a.leftIn) + ' left in'} after refinance against a ${gbp(num(d.target))} target, ${gbp(a.net)} net cash a year.` : 'The verdict compares cash left in after refinance with your target, and needs the rent to check the cash flow.'}</p></div></div>
+    <b>${!rag ? `Add ${missing.join(', ').replace(/, ([^,]*)$/, ' and $1')} to get a verdict` : rag === 'g' ? 'Works against your target' : rag === 'a' ? (capped.length ? 'Could work, once everything is priced' : 'Close: check the numbers') : 'Misses your target'}</b>
+    <p>${rag ? `${a.leftIn < 0 ? gbp(-a.leftIn) + ' cash out' : gbp(a.leftIn) + ' left in'} after refinance against a ${gbp(num(d.target))} target, ${gbp(a.net)} net cash a year${!cashOk && a.net > 0 ? ` (under your ${gbp(minNetY)} minimum)` : ''}.${capped.length ? ` Held at MAYBE: ${capped.join(' and ')}.` : ''}${onBudget ? ` Works use your ${gbp(works)} budget until the schedule is priced.` : ''}` : noWorks ? 'Nothing is priced yet, so a £0 refurb would make any deal look good. Add works, set a works budget on the property, or type your own figure below.' : 'The verdict compares cash left in after refinance with your target, and needs the rent to check the cash flow.'}</p></div></div>
   <div class="stats">
     <div class="stat"><span>${price ? gbp(a.allIn) : dash}</span>all-in cost</div>
     <div class="stat"><span>${price ? gbp(a.peak) : dash}</span>cash needed before refinance</div>
@@ -2615,7 +2729,7 @@ async function tabDeal(P, el) {
     ${maxOffer ? `<div class="stat ${price && maxOffer < price ? 'bad' : 'good'}"><span>${gbp(maxOffer)}</span>max price for target${price && maxOffer < price ? `<br><small>${gbp(price - maxOffer)} under your price</small>` : ''}</div>` : ''}
     <div class="stat"><span>${hasRent && price ? (a.gross * 100).toFixed(1) + '%' : dash}</span>gross yield on all-in</div>
   </div>
-  ${hasRent && a.refiLoan ? `<div class="callout ${num(d.rent) >= a.stress ? 'i' : 'r'}"><b>Lender stress test ${num(d.rent) >= a.stress ? 'passes' : 'fails'}.</b> Rent needs to be at least ${gbp(a.stress)} a month (${num(d.stressCover) || 125}% of interest at ${a.stressAt}%${num(d.stressRate) ? ' stress rate' : ', the pay rate'}).</div>` : ''}`;
+  ${hasRent && hasGdv ? (a.loanBy === 'rent' ? `<div class="callout r"><b>The rent limits the mortgage.</b> At ${a.stressAt}% (${num(d.stressRate) ? 'the stress rate' : 'the pay rate'}) and ${num(d.stressCover) || 125}% rent cover, ${gbp(num(d.rent))} a month supports a ${gbp(a.refiLoan)} loan, not the ${gbp(a.ltvLoan)} that ${num(d.refiLtv)}% LTV would give. These figures use the lower loan.</div>` : `<div class="callout i"><b>Lender stress test passes.</b> Rent needs to be at least ${gbp(a.stress)} a month (${num(d.stressCover) || 125}% of interest at ${a.stressAt}%${num(d.stressRate) ? ' stress rate' : ', the pay rate'}).</div>`) : ''}`;
   };
   const workHtml = ({ works, a, d }) => `
     <div><span>SDLT (company rates on ${gbp(a.sdltBase)})</span>${gbp(a.sdlt)}</div>
@@ -2650,7 +2764,8 @@ async function tabDeal(P, el) {
     <div class="row2">${inp('refiRate', 'Mortgage rate %')}${inp('refiCosts', 'Refinance costs £')}</div>
     <div class="row2">${inp('rent', 'Rent £/month')}${inp('running', 'Running costs % of rent')}</div>
     <div class="row2">${inp('stressRate', 'Lender stress rate % (blank = mortgage rate)', 'placeholder="e.g. 5.5"')}${inp('stressCover', 'Rent cover needed %')}</div>
-    <div class="row3">${inp('insurance', 'Insurance £/yr')}${inp('licence', 'Licence £/yr')}${inp('target', 'Left-in target £')}</div></div>
+    <div class="row3">${inp('insurance', 'Insurance £/yr')}${inp('licence', 'Licence £/yr')}${inp('target', 'Left-in target £')}</div>
+    <div class="row2">${inp('minNet', 'Minimum net cash £/month for GO')}</div></div>
   </form>
   <h3>Comparables and valuation evidence</h3>
   <div class="card form" id="compsf">
@@ -2668,13 +2783,14 @@ async function tabDeal(P, el) {
   <p class="hint">SDLT uses company higher rates (standard bands plus 5%) and ignores the 17% flat rate above £500k. Net cash is before tax, with an interest-only mortgage. Check with your solicitor. A planning tool, not advice.</p>`;
   const cf = document.getElementById('compsf');
   cf.onchange = async e => { const k = e.target.dataset.pf; if (!k) return; P.p[k] = e.target.value; await saveProp(P, [k]); toast('Saved'); };
-  document.getElementById('compadd').onsubmit = async e => { e.preventDefault(); e.stopPropagation(); const fd = Object.fromEntries(new FormData(e.target)); P.p.comps = [...(P.p.comps || []), { address: fd.address.trim(), price: num(fd.price), date: fd.date, beds: fd.beds, area: num(fd.area) || '' }]; await saveProp(P, ['comps']); render(); };
+  document.getElementById('compadd').onsubmit = async e => { e.preventDefault(); e.stopPropagation(); const fd = Object.fromEntries(new FormData(e.target)); P.p.comps = [...(P.p.comps || []).map(c => c.id ? c : { ...c, id: uid() }), { id: uid(), address: fd.address.trim(), price: num(fd.price), date: fd.date, beds: fd.beds, area: num(fd.area) || '' }]; await saveProp(P, ['comps']); render(); };
   cf.querySelectorAll('[data-cdel]').forEach(b => b.onclick = async () => { P.p.comps = P.p.comps.filter((_, i) => i !== +b.dataset.cdel); await saveProp(P, ['comps']); render(); });
   // Update the results in place so the keyboard stays open while moving between fields
   let queue = Promise.resolve();
   document.getElementById('dealf').onchange = async e => {
     const k = e.target.dataset.d; if (!k) return;
-    const v = k === 'worksSource' ? e.target.value : (e.target.value === '' ? '' : num(e.target.value));
+    let v = k === 'worksSource' ? e.target.value : (e.target.value === '' ? '' : num(e.target.value));
+    if (['bridgeLtv', 'refiLtv', 'bridgeFee', 'running', 'bridgeRate', 'refiRate', 'stressRate'].includes(k) && v !== '' && (v < 0 || v > 100)) { v = Math.min(100, Math.max(0, v)); e.target.value = v; toast('Percentages run from 0 to 100'); }
     // saves run one after another, each on the latest record, so quick edits across fields can't overwrite each other
     let ok = true;
     queue = queue.then(async () => { P.p.deal = { ...(P.p.deal || {}), [k]: v }; await saveProp(P, ['deal']); }).catch(err => { ok = false; saveErr(err); }); // one failure mustn't block later saves
@@ -3715,6 +3831,7 @@ async function aiSuggestRoom(P, r, photos) {
 
 // ---------- cloud sync UI ----------
 function syncBadge() {
+  if (syncConfigured() && !syncState.user && syncState.signedOut) return `<a class="icon-btn sync err" href="#/settings" aria-label="Signed out: sign in again to keep syncing">${ic('cloud-alert')}</a>`;
   if (!syncConfigured() || !syncState.user) return '';
   const s = syncState;
   const icon = s.running ? ic('refresh-cw', 'spin') : s.error ? ic('cloud-alert') : s.pending ? ic('cloud') + s.pending : ic('cloud-check');
@@ -3725,7 +3842,7 @@ function renderSyncBox() {
   if (!syncConfigured()) { box.innerHTML = `<p class="hint">Cloud sync isn't switched on in this version yet.</p>`; return; }
   const s = syncState;
   if (!s.user) {
-    box.innerHTML = `<div class="formcard"><p class="hint">Sign in to back up every property and photo automatically and see them on other devices. The phone keeps working offline; changes upload when there's signal.</p>
+    box.innerHTML = `<div class="formcard">${syncState.signedOut ? '<p class="bad"><b>You were signed out.</b> Sign in again to keep syncing. Changes made meanwhile are kept on this phone and will upload.</p>' : ''}<p class="hint">Sign in to back up every property and photo automatically and see them on other devices. The phone keeps working offline; changes upload when there's signal.</p>
     <form id="authf" class="form"><label>Email<input name="email" type="email" autocomplete="username" required></label>
     <label>Password<input name="password" type="password" autocomplete="current-password" minlength="8" required></label>
     <button class="btn primary block" name="act" value="in">Sign in</button></form>
