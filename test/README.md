@@ -7,6 +7,7 @@ python3 -m http.server 8123 &      # from the repo root
 node test/app.test.cjs             # app checks on an emulated iPhone 14, with the demo property
 node test/sw-release.test.cjs      # the offline update path (starts its own server)
 node test/release-c.test.cjs       # v26: contract and snag PDFs, price by trade, rates from a quote, Wales LTT, end tenancy, one-property backup
+node test/v27.test.cjs             # v27: grouped works picker, 44px targets, instant photo, pulses, expand transitions, before/after wipe
 ```
 
 Each prints PASS or FAIL per check and exits non-zero if anything fails. Nothing here talks to Supabase.
