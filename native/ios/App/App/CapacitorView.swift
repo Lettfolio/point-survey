@@ -516,7 +516,8 @@ class MeshCaptureViewController: UIViewController, ARSessionDelegate {
             }
             DispatchQueue.main.async {
                 self.busy = false
-                guard ok, !self.stopping else { return }
+                // a photo still being saved when Done is tapped is kept: Done waits for it (only Cancel drops it)
+                guard ok, !self.finished else { return }
                 self.frames.append(CaptureFrame(file: url, transform: t, intrinsics: k, res: res, depth: depth, dw: dw, dh: dh))
                 self.updateHint()
             }
@@ -726,7 +727,8 @@ enum MeshModelBuilder {
             json["images"] = images; json["textures"] = textures
             json["samplers"] = [["magFilter": 9729, "minFilter": 9987, "wrapS": 33071, "wrapT": 33071]]
         }
-        let url = try RoomScanPlugin.scanURL("model", ext: "glb")
+        // a temporary file: the app copies it into its own storage straight away, and iOS clears what's left
+        let url = FileManager.default.temporaryDirectory.appendingPathComponent("model-\(Int(Date().timeIntervalSince1970)).glb")
         try glb.write(json: json, to: url)
         return ["glbPath": url.path, "triangles": nt, "photos": used]
     }
