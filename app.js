@@ -68,7 +68,7 @@ const ICONS = {
 const ic = (name, cls = '') => `<svg class="ic ${cls}" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${ICONS[name] || ''}</svg>`;
 
 const $app = document.getElementById('app');
-const APP_VERSION = '30'; // fallback only: the version shown comes from sw.js (VERSION), the one place to bump
+const APP_VERSION = '31'; // fallback only: the version shown comes from sw.js (VERSION), the one place to bump
 // Ask the running service worker for its VERSION ('ps-v19' -> '19'); falls back when there is none
 function swVersion() {
   const c = navigator.serviceWorker?.controller; if (!c) return Promise.resolve(APP_VERSION);
@@ -221,6 +221,8 @@ export function imperialToM(v) {
 // metres: accept "3,65" as 3.65 and feet/inches; anything unparseable counts as 0
 const dnum = v => { const imp = imperialToM(v); if (imp != null) return imp; const n = parseFloat(String(v ?? '').trim().replace(',', '.')); return isFinite(n) && n > 0 ? n : 0; };
 // A room over 15 m a side (or 150 m² typed in) is a units slip: it's left out of totals and quantities until fixed.
+// a scan's figures count only while the room's length, width and height are still the ones it measured
+export const scanOf = r => { const S = r?.scan; return S && S.L === r.length && S.W === r.width && (S.H == null || String(S.H) === String(r.height ?? '')) && +S.walls > 0 && +S.perim > 0 ? S : null; };
 export function dims(r) {
   const L0 = dnum(r.length), W0 = dnum(r.width), H0 = dnum(r.height), ov0 = dnum(r.areaOverride);
   const big = L0 > 15 || W0 > 15 || ov0 > 150; // a height over 5 m is ignored (2.4 m is used) rather than dropping the room
@@ -229,8 +231,10 @@ export function dims(r) {
   const perim = L && W ? 2 * (L + W) : floor ? 4 * Math.sqrt(floor) : 0;
   // a stairwell rises past the ceiling: the stair wall's extra height adds wall to plaster and paint
   const SH = dnum(r.stairH), stairX = SH > H && SH <= 8 ? (SH - H) * (L || Math.sqrt(floor)) : 0;
-  const walls = (perim * H + stairX) * 0.85;
-  return { L, W, H, floor, perim, walls, wc: walls + floor, has: (L > 0 && W > 0) || ov > 0, lw: L > 0 && W > 0, big };
+  // a LiDAR scan measured the real walls (less doors and windows) and skirting: used while the sizes are still the scan's
+  const S = scanOf(r), sc = S && !big;
+  const walls = sc ? S.walls + stairX : (perim * H + stairX) * 0.85, perimQ = sc ? S.perim : perim;
+  return { L, W, H, floor, perim: perimQ, walls, wc: walls + floor, has: (L > 0 && W > 0) || ov > 0, lw: L > 0 && W > 0, big, scanned: !!sc };
 }
 
 // photo blobs -> object URLs (cached)
@@ -862,11 +866,11 @@ async function renderRoom(P, rid) {
 
   const form = document.getElementById('rf');
   const showDims = () => {
-    const x = Object.fromEntries(new FormData(form)); const dd = dims(x);
+    const x = Object.fromEntries(new FormData(form)); const dd = dims({ ...x, scan: r.scan });
     if (dd.big) { document.getElementById('dimout').innerHTML = `<span class="bad">Check the units: sizes are in metres (e.g. 3.65), and this looks too big. It's left out of totals and works quantities until it's fixed.</span>`; return; }
     let warn = dnum(x.height) > 5 ? `<span class="warn">Height looks too big for metres, so 2.4 m is used.</span>` : Math.max(dd.L, dd.W) > 6.5 ? `<span class="warn">Over 6.5 m a side is unusual for a terrace room: check it's in metres.</span>` : '';
     if (!warn && isBed && dd.has) warn = dd.floor < ROOM_MIN.single ? `<span class="bad">Below ${ROOM_MIN.single} m² minimum for a bedroom</span>` : dd.floor < ROOM_MIN.double ? `<span class="warn">Single bedroom size (under ${ROOM_MIN.double} m² for a double)</span>` : `<span class="okc">Double bedroom size</span>`;
-    document.getElementById('dimout').innerHTML = dd.has ? `<b>${f1(dd.floor)} m²</b> (${Math.round(dd.floor * 10.764)} ft²) · walls ${f1(dd.walls)} m² · perimeter ${f1(dd.perim)} m ${warn ? '<br>' + warn : ''}` : '<span class="muted">Enter length and width in metres (e.g. 3.65)</span>';
+    document.getElementById('dimout').innerHTML = dd.has ? `<b>${f1(dd.floor)} m²</b> (${Math.round(dd.floor * 10.764)} ft²) · walls ${f1(dd.walls)} m² · ${dd.scanned ? 'skirting' : 'perimeter'} ${f1(dd.perim)} m${dd.scanned ? ` <span class="tag ok">${ic('box')}LiDAR: less doors and windows</span>` : ''} ${warn ? '<br>' + warn : ''}` : '<span class="muted">Enter length and width in metres (e.g. 3.65)</span>';
   };
   showDims();
   form.oninput = showDims;
@@ -1217,6 +1221,16 @@ function autoPlace(rooms) {
     } else { x = Math.max(x, r.px + w + 0.3); }
   }
 }
+// a LiDAR-scanned room is drawn in its real shape, with its doors (amber) and windows (blue) where the scanner found them;
+// the rectangle stays as the tap and drag target
+function scanShape(r, w, h) {
+  const S = scanOf(r), n = v => { v = +v; return isFinite(v) ? Math.round(v * 1000) / 1000 : 0; };
+  if (!S) return `<rect width="${w}" height="${h}"/>`;
+  const ok = a => Array.isArray(a) && a.length === 4 && a.every(v => isFinite(+v));
+  const lines = (a, c) => (Array.isArray(a) ? a : []).filter(ok).map(x => `<line class="${c}" x1="${n(x[0])}" y1="${n(x[1])}" x2="${n(x[2])}" y2="${n(x[3])}"/>`).join('');
+  const pts = Array.isArray(S.shape) && S.shape.length >= 3 && S.shape.every(p => Array.isArray(p) && isFinite(+p[0]) && isFinite(+p[1])) ? S.shape.map(p => `${n(p[0])},${n(p[1])}`).join(' ') : null;
+  return pts ? `<rect class="hit" width="${w}" height="${h}"/><polygon points="${pts}"/>${lines(S.doors, 'pdoor')}${lines(S.windows, 'pwin')}` : `<rect width="${w}" height="${h}"/>${lines(S.doors, 'pdoor')}${lines(S.windows, 'pwin')}`;
+}
 function planSvg(rooms, { interactive = false, sel = null } = {}) {
   let maxX = 6, maxY = 6;
   for (const r of rooms) { const d = dims(r); maxX = Math.max(maxX, r.px + (d.L || 3)); maxY = Math.max(maxY, r.py + (d.W || 3)); }
@@ -1228,7 +1242,7 @@ function planSvg(rooms, { interactive = false, sel = null } = {}) {
     <g class="grid">${grid}</g>
     ${rooms.map(r => { const d = dims(r); const w = d.L || 3, h = d.W || 3; const fs = Math.min(0.32, w / 7, h / 3.2);
       return `<g class="proom ${d.has ? '' : 'nod'} ${sel === r.id ? 'sel' : ''} t-${r.type}" data-rid="${r.id}" transform="translate(${r.px} ${r.py})">
-        <rect width="${w}" height="${h}"/>
+        ${scanShape(r, w, h)}
         <text x="${w / 2}" y="${h / 2 - fs * 0.4}" font-size="${fs}">${esc(r.name)}</text>
         <text x="${w / 2}" y="${h / 2 + fs * 0.9}" font-size="${fs * 0.8}" class="dim">${d.has ? `${f2(d.L)}×${f2(d.W)} · ${f1(d.floor)}m²` : 'not measured'}</text>
       </g>`; }).join('')}
@@ -3797,7 +3811,29 @@ function rpRoom(d, t) {
   if (d.floor?.length >= 3) { let s = 0; for (let k = 0; k < d.floor.length; k++) { const [x1, z1] = d.floor[k], [x2, z2] = d.floor[(k + 1) % d.floor.length]; s += x1 * z2 - x2 * z1; } area = r2(Math.abs(s) / 2); }
   if (area < .8) return null;
   return { u, w, L: Math.max(u, w), W: Math.min(u, w), H: r2(d.height || 0), area, rect, u0: e.u0, w0: e.w0, px: 0, py: 0, irregular: rect - area > Math.max(rect * .06, .6),
-    doors: (d.doors || []).length, windows: (d.windows || []).length, type: rpType(d), y: d.floorY ?? 0 };
+    doors: (d.doors || []).length, windows: (d.windows || []).length, type: rpType(d), y: d.floorY ?? 0, geo: rpGeo(d, t, e) };
+}
+// The scan's own shape, doors and windows in the room's frame (metres from its corner, x along u), plus exact quantities:
+// wall area less every door, window and opening, and skirting length less the door widths.
+function rpGeo(d, t, e) {
+  const cs = Math.cos(t), sn = Math.sin(t), r3 = x => Math.round(x * 1000) / 1000;
+  const loc = (x, z) => [r3(x * cs + z * sn - e.u0), r3(-x * sn + z * cs - e.w0)];
+  const seg = o => [...loc(o.x1, o.z1), ...loc(o.x2, o.z2)], segs = a => (a || []).map(seg).filter(q => q.every(isFinite));
+  const len = o => { const v = o.width > 0 ? +o.width : Math.hypot(o.x2 - o.x1, o.z2 - o.z1); return isFinite(v) ? v : 0; };
+  const hgt = o => o.height > 0 ? o.height : (d.height || 2.4);
+  const walls = d.walls || [], holes = [...(d.doors || []), ...(d.windows || []), ...(d.openings || [])];
+  if (!walls.length) return null;
+  const wallM2 = walls.reduce((a, o) => a + len(o) * hgt(o), 0) - holes.reduce((a, o) => a + len(o) * hgt(o), 0);
+  const skirt = walls.reduce((a, o) => a + len(o), 0) - [...(d.doors || []), ...(d.openings || [])].reduce((a, o) => a + len(o), 0);
+  return { shape: d.floor?.length >= 3 ? d.floor.map(([x, z]) => loc(x, z)) : null, doors: segs(d.doors), windows: segs(d.windows),
+    walls: Math.round(Math.max(0, wallM2) * 10) / 10, perim: Math.round(Math.max(0, skirt) * 10) / 10 };
+}
+// a scan's geometry turned to match the way the room's length and width were written in (x along length)
+function scanFor(r, sc) {
+  const g = sc.geo; if (!g) return null;
+  const swap = Math.abs(dnum(r.length) - sc.u) > .02 && Math.abs(dnum(r.length) - sc.w) <= .02;
+  const f = swap ? p => [p[1], p[0]] : p => p, fs = swap ? s => [s[1], s[0], s[3], s[2]] : s => s;
+  return { L: r.length, W: r.width, H: r.height ?? '', shape: g.shape?.map(f) || null, doors: g.doors.map(fs), windows: g.windows.map(fs), walls: g.walls, perim: g.perim };
 }
 function resFromRoomPlan(d) {
   const pts = rpPts(d); if (pts.length < 3) return null;
@@ -3913,6 +3949,7 @@ async function applyScanResult(P, s, res, { roomId = null, floor = null, silent 
       if (sc.H > 1.8 && sc.H < 5) r.height = f2(sc.H);
       r.areaOverride = sc.irregular ? sc.area.toFixed(1) : '';
       const dw = sc.doors != null ? sc : res.single && res.named ? res : null; if (dw) { if (dw.doors != null && (dw.doors || !r.doors)) r.doors = String(dw.doors); if (dw.windows != null && (dw.windows || !r.windows)) r.windows = String(dw.windows); } // a 0 may be a missed door, so it only fills a blank
+      const g = scanFor(r, sc); if (g) r.scan = g; else delete r.scan;
       r.sizeOk = true; r.sizeSrc = 'scan'; await db.put('rooms', r);
     }
     if (whole) {

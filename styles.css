@@ -299,10 +299,10 @@ select.prio.essential { color: var(--bad); } select.prio.recommended { color: va
 .planwrap { background: var(--card); border: 1px solid var(--line-2); border-radius: var(--radius); padding: 8px; margin-top: 12px; touch-action: none; box-shadow: var(--sh-1); }
 svg.plan { width: 100%; height: auto; display: block; max-height: 70vh; }
 .plan .grid line { stroke: #eef4f1; stroke-width: .02; }
-.proom rect { fill: #ecfdf5; stroke: var(--ink); stroke-width: .07; }
-.proom.t-kitchen rect { fill: #fff3d9; } .proom.t-bathroom rect { fill: #e0f2fe; } .proom.t-bedroom rect { fill: #efeafb; } .proom.t-hall rect, .proom.t-landing rect { fill: #eef4f1; }
-.proom.nod rect { stroke-dasharray: .15 .1; fill-opacity: .5; }
-.proom.sel rect { stroke: var(--brand); stroke-width: .14; }
+.proom :is(rect, polygon) { fill: #ecfdf5; stroke: var(--ink); stroke-width: .07; }
+.proom.t-kitchen :is(rect, polygon) { fill: #fff3d9; } .proom.t-bathroom :is(rect, polygon) { fill: #e0f2fe; } .proom.t-bedroom :is(rect, polygon) { fill: #efeafb; } .proom.t-hall :is(rect, polygon), .proom.t-landing :is(rect, polygon) { fill: #eef4f1; }
+.proom.nod :is(rect, polygon) { stroke-dasharray: .15 .1; fill-opacity: .5; }
+.proom.sel :is(rect, polygon) { stroke: var(--brand); stroke-width: .14; }
 .proom text { text-anchor: middle; font-family: var(--font); fill: var(--ink); font-weight: 650; pointer-events: none; }
 .proom text.dim { font-weight: 400; fill: #4a5955; }
 .scale line { stroke: #3a4a47; stroke-width: .05; } .scale text { fill: #3a4a47; }
@@ -802,10 +802,10 @@ input:disabled { background: #12332e; color: var(--muted); }
 /* floor plan on a dark surface (the printed plan keeps its light colours) */
 .planwrap { background: var(--card); }
 .planwrap .plan .grid line { stroke: rgba(255, 255, 255, .06); }
-.planwrap .proom rect { fill: rgba(16, 185, 129, .24); stroke: #6ee7b7; }
-.planwrap .proom.t-kitchen rect { fill: rgba(251, 191, 36, .24); } .planwrap .proom.t-bathroom rect { fill: rgba(125, 211, 252, .26); }
-.planwrap .proom.t-bedroom rect { fill: rgba(191, 90, 242, .24); } .planwrap .proom.t-hall rect, .planwrap .proom.t-landing rect { fill: rgba(255, 255, 255, .1); }
-.planwrap .proom.sel rect { stroke: #fff; }
+.planwrap .proom :is(rect, polygon) { fill: rgba(16, 185, 129, .24); stroke: #6ee7b7; }
+.planwrap .proom.t-kitchen :is(rect, polygon) { fill: rgba(251, 191, 36, .24); } .planwrap .proom.t-bathroom :is(rect, polygon) { fill: rgba(125, 211, 252, .26); }
+.planwrap .proom.t-bedroom :is(rect, polygon) { fill: rgba(191, 90, 242, .24); } .planwrap .proom.t-hall :is(rect, polygon), .planwrap .proom.t-landing :is(rect, polygon) { fill: rgba(255, 255, 255, .1); }
+.planwrap .proom.sel :is(rect, polygon) { stroke: #fff; }
 .planwrap .proom text { fill: #eaf5f0; } .planwrap .proom text.dim { fill: #cfe3dc; }
 .planwrap .scale line { stroke: #cfe3dc; } .planwrap .scale text { fill: #cfe3dc; }
 
@@ -1054,3 +1054,8 @@ dialog.modal.noanim[open], dialog.modal.noanim::backdrop { animation: none; }
 .vwrap img.full { display: block; touch-action: pan-y; -webkit-user-select: none; user-select: none; -webkit-touch-callout: none; will-change: transform; }
 .vcount { position: absolute; right: 8px; bottom: 8px; padding: 3px 9px; border-radius: 99px; background: rgba(0, 0, 0, .6); color: #fff; font-size: .78rem; font-weight: 600; font-variant-numeric: tabular-nums; pointer-events: none; }
 .vhint { margin: 6px 2px 0; }
+
+/* v31: LiDAR room shapes on the plan */
+.proom rect.hit, .planwrap .proom rect.hit { fill: transparent; stroke: none; }
+.proom line.pdoor { stroke: #f59e0b; stroke-width: .14; stroke-linecap: round; }
+.proom line.pwin { stroke: #38bdf8; stroke-width: .1; stroke-linecap: round; }
