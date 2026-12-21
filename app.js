@@ -68,7 +68,7 @@ const ICONS = {
 const ic = (name, cls = '') => `<svg class="ic ${cls}" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${ICONS[name] || ''}</svg>`;
 
 const $app = document.getElementById('app');
-const APP_VERSION = '29'; // fallback only: the version shown comes from sw.js (VERSION), the one place to bump
+const APP_VERSION = '30'; // fallback only: the version shown comes from sw.js (VERSION), the one place to bump
 // Ask the running service worker for its VERSION ('ps-v19' -> '19'); falls back when there is none
 function swVersion() {
   const c = navigator.serviceWorker?.controller; if (!c) return Promise.resolve(APP_VERSION);
@@ -710,13 +710,13 @@ async function tabOverview(P, el) {
   const up = calEvents(P, prefs).filter(e => e.date >= today());
   // two shortcuts that fit the stage; everything else is in the bars above and below
   const stg = stageOf(P.p), SC = {
-    walk: ['walk', 'Walkthrough', 'Photos and sizes, room by room', 'footprints', 'coral'],
-    deal: ['deal', 'Deal', 'Go or no-go', 'pound-sterling', 'green'],
-    buy: ['buy', 'Purchase', (() => { const nx = nextMilestone(P.p); return nx ? 'Next: ' + nx[1].split(',')[0] : 'All steps done'; })(), 'handshake', 'green'],
-    works: ['works', 'Works', gbp(t.total), 'hammer', 'orange'],
-    builders: ['builders', 'Builders', 'Quotes and payments', 'hard-hat', 'coral'],
-    report: ['report', 'Reports', 'PDFs to share', 'file-text', 'violet'],
-    let: ['let', 'Tenancy', 'Tenant, deposit, documents', 'door-open', 'sky'],
+    walk: ['walk', 'Walkthrough', 'Photos and sizes, room by room', 'footprints', 'teal'],
+    deal: ['deal', 'Deal', 'Go or no-go', 'pound-sterling', 'emerald'],
+    buy: ['buy', 'Purchase', (() => { const nx = nextMilestone(P.p); return nx ? 'Next: ' + nx[1].split(',')[0] : 'All steps done'; })(), 'handshake', 'emerald'],
+    works: ['works', 'Works', gbp(t.total), 'hammer', 'amber'],
+    builders: ['builders', 'Builders', 'Quotes and payments', 'hard-hat', 'gold'],
+    report: ['report', 'Reports', 'PDFs to share', 'file-text', 'brand'],
+    let: ['let', 'Tenancy', 'Tenant, deposit, documents', 'door-open', 'teal'],
   };
   const shortcuts = { pre: ['walk', 'deal'], accepted: ['buy', 'walk'], works: ['works', 'builders'], let: ['let', 'report'] }[stg].map(k => SC[k]);
   el.innerHTML = `
@@ -3487,7 +3487,7 @@ function demoImage(room, prompt, o = {}) {
   if (o.crack) { g.strokeStyle = '#6b5a45'; g.lineWidth = 4; g.beginPath(); g.moveTo(860, 220); g.lineTo(830, 300); g.lineTo(850, 360); g.lineTo(820, 440); g.stroke(); }
   if (o.boiler) { g.fillStyle = '#f2f2f2'; g.fillRect(760, 260, 110, 170); g.fillStyle = '#ccc'; g.fillRect(790, 430, 8, 60); }
   if (o.fusebox) { g.fillStyle = '#3d3d3d'; g.fillRect(520, 300, 160, 110); g.fillStyle = '#eee'; for (let i = 0; i < 6; i++) g.fillRect(532 + i * 24, 330, 16, 50); }
-  g.fillStyle = 'rgba(15,42,74,.88)'; g.fillRect(0, 820, 1200, 80);
+  g.fillStyle = 'rgba(15,46,42,.88)'; g.fillRect(0, 820, 1200, 80);
   g.fillStyle = '#fff'; g.font = '600 34px -apple-system, Helvetica, sans-serif'; g.fillText(`DEMO PHOTO · ${room} · ${prompt}${o.after ? ' · AFTER' : ''}`, 28, 872);
   return c;
 }
@@ -3602,7 +3602,7 @@ async function render3d(P, scanId) {
   const msg = t => { const m = document.getElementById('v3msg'); if (m) { m.textContent = t || ''; m.hidden = !t; } };
   const W = () => host.clientWidth, H = () => host.clientHeight;
   const renderer = new T.WebGLRenderer({ antialias: true }); renderer.setPixelRatio(Math.min(2, devicePixelRatio)); renderer.setSize(W(), H()); host.appendChild(renderer.domElement);
-  const scene = new T.Scene(); scene.background = new T.Color('#eef2f7');
+  const scene = new T.Scene(); scene.background = new T.Color('#eef4f1');
   const camera = new T.PerspectiveCamera(45, W() / H(), 0.1, 500);
   const controls = new T.OrbitControls(camera, renderer.domElement); controls.enableDamping = true; controls.maxPolarAngle = Math.PI * 0.49;
   scene.add(new T.HemisphereLight(0xffffff, 0x8899aa, 1.6)); const sun = new T.DirectionalLight(0xffffff, 1.4); sun.position.set(8, 15, 6); scene.add(sun);
@@ -3621,7 +3621,7 @@ async function render3d(P, scanId) {
     if (!gltf) { msg(scanErr(why)); return; }
     scene.add(gltf.scene); box.setFromObject(gltf.scene); fit(); msg(''); loop(); return;
   }
-  const COL = { kitchen: '#f6e2b3', bathroom: '#bfe8df', bedroom: '#dcd0f3', hall: '#e4e4e4', landing: '#e4e4e4', living: '#cfe0f7', utility: '#e4e4e4', other: '#e4e4e4' };
+  const COL = { kitchen: '#f6e2b3', bathroom: '#cfe6f7', bedroom: '#dcd0f3', hall: '#e4e4e4', landing: '#e4e4e4', living: '#c9eedd', utility: '#e4e4e4', other: '#e4e4e4' };
   const rooms = P.rooms.filter(r => r.floor !== 'External' && dims(r).has);
   if (!rooms.length) { msg('Measure some rooms first: the 3D view is built from room sizes and the floor plan.'); return; }
   // lay out rooms that have no plan position yet, for this view only (nothing is saved)
@@ -3630,7 +3630,7 @@ async function render3d(P, scanId) {
   const groups = []; const pickables = [];
   const loader = new T.TextureLoader();
   const cached = (k, make) => { if (!S.texCache.has(k)) S.texCache.set(k, make()); return S.texCache.get(k); };
-  const label = (text, sub) => { const tex = cached('l:' + text + sub, () => { const c = document.createElement('canvas'); c.width = 512; c.height = 160; const g = c.getContext('2d'); g.fillStyle = 'rgba(15,42,74,.85)'; g.beginPath(); g.roundRect(0, 0, 512, 160, 30); g.fill(); g.fillStyle = '#fff'; g.font = '700 54px -apple-system, sans-serif'; g.textAlign = 'center'; g.fillText(text.slice(0, 18), 256, 70); g.font = '40px -apple-system, sans-serif'; g.fillText(sub, 256, 128); return new T.CanvasTexture(c); }); const s = new T.Sprite(new T.SpriteMaterial({ map: tex, depthTest: false })); s.scale.set(1.6, 0.5, 1); s.renderOrder = 10; return s; };
+  const label = (text, sub) => { const tex = cached('l:' + text + sub, () => { const c = document.createElement('canvas'); c.width = 512; c.height = 160; const g = c.getContext('2d'); g.fillStyle = 'rgba(15,46,42,.85)'; g.beginPath(); g.roundRect(0, 0, 512, 160, 30); g.fill(); g.fillStyle = '#fff'; g.font = '700 54px -apple-system, sans-serif'; g.textAlign = 'center'; g.fillText(text.slice(0, 18), 256, 70); g.font = '40px -apple-system, sans-serif'; g.fillText(sub, 256, 128); return new T.CanvasTexture(c); }); const s = new T.Sprite(new T.SpriteMaterial({ map: tex, depthTest: false })); s.scale.set(1.6, 0.5, 1); s.renderOrder = 10; return s; };
   const build = () => {
     // textures are cached and freed on exit; geometries and materials are freed here
     groups.forEach(g => { scene.remove(g); g.traverse(x => { x.geometry?.dispose(); for (const m of [].concat(x.material || [])) m.dispose(); }); }); groups.length = 0; pickables.length = 0; box.makeEmpty();
