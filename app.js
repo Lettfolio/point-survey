@@ -3661,7 +3661,7 @@ async function render3d(P, scanId) {
     // show the photos as they are: scan textures are lit already, and a missing metalness value would make them black
     gltf.scene.traverse(o => { if (!o.isMesh) return; const ms = [].concat(o.material).map(m => { if (!m?.map) return m; const b = new T.MeshBasicMaterial({ map: m.map, side: T.DoubleSide }); m.dispose(); return b; }); o.material = Array.isArray(o.material) ? ms : ms[0]; });
     scene.add(gltf.scene); box.setFromObject(gltf.scene); fit(); msg(''); loop();
-    scanTools(T, { scene, camera, renderer, controls, root: gltf.scene, alive: () => S.alive });
+    scanTools(T, { scene, camera, renderer, controls, root: gltf.scene, alive: () => S.alive, floor: sc.floor });
     return;
   }
   const COL = { kitchen: '#f6e2b3', bathroom: '#cfe6f7', bedroom: '#dcd0f3', hall: '#e4e4e4', landing: '#e4e4e4', living: '#c9eedd', utility: '#e4e4e4', other: '#e4e4e4' };
@@ -3717,9 +3717,9 @@ async function render3d(P, scanId) {
 }
 
 // Scan viewer tools: a button per storey, a cut-away height to look inside, and tap-to-measure.
-function scanTools(T, { scene, camera, renderer, controls, root, alive }) {
+function scanTools(T, { scene, camera, renderer, controls, root, alive, floor }) {
   const bar = document.getElementById('v3scanbar'); if (!bar) return;
-  const storeys = []; root.traverse(o => { if (!o.isMesh && /^(story|storey|floor|level)[\s_-]*\d+$/i.test((o.name || '').trim())) storeys.push(o); });
+  const storeys = []; root.traverse(o => { if (isStoreyNode(o)) storeys.push(o); });
   const top = storeys.filter(o => !storeys.some(p => p !== o && p.getObjectById(o.id))).map(o => ({ o, b: new T.Box3().setFromObject(o) })).sort((p, q) => p.b.min.y - q.b.min.y);
   const all = new T.Box3().setFromObject(root), plane = new T.Plane(new T.Vector3(0, -1, 0), all.max.y + 1);
   renderer.clippingPlanes = [plane];
@@ -3732,7 +3732,7 @@ function scanTools(T, { scene, camera, renderer, controls, root, alive }) {
     cut.value = i < 0 ? 100 : Math.round(Math.min(100, Math.max(0, (Math.min(hi - .35, lo + 1.7) - lo) / Math.max(.01, hi - lo) * 100))); setCut();
     document.querySelectorAll('#v3st button').forEach((x, k) => x.classList.toggle('on', k === i + 1)); };
   const seg = document.getElementById('v3st');
-  if (top.length >= 2) { seg.innerHTML = `<button class="on">All</button>${top.map((_, k) => `<button>${esc(STOREYS[1 + k] || `Floor ${k}`)}</button>`).join('')}`; seg.querySelectorAll('button').forEach((x, k) => x.onclick = () => show(k - 1)); }
+  if (top.length >= 2) { seg.innerHTML = `<button class="on">All</button>${top.map((_, k) => { const i = Math.max(0, STOREYS.indexOf(floor || 'Ground')) + k; return `<button>${esc(STOREYS[i] || `Floor ${i}`)}</button>`; }).join('')}`; seg.querySelectorAll('button').forEach((x, k) => x.onclick = () => show(k - 1)); }
   else seg.remove();
   cut.oninput = setCut; bar.hidden = false; frame(all);
   // measuring: tap one point, then another; the distance shows between them
@@ -4021,7 +4021,9 @@ async function lidarHouse(P, floor) {
     // if any storey can't be saved, put back the storeys already done so the house isn't half changed
     try { await db.put('scans', s); saved.push(s.id); } catch (e) { await rollback(); render(); alert('Could not save the scan: ' + e.message); return; }
     const out = await applyScanResult(P, s, res, { floor: fl, silent: true });
-    if (out) { undos.push(out.undo); sum.updated += out.updated; sum.added += out.added; floors.push(fl); }
+    if (out) undos.push(out.undo);
+    if (out?.failed) { await rollback(); render(); alert('Could not save the sizes: ' + (out.failed?.message || out.failed)); return; }
+    if (out) { sum.updated += out.updated; sum.added += out.added; floors.push(fl); }
   }
   routeState.floor = floors[0]; render();
   toast(`House scan: ${sum.updated} room${sum.updated === 1 ? '' : 's'} updated, ${sum.added} added${floors.length > 1 ? ` across ${floors.length} floors` : ''}`, { label: 'Undo', fn: async () => { await rollback(); render(); } });
@@ -4043,7 +4045,10 @@ async function applyStoreys(P, s, storeys, floor) {
   for (const [i, res] of storeys.entries()) {
     const fl = STOREYS[k0 + i] || `Floor ${k0 + i}`;
     const out = await applyScanResult(P, s, res, { floor: fl, silent: true });
-    if (out) { undos.push(out.undo); sum.updated += out.updated; sum.added += out.added; floors.push(fl); links.push(...(s.links || [])); }
+    if (out) undos.push(out.undo);
+    // a storey that couldn't be saved: put back every storey done so far, so the house isn't left half changed
+    if (out?.failed) { for (const u of undos.reverse()) await u(); render(); alert('Could not save the sizes: ' + (out.failed?.message || out.failed)); return; }
+    if (out) { sum.updated += out.updated; sum.added += out.added; floors.push(fl); links.push(...(s.links || [])); }
   }
   s.links = links; s.roomId = null; s.floor = floors[0] || s.floor; await db.put('scans', s).catch(() => {});
   routeState.floor = floors[0]; render();
@@ -4051,6 +4056,7 @@ async function applyStoreys(P, s, storeys, floor) {
 }
 // Put a scan's rooms into the property: match, size, place on the plan, with one Undo.
 async function applyScanResult(P, s, res, { roomId = null, floor = null, silent = false } = {}) {
+  let failed = false;
   const fixed = roomId ? P.rooms.find(r => r.id === roomId) : null;
   floor = fixed?.floor || floor || s.floor || FLOORS.find(f => P.rooms.some(r => r.floor === f)) || FLOORS[0];
   const pool = P.rooms.filter(r => r.floor === floor);
@@ -4093,7 +4099,7 @@ async function applyScanResult(P, s, res, { roomId = null, floor = null, silent 
       const linked = new Set(pairs.map(p => p[1]?.id).filter(Boolean)); let x = Math.max(...res.rooms.map(sc => sc.px + sc.u)) + .6;
       for (const r0 of pool) { if (linked.has(r0.id)) continue; const r = await db.get('rooms', r0.id); if (!r) continue; before.push(strip({ ...r })); r.px = Math.round(x * 100) / 100; r.py = 0; x += (dims(r).L || 3) + .3; await db.put('rooms', r); }
     }
-  } catch (e) { alert('Could not save the sizes: ' + (e?.message || e)); }
+  } catch (e) { failed = true; if (!silent) alert('Could not save the sizes: ' + (e?.message || e)); else failed = e; }
   const ids = pairs.map(([, r]) => r?.id).filter(Boolean).concat(created);
   s.links = ids; s.roomId = res.single || fixed ? ids[0] : null; s.floor = floor;
   await db.put('scans', s).catch(() => {});
@@ -4103,7 +4109,7 @@ async function applyScanResult(P, s, res, { roomId = null, floor = null, silent 
     for (const b of before) await db.put('rooms', b);
     s.links = []; s.roomId = null; await db.put('scans', s).catch(() => {});
   };
-  if (silent) return { undo, updated: pairs.length - created.length, added: created.length };
+  if (silent) return { undo, updated: pairs.length - created.length, added: created.length, failed };
   render();
   const one = res.single || fixed ? (await db.get('rooms', ids[0]).catch(() => null))?.name || 'the room' : '';
   toast(one ? `Sizes added to ${one}` : `Scan linked: ${pairs.length - created.length} room${pairs.length - created.length === 1 ? '' : 's'} updated, ${created.length} added`, { label: 'Undo', fn: async () => { await undo(); render(); } });
@@ -4115,11 +4121,13 @@ async function applyScanResult(P, s, res, { roomId = null, floor = null, silent 
 // under furniture filled in, and anything seen through a doorway (joined by a gap narrower than ~70 cm) is cut off.
 // A whole-floor scan is split into rooms at the doorways. Length and width come from the tightest rectangle around
 // each room (all rooms share one orientation so they line up on the plan); area from the floor itself.
+// a storey group in a whole-house scan, such as Polycam's "Story 0" (three.js writes it "Story_0")
+const isStoreyNode = o => !o.isMesh && /^(story|storey|floor|level)[\s_-]*\d+$/i.test((o.name || '').trim());
 // A whole-house Polycam scan comes as one group per storey ("Story 0", "Story 1"...): read each storey on its own.
 // Returns the lowest storey's result, with every storey in .storeys when there is more than one.
 function analyseScan(T, root) {
   root.updateMatrixWorld(true);
-  const st = []; root.traverse(o => { if (/^(story|storey|floor|level)[\s_-]*\d+$/i.test((o.name || '').trim()) && !o.isMesh) st.push(o); });
+  const st = []; root.traverse(o => { if (isStoreyNode(o)) st.push(o); });
   const top = st.filter(o => !st.some(p => p !== o && p.getObjectById(o.id)));
   if (top.length >= 2) {
     const res = top.map(o => analyseOne(T, o)).filter(Boolean).sort((p, q) => p.y - q.y);
@@ -4130,7 +4138,8 @@ function analyseScan(T, root) {
 }
 function analyseOne(T, root) {
   const KINDS = [['door', /door/], ['window', /window/], ['opening', /opening/], ['wall', /wall/], ['floor', /floor/]];
-  const kindOf = o => { for (let n = o, d = 0; n && d < 4; n = n.parent, d++) { const nm = (n.name || '').toLowerCase(); for (const [k, re] of KINDS) if (re.test(nm)) return k; } return null; };
+  // a storey group ("Floor 1") names a level, not a floor surface, so it never makes its meshes floor
+  const kindOf = o => { for (let n = o, d = 0; n && d < 4; n = n.parent, d++) { if (isStoreyNode(n)) break; const nm = (n.name || '').toLowerCase(); for (const [k, re] of KINDS) if (re.test(nm)) return k; } return null; };
   const meshes = []; let total = 0;
   root.traverse(o => { if (o.isMesh && o.geometry?.attributes?.position) { meshes.push(o); total += o.geometry.attributes.position.count; } });
   if (!meshes.length) return null;

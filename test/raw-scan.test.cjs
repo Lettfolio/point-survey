@@ -34,7 +34,8 @@ function rawGlb() {
     meshes.push({ primitives: [{ attributes: { POSITION: i }, material: 0 }] });
     nodes.push({ mesh: i });
   });
-  nodes.push({ name: 'Story 0', children: [0] }, { name: 'Story 1', children: [1] }, { children: [2, 3] });
+  // Polycam calls them "Story 0"; other apps say "Floor 1", which must not make the walls inside count as floor
+  nodes.push({ name: 'Story 0', children: [0] }, { name: 'Floor 1', children: [1] }, { children: [2, 3] });
   const json = { asset: { version: '2.0' }, scene: 0, scenes: [{ nodes: [4] }], nodes, meshes, materials: [{ pbrMetallicRoughness: { baseColorFactor: [.8, .8, .8, 1] }, doubleSided: true }], accessors, bufferViews: views, buffers: [{ byteLength: bin.length }] };
   let jb = Buffer.from(JSON.stringify(json)); jb = Buffer.concat([jb, Buffer.alloc((4 - jb.length % 4) % 4, 0x20)]);
   const h = Buffer.alloc(12); h.writeUInt32LE(0x46546C67, 0); h.writeUInt32LE(2, 4); h.writeUInt32LE(12 + 8 + jb.length + 8 + bin.length, 8);
