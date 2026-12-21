@@ -32,6 +32,7 @@ let b;
         const t = 15 * Math.PI / 180, R = ([x, z]) => [x * Math.cos(t) - z * Math.sin(t) + 5, x * Math.sin(t) + z * Math.cos(t) + 3];
         const box = (x, z, w, d) => [[x, z], [x + w, z], [x + w, z + d], [x, z + d]].map(R);
         const room = (poly, y, extra) => ({ floor: poly, floorY: y, height: 2.45, walls: poly.map((p, i) => { const q = poly[(i + 1) % poly.length]; return { x1: p[0], z1: p[1], x2: q[0], z2: q[1] }; }), doors: [{}], windows: [{}], objects: [], label: '', ...extra });
+        if (window.__basement) return { rooms: [room(box(0, 0, 3.8, 3.2), 0, { label: 'livingRoom' }), room(box(0, 0, 4.4, 2.6), -2.6, {})] };
         return { usdzPath: '/icon-192.png', rooms: [
           room(box(0, 0, 4, 3.5), 0, { objects: [{ category: 'bed' }] }),
           room(box(4, 0, 2, 2.2), 0.02, { objects: [{ category: 'toilet' }], windows: [] }),
@@ -69,9 +70,14 @@ let b;
   ok('rooms keep their real places on the plan', bed && bath && Math.abs(bath.px - bed.px - 4) < .02 && Math.abs(bath.py - bed.py) < .02, [bed, bath]);
   ok('upstairs room goes on the First floor, 3.5 x 3', up.some(r => [r.length, r.width].sort().join() === '3.00,3.50'), up);
   ok('room types from what is in them (bed, toilet)', bed?.type === 'bedroom' && bath?.type === 'bathroom', [bed, bath]);
-  ok('doors and windows per room', bath && bath.doors === '1' && !bath.windows, bath);
+  ok('doors and windows per room', bath && bath.doors === '1' && bath.windows === '0', bath);
   await pg.click('.toast.act button'); await pg.waitForTimeout(800);
   ok('one Undo reverses the whole house', (await roomsNow()).length === n0, [(await roomsNow()).length, n0]);
+  // started on the ground floor, then went down to the cellar: the cellar goes on Basement, not Ground
+  await pg.evaluate(() => { window.__basement = true; }); await pg.goto(`${U}#/p/${pid}/plan`); await pg.waitForTimeout(1000);
+  await pg.click('#lidarhouse'); await pg.waitForSelector('.toast.act', { timeout: 10000 }); await pg.waitForTimeout(300);
+  const after = await roomsNow();
+  ok('a storey below the starting floor goes on Basement', after.some(r => r.floor === 'Basement' && [r.length, r.width].sort().join() === '2.60,4.40') && after.some(r => r.floor === 'Ground' && [r.length, r.width].sort().join() === '3.20,3.80'), after.filter(r => r.floor === 'Basement' || /scanned/.test(r.name)));
   ok('no page errors', !errs.length, errs);
   await b.close(); process.exit(fails ? 1 : 0);
 })().catch(async e => { console.log('FAIL  crashed: ' + e.message); await b?.close(); process.exit(1); });
