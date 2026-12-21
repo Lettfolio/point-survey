@@ -74,7 +74,7 @@ let b;
   await pg.click('.toast.act button'); await pg.waitForTimeout(800);
   ok('one Undo reverses the whole house', (await roomsNow()).length === n0, [(await roomsNow()).length, n0]);
   // started on the ground floor, then went down to the cellar: the cellar goes on Basement, not Ground
-  await pg.evaluate(() => { window.__basement = true; }); await pg.goto(`${U}#/p/${pid}/plan`); await pg.waitForTimeout(1000);
+  await pg.goto(`${U}#/p/${pid}/plan`); await pg.waitForTimeout(1000); await pg.evaluate(() => { window.__basement = true; });
   await pg.click('#lidarhouse'); await pg.waitForSelector('.toast.act', { timeout: 10000 }); await pg.waitForTimeout(300);
   const after = await roomsNow();
   ok('a storey below the starting floor goes on Basement', after.some(r => r.floor === 'Basement' && [r.length, r.width].sort().join() === '2.60,4.40') && after.some(r => r.floor === 'Ground' && [r.length, r.width].sort().join() === '3.20,3.80'), after.filter(r => r.floor === 'Basement' || /scanned/.test(r.name)));
