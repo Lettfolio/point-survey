@@ -245,7 +245,7 @@ class RoomScanViewController: UIViewController, RoomCaptureViewDelegate, RoomCap
         b.setTitle(title, for: .normal)
         b.titleLabel?.font = .systemFont(ofSize: 17, weight: .semibold)
         b.setTitleColor(.white, for: .normal)
-        b.backgroundColor = filled ? UIColor.systemBlue : UIColor.black.withAlphaComponent(0.45)
+        b.backgroundColor = filled ? UIColor(red: 4 / 255, green: 120 / 255, blue: 87 / 255, alpha: 1) : UIColor.black.withAlphaComponent(0.45)
         b.layer.cornerRadius = 20
         b.contentEdgeInsets = UIEdgeInsets(top: 10, left: 18, bottom: 10, right: 18)
     }
