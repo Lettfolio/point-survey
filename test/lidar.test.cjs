@@ -25,7 +25,10 @@ let b;
     window.__previewed = null;
     window.Capacitor = { isNativePlatform: () => true, convertFileSrc: p => p, Plugins: { RoomScan: {
       isSupported: async () => ({ supported: true }),
-      scanRoom: async () => ({ walls, floor: poly, height: 2.47, doors: [{}], windows: [{}, {}], openings: [], objects: [], usdzPath: '/icon-192.png' }),
+      scanRoom: async () => {
+        const at = (a, b, w, h) => { const [x1, z1] = rot(a), [x2, z2] = rot(b); return { x1, z1, x2, z2, width: w, height: h }; };
+        return { walls, floor: poly, height: 2.47, doors: [at([1, 0], [1.8, 0], .8, 2)], windows: [at([4.2, .5], [4.2, 1.7], 1.2, 1), at([1, 3.1], [2.2, 3.1], 1.2, 1)], openings: [], objects: [], usdzPath: '/icon-192.png' };
+      },
       preview: async ({ path }) => { window.__previewed = path; },
       // whole house, turned 15 degrees: bedroom 4 x 3.5 with a bed, bathroom 2 x 2.2 with a toilet beside it, and one room upstairs
       scanHouse: async () => {
@@ -52,6 +55,15 @@ let b;
   ok('height from the scan', (await v('height')) === '2.47', await v('height'));
   ok('L-shape gives the real floor area', (await v('areaOverride')) === '12.0', await v('areaOverride'));
   ok('doors and windows counted', (await v('doors')) === '1' && (await v('windows')) === '2', [await v('doors'), await v('windows')]);
+  const dimTxt = await pg.locator('#dimout').innerText();
+  ok('exact wall area from the scan, less 1 door and 2 windows', /walls 32\.1 m²/.test(dimTxt), dimTxt);
+  ok('skirting length from the scan, less the door', /skirting 13\.8 m/.test(dimTxt) && /LiDAR/.test(dimTxt), dimTxt);
+  const sr = await pg.evaluate(() => new Promise(res => { const q = indexedDB.open('point-survey'); q.onsuccess = () => { const g = q.result.transaction('rooms').objectStore('rooms').getAll(); g.onsuccess = () => res(g.result.find(r => r.scan)); }; }));
+  ok('room keeps the scanned L-shape, door and windows for the plan', sr?.scan?.shape?.length === 6 && sr.scan.doors.length === 1 && sr.scan.windows.length === 2, sr?.scan);
+  ok('shape sits inside the room rectangle', sr?.scan?.shape?.every(([x, y]) => x > -.02 && y > -.02 && x < 4.22 && y < 3.12), sr?.scan?.shape);
+  await pg.fill('input[name=length]', '4.5'); await pg.dispatchEvent('input[name=length]', 'input'); await pg.waitForTimeout(200);
+  ok('typing a new length drops back to the estimate', !/LiDAR/.test(await pg.locator('#dimout').innerText()), await pg.locator('#dimout').innerText());
+  await pg.fill('input[name=length]', '4.20'); await pg.dispatchEvent('input[name=length]', 'input');
   await pg.click('.toast.act button'); await pg.waitForTimeout(700);
   ok('Undo puts the old sizes back', (await v('length')) === before, [await v('length'), before]);
   await pg.goto(`${U}#/p/${pid}/plan`); await pg.waitForTimeout(1200);
@@ -70,6 +82,7 @@ let b;
   ok('rooms keep their real places on the plan', bed && bath && Math.abs(bath.px - bed.px - 4) < .02 && Math.abs(bath.py - bed.py) < .02, [bed, bath]);
   ok('upstairs room goes on the First floor, 3.5 x 3', up.some(r => [r.length, r.width].sort().join() === '3.00,3.50'), up);
   ok('room types from what is in them (bed, toilet)', bed?.type === 'bedroom' && bath?.type === 'bathroom', [bed, bath]);
+  ok('scanned rooms drawn in their real shape on the plan', await pg.locator('svg.plan .proom polygon').count() >= 2, await pg.locator('svg.plan .proom polygon').count());
   ok('doors and windows per room', bath && bath.doors === '1' && bath.windows === '0', bath);
   await pg.click('.toast.act button'); await pg.waitForTimeout(800);
   ok('one Undo reverses the whole house', (await roomsNow()).length === n0, [(await roomsNow()).length, n0]);
