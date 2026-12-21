@@ -819,7 +819,7 @@ async function renderRoom(P, rid) {
         </details>
         <label>Condition notes<textarea name="notes" rows="2" placeholder="e.g. damp on chimney breast, artex ceiling, single glazed">${esc(r.notes || '')}</textarea></label>
       </form>
-      <div class="toolrow"><button class="btn small tint" id="aisug">${ic('sparkles')} Suggest from photos</button><button class="btn small" id="polyroom">${ic('box')} Sizes from Polycam</button><button class="btn small" id="ruler">${ic('ruler')} Measure from a photo</button><button class="btn small" id="howto">${ic('info')} How to measure fast</button></div>
+      <div class="toolrow"><button class="btn small tint" id="aisug">${ic('sparkles')} Suggest from photos</button>${RoomScan() ? `<button class="btn small primary" id="lidarroom">${ic('box')} Scan with LiDAR</button>` : ''}<button class="btn small" id="polyroom">${ic('box')} Sizes from Polycam</button><button class="btn small" id="ruler">${ic('ruler')} Measure from a photo</button><button class="btn small" id="howto">${ic('info')} How to measure fast</button></div>
       <div id="rvoice"></div>
       ${r.type === 'external' ? '' : `<details class="card damp" ${(r.damp || []).length ? 'open' : ''}><summary><b>Damp meter readings</b> <span class="muted">${(r.damp || []).length || 'none yet'}</span></summary>
       ${(r.damp || []).length ? `<table class="wt"><thead><tr><th>Wall</th><th class="n">Height</th><th class="n">Reading</th><th></th></tr></thead><tbody>${r.damp.map((x, i) => `<tr><td>${esc(x.wall)}</td><td class="n">${esc(x.h)} cm</td><td class="n ${num(x.v) >= 20 ? 'bad' : ''}">${esc(x.v)}</td><td><button type="button" class="icon-btn" data-ddel="${i}" aria-label="Delete reading">${ic('trash-2', 's')}</button></td></tr>`).join('')}</tbody></table>` : ''}
@@ -930,6 +930,7 @@ async function renderRoom(P, rid) {
   });
   document.getElementById('stdpack').onclick = async () => { const n = await addStandardPack(P, r, rates); toast(`${n} items added`); render(); };
   document.getElementById('polyroom').onclick = () => uploadScan(P, r.id);
+  const lr = document.getElementById('lidarroom'); if (lr) lr.onclick = () => lidarScan(P, r.id);
   document.getElementById('ruler').onclick = () => photoRuler(sp.length ? sp : rp, r, form);
   document.getElementById('aisug').onclick = () => { const pool = sp.length ? sp : rp.filter(p => p.stage === 'viewing' || p.stage === 'before'); aiSuggestRoom(P, r, pool.length ? pool : rp); };
   document.getElementById('howto').onclick = () => modal(`<h3>Fastest way to measure</h3>
@@ -3676,13 +3677,16 @@ async function scansHtml(P, floor) {
   return `<h3>Polycam scans</h3>
   <div class="callout i"><b>Rooms from a scan.</b> In Polycam, scan one room, or walk the whole floor in one go, in <b>Room</b> or <b>LiDAR</b> mode. Tap <b>Share</b>, <b>Export</b>, choose <b>GLB</b> (or glTF) and <b>Save to Files</b>. Then upload it here. Point Survey finds each room, matches it to your rooms on this floor, fills in the sizes and lays them out on the plan. Tap Undo if it gets one wrong.</div>
   ${scans.map(s => { const n = names(s); return `<div class="card scan"><b>${esc(s.name)}</b> <span class="muted">${(s.blob.size / 1048576).toFixed(1)} MB · ${dmy(s.created)}${n.length ? ' · ' + esc(n.slice(0, 6).join(', ')) + (n.length > 6 ? '…' : '') : ''}</span>
-    <div class="btnrow">${isUsdz(s) ? `<a class="btn small primary" rel="ar" href="${scanUrl(s)}"><img src="icon-192.png" alt="" style="width:1px;height:1px">View in AR</a>` : `<a class="btn small primary" href="#/p/${P.p.id}/scan/${s.id}">View in 3D</a><button class="btn small" data-sclink="${s.id}">${ic('refresh-cw')} Link again</button>${n.length <= 1 ? `<button class="btn small" data-scread="${s.id}">Change room</button>` : ''}`}<button class="btn small danger" data-scdel="${s.id}">Remove</button></div></div>`; }).join('')}
-  <button class="btn primary block" id="addscan">${ic('box')} Upload Polycam scan${floor ? ` for ${esc(floor)} floor` : ''}</button>
+    <div class="btnrow">${s.nativePath && RoomScan() ? `<button class="btn small primary" data-scprev="${s.id}">View in 3D</button>` : isUsdz(s) ? `<a class="btn small primary" rel="ar" href="${scanUrl(s)}"><img src="icon-192.png" alt="" style="width:1px;height:1px">View in AR</a>` : `<a class="btn small primary" href="#/p/${P.p.id}/scan/${s.id}">View in 3D</a><button class="btn small" data-sclink="${s.id}">${ic('refresh-cw')} Link again</button>${n.length <= 1 ? `<button class="btn small" data-scread="${s.id}">Change room</button>` : ''}`}<button class="btn small danger" data-scdel="${s.id}">Remove</button></div></div>`; }).join('')}
+  ${RoomScan() ? `<button class="btn primary block" id="lidarscan">${ic('box')} Scan a room with LiDAR${floor ? ` (${esc(floor)} floor)` : ''}</button>` : ''}
+  <button class="btn block" id="addscan">${ic('box')} Upload Polycam scan${floor ? ` for ${esc(floor)} floor` : ''}</button>
   <p class="hint">Scans stay on this phone. They're too big to sync and aren't in backups, so keep the originals in Polycam.</p>`;
 }
 function bindScans(P, floor) {
   const b = document.getElementById('addscan'); if (!b) return;
   b.onclick = () => uploadScan(P, null, floor);
+  const ls = document.getElementById('lidarscan'); if (ls) ls.onclick = () => lidarScan(P, null, floor);
+  document.querySelectorAll('[data-scprev]').forEach(x => x.onclick = async () => { const s = await db.get('scans', x.dataset.scprev).catch(() => null); try { await RoomScan()?.preview({ path: s?.nativePath }); } catch (e) { alert(e?.message || e); } });
   const get = id => db.get('scans', id).catch(() => null);
   document.querySelectorAll('[data-scread]').forEach(x => x.onclick = async () => { const s = await get(x.dataset.scread); if (s?.blob) readScanSizes(P, s, s.roomId); });
   document.querySelectorAll('[data-sclink]').forEach(x => x.onclick = async () => { const s = await get(x.dataset.sclink); if (s?.blob) linkScan(P, s, { floor }); });
@@ -3763,6 +3767,39 @@ function scanCost(room, sc) {
 // From a room screen the scan goes into that room. From the Plan tab: a file named after a room goes in that room;
 // otherwise measured rooms are matched by size and shape, unmeasured ones by what that type of room is usually like,
 // and anything left over is added as a new room. A whole-floor scan also lays the rooms out on the plan.
+// ---------- in-app LiDAR scanner (iPhone app only) ----------
+// The iPhone app (native/ in the repo) adds a RoomScan plugin that runs Apple's RoomPlan scanner.
+// In the browser or the home-screen web app this is absent and the buttons don't show.
+const RoomScan = () => window.Capacitor?.isNativePlatform?.() ? window.Capacitor.Plugins?.RoomScan : null;
+// RoomPlan gives walls and (iOS 17+) the floor outline in metres on the floor plane; turn that into one room
+function resFromRoomPlan(d) {
+  const pts = (d.floor?.length >= 3 ? d.floor : (d.walls || []).flatMap(w => [[w.x1, w.z1], [w.x2, w.z2]])).filter(p => isFinite(p[0]) && isFinite(p[1]));
+  if (pts.length < 3) return null;
+  let best = null;
+  for (let a = 0; a < 90; a += .5) {
+    const t = a * Math.PI / 180, cs = Math.cos(t), sn = Math.sin(t); let u0 = Infinity, u1 = -Infinity, w0 = Infinity, w1 = -Infinity;
+    for (const [x, z] of pts) { const u = x * cs + z * sn, w = -x * sn + z * cs; u0 = Math.min(u0, u); u1 = Math.max(u1, u); w0 = Math.min(w0, w); w1 = Math.max(w1, w); }
+    if (!best || (u1 - u0) * (w1 - w0) < best.du * best.dw) best = { du: u1 - u0, dw: w1 - w0 };
+  }
+  const r2 = x => Math.round(x * 100) / 100, u = r2(best.du), w = r2(best.dw), rect = r2(u * w);
+  let area = rect;
+  if (d.floor?.length >= 3) { let s = 0; for (let k = 0; k < d.floor.length; k++) { const [x1, z1] = d.floor[k], [x2, z2] = d.floor[(k + 1) % d.floor.length]; s += x1 * z2 - x2 * z1; } area = r2(Math.abs(s) / 2); }
+  const room = { u, w, L: Math.max(u, w), W: Math.min(u, w), H: r2(d.height || 0), area, rect, px: 0, py: 0, irregular: rect - area > Math.max(rect * .06, .6) };
+  return { rooms: [room], single: true, named: true, doors: (d.doors || []).length, windows: (d.windows || []).length, floorFound: true, unit: 1, ...room };
+}
+async function lidarScan(P, roomId, floor) {
+  const RS = RoomScan(); if (!RS) return;
+  try { const { supported } = await RS.isSupported(); if (!supported) { alert('LiDAR scanning needs an iPhone or iPad Pro with a LiDAR sensor. You can still upload a Polycam scan.'); return; } } catch {}
+  let d;
+  try { d = await RS.scanRoom(); } catch (e) { if (!/cancel/i.test(e?.code || e?.message || '')) alert('The scan stopped: ' + (e?.message || e)); return; }
+  const res = resFromRoomPlan(d);
+  if (!res) { alert("The scan didn't find enough walls. Try again, walking slowly round the whole room."); return; }
+  let blob = null; try { blob = await (await fetch(window.Capacitor.convertFileSrc(d.usdzPath))).blob(); } catch {}
+  const s = { id: uid(), propertyId: P.p.id, roomId: roomId || null, floor: floor || null, name: `LiDAR scan ${dmy(new Date().toISOString())}.usdz`, blob: blob || new Blob([], { type: 'model/vnd.usdz+zip' }), nativePath: d.usdzPath, roomplan: { walls: d.walls, floor: d.floor, height: d.height, doors: d.doors, windows: d.windows, objects: d.objects }, created: new Date().toISOString() };
+  try { await db.put('scans', s); } catch (e) { alert('Could not save the scan: ' + e.message); return; }
+  return applyScanResult(P, s, res, { roomId, floor });
+}
+
 async function linkScan(P, s, { roomId = null, floor = null } = {}) {
   const busy = modal(`<h3>Reading the scan…</h3><p class="hint">This takes a few seconds for a big scan.</p>`);
   let res = null, err = null;
@@ -3770,6 +3807,10 @@ async function linkScan(P, s, { roomId = null, floor = null } = {}) {
   if (!busy.open) return;
   busy.close();
   if (!res) { modal(`<h3>Couldn't read sizes</h3><p>${err ? scanErr(err) : "No floor or walls were found in this scan. Scan in Polycam's Room or LiDAR mode and include the floor."}</p><p class="hint">The scan is still saved${err ? '' : ' and you can view it in 3D'}.</p>`); render(); return; }
+  return applyScanResult(P, s, res, { roomId, floor });
+}
+// Put a scan's rooms into the property: match, size, place on the plan, with one Undo.
+async function applyScanResult(P, s, res, { roomId = null, floor = null } = {}) {
   const fixed = roomId ? P.rooms.find(r => r.id === roomId) : null;
   floor = fixed?.floor || floor || s.floor || FLOORS.find(f => P.rooms.some(r => r.floor === f)) || FLOORS[0];
   const pool = P.rooms.filter(r => r.floor === floor);

@@ -1,0 +1,15 @@
+{
+  "name": "point-survey-ios",
+  "private": true,
+  "description": "iPhone app shell for Point Survey, with the LiDAR room scanner. The web app in the repo root is copied in at build time.",
+  "scripts": {
+    "copy-web": "node copy-web.mjs",
+    "sync": "npm run copy-web && cap sync ios"
+  },
+  "engines": { "node": ">=24" },
+  "dependencies": {
+    "@capacitor/cli": "9.2.0",
+    "@capacitor/core": "9.2.0",
+    "@capacitor/ios": "9.2.0"
+  }
+}
