@@ -12,6 +12,7 @@ node test/v28.test.cjs             # v28: label library photos to the missing sh
 node test/v29.test.cjs             # v29: blurred backdrop, walkthrough focus, swipe between photos with rubber band
 node test/lidar.test.cjs           # in-app LiDAR scanner with the iPhone plugin faked: sizes, L-shape area, doors/windows, Undo, 3D preview
 node test/polycam.test.cjs         # v32: Polycam Room-mode named walls/doors/windows, measured floor plan PDF, door and window schedule, 3D openings
+node test/raw-scan.test.cjs         # v34: raw LiDAR mesh (Polycam LiDAR/Space mode): floor from upward surfaces, walls split rooms, one floor per storey; scan viewer storeys, cut-away, measure
 ```
 
 Each prints PASS or FAIL per check and exits non-zero if anything fails. Nothing here talks to Supabase.

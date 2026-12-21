@@ -68,7 +68,7 @@ const ICONS = {
 const ic = (name, cls = '') => `<svg class="ic ${cls}" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${ICONS[name] || ''}</svg>`;
 
 const $app = document.getElementById('app');
-const APP_VERSION = '33'; // fallback only: the version shown comes from sw.js (VERSION), the one place to bump
+const APP_VERSION = '34'; // fallback only: the version shown comes from sw.js (VERSION), the one place to bump
 // Ask the running service worker for its VERSION ('ps-v19' -> '19'); falls back when there is none
 function swVersion() {
   const c = navigator.serviceWorker?.controller; if (!c) return Promise.resolve(APP_VERSION);
@@ -3629,7 +3629,9 @@ async function render3d(P, scanId) {
   const my = v3token;
   $app.innerHTML = `<div class="v3d"><header class="top"><a class="back" href="#/p/${P.p.id}/plan" aria-label="Back">${ic('chevron-left', 'l')}</a><h1>${scanId ? '3D scan' : '3D view'}<small>${esc(P.p.address)}</small></h1></header>
     <div id="v3c"></div>
-    ${scanId ? '' : `<div class="v3bar"><div class="seg" id="v3f"><button data-f="all" class="on">All</button>${FLOORS.filter(f => f !== 'External' && P.rooms.some(r => r.floor === f && dims(r).has)).map(f => `<button data-f="${f}">${f}</button>`).join('')}</div>
+    ${scanId ? `<div class="v3bar" id="v3scanbar" hidden><div class="seg" id="v3st"></div>
+    <label class="v3cut">Cut-away <input type="range" id="v3cut" min="0" max="100" value="100" aria-label="Cut-away height"></label>
+    <div class="btnrow"><button class="btn small" id="v3meas">${ic('ruler')} Measure</button></div></div>` : `<div class="v3bar"><div class="seg" id="v3f"><button data-f="all" class="on">All</button>${FLOORS.filter(f => f !== 'External' && P.rooms.some(r => r.floor === f && dims(r).has)).map(f => `<button data-f="${f}">${f}</button>`).join('')}</div>
     <div class="btnrow"><button class="btn small" id="v3walls">Walls: low</button><button class="btn small" id="v3ph">Photos: on</button><button class="btn small" id="v3x">Stack floors</button></div></div>`}
     <div id="v3sheet" class="v3sheet" hidden></div><p id="v3msg" class="v3msg">Loading 3D…</p></div>`;
   let T;
@@ -3656,7 +3658,11 @@ async function render3d(P, scanId) {
     let why = null; const gltf = await loadScanGltf(T, sc).catch(e => { why = e; return null; });
     if (!S.alive) { if (gltf) disposeObj(gltf.scene); return; }
     if (!gltf) { msg(scanErr(why)); return; }
-    scene.add(gltf.scene); box.setFromObject(gltf.scene); fit(); msg(''); loop(); return;
+    // show the photos as they are: scan textures are lit already, and a missing metalness value would make them black
+    gltf.scene.traverse(o => { if (!o.isMesh) return; const ms = [].concat(o.material).map(m => { if (!m?.map) return m; const b = new T.MeshBasicMaterial({ map: m.map, side: T.DoubleSide }); m.dispose(); return b; }); o.material = Array.isArray(o.material) ? ms : ms[0]; });
+    scene.add(gltf.scene); box.setFromObject(gltf.scene); fit(); msg(''); loop();
+    scanTools(T, { scene, camera, renderer, controls, root: gltf.scene, alive: () => S.alive, floor: sc.floor });
+    return;
   }
   const COL = { kitchen: '#f6e2b3', bathroom: '#cfe6f7', bedroom: '#dcd0f3', hall: '#e4e4e4', landing: '#e4e4e4', living: '#c9eedd', utility: '#e4e4e4', other: '#e4e4e4' };
   const rooms = P.rooms.filter(r => r.floor !== 'External' && dims(r).has);
@@ -3708,6 +3714,49 @@ async function render3d(P, scanId) {
   document.getElementById('v3walls').onclick = e => { wallMode = wallMode === 'low' ? 'full' : 'low'; e.target.textContent = `Walls: ${wallMode}`; build(); };
   document.getElementById('v3ph').onclick = e => { showPh = !showPh; e.target.textContent = `Photos: ${showPh ? 'on' : 'off'}`; build(); };
   document.getElementById('v3x').onclick = e => { spread = spread ? 0 : 2.5; e.target.textContent = spread ? 'Stack floors' : 'Spread floors'; build(); fit(); };
+}
+
+// Scan viewer tools: a button per storey, a cut-away height to look inside, and tap-to-measure.
+function scanTools(T, { scene, camera, renderer, controls, root, alive, floor }) {
+  const bar = document.getElementById('v3scanbar'); if (!bar) return;
+  const storeys = []; root.traverse(o => { if (isStoreyNode(o)) storeys.push(o); });
+  const top = storeys.filter(o => !storeys.some(p => p !== o && p.getObjectById(o.id))).map(o => ({ o, b: new T.Box3().setFromObject(o) })).sort((p, q) => p.b.min.y - q.b.min.y);
+  const all = new T.Box3().setFromObject(root), plane = new T.Plane(new T.Vector3(0, -1, 0), all.max.y + 1);
+  renderer.clippingPlanes = [plane];
+  const cut = document.getElementById('v3cut'); let lo = all.min.y, hi = all.max.y;
+  const setCut = () => { plane.constant = lo + (hi - lo) * cut.value / 100 + (cut.value >= 100 ? 1 : 0); };
+  // one storey: cut just under its ceiling so you look down into the rooms
+  // frame what's shown, a little high on the screen so the bar below doesn't cover it
+  const frame = b => { const sz = b.getSize(new T.Vector3()), c = b.getCenter(new T.Vector3()), r = Math.max(sz.x, sz.z, 3); camera.position.set(c.x + r * .85, c.y + r * 1.4, c.z + r * 1.15); controls.target.set(c.x, c.y - r * .25, c.z); controls.update(); };
+  const show = i => { top.forEach((t, k) => { t.o.visible = i < 0 || k === i; }); const b = i < 0 ? all : top[i].b; lo = b.min.y; hi = b.max.y; frame(b);
+    cut.value = i < 0 ? 100 : Math.round(Math.min(100, Math.max(0, (Math.min(hi - .35, lo + 1.7) - lo) / Math.max(.01, hi - lo) * 100))); setCut();
+    document.querySelectorAll('#v3st button').forEach((x, k) => x.classList.toggle('on', k === i + 1)); };
+  const seg = document.getElementById('v3st');
+  if (top.length >= 2) { seg.innerHTML = `<button class="on">All</button>${top.map((_, k) => { const i = Math.max(0, STOREYS.indexOf(floor || 'Ground')) + k; return `<button>${esc(STOREYS[i] || `Floor ${i}`)}</button>`; }).join('')}`; seg.querySelectorAll('button').forEach((x, k) => x.onclick = () => show(k - 1)); }
+  else seg.remove();
+  cut.oninput = setCut; bar.hidden = false; frame(all);
+  // measuring: tap one point, then another; the distance shows between them
+  const mb = document.getElementById('v3meas'), sheet = document.getElementById('v3sheet'), ray = new T.Raycaster(), v = new T.Vector2();
+  let on = false, pts = [], marks = [], down = null;
+  const clear = () => { for (const m of marks) { scene.remove(m); m.geometry?.dispose(); m.material?.dispose(); } marks = []; pts = []; };
+  const dot = p => { const m = new T.Mesh(new T.SphereGeometry(.03, 12, 8), new T.MeshBasicMaterial({ color: '#f59e0b', depthTest: false })); m.renderOrder = 20; m.position.copy(p); scene.add(m); marks.push(m); };
+  const say = t => { sheet.innerHTML = `<div class="v3sh"><b>${t}</b><button class="x" id="v3close" aria-label="Close">${ic('x')}</button></div>`; sheet.hidden = false; document.getElementById('v3close').onclick = () => { sheet.hidden = true; }; };
+  mb.onclick = () => { on = !on; mb.classList.toggle('primary', on); clear(); if (on) say('Tap the first point'); else sheet.hidden = true; };
+  renderer.domElement.addEventListener('pointerdown', e => { down = [e.clientX, e.clientY]; });
+  renderer.domElement.addEventListener('pointerup', e => {
+    if (!on || !alive() || !down || Math.hypot(e.clientX - down[0], e.clientY - down[1]) > 8) return;
+    const r = renderer.domElement.getBoundingClientRect(); v.set((e.clientX - r.left) / r.width * 2 - 1, -(e.clientY - r.top) / r.height * 2 + 1);
+    ray.setFromCamera(v, camera);
+    const shown = o => { for (let n = o; n; n = n.parent) if (!n.visible) return false; return true; };
+    const hit = ray.intersectObject(root, true).find(h => h.point.y <= plane.constant + 1e-6 && shown(h.object));
+    if (!hit) return;
+    if (pts.length === 2) clear();
+    pts.push(hit.point.clone()); dot(hit.point);
+    if (pts.length === 1) { say('Tap the second point'); return; }
+    const g = new T.BufferGeometry().setFromPoints(pts), l = new T.Line(g, new T.LineBasicMaterial({ color: '#f59e0b', depthTest: false })); l.renderOrder = 20; scene.add(l); marks.push(l);
+    const d = pts[0].distanceTo(pts[1]), dh = Math.abs(pts[0].y - pts[1].y);
+    say(`${d.toFixed(2)} m <span class="muted">(${Math.round(d * 1000)} mm${dh > .05 && d - dh > .05 ? `, ${dh.toFixed(2)} m of it up or down` : ''})</span>`);
+  });
 }
 
 // Walls of a scanned room for the 3D view, following its outline, with gaps for doors and windows.
@@ -3972,7 +4021,9 @@ async function lidarHouse(P, floor) {
     // if any storey can't be saved, put back the storeys already done so the house isn't half changed
     try { await db.put('scans', s); saved.push(s.id); } catch (e) { await rollback(); render(); alert('Could not save the scan: ' + e.message); return; }
     const out = await applyScanResult(P, s, res, { floor: fl, silent: true });
-    if (out) { undos.push(out.undo); sum.updated += out.updated; sum.added += out.added; floors.push(fl); }
+    if (out) undos.push(out.undo);
+    if (out?.failed) { await rollback(); render(); alert('Could not save the sizes: ' + (out.failed?.message || out.failed)); return; }
+    if (out) { sum.updated += out.updated; sum.added += out.added; floors.push(fl); }
   }
   routeState.floor = floors[0]; render();
   toast(`House scan: ${sum.updated} room${sum.updated === 1 ? '' : 's'} updated, ${sum.added} added${floors.length > 1 ? ` across ${floors.length} floors` : ''}`, { label: 'Undo', fn: async () => { await rollback(); render(); } });
@@ -3985,10 +4036,27 @@ async function linkScan(P, s, { roomId = null, floor = null } = {}) {
   if (!busy.open) return;
   busy.close();
   if (!res) { modal(`<h3>Couldn't read sizes</h3><p>${err ? scanErr(err) : "No floor or walls were found in this scan. Scan in Polycam's Room or LiDAR mode and include the floor."}</p><p class="hint">The scan is still saved${err ? '' : ' and you can view it in 3D'}.</p>`); render(); return; }
+  if (res.storeys && !roomId) return applyStoreys(P, s, res.storeys, floor);
   return applyScanResult(P, s, res, { roomId, floor });
+}
+// Several storeys in one scan: the lowest goes on the floor picked (Ground if none), each one above on the next floor up.
+async function applyStoreys(P, s, storeys, floor) {
+  const k0 = Math.max(0, STOREYS.indexOf(floor || s.floor || 'Ground')), undos = [], sum = { updated: 0, added: 0 }, floors = [], links = [];
+  for (const [i, res] of storeys.entries()) {
+    const fl = STOREYS[k0 + i] || `Floor ${k0 + i}`;
+    const out = await applyScanResult(P, s, res, { floor: fl, silent: true });
+    if (out) undos.push(out.undo);
+    // a storey that couldn't be saved: put back every storey done so far, so the house isn't left half changed
+    if (out?.failed) { for (const u of undos.reverse()) await u(); render(); alert('Could not save the sizes: ' + (out.failed?.message || out.failed)); return; }
+    if (out) { sum.updated += out.updated; sum.added += out.added; floors.push(fl); links.push(...(s.links || [])); }
+  }
+  s.links = links; s.roomId = null; s.floor = floors[0] || s.floor; await db.put('scans', s).catch(() => {});
+  routeState.floor = floors[0]; render();
+  toast(`Scan read: ${sum.updated} room${sum.updated === 1 ? '' : 's'} updated, ${sum.added} added across ${floors.length} floor${floors.length === 1 ? '' : 's'}`, { label: 'Undo', fn: async () => { for (const u of undos.reverse()) await u(); render(); } });
 }
 // Put a scan's rooms into the property: match, size, place on the plan, with one Undo.
 async function applyScanResult(P, s, res, { roomId = null, floor = null, silent = false } = {}) {
+  let failed = false;
   const fixed = roomId ? P.rooms.find(r => r.id === roomId) : null;
   floor = fixed?.floor || floor || s.floor || FLOORS.find(f => P.rooms.some(r => r.floor === f)) || FLOORS[0];
   const pool = P.rooms.filter(r => r.floor === floor);
@@ -4031,7 +4099,7 @@ async function applyScanResult(P, s, res, { roomId = null, floor = null, silent 
       const linked = new Set(pairs.map(p => p[1]?.id).filter(Boolean)); let x = Math.max(...res.rooms.map(sc => sc.px + sc.u)) + .6;
       for (const r0 of pool) { if (linked.has(r0.id)) continue; const r = await db.get('rooms', r0.id); if (!r) continue; before.push(strip({ ...r })); r.px = Math.round(x * 100) / 100; r.py = 0; x += (dims(r).L || 3) + .3; await db.put('rooms', r); }
     }
-  } catch (e) { alert('Could not save the sizes: ' + (e?.message || e)); }
+  } catch (e) { failed = true; if (!silent) alert('Could not save the sizes: ' + (e?.message || e)); else failed = e; }
   const ids = pairs.map(([, r]) => r?.id).filter(Boolean).concat(created);
   s.links = ids; s.roomId = res.single || fixed ? ids[0] : null; s.floor = floor;
   await db.put('scans', s).catch(() => {});
@@ -4041,7 +4109,7 @@ async function applyScanResult(P, s, res, { roomId = null, floor = null, silent 
     for (const b of before) await db.put('rooms', b);
     s.links = []; s.roomId = null; await db.put('scans', s).catch(() => {});
   };
-  if (silent) return { undo, updated: pairs.length - created.length, added: created.length };
+  if (silent) return { undo, updated: pairs.length - created.length, added: created.length, failed };
   render();
   const one = res.single || fixed ? (await db.get('rooms', ids[0]).catch(() => null))?.name || 'the room' : '';
   toast(one ? `Sizes added to ${one}` : `Scan linked: ${pairs.length - created.length} room${pairs.length - created.length === 1 ? '' : 's'} updated, ${created.length} added`, { label: 'Undo', fn: async () => { await undo(); render(); } });
@@ -4053,10 +4121,25 @@ async function applyScanResult(P, s, res, { roomId = null, floor = null, silent 
 // under furniture filled in, and anything seen through a doorway (joined by a gap narrower than ~70 cm) is cut off.
 // A whole-floor scan is split into rooms at the doorways. Length and width come from the tightest rectangle around
 // each room (all rooms share one orientation so they line up on the plan); area from the floor itself.
+// a storey group in a whole-house scan, such as Polycam's "Story 0" (three.js writes it "Story_0")
+const isStoreyNode = o => !o.isMesh && /^(story|storey|floor|level)[\s_-]*\d+$/i.test((o.name || '').trim());
+// A whole-house Polycam scan comes as one group per storey ("Story 0", "Story 1"...): read each storey on its own.
+// Returns the lowest storey's result, with every storey in .storeys when there is more than one.
 function analyseScan(T, root) {
   root.updateMatrixWorld(true);
+  const st = []; root.traverse(o => { if (isStoreyNode(o)) st.push(o); });
+  const top = st.filter(o => !st.some(p => p !== o && p.getObjectById(o.id)));
+  if (top.length >= 2) {
+    const res = top.map(o => analyseOne(T, o)).filter(Boolean).sort((p, q) => p.y - q.y);
+    if (res.length >= 2) return { ...res[0], storeys: res };
+    if (res.length) return res[0];
+  }
+  return analyseOne(T, root);
+}
+function analyseOne(T, root) {
   const KINDS = [['door', /door/], ['window', /window/], ['opening', /opening/], ['wall', /wall/], ['floor', /floor/]];
-  const kindOf = o => { for (let n = o, d = 0; n && d < 4; n = n.parent, d++) { const nm = (n.name || '').toLowerCase(); for (const [k, re] of KINDS) if (re.test(nm)) return k; } return null; };
+  // a storey group ("Floor 1") names a level, not a floor surface, so it never makes its meshes floor
+  const kindOf = o => { for (let n = o, d = 0; n && d < 4; n = n.parent, d++) { if (isStoreyNode(n)) break; const nm = (n.name || '').toLowerCase(); for (const [k, re] of KINDS) if (re.test(nm)) return k; } return null; };
   const meshes = []; let total = 0;
   root.traverse(o => { if (o.isMesh && o.geometry?.attributes?.position) { meshes.push(o); total += o.geometry.attributes.position.count; } });
   if (!meshes.length) return null;
@@ -4084,9 +4167,32 @@ function analyseScan(T, root) {
   const ySpan = pct(ys, .99) - pct(ys, .01);
   if (ySpan >= 1500 && ySpan <= 8000) unit = 1000; else if (ySpan >= 150 && ySpan <= 800) unit = 100; else if (ySpan > 8) unit = span > 1500 ? 1000 : 100;
   const named = counts.wall >= 3;
-  const yLo = pct(ys, named ? 0 : .01), band = yLo + .15 * unit;
+  let yLo = pct(ys, named ? 0 : .01); const band = yLo + .15 * unit;
   const flat = t => { const ux = t[3] - t[0], uy = t[4] - t[1], uz = t[5] - t[2], vx = t[6] - t[0], vy = t[7] - t[1], vz = t[8] - t[2]; const nx = uy * vz - uz * vy, ny = uz * vx - ux * vz, nz = ux * vy - uy * vx; return Math.abs(ny) > .8 * Math.hypot(nx, ny, nz); };
-  let ft = counts.floor ? tris.filter(t => t[9] === 'floor') : tris.filter(t => (!t[9] || t[9] === 'floor') && t[1] < band && t[4] < band && t[7] < band && flat(t));
+  // A raw LiDAR mesh (Polycam's LiDAR or Space mode): read every triangle, since they're only a few cm across.
+  // The floor is the lowest level with a good spread of upward-facing surface (a ceiling seen from below faces down);
+  // walls are the upright surfaces between knee and head height, so doorways stay open and the rooms can be split at them.
+  let wallXZ = null;
+  const rawFloor = () => {
+    const up = [], wl = []; let mnY = Infinity;
+    for (const o of meshes) { const k = kindOf(o); if (k && k !== 'floor') continue;
+      const pos = o.geometry.attributes.position, idx = o.geometry.index, n = idx ? idx.count : pos.count, get = j => idx ? idx.getX(j) : j;
+      for (let j = 0; j + 2 < n; j += 3) {
+        a.fromBufferAttribute(pos, get(j)).applyMatrix4(o.matrixWorld); b.fromBufferAttribute(pos, get(j + 1)).applyMatrix4(o.matrixWorld); c.fromBufferAttribute(pos, get(j + 2)).applyMatrix4(o.matrixWorld);
+        const ux = b.x - a.x, uy = b.y - a.y, uz = b.z - a.z, vx = c.x - a.x, vy = c.y - a.y, vz = c.z - a.z;
+        const nx = uy * vz - uz * vy, ny = uz * vx - ux * vz, nz = ux * vy - uy * vx, len = Math.hypot(nx, ny, nz); if (!len) continue;
+        if (ny > .8 * len) { up.push([a.x, a.y, a.z, b.x, b.y, b.z, c.x, c.y, c.z, k, len / 2]); if (a.y < mnY) mnY = a.y; }
+        else if (Math.abs(ny) < .3 * len) wl.push((a.x + b.x + c.x) / 3, (a.y + b.y + c.y) / 3, (a.z + b.z + c.z) / 3);
+      } }
+    if (!up.length) return [];
+    // upward area in 5 cm steps; the floor is the lowest step with at least a quarter of the biggest step's area
+    const bin = .05 * unit, hist = new Map(); for (const t of up) { const h = Math.floor((t[1] + t[4] + t[7]) / 3 / bin); hist.set(h, (hist.get(h) || 0) + t[10]); }
+    const peak = Math.max(...hist.values()), lvl = Math.min(...[...hist].filter(([, v]) => v >= peak * .25).map(([h]) => h));
+    const lo = (lvl - 1) * bin, hi = (lvl + 1) * bin + .1 * unit; yLo = lvl * bin;
+    wallXZ = []; for (let i = 0; i < wl.length; i += 3) { const h = wl[i + 1] - yLo; if (h > .9 * unit && h < 1.7 * unit) wallXZ.push(wl[i], wl[i + 2]); }
+    return up.filter(t => t[1] >= lo && t[4] >= lo && t[7] >= lo && t[1] <= hi && t[4] <= hi && t[7] <= hi).map(t => t.slice(0, 10));
+  };
+  let ft = counts.floor ? tris.filter(t => t[9] === 'floor') : named ? tris.filter(t => (!t[9] || t[9] === 'floor') && t[1] < band && t[4] < band && t[7] < band && flat(t)) : rawFloor();
   if (!ft.length && named) ft = null;
   // floor grid
   const cell = .05 * unit;
@@ -4111,6 +4217,9 @@ function analyseScan(T, root) {
     for (let i = 0; i < nu; i++) st.push(i, (nw - 1) * nu + i); for (let j = 0; j < nw; j++) st.push(j * nu, j * nu + nu - 1);
     while (st.length) { const k = st.pop(); if (out[k] || g[k]) continue; out[k] = 1; const i = k % nu, j = (k - i) / nu; if (i > 0) st.push(k - 1); if (i < nu - 1) st.push(k + 1); if (j > 0) st.push(k - nu); if (j < nw - 1) st.push(k + nu); }
     const fill = new Uint8Array(N); for (let k = 0; k < N; k++) fill[k] = out[k] ? 0 : 1;
+    // walls cut the floor into rooms (doorways stay open: nothing stands there at knee to head height)
+    const floorAll = wallXZ ? fill.slice() : null;
+    if (wallXZ) for (let i = 0; i < wallXZ.length; i += 2) { const ii = Math.floor((wallXZ[i] - x0) / cell), jj = Math.floor((wallXZ[i + 1] - z0) / cell); if (ii >= 0 && jj >= 0 && ii < nu && jj < nw) fill[jj * nu + ii] = 0; }
     // chamfer distance (in cells) to the nearest non-floor cell, or to the nearest core cell
     const dist = (src, inside) => { const d = new Float32Array(N); for (let k = 0; k < N; k++) d[k] = inside ? (src[k] ? 1e9 : 0) : (src[k] ? 0 : 1e9);
       for (let j = 0; j < nw; j++) for (let i = 0; i < nu; i++) { const k = j * nu + i; if (!d[k]) continue; let m = d[k]; if (i > 0) m = Math.min(m, d[k - 1] + 1); if (j > 0) m = Math.min(m, d[k - nu] + 1); if (i > 0 && j > 0) m = Math.min(m, d[k - nu - 1] + 1.414); if (i < nu - 1 && j > 0) m = Math.min(m, d[k - nu + 1] + 1.414); d[k] = m; }
@@ -4126,6 +4235,8 @@ function analyseScan(T, root) {
       for (let k = 0; k < N; k++) if (core[k] && !lab[k]) flood(core, k, ++nl);
       let front = []; for (let k = 0; k < N; k++) if (lab[k]) front.push(k);
       for (let step = 0; step < R + 2 && front.length; step++) { const nx = []; for (const k of front) { const i = k % nu; for (const nk of [i > 0 ? k - 1 : -1, i < nu - 1 ? k + 1 : -1, k - nu, k + nu]) if (nk >= 0 && nk < N && fill[nk] && !lab[nk]) { lab[nk] = lab[k]; nx.push(nk); } } front = nx; }
+      // and back over the strip of floor the walls were drawn on, so rooms reach their walls' faces
+      if (floorAll) for (let step = 0; step < 6; step++) { const nx = []; for (let k = 0; k < N; k++) if (floorAll[k] && !lab[k]) { const i = k % nu; for (const nk of [i > 0 ? k - 1 : -1, i < nu - 1 ? k + 1 : -1, k - nu, k + nu]) if (nk >= 0 && nk < N && lab[nk]) { nx.push([k, lab[nk]]); break; } } for (const [k, l] of nx) lab[k] = l; }
     }
     region = lab; regionN = nl;
   }
@@ -4133,7 +4244,7 @@ function analyseScan(T, root) {
   let comps = [];
   if (region) {
     const cnt = new Array(regionN + 1).fill(0); for (let k = 0; k < region.length; k++) if (region[k]) cnt[region[k]]++;
-    for (let id = 1; id <= regionN; id++) if (cnt[id] * cellA >= .8) comps.push({ id, area: cnt[id] * cellA });
+    for (let id = 1; id <= regionN; id++) if (cnt[id] * cellA >= (named ? .8 : 1.2)) comps.push({ id, area: cnt[id] * cellA });
     comps.sort((p, q) => q.area - p.area);
     // one room plus scraps seen through doorways, or a whole floor of rooms
     if (comps.length > 1 && (comps[1].area < 3 && comps[1].area < comps[0].area * .25)) comps = comps.slice(0, 1);
@@ -4176,7 +4287,7 @@ function analyseScan(T, root) {
   for (const r of rooms) { r.px = r2(r.u0 - mu); r.py = r2(r.w0 - mw); r.irregular = !!region && r.rect - r.area > Math.max(r.rect * .06, .6); }
   const single = rooms.length === 1;
   if (named && region) namedGeo(rooms, parts, ang, unit, yLo / unit);
-  return { rooms, single, floorFound: !!region, named, doors: named && single ? counts.door.size : null, windows: named && single ? counts.window.size : null, unit, ...rooms[0] };
+  return { rooms, single, floorFound: !!region, named, doors: named && single ? counts.door.size : null, windows: named && single ? counts.window.size : null, unit, ...rooms[0], y: yLo / unit };
 }
 // Named parts (Polycam's Room mode, like Apple's RoomPlan) give each room its exact wall area less doors, windows and
 // openings, its skirting length, and where its doors and windows are. Each part is laid flat as a line along its
