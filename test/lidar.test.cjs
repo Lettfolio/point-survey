@@ -4,6 +4,24 @@ const { chromium, devices } = require('playwright');
 const U = process.env.URL || 'http://localhost:8123/';
 let fails = 0; const ok = (name, cond, got) => { console.log(`${cond ? 'PASS' : 'FAIL'}  ${name}${cond ? '' : '  got: ' + JSON.stringify(got)}`); if (!cond) fails++; };
 let b;
+// a binary glTF like the iPhone app's 3D capture: one textured square, KHR_materials_unlit, the photo embedded as the texture
+function captureGlb() {
+  const img = require('fs').readFileSync(require('path').join(__dirname, '..', 'icon-192.png'));
+  const pos = Buffer.from(new Float32Array([0, 0, 0, 2, 0, 0, 2, 2.4, 0, 0, 2.4, 0]).buffer), uv = Buffer.from(new Float32Array([0, 1, 1, 1, 1, 0, 0, 0]).buffer), idx = Buffer.from(new Uint32Array([0, 1, 2, 0, 2, 3]).buffer);
+  const parts = [], views = []; let off = 0;
+  for (const [d, target] of [[pos, 34962], [uv, 34962], [idx, 34963], [img]]) { const padN = (4 - d.length % 4) % 4; views.push({ buffer: 0, byteOffset: off, byteLength: d.length, ...(target ? { target } : {}) }); parts.push(d, Buffer.alloc(padN)); off += d.length + padN; }
+  const bin = Buffer.concat(parts);
+  const json = { asset: { version: '2.0', generator: 'Point Survey 3D capture' }, scene: 0, scenes: [{ nodes: [0] }], nodes: [{ mesh: 0 }], extensionsUsed: ['KHR_materials_unlit'],
+    meshes: [{ primitives: [{ attributes: { POSITION: 0, TEXCOORD_0: 1 }, indices: 2, material: 0 }] }],
+    materials: [{ doubleSided: true, extensions: { KHR_materials_unlit: {} }, pbrMetallicRoughness: { baseColorTexture: { index: 0 }, metallicFactor: 0, roughnessFactor: 1 } }],
+    textures: [{ source: 0, sampler: 0 }], images: [{ bufferView: 3, mimeType: 'image/png' }], samplers: [{ magFilter: 9729, minFilter: 9987, wrapS: 33071, wrapT: 33071 }],
+    accessors: [{ bufferView: 0, componentType: 5126, count: 4, type: 'VEC3', min: [0, 0, 0], max: [2, 2.4, 0] }, { bufferView: 1, componentType: 5126, count: 4, type: 'VEC2' }, { bufferView: 2, componentType: 5125, count: 6, type: 'SCALAR' }],
+    buffers: [{ byteLength: bin.length }], bufferViews: views };
+  let jb = Buffer.from(JSON.stringify(json)); jb = Buffer.concat([jb, Buffer.alloc((4 - jb.length % 4) % 4, 0x20)]);
+  const h = Buffer.alloc(12); h.writeUInt32LE(0x46546C67, 0); h.writeUInt32LE(2, 4); h.writeUInt32LE(12 + 8 + jb.length + 8 + bin.length, 8);
+  const c = (len, type) => { const x = Buffer.alloc(8); x.writeUInt32LE(len, 0); x.writeUInt32LE(type, 4); return x; };
+  return Buffer.concat([h, c(jb.length, 0x4E4F534A), jb, c(bin.length, 0x004E4942), bin]);
+}
 (async () => {
   b = await chromium.launch();
   // in the browser: no LiDAR buttons
@@ -30,6 +48,7 @@ let b;
         return { walls, floor: poly, height: 2.47, doors: [at([1, 0], [1.8, 0], .8, 2)], windows: [at([4.2, .5], [4.2, 1.7], 1.2, 1), at([1, 3.1], [2.2, 3.1], 1.2, 1)], openings: [], objects: [], usdzPath: '/icon-192.png' };
       },
       preview: async ({ path }) => { window.__previewed = path; },
+      captureModel: async () => ({ glbPath: '/capture-test.glb', triangles: 2, photos: 1 }),
       // whole house, turned 15 degrees: bedroom 4 x 3.5 with a bed, bathroom 2 x 2.2 with a toilet beside it, and one room upstairs
       scanHouse: async () => {
         const t = 15 * Math.PI / 180, R = ([x, z]) => [x * Math.cos(t) - z * Math.sin(t) + 5, x * Math.sin(t) + z * Math.cos(t) + 3];
@@ -98,6 +117,15 @@ let b;
   await pg.goto(`${U}#/p/${pid}/3d`); await pg.waitForTimeout(2500);
   ok('3D view builds scanned rooms in their real shape without errors', await pg.locator('canvas').count() >= 1 && !errs.length, errs);
   if (process.env.SHOT3D) { await pg.click('#v3walls').catch(() => {}); await pg.waitForTimeout(800); await pg.screenshot({ path: process.env.SHOT3D }); }
+  // photo-real 3D model: a textured quad laid out the way the iPhone app writes it (unlit material, photo as texture)
+  await pg.route('**/capture-test.glb', r => r.fulfill({ body: captureGlb(), contentType: 'model/gltf-binary' }));
+  await pg.goto(`${U}#/p/${pid}/plan`); await pg.waitForSelector('#capmodel');
+  await pg.click('#capmodel'); await pg.waitForFunction(() => location.hash.includes('/scan/'), null, { timeout: 10000 }); await pg.waitForTimeout(2500);
+  ok('captured 3D model opens in the 3D viewer', await pg.locator('canvas').count() === 1 && await pg.locator('#v3msg').isHidden() && !errs.length, [await pg.locator('#v3msg').innerText().catch(() => ''), errs]);
+  const cap = await pg.evaluate(async () => { const db = await new Promise(r => { const q = indexedDB.open('point-survey'); q.onsuccess = () => r(q.result); }); return new Promise(r => { const q = db.transaction('scans').objectStore('scans').getAll(); q.onsuccess = () => { const s = q.result.find(x => x.capture); r(s && { name: s.name, size: s.blob.size, roomId: s.roomId }); }; }); });
+  ok('3D model kept with the property, not tied to a room', cap && /^3D model .*\.glb$/.test(cap.name) && cap.size > 1000 && !cap.roomId, cap);
+  await pg.goto(`${U}#/p/${pid}/plan`); await pg.waitForSelector('#capmodel');
+  ok('3D model listed without the room-linking buttons', await pg.locator('.card.scan', { hasText: '3D model' }).locator('[data-sclink]').count() === 0 && await pg.locator('.card.scan', { hasText: '3D model' }).count() === 1);
   ok('no page errors', !errs.length, errs);
   await b.close(); process.exit(fails ? 1 : 0);
 })().catch(async e => { console.log('FAIL  crashed: ' + e.message); await b?.close(); process.exit(1); });
