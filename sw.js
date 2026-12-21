@@ -1,5 +1,5 @@
 // Offline cache for the app shell. Bump VERSION on each release.
-const VERSION = 'ps-v33'; // the one place to bump: the app reads it from here
+const VERSION = 'ps-v34'; // the one place to bump: the app reads it from here
 const FILES = ['./', './index.html', './styles.css', './app.js', './db.js', './data.js', './sync.js', './config.js', './vendor/three-bundle.js', './manifest.json', './icon-180.png', './icon-192.png', './icon-512.png'];
 self.addEventListener('install', e => { e.waitUntil(caches.open(VERSION).then(c => c.addAll(FILES.map(f => new Request(f, { cache: 'reload' }))) /* skip the browser's HTTP cache so a release never mixes old and new files */).then(() => self.skipWaiting())); });
 self.addEventListener('activate', e => { e.waitUntil(caches.keys().then(ks => Promise.all(ks.filter(k => k !== VERSION && k !== 'ps-cal').map(k => caches.delete(k)))).then(() => self.clients.claim())); });

@@ -1060,3 +1060,7 @@ dialog.modal.noanim[open], dialog.modal.noanim::backdrop { animation: none; }
 .proom line.pdoor { stroke: #f59e0b; stroke-width: .14; stroke-linecap: round; }
 .proom line.pwin { stroke: #38bdf8; stroke-width: .1; stroke-linecap: round; }
 .plans.one { grid-template-columns: 1fr; } .plans.one svg.plan { max-height: none; }
+/* v34: scan viewer cut-away */
+.v3cut { display: flex; align-items: center; gap: 10px; margin-top: 8px; color: var(--muted); font-size: 15px; }
+.v3cut input { flex: 1; accent-color: var(--brand); min-height: 44px; }
+#v3st:empty { display: none; }
