@@ -1,11 +1,14 @@
 # Point Survey iPhone app
 
-A thin iPhone app around the same web app, adding the in-app **LiDAR room scanner** (Apple RoomPlan).
+A thin iPhone app around the same web app, adding the in-app **LiDAR scanner** (Apple RoomPlan): one room
+at a time from a room screen, or the **whole house in one walk-through** (iOS 17+) from the Plan tab, with
+every room placed on the plan in its real position and upstairs rooms on the next floor.
 The web app in the repo root is copied in at build time, so the iPhone app works offline and gets every
 web change on its next build. Sign in with the same account and your properties sync across.
 
 - `ios/App/App/CapacitorView.swift`: the RoomScan plugin and the full-screen scanner.
-- `app.js` (repo root): `lidarScan()` and `resFromRoomPlan()` turn a scan into room sizes; the buttons
+- `app.js` (repo root): `lidarScan()`/`resFromRoomPlan()` (one room) and `lidarHouse()`/`resFromHouse()`
+  (whole house) turn a scan into room sizes; the buttons
   only show inside the iPhone app.
 - `.github/workflows/ios.yml`: compiles on every push; on `main`, once the Apple secrets are set,
   signs and uploads a TestFlight build.
