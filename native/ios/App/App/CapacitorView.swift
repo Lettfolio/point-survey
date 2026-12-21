@@ -3,6 +3,7 @@ import UIKit
 import Capacitor
 import RoomPlan
 import QuickLook
+import simd
 
 public struct CapacitorView: UIViewControllerRepresentable {
     public func makeUIViewController(context: Context) -> CAPBridgeViewController {
