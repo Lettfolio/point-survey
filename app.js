@@ -3851,17 +3851,21 @@ async function lidarHouse(P, floor) {
   const groups = resFromHouse(h);
   if (!groups.length) { alert("The scan didn't find enough walls. Try again, walking slowly round each room."); return; }
   const blob = h.usdzPath ? await fileBlob(h.usdzPath) : null;
-  let k = Math.max(0, STOREYS.indexOf(floor || 'Ground'));
+  // the storey the walk-through started on is the floor picked on the Plan tab; lower storeys go below it, higher ones above
+  const y0 = h.rooms?.[0]?.floorY ?? groups[0].y, si = groups.reduce((b, g, i) => Math.abs(g.y - y0) < Math.abs(groups[b].y - y0) ? i : b, 0);
+  const k0 = Math.max(0, STOREYS.indexOf(floor || 'Ground'));
   const undos = [], sum = { updated: 0, added: 0 }, floors = [];
-  for (const res of groups) {
-    const fl = STOREYS[k++] || `Floor ${k}`;
+  const saved = [], rollback = async () => { for (const u of undos.reverse()) await u(); undos.length = 0; for (const id of saved) await db.del('scans', id).catch(() => {}); saved.length = 0; };
+  for (const [gi, res] of groups.entries()) {
+    const k = k0 + gi - si, fl = STOREYS[k] || (k < 0 ? `Lower floor ${-k}` : `Floor ${k}`);
     const s = { id: uid(), propertyId: P.p.id, roomId: null, floor: fl, name: `LiDAR house scan ${dmy(new Date().toISOString())}${groups.length > 1 ? ` (${fl.toLowerCase()} floor)` : ''}.usdz`, blob: (!undos.length && blob) || new Blob([], { type: 'model/vnd.usdz+zip' }), nativePath: h.usdzPath, roomplan: { house: true, rooms: (h.rooms || []).length }, created: new Date().toISOString() };
-    try { await db.put('scans', s); } catch (e) { alert('Could not save the scan: ' + e.message); return; }
+    // if any storey can't be saved, put back the storeys already done so the house isn't half changed
+    try { await db.put('scans', s); saved.push(s.id); } catch (e) { await rollback(); render(); alert('Could not save the scan: ' + e.message); return; }
     const out = await applyScanResult(P, s, res, { floor: fl, silent: true });
     if (out) { undos.push(out.undo); sum.updated += out.updated; sum.added += out.added; floors.push(fl); }
   }
   routeState.floor = floors[0]; render();
-  toast(`House scan: ${sum.updated} room${sum.updated === 1 ? '' : 's'} updated, ${sum.added} added${floors.length > 1 ? ` across ${floors.length} floors` : ''}`, { label: 'Undo', fn: async () => { for (const u of undos.reverse()) await u(); render(); } });
+  toast(`House scan: ${sum.updated} room${sum.updated === 1 ? '' : 's'} updated, ${sum.added} added${floors.length > 1 ? ` across ${floors.length} floors` : ''}`, { label: 'Undo', fn: async () => { await rollback(); render(); } });
 }
 
 async function linkScan(P, s, { roomId = null, floor = null } = {}) {
@@ -3908,7 +3912,7 @@ async function applyScanResult(P, s, res, { roomId = null, floor = null, silent 
       else { const flip = dnum(r.length) && dnum(r.width) && dnum(r.length) < dnum(r.width); r.length = f2(flip ? sc.W : sc.L); r.width = f2(flip ? sc.L : sc.W); }
       if (sc.H > 1.8 && sc.H < 5) r.height = f2(sc.H);
       r.areaOverride = sc.irregular ? sc.area.toFixed(1) : '';
-      const dw = sc.doors != null ? sc : res.single && res.named ? res : null; if (dw) { if (dw.doors) r.doors = String(dw.doors); if (dw.windows) r.windows = String(dw.windows); }
+      const dw = sc.doors != null ? sc : res.single && res.named ? res : null; if (dw) { if (dw.doors != null && (dw.doors || !r.doors)) r.doors = String(dw.doors); if (dw.windows != null && (dw.windows || !r.windows)) r.windows = String(dw.windows); } // a 0 may be a missed door, so it only fills a blank
       r.sizeOk = true; r.sizeSrc = 'scan'; await db.put('rooms', r);
     }
     if (whole) {
