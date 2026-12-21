@@ -38,7 +38,7 @@ let b;
         if (window.__basement) return { rooms: [room(box(0, 0, 3.8, 3.2), 0, { label: 'livingRoom' }), room(box(0, 0, 4.4, 2.6), -2.6, {})] };
         return { usdzPath: '/icon-192.png', rooms: [
           room(box(0, 0, 4, 3.5), 0, { objects: [{ category: 'bed' }] }),
-          room(box(4, 0, 2, 2.2), 0.02, { objects: [{ category: 'toilet' }], windows: [] }),
+          room([[4, 0], [6, 0], [6, 1.7], [5.5, 1.7], [5.5, 2.2], [4, 2.2]].map(R), 0.02, { objects: [{ category: 'toilet' }], windows: [] }), // L-shaped bathroom
           room(box(0, 0, 3.5, 3), 2.7, { label: 'bedroom' }),
         ] };
       } } } };
@@ -63,6 +63,9 @@ let b;
   ok('shape sits inside the room rectangle', sr?.scan?.shape?.every(([x, y]) => x > -.02 && y > -.02 && x < 4.22 && y < 3.12), sr?.scan?.shape);
   await pg.fill('input[name=length]', '4.5'); await pg.dispatchEvent('input[name=length]', 'input'); await pg.waitForTimeout(200);
   ok('typing a new length drops back to the estimate', !/LiDAR/.test(await pg.locator('#dimout').innerText()), await pg.locator('#dimout').innerText());
+  await pg.fill('input[name=height]', '2.6'); await pg.dispatchEvent('input[name=height]', 'input'); await pg.waitForTimeout(200);
+  ok('changing the height also drops back to the estimate', !/LiDAR/.test(await pg.locator('#dimout').innerText()), await pg.locator('#dimout').innerText());
+  await pg.fill('input[name=height]', '2.47'); await pg.dispatchEvent('input[name=height]', 'input');
   await pg.fill('input[name=length]', '4.20'); await pg.dispatchEvent('input[name=length]', 'input');
   await pg.click('.toast.act button'); await pg.waitForTimeout(700);
   ok('Undo puts the old sizes back', (await v('length')) === before, [await v('length'), before]);
@@ -82,7 +85,8 @@ let b;
   ok('rooms keep their real places on the plan', bed && bath && Math.abs(bath.px - bed.px - 4) < .02 && Math.abs(bath.py - bed.py) < .02, [bed, bath]);
   ok('upstairs room goes on the First floor, 3.5 x 3', up.some(r => [r.length, r.width].sort().join() === '3.00,3.50'), up);
   ok('room types from what is in them (bed, toilet)', bed?.type === 'bedroom' && bath?.type === 'bathroom', [bed, bath]);
-  ok('scanned rooms drawn in their real shape on the plan', await pg.locator('svg.plan .proom polygon').count() >= 2, await pg.locator('svg.plan .proom polygon').count());
+  const polys = await pg.locator('svg.plan .proom polygon').evaluateAll(a => a.map(p => p.getAttribute('points').trim().split(/\s+/).length));
+  ok('scanned rooms drawn in their real shape on the plan (L-shaped bathroom has 6 corners)', polys.length >= 2 && polys.includes(6), polys);
   ok('doors and windows per room', bath && bath.doors === '1' && bath.windows === '0', bath);
   await pg.click('.toast.act button'); await pg.waitForTimeout(800);
   ok('one Undo reverses the whole house', (await roomsNow()).length === n0, [(await roomsNow()).length, n0]);

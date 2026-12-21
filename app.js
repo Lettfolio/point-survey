@@ -221,7 +221,8 @@ export function imperialToM(v) {
 // metres: accept "3,65" as 3.65 and feet/inches; anything unparseable counts as 0
 const dnum = v => { const imp = imperialToM(v); if (imp != null) return imp; const n = parseFloat(String(v ?? '').trim().replace(',', '.')); return isFinite(n) && n > 0 ? n : 0; };
 // A room over 15 m a side (or 150 m² typed in) is a units slip: it's left out of totals and quantities until fixed.
-export const scanOf = r => { const S = r?.scan; return S && S.L === r.length && S.W === r.width && +S.walls > 0 && +S.perim > 0 ? S : null; };
+// a scan's figures count only while the room's length, width and height are still the ones it measured
+export const scanOf = r => { const S = r?.scan; return S && S.L === r.length && S.W === r.width && (S.H == null || String(S.H) === String(r.height ?? '')) && +S.walls > 0 && +S.perim > 0 ? S : null; };
 export function dims(r) {
   const L0 = dnum(r.length), W0 = dnum(r.width), H0 = dnum(r.height), ov0 = dnum(r.areaOverride);
   const big = L0 > 15 || W0 > 15 || ov0 > 150; // a height over 5 m is ignored (2.4 m is used) rather than dropping the room
@@ -3832,7 +3833,7 @@ function scanFor(r, sc) {
   const g = sc.geo; if (!g) return null;
   const swap = Math.abs(dnum(r.length) - sc.u) > .02 && Math.abs(dnum(r.length) - sc.w) <= .02;
   const f = swap ? p => [p[1], p[0]] : p => p, fs = swap ? s => [s[1], s[0], s[3], s[2]] : s => s;
-  return { L: r.length, W: r.width, shape: g.shape?.map(f) || null, doors: g.doors.map(fs), windows: g.windows.map(fs), walls: g.walls, perim: g.perim };
+  return { L: r.length, W: r.width, H: r.height ?? '', shape: g.shape?.map(f) || null, doors: g.doors.map(fs), windows: g.windows.map(fs), walls: g.walls, perim: g.perim };
 }
 function resFromRoomPlan(d) {
   const pts = rpPts(d); if (pts.length < 3) return null;
