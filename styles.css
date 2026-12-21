@@ -1034,3 +1034,24 @@ img[data-drag] { -webkit-touch-callout: none; -webkit-user-select: none; user-se
 body.dragging .prompt .shoot { outline: 2px dashed var(--blue); outline-offset: -4px; }
 body.dragging .prompt .shoot.dropon, .prompt .shoot.dropon { background: var(--blue); color: #fff; outline-style: solid; transform: scale(1.04); transition: transform .12s; }
 body.dragging { -webkit-user-select: none; user-select: none; }
+
+/* ---------- v29: stage the focus, blur crossfades, swipe between photos ---------- */
+/* Stage the focus: pop-ups rise out of a dimmed, blurred screen */
+dialog::backdrop { background: rgba(0, 0, 0, .55); -webkit-backdrop-filter: blur(10px) saturate(.7); backdrop-filter: blur(10px) saturate(.7); animation: ps-fade .22s ease-out; }
+dialog.modal[open] { animation: ps-rise .24s cubic-bezier(.2, .8, .2, 1); }
+dialog.modal.noanim[open], dialog.modal.noanim::backdrop { animation: none; }
+@keyframes ps-fade { from { opacity: 0; } }
+@keyframes ps-rise { from { opacity: 0; transform: translateY(14px) scale(.97); } }
+/* walkthrough: until the photo is taken, everything but the shutter steps back */
+.wfocus #wlib, .wfocus .wvoice, .wfocus .wfoot .btn:not(.primary), .wfocus .wref { opacity: .45; transition: opacity .2s; }
+.wfocus #wlib:focus-visible, .wfocus .wfoot .btn:not(.primary):focus-visible, .wfocus .wvoice:focus-within { opacity: 1; }
+.wfocus #wcamb { animation: ps-spot 1.6s ease-in-out 2; }
+@keyframes ps-spot { 50% { box-shadow: 0 0 0 8px rgba(10, 132, 255, .28), 0 6px 18px rgba(10, 132, 255, .3); } }
+/* Crossfade icons with blur */
+.icon-btn.sync.swap .ic, .wshot .okc .ic, .wshot .okc { animation: ps-blurin .3s cubic-bezier(.2, .8, .2, 1); }
+@keyframes ps-blurin { from { opacity: 0; filter: blur(6px); transform: scale(.7); } }
+/* Swipe between photos */
+.vwrap { position: relative; overflow: hidden; border-radius: 12px; }
+.vwrap img.full { display: block; touch-action: pan-y; -webkit-user-select: none; user-select: none; -webkit-touch-callout: none; will-change: transform; }
+.vcount { position: absolute; right: 8px; bottom: 8px; padding: 3px 9px; border-radius: 99px; background: rgba(0, 0, 0, .6); color: #fff; font-size: .78rem; font-weight: 600; font-variant-numeric: tabular-nums; pointer-events: none; }
+.vhint { margin: 6px 2px 0; }

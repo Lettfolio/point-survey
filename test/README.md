@@ -9,6 +9,7 @@ node test/sw-release.test.cjs      # the offline update path (starts its own ser
 node test/release-c.test.cjs       # v26: contract and snag PDFs, price by trade, rates from a quote, Wales LTT, end tenancy, one-property backup
 node test/v27.test.cjs             # v27: grouped works picker, 44px targets, instant photo, pulses, expand transitions, before/after wipe
 node test/v28.test.cjs             # v28: label library photos to the missing shots (sheet, viewer dropdown, drag)
+node test/v29.test.cjs             # v29: blurred backdrop, walkthrough focus, swipe between photos with rubber band
 ```
 
 Each prints PASS or FAIL per check and exits non-zero if anything fails. Nothing here talks to Supabase.

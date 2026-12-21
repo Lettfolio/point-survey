@@ -68,7 +68,7 @@ const ICONS = {
 const ic = (name, cls = '') => `<svg class="ic ${cls}" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${ICONS[name] || ''}</svg>`;
 
 const $app = document.getElementById('app');
-const APP_VERSION = '28'; // fallback only: the version shown comes from sw.js (VERSION), the one place to bump
+const APP_VERSION = '29'; // fallback only: the version shown comes from sw.js (VERSION), the one place to bump
 // Ask the running service worker for its VERSION ('ps-v19' -> '19'); falls back when there is none
 function swVersion() {
   const c = navigator.serviceWorker?.controller; if (!c) return Promise.resolve(APP_VERSION);
@@ -1534,7 +1534,15 @@ function bindViewer(P) {
   document.querySelectorAll('img[data-view]').forEach(img => img.onclick = () => {
     if (img.dataset.dragged) return;
     const p = P.photos.find(x => x.id === img.dataset.view); if (!p) return;
-    const m = modal(`<img class="full" src="${photoUrl(p, true)}"><div class="form">
+    openViewer(P, p, img);
+  });
+}
+// the photos on the screen behind the viewer, in order, so the viewer can swipe through them
+const viewerList = P => [...new Set([...document.querySelectorAll('#app img[data-view]')].map(i => i.dataset.view))].map(id => P.photos.find(p => p.id === id)).filter(Boolean);
+function openViewer(P, p, fromEl, dir = 0) {
+  {
+    const list = viewerList(P), at = list.findIndex(x => x.id === p.id);
+    const m = modal(`<div class="vwrap"><img class="full" src="${photoUrl(p, true)}" alt="" draggable="false">${list.length > 1 ? `<span class="vcount">${at + 1} / ${list.length}</span>` : ''}</div>${list.length > 1 ? '<p class="hint vhint">Swipe the photo for the next one.</p>' : ''}<div class="form">
       <label>Caption<input id="cap" value="${esc(p.caption)}"></label>
       ${(() => { const rm = P.rooms.find(x => x.id === p.roomId), pr = ROOM_TYPES[rm?.type]?.prompts || []; if (!rm || !pr.length) return '';
         const miss = new Set(missingPrompts(rm, P.photos, p.stage));
@@ -1543,7 +1551,9 @@ function bindViewer(P) {
       <p class="muted">${dmy(p.created)}</p>
       ${p.stage === 'plan' ? `<button class="btn tint block" id="aiplan">${ic('sparkles')} Read rooms from this plan</button>` : p.roomId && P.rooms.some(r => r.id === p.roomId) ? `<button class="btn tint block" id="aione">${ic('sparkles')} Suggest notes and works from this photo</button>` : ''}
       <div class="btnrow grow"><button class="btn" id="mkup">${ic('pencil')} Mark up</button><button class="btn" id="share">${ic('share')} Share</button></div><div class="dangerzone"><button class="btn danger" id="pdel">${ic('trash-2')} Delete photo</button></div></div>`, true);
-    expandFrom(img, m);
+    if (dir) { m.classList.add('noanim'); m.querySelector('img.full').animate?.([{ transform: `translateX(${dir * 60}px)`, opacity: .2 }, { transform: 'none', opacity: 1 }], { duration: reduceMotion() ? 0 : 220, easing: 'cubic-bezier(.2, .8, .2, 1)' }); }
+    else expandFrom(fromEl, m);
+    swipeViewer(m, list, at, next => { const nm = openViewer(P, list[next], null, next > at ? 1 : -1); m.remove(); if (changed) { changed = false; render(); } return nm; });
     m.querySelector('#mkup').onclick = () => { m.close(); markupPhoto(P, p); };
     const a1 = m.querySelector('#aione'); if (a1) a1.onclick = () => { m.close(); aiSuggestRoom(P, P.rooms.find(r => r.id === p.roomId), [p]); };
     const a2 = m.querySelector('#aiplan'); if (a2) a2.onclick = async () => {
@@ -1561,7 +1571,34 @@ function bindViewer(P) {
       else { const a = document.createElement('a'); a.href = photoUrl(p, true); a.download = file.name; a.click(); }
     };
     m.addEventListener('close', () => { if (changed) render(); }, { once: true });
+    return m;
+  }
+}
+// Swipe the viewer's photo sideways for the next or previous one. Past the first or last photo
+// it stretches less the further you pull (rubber band) and springs back.
+function swipeViewer(m, list, at, go) {
+  const img = m.querySelector('img.full'); if (!img || list.length < 2) return;
+  let x0 = null, y0 = 0, dx = 0, horiz = null;
+  const can = d => (d < 0 && at < list.length - 1) || (d > 0 && at > 0);
+  const band = d => Math.sign(d) * 60 * (1 - Math.exp(-Math.abs(d) / 120)); // never more than 60px, ever harder to pull
+  img.addEventListener('pointerdown', e => { if (!e.isPrimary) return; x0 = e.clientX; y0 = e.clientY; dx = 0; horiz = null; img.style.transition = 'none'; });
+  img.addEventListener('pointermove', e => {
+    if (x0 === null) return;
+    const ddx = e.clientX - x0, ddy = e.clientY - y0;
+    if (horiz === null && Math.hypot(ddx, ddy) > 8) { horiz = Math.abs(ddx) > Math.abs(ddy); if (horiz) try { img.setPointerCapture(e.pointerId); } catch {} }
+    if (!horiz) return;
+    e.preventDefault(); dx = ddx;
+    img.style.transform = `translateX(${can(dx) ? dx : band(dx)}px)`;
   });
+  const end = () => {
+    if (x0 === null) return; x0 = null;
+    if (horiz && Math.abs(dx) > 60 && can(dx)) { go(dx < 0 ? at + 1 : at - 1); return; }
+    img.style.transition = reduceMotion() ? 'none' : 'transform .35s cubic-bezier(.3, 1.5, .5, 1)'; // spring back
+    img.style.transform = '';
+  };
+  img.addEventListener('pointerup', end); img.addEventListener('pointercancel', end);
+  img.addEventListener('touchmove', e => { if (horiz) e.preventDefault(); }, { passive: false });
+  m.addEventListener('keydown', e => { if (e.target.matches('input, select, textarea')) return; if (e.key === 'ArrowRight' && at < list.length - 1) go(at + 1); if (e.key === 'ArrowLeft' && at > 0) go(at - 1); });
 }
 function modal(html, wide) {
   const d = document.createElement('dialog'); d.className = 'modal' + (wide ? ' wide' : '');
@@ -4219,7 +4256,7 @@ async function renderWalk(P, rid, step) {
   const have = P.photos.filter(p => p.roomId === r.id && p.stage === stage && p.prompt === st.pr);
   const last = have[have.length - 1];
   const before = stage !== 'viewing' && stage !== 'before' ? P.photos.filter(p => p.roomId === r.id && (p.stage === 'before' || p.stage === 'viewing') && p.prompt === st.pr).slice(-1)[0] : null;
-  $app.innerHTML = `<div class="walkfs">${head}<main class="pad walk">
+  $app.innerHTML = `<div class="walkfs${last ? '' : ' wfocus'}">${head}<main class="pad walk">
     <p class="wstage">${esc(stage[0].toUpperCase() + stage.slice(1))} photo</p><h2>${esc(st.pr)}</h2>
     <p class="hint">${esc(TIPS[st.pr] || (before ? 'Match the angle of the earlier photo.' : 'Phone landscape, get as much of it in as you can.'))}</p>
     ${before ? `<div class="wref"><small>Earlier photo, match this angle</small><img src="${photoUrl(before)}" alt=""></div>` : ''}
@@ -4513,10 +4550,13 @@ function renderSyncBox() {
     location.replace(location.pathname);
   };
 }
-let wasSyncing = false;
+let wasSyncing = false, syncKind = '';
 onSyncState(() => {
   renderSyncBox();
-  const b = document.querySelector('.icon-btn.sync'); if (b) b.outerHTML = syncBadge();
+  // crossfade with blur when the icon changes (cloud, spinner, tick, warning), not on every redraw
+  const kind = syncState.running ? 'run' : syncState.error ? 'err' : syncState.pending ? 'pend' : 'ok';
+  const b = document.querySelector('.icon-btn.sync'); if (b) { b.outerHTML = syncBadge(); if (kind !== syncKind) document.querySelector('.icon-btn.sync')?.classList.add('swap'); }
+  syncKind = kind;
   const done = wasSyncing && !syncState.running && !syncState.error;
   wasSyncing = !!syncState.running;
   if (done) pulse(document.querySelector('.icon-btn.sync'));
