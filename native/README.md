@@ -27,6 +27,70 @@ web change on its next build. Sign in with the same account and your properties 
 4. **Actions > iPhone app > Run workflow** on `main`. About 20 minutes later the build shows in
    TestFlight; add yourself as an internal tester and install it from the TestFlight app.
 
+## App Store Connect paperwork (copy and paste)
+
+Everything App Store Connect asks for before TestFlight and review. The privacy manifest
+(`ios/App/App/PrivacyInfo.xcprivacy`) is already in the build.
+
+- **Privacy Policy URL**: https://lettfolio.github.io/point-survey/privacy.html
+- **Support URL**: https://lettfolio.uk (support email hello@lettfolio.uk)
+- **Category**: Productivity (secondary: Business). **Age rating**: answer *None* to every question (4+).
+- **Export compliance** (asked on each build): uses only standard encryption (HTTPS) → *None of the algorithms mentioned above*.
+- **App Privacy ("nutrition label")**: Data used to track you: *No*. Data linked to you, all for *App Functionality* only:
+  Contact Info > Email Address; User Content > Photos or Videos, Audio Data, Other User Content.
+  Nothing else (no location, identifiers, usage data or diagnostics).
+
+**TestFlight: What to Test**
+> Try the LiDAR scanner. On a room, tap *Scan with LiDAR* and walk the room slowly, pointing at every
+> wall, door and window. On the Plan tab, *Scan the whole house* does every room in one walk (iOS 17).
+> Check the sizes, wall areas and door and window counts, then look at the Measured floor plan PDF and
+> the 3D view. Tell us about any room that came out the wrong size or in the wrong place.
+
+**TestFlight: Beta App Description**
+> Point Survey is for property viewings and refurbishments. This beta adds the iPhone LiDAR scanner,
+> which measures rooms, walls, doors and windows and lays them out on the floor plan.
+
+**App Store: Subtitle** (30 characters max)
+> Survey, scan and plan refurbs
+
+**App Store: Promotional Text**
+> Scan a whole house with your iPhone's LiDAR and get a measured floor plan, wall areas and a priced
+> schedule of works before you leave the property.
+
+**App Store: Description**
+> Point Survey turns a property viewing into a costed refurbishment plan.
+>
+> SCAN WITH LIDAR
+> On iPhone Pro models, walk through the house and Point Survey measures every room with Apple's RoomPlan:
+> floor size, ceiling height, exact wall area and skirting, and every door and window. Rooms are placed on the
+> floor plan in their real shape, with upstairs rooms on the next floor.
+>
+> SURVEY EVERY ROOM
+> Guided photo prompts, defects with condition ratings, damp readings, meter readings and notes for each
+> room. Works offline.
+>
+> PRICE THE WORKS
+> Build a schedule of works from the rooms you surveyed, with quantities from the scan. Compare builders'
+> quotes line by line, track stage payments and keep receipts.
+>
+> RUN THE NUMBERS
+> Purchase costs, stamp duty, refinance and rental yield in one deal view, with a clear go or no-go.
+>
+> SHARE IT
+> Measured floor plan, door and window schedule, builder pack, schedule of works and before and after
+> reports as PDFs. 3D doll's-house view of the whole property.
+>
+> Your surveys stay on your phone. Sign in to back them up and sync them across devices. No ads, no tracking.
+
+**App Store: Keywords** (100 characters max)
+> lidar,floor plan,property,survey,refurbishment,landlord,room scan,measure,builder,schedule of works
+
+**App Review notes**
+> Point Survey works without an account; tap *Load a demo property to explore* on the home screen to see a filled-in
+> survey. The LiDAR scanner needs an iPhone with LiDAR (iPhone 12 Pro or later Pro models); on other
+> devices the scan buttons are hidden. Sign-in is only for syncing and is limited to invited users, so no
+> demo login is needed.
+
 ## Building locally (Mac only)
 
 ```

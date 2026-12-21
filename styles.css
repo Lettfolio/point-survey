@@ -1059,3 +1059,4 @@ dialog.modal.noanim[open], dialog.modal.noanim::backdrop { animation: none; }
 .proom rect.hit, .planwrap .proom rect.hit { fill: transparent; stroke: none; }
 .proom line.pdoor { stroke: #f59e0b; stroke-width: .14; stroke-linecap: round; }
 .proom line.pwin { stroke: #38bdf8; stroke-width: .1; stroke-linecap: round; }
+.plans.one { grid-template-columns: 1fr; } .plans.one svg.plan { max-height: none; }
