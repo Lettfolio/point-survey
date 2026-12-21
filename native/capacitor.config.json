@@ -1,0 +1,6 @@
+{
+  "appId": "uk.lettfolio.pointsurvey",
+  "appName": "Point Survey",
+  "webDir": "www",
+  "ios": { "contentInset": "never", "scrollEnabled": true }
+}
