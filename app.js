@@ -68,7 +68,7 @@ const ICONS = {
 const ic = (name, cls = '') => `<svg class="ic ${cls}" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${ICONS[name] || ''}</svg>`;
 
 const $app = document.getElementById('app');
-const APP_VERSION = '32'; // fallback only: the version shown comes from sw.js (VERSION), the one place to bump
+const APP_VERSION = '33'; // fallback only: the version shown comes from sw.js (VERSION), the one place to bump
 // Ask the running service worker for its VERSION ('ps-v19' -> '19'); falls back when there is none
 function swVersion() {
   const c = navigator.serviceWorker?.controller; if (!c) return Promise.resolve(APP_VERSION);
