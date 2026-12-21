@@ -250,8 +250,12 @@ class RoomScanViewController: UIViewController, RoomCaptureViewDelegate, RoomCap
         b.contentEdgeInsets = UIEdgeInsets(top: 10, left: 18, bottom: 10, right: 18)
     }
 
+    private var started = false
     override func viewDidAppear(_ animated: Bool) {
         super.viewDidAppear(animated)
+        // only once: if the screen appears again (after a system prompt, say) a finished room must not be thrown away
+        guard !started else { return }
+        started = true
         start()
     }
 
