@@ -26,7 +26,18 @@ let b;
     window.Capacitor = { isNativePlatform: () => true, convertFileSrc: p => p, Plugins: { RoomScan: {
       isSupported: async () => ({ supported: true }),
       scanRoom: async () => ({ walls, floor: poly, height: 2.47, doors: [{}], windows: [{}, {}], openings: [], objects: [], usdzPath: '/icon-192.png' }),
-      preview: async ({ path }) => { window.__previewed = path; } } } };
+      preview: async ({ path }) => { window.__previewed = path; },
+      // whole house, turned 15 degrees: bedroom 4 x 3.5 with a bed, bathroom 2 x 2.2 with a toilet beside it, and one room upstairs
+      scanHouse: async () => {
+        const t = 15 * Math.PI / 180, R = ([x, z]) => [x * Math.cos(t) - z * Math.sin(t) + 5, x * Math.sin(t) + z * Math.cos(t) + 3];
+        const box = (x, z, w, d) => [[x, z], [x + w, z], [x + w, z + d], [x, z + d]].map(R);
+        const room = (poly, y, extra) => ({ floor: poly, floorY: y, height: 2.45, walls: poly.map((p, i) => { const q = poly[(i + 1) % poly.length]; return { x1: p[0], z1: p[1], x2: q[0], z2: q[1] }; }), doors: [{}], windows: [{}], objects: [], label: '', ...extra });
+        return { usdzPath: '/icon-192.png', rooms: [
+          room(box(0, 0, 4, 3.5), 0, { objects: [{ category: 'bed' }] }),
+          room(box(4, 0, 2, 2.2), 0.02, { objects: [{ category: 'toilet' }], windows: [] }),
+          room(box(0, 0, 3.5, 3), 2.7, { label: 'bedroom' }),
+        ] };
+      } } } };
   });
   await pg.goto(U); await pg.click('#demo'); await pg.waitForFunction(() => location.hash.includes('/p/')); await pg.waitForTimeout(1500);
   const pid = await pg.evaluate(() => location.hash.split('/')[2]);
@@ -43,9 +54,24 @@ let b;
   await pg.click('.toast.act button'); await pg.waitForTimeout(700);
   ok('Undo puts the old sizes back', (await v('length')) === before, [await v('length'), before]);
   await pg.goto(`${U}#/p/${pid}/plan`); await pg.waitForTimeout(1200);
-  ok('Plan tab offers a LiDAR scan for the floor', /Scan a room with LiDAR/.test(await pg.locator('#lidarscan').innerText().catch(() => '')));
+  ok('Plan tab offers a LiDAR scan for the floor', /Scan one room with LiDAR/.test(await pg.locator('#lidarscan').innerText().catch(() => '')));
   await pg.click('[data-scprev]'); await pg.waitForTimeout(300);
   ok('saved scan opens in the 3D viewer', (await pg.evaluate(() => window.__previewed)) === '/icon-192.png');
+  ok('Plan tab offers a whole-house LiDAR scan', /whole house/.test(await pg.locator('#lidarhouse').innerText().catch(() => '')));
+  const roomsNow = () => pg.evaluate(() => new Promise(res => { const q = indexedDB.open('point-survey'); q.onsuccess = () => { const g = q.result.transaction('rooms').objectStore('rooms').getAll(); g.onsuccess = () => res(g.result); }; }).then(a => a.map(r => ({ id: r.id, name: r.name, type: r.type, floor: r.floor, length: r.length, width: r.width, px: r.px, py: r.py, doors: r.doors, windows: r.windows }))));
+  const n0 = (await roomsNow()).length;
+  await pg.click('#lidarhouse'); await pg.waitForSelector('.toast.act', { timeout: 10000 });
+  const t = await pg.locator('.toast').innerText();
+  ok('house scan reports rooms across 2 floors', /House scan:.*across 2 floors/.test(t), t);
+  const all = await roomsNow(), up = all.filter(r => r.floor === 'First');
+  const bath = all.find(r => r.floor === 'Ground' && r.length === '2.00' && r.width === '2.20'), bed = all.find(r => r.floor === 'Ground' && r.length === '4.00' && r.width === '3.50');
+  ok('ground-floor rooms sized square to the house', !!bath && !!bed, all.filter(r => r.floor === 'Ground').map(r => [r.name, r.length, r.width]));
+  ok('rooms keep their real places on the plan', bed && bath && Math.abs(bath.px - bed.px - 4) < .02 && Math.abs(bath.py - bed.py) < .02, [bed, bath]);
+  ok('upstairs room goes on the First floor, 3.5 x 3', up.some(r => [r.length, r.width].sort().join() === '3.00,3.50'), up);
+  ok('room types from what is in them (bed, toilet)', bed?.type === 'bedroom' && bath?.type === 'bathroom', [bed, bath]);
+  ok('doors and windows per room', bath && bath.doors === '1' && !bath.windows, bath);
+  await pg.click('.toast.act button'); await pg.waitForTimeout(800);
+  ok('one Undo reverses the whole house', (await roomsNow()).length === n0, [(await roomsNow()).length, n0]);
   ok('no page errors', !errs.length, errs);
   await b.close(); process.exit(fails ? 1 : 0);
 })().catch(async e => { console.log('FAIL  crashed: ' + e.message); await b?.close(); process.exit(1); });
