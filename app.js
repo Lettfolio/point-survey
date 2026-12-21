@@ -3746,10 +3746,12 @@ async function scansHtml(P, floor) {
   return `<h3>${RoomScan() ? '3D scans' : 'Polycam scans'}</h3>
   <div class="callout i"><b>Rooms from a scan.</b> In Polycam, scan one room, or walk the whole floor in one go, in <b>Room</b> or <b>LiDAR</b> mode. Tap <b>Share</b>, <b>Export</b>, choose <b>GLB</b> (or glTF) and <b>Save to Files</b>. Then upload it here. Point Survey finds each room, matches it to your rooms on this floor, fills in the sizes and lays them out on the plan. Tap Undo if it gets one wrong.</div>
   ${scans.map(s => { const n = names(s); return `<div class="card scan"><b>${esc(s.name)}</b> <span class="muted">${(s.blob.size / 1048576).toFixed(1)} MB · ${dmy(s.created)}${n.length ? ' · ' + esc(n.slice(0, 6).join(', ')) + (n.length > 6 ? '…' : '') : ''}</span>
-    <div class="btnrow">${s.nativePath && RoomScan() ? `<button class="btn small primary" data-scprev="${s.id}">View in 3D</button>` : isUsdz(s) ? `<a class="btn small primary" rel="ar" href="${scanUrl(s)}"><img src="icon-192.png" alt="" style="width:1px;height:1px">View in AR</a>` : `<a class="btn small primary" href="#/p/${P.p.id}/scan/${s.id}">View in 3D</a><button class="btn small" data-sclink="${s.id}">${ic('refresh-cw')} Link again</button>${n.length <= 1 ? `<button class="btn small" data-scread="${s.id}">Change room</button>` : ''}`}<button class="btn small danger" data-scdel="${s.id}">Remove</button></div></div>`; }).join('')}
+    <div class="btnrow">${s.nativePath && RoomScan() ? `<button class="btn small primary" data-scprev="${s.id}">View in 3D</button>` : isUsdz(s) ? `<a class="btn small primary" rel="ar" href="${scanUrl(s)}"><img src="icon-192.png" alt="" style="width:1px;height:1px">View in AR</a>` : s.capture ? `<a class="btn small primary" href="#/p/${P.p.id}/scan/${s.id}">View in 3D</a>` : `<a class="btn small primary" href="#/p/${P.p.id}/scan/${s.id}">View in 3D</a><button class="btn small" data-sclink="${s.id}">${ic('refresh-cw')} Link again</button>${n.length <= 1 ? `<button class="btn small" data-scread="${s.id}">Change room</button>` : ''}`}<button class="btn small danger" data-scdel="${s.id}">Remove</button></div></div>`; }).join('')}
   ${RoomScan() ? `<button class="btn primary block" id="lidarhouse">${ic('box')} Scan the whole house with LiDAR</button>
   <p class="hint">Walk room to room: tap Room done in each, then Next room. Every room lands on the plan in its real place, and upstairs goes on the next floor up.</p>
-  <button class="btn block" id="lidarscan">${ic('box')} Scan one room with LiDAR${floor ? ` (${esc(floor)} floor)` : ''}</button>` : ''}
+  <button class="btn block" id="lidarscan">${ic('box')} Scan one room with LiDAR${floor ? ` (${esc(floor)} floor)` : ''}</button>
+  <button class="btn block" id="capmodel">${ic('camera')} Capture a photo-real 3D model</button>
+  <p class="hint">Walk slowly round, about a metre from the walls, and point at every surface. The phone keeps photos as you go and lays them onto the LiDAR mesh. Room sizes still come from the LiDAR scans above.</p>` : ''}
   <button class="btn block" id="addscan">${ic('box')} Upload Polycam scan${floor ? ` for ${esc(floor)} floor` : ''}</button>
   <p class="hint">Scans stay on this phone. They're too big to sync and aren't in backups, so keep the originals in Polycam.</p>`;
 }
@@ -3758,6 +3760,7 @@ function bindScans(P, floor) {
   b.onclick = () => uploadScan(P, null, floor);
   const ls = document.getElementById('lidarscan'); if (ls) ls.onclick = () => lidarScan(P, null, floor);
   const lh = document.getElementById('lidarhouse'); if (lh) lh.onclick = () => lidarHouse(P, floor);
+  const cm = document.getElementById('capmodel'); if (cm) cm.onclick = () => captureModel(P, floor);
   document.querySelectorAll('[data-scprev]').forEach(x => x.onclick = async () => { const s = await db.get('scans', x.dataset.scprev).catch(() => null); try { await RoomScan()?.preview({ path: s?.nativePath }); } catch (e) { alert(e?.message || e); } });
   const get = id => db.get('scans', id).catch(() => null);
   document.querySelectorAll('[data-scread]').forEach(x => x.onclick = async () => { const s = await get(x.dataset.scread); if (s?.blob) readScanSizes(P, s, s.roomId); });
@@ -3931,6 +3934,21 @@ async function lidarScan(P, roomId, floor) {
   const s = { id: uid(), propertyId: P.p.id, roomId: roomId || null, floor: floor || null, name: `LiDAR scan ${dmy(new Date().toISOString())}.usdz`, blob: blob || new Blob([], { type: 'model/vnd.usdz+zip' }), nativePath: d.usdzPath, roomplan: { walls: d.walls, floor: d.floor, height: d.height, doors: d.doors, windows: d.windows, objects: d.objects, label: d.label }, created: new Date().toISOString() };
   try { await db.put('scans', s); } catch (e) { alert('Could not save the scan: ' + e.message); return; }
   return applyScanResult(P, s, res, { roomId, floor });
+}
+// Photo-real 3D model: the phone's LiDAR mesh with its own photos laid on. Kept for viewing only;
+// it doesn't change any room sizes (the RoomPlan scans and Polycam Room mode do that).
+async function captureModel(P, floor) {
+  const RS = RoomScan(); if (!RS) return;
+  const ok = await lidarOk(RS); if (!ok) return;
+  if (ok.model === false) { alert('A photo-real 3D model needs an iPhone or iPad Pro with a LiDAR sensor.'); return; }
+  let d;
+  try { d = await RS.captureModel(); } catch (e) { if (!/cancel/i.test(e?.code || e?.message || '')) alert('The capture stopped: ' + (e?.message || e)); return; }
+  const blob = d?.glbPath ? await fileBlob(d.glbPath) : null;
+  if (!blob?.size) { alert("The 3D model couldn't be saved. Try again."); return; }
+  const s = { id: uid(), propertyId: P.p.id, roomId: null, floor: floor || null, capture: true, name: `3D model ${dmy(new Date().toISOString())}${floor ? ` (${floor.toLowerCase()} floor)` : ''}.glb`, blob: new Blob([blob], { type: 'model/gltf-binary' }), created: new Date().toISOString(), meta: { triangles: +d.triangles || 0, photos: +d.photos || 0 } };
+  try { await db.put('scans', s); } catch (e) { alert('Could not save the 3D model: ' + e.message); return; }
+  location.hash = `#/p/${P.p.id}/scan/${s.id}`;
+  toast(`3D model saved: ${(s.blob.size / 1048576).toFixed(0)} MB, ${s.meta.photos} photo${s.meta.photos === 1 ? '' : 's'}`);
 }
 // Walk the whole house room after room; each storey lands on its own floor of the plan, starting at `floor`.
 const STOREYS = ['Basement', 'Ground', 'First', 'Second'];

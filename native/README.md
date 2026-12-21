@@ -3,6 +3,11 @@
 A thin iPhone app around the same web app, adding the in-app **LiDAR scanner** (Apple RoomPlan): one room
 at a time from a room screen, or the **whole house in one walk-through** (iOS 17+) from the Plan tab, with
 every room placed on the plan in its real position and upstairs rooms on the next floor.
+It can also **capture a photo-real 3D model**: the LiDAR mesh (ARKit scene reconstruction) with the
+camera's photos laid onto it, saved as a .glb that the app's own 3D viewer opens. Up to 150 photos are kept
+as you walk (only when the phone is steady and has moved on); each triangle of the mesh is coloured from the
+photo that saw it best, checked against that photo's LiDAR depth so walls don't take colour from the room
+behind. The model is for looking at; room sizes still come from the RoomPlan scans.
 The web app in the repo root is copied in at build time, so the iPhone app works offline and gets every
 web change on its next build. Sign in with the same account and your properties sync across.
 
@@ -72,6 +77,10 @@ Everything App Store Connect asks for before TestFlight and review. The privacy 
 > PRICE THE WORKS
 > Build a schedule of works from the rooms you surveyed, with quantities from the scan. Compare builders'
 > quotes line by line, track stage payments and keep receipts.
+>
+> PHOTO-REAL 3D MODEL
+> Walk round with the camera and Point Survey builds a 3D model from the LiDAR mesh with your photos laid
+> onto it, to look round the property again back at the desk.
 >
 > RUN THE NUMBERS
 > Purchase costs, stamp duty, refinance and rental yield in one deal view, with a clear go or no-go.

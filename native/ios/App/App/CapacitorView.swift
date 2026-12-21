@@ -5,6 +5,10 @@ import RoomPlan
 import QuickLook
 import simd
 import ARKit
+import RealityKit
+import CoreImage
+import Metal
+import ImageIO
 
 public struct CapacitorView: UIViewControllerRepresentable {
     public func makeUIViewController(context: Context) -> CAPBridgeViewController {
@@ -30,6 +34,8 @@ class PointSurveyViewController: CAPBridgeViewController {
 ///   scanHouse()   -> { rooms: [same shape as scanRoom, without usdzPath], usdzPath }
 ///                    one walk-through, room after room; all rooms share one coordinate space (iOS 17+)
 ///   preview({ path }) opens a saved .usdz in Apple's 3D/AR viewer
+///   captureModel() -> { glbPath, triangles, photos }   photo-real 3D model: the LiDAR mesh with the
+///                    camera's photos laid onto it, saved as a .glb the web app's 3D viewer opens
 @objc(RoomScanPlugin)
 public class RoomScanPlugin: CAPPlugin, CAPBridgedPlugin, QLPreviewControllerDataSource {
     public let identifier = "RoomScanPlugin"
@@ -39,13 +45,15 @@ public class RoomScanPlugin: CAPPlugin, CAPBridgedPlugin, QLPreviewControllerDat
         CAPPluginMethod(name: "scanRoom", returnType: CAPPluginReturnPromise),
         CAPPluginMethod(name: "scanHouse", returnType: CAPPluginReturnPromise),
         CAPPluginMethod(name: "preview", returnType: CAPPluginReturnPromise),
+        CAPPluginMethod(name: "captureModel", returnType: CAPPluginReturnPromise),
     ]
     private var previewURL: URL?
 
     @objc func isSupported(_ call: CAPPluginCall) {
         var multi = false
         if #available(iOS 17.0, *) { multi = true }
-        call.resolve(["supported": RoomCaptureSession.isSupported, "multiRoom": multi && RoomCaptureSession.isSupported])
+        call.resolve(["supported": RoomCaptureSession.isSupported, "multiRoom": multi && RoomCaptureSession.isSupported,
+                      "model": ARWorldTrackingConfiguration.supportsSceneReconstruction(.mesh)])
     }
 
     @objc func scanRoom(_ call: CAPPluginCall) { present(call, multi: false) }
@@ -82,6 +90,25 @@ public class RoomScanPlugin: CAPPlugin, CAPBridgedPlugin, QLPreviewControllerDat
         }
     }
 
+    @objc func captureModel(_ call: CAPPluginCall) {
+        guard ARWorldTrackingConfiguration.supportsSceneReconstruction(.mesh) else {
+            call.reject("This device has no LiDAR scanner.", "unsupported")
+            return
+        }
+        DispatchQueue.main.async {
+            let vc = MeshCaptureViewController()
+            vc.modalPresentationStyle = .fullScreen
+            vc.onFinish = { result in
+                switch result {
+                case .success(let out): call.resolve(out)
+                case .failure(let error):
+                    if case RoomScanError.cancelled = error { call.reject("cancelled", "cancelled") } else { call.reject(error.localizedDescription) }
+                }
+            }
+            self.bridge?.viewController?.present(vc, animated: true)
+        }
+    }
+
     @objc func preview(_ call: CAPPluginCall) {
         guard let path = call.getString("path"), FileManager.default.fileExists(atPath: path) else {
             call.reject("This scan's 3D file isn't on this phone any more.")
@@ -99,11 +126,11 @@ public class RoomScanPlugin: CAPPlugin, CAPBridgedPlugin, QLPreviewControllerDat
     public func numberOfPreviewItems(in controller: QLPreviewController) -> Int { previewURL == nil ? 0 : 1 }
     public func previewController(_ controller: QLPreviewController, previewItemAt index: Int) -> QLPreviewItem { previewURL! as NSURL }
 
-    private static func scanURL(_ kind: String) throws -> URL {
+    static func scanURL(_ kind: String, ext: String = "usdz") throws -> URL {
         // keep the 3D model with the app so it can be opened again later
         let dir = FileManager.default.urls(for: .documentDirectory, in: .userDomainMask)[0].appendingPathComponent("scans", isDirectory: true)
         try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
-        return dir.appendingPathComponent("\(kind)-\(Int(Date().timeIntervalSince1970)).usdz")
+        return dir.appendingPathComponent("\(kind)-\(Int(Date().timeIntervalSince1970)).\(ext)")
     }
 
     /// One room: its numbers plus its own 3D model. A house: every room's numbers plus one merged 3D model.
@@ -336,5 +363,424 @@ class RoomScanViewController: UIViewController, RoomCaptureViewDelegate, RoomCap
         guard !finished else { return }
         finished = true
         dismiss(animated: true) { self.onFinish?(result) }
+    }
+}
+
+// MARK: - Photo-real 3D model (LiDAR mesh + camera photos)
+
+/// One photo kept while walking round, with where the camera was, so it can be laid onto the mesh.
+struct CaptureFrame {
+    let file: URL
+    let transform: simd_float4x4      // camera to world
+    let intrinsics: simd_float3x3     // for the full camera image (res)
+    let res: SIMD2<Float>
+    let depth: [Float]                // LiDAR depth in metres, dw x dh, empty if the phone gives none
+    let dw: Int
+    let dh: Int
+}
+
+/// Full-screen capture: the live LiDAR mesh is drawn over the camera while the person walks round.
+/// A photo is kept each time the phone has moved or turned enough and is held steady.
+class MeshCaptureViewController: UIViewController, ARSessionDelegate {
+    var onFinish: ((Result<[String: Any], Error>) -> Void)?
+    static let maxFrames = 150
+    private var arView: ARView!
+    private var frames: [CaptureFrame] = []
+    private var lastPose: simd_float4x4?
+    private var lastTime: TimeInterval = 0
+    private var prevPose: simd_float4x4?
+    private var prevTime: TimeInterval = 0
+    private var busy = false
+    private var stopping = false
+    private var finished = false
+    private var started = false
+    private var taken = 0
+    private let queue = DispatchQueue(label: "uk.lettfolio.pointsurvey.capture")
+    private let ci = CIContext()
+    private let dir = FileManager.default.temporaryDirectory.appendingPathComponent("capture-\(UUID().uuidString)", isDirectory: true)
+    private let doneButton = UIButton(type: .system)
+    private let cancelButton = UIButton(type: .system)
+    private let hint = UILabel()
+    private let spinner = UIActivityIndicatorView(style: .large)
+
+    override func viewDidLoad() {
+        super.viewDidLoad()
+        view.backgroundColor = .black
+        arView = ARView(frame: view.bounds, cameraMode: .ar, automaticallyConfigureSession: false)
+        arView.autoresizingMask = [.flexibleWidth, .flexibleHeight]
+        arView.debugOptions.insert(.showSceneUnderstanding)
+        view.addSubview(arView)
+        for (b, t, f) in [(cancelButton, "Cancel", false), (doneButton, "Done", true)] {
+            b.setTitle(t, for: .normal)
+            b.titleLabel?.font = .systemFont(ofSize: 17, weight: .semibold)
+            b.setTitleColor(.white, for: .normal)
+            b.backgroundColor = f ? UIColor(red: 4 / 255, green: 120 / 255, blue: 87 / 255, alpha: 1) : UIColor.black.withAlphaComponent(0.45)
+            b.layer.cornerRadius = 20
+            b.contentEdgeInsets = UIEdgeInsets(top: 10, left: 18, bottom: 10, right: 18)
+        }
+        cancelButton.addTarget(self, action: #selector(cancelTapped), for: .touchUpInside)
+        doneButton.addTarget(self, action: #selector(doneTapped), for: .touchUpInside)
+        hint.textColor = .white
+        hint.font = .systemFont(ofSize: 15, weight: .medium)
+        hint.numberOfLines = 0
+        hint.textAlignment = .center
+        hint.backgroundColor = UIColor.black.withAlphaComponent(0.45)
+        hint.layer.cornerRadius = 12
+        hint.clipsToBounds = true
+        spinner.color = .white
+        spinner.hidesWhenStopped = true
+        updateHint()
+        for v in [cancelButton, doneButton, hint, spinner] as [UIView] { v.translatesAutoresizingMaskIntoConstraints = false; view.addSubview(v) }
+        let g = view.safeAreaLayoutGuide
+        NSLayoutConstraint.activate([
+            cancelButton.leadingAnchor.constraint(equalTo: g.leadingAnchor, constant: 16),
+            cancelButton.topAnchor.constraint(equalTo: g.topAnchor, constant: 8),
+            doneButton.trailingAnchor.constraint(equalTo: g.trailingAnchor, constant: -16),
+            doneButton.topAnchor.constraint(equalTo: g.topAnchor, constant: 8),
+            hint.leadingAnchor.constraint(equalTo: g.leadingAnchor, constant: 24),
+            hint.trailingAnchor.constraint(equalTo: g.trailingAnchor, constant: -24),
+            hint.bottomAnchor.constraint(equalTo: g.bottomAnchor, constant: -24),
+            hint.heightAnchor.constraint(greaterThanOrEqualToConstant: 52),
+            spinner.centerXAnchor.constraint(equalTo: view.centerXAnchor),
+            spinner.centerYAnchor.constraint(equalTo: view.centerYAnchor),
+        ])
+    }
+
+    override func viewDidAppear(_ animated: Bool) {
+        super.viewDidAppear(animated)
+        guard !started else { return }
+        started = true
+        try? FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        let config = ARWorldTrackingConfiguration()
+        config.sceneReconstruction = .mesh
+        if ARWorldTrackingConfiguration.supportsFrameSemantics(.sceneDepth) { config.frameSemantics.insert(.sceneDepth) }
+        arView.session.delegate = self
+        arView.session.run(config)
+    }
+
+    private func updateHint() {
+        if frames.count >= Self.maxFrames { hint.text = "That's plenty of photos. Tap Done to build the 3D model."; return }
+        hint.text = frames.isEmpty
+            ? "Walk slowly round the room, about a metre from the walls. Point at every wall, the floor and the ceiling."
+            : "\(frames.count) photos. Keep walking slowly and hold the phone steady. Tap Done when every surface is covered."
+    }
+
+    private static func moved(_ a: simd_float4x4, _ b: simd_float4x4) -> Float {
+        simd_length(SIMD3(a.columns.3.x - b.columns.3.x, a.columns.3.y - b.columns.3.y, a.columns.3.z - b.columns.3.z))
+    }
+    private static func turned(_ a: simd_float4x4, _ b: simd_float4x4) -> Float {
+        let fa = simd_normalize(SIMD3(a.columns.2.x, a.columns.2.y, a.columns.2.z)), fb = simd_normalize(SIMD3(b.columns.2.x, b.columns.2.y, b.columns.2.z))
+        return acos(max(-1, min(1, simd_dot(fa, fb))))
+    }
+
+    func session(_ session: ARSession, didUpdate frame: ARFrame) {
+        guard !stopping, case .normal = frame.camera.trackingState else { prevPose = nil; return }
+        let t = frame.camera.transform, now = frame.timestamp
+        defer { prevPose = t; prevTime = now }
+        // skip blurred photos: the phone moving or turning fast
+        if let p = prevPose, now - prevTime > 0.001 {
+            let dt = Float(now - prevTime)
+            if Self.turned(p, t) / dt > 0.7 || Self.moved(p, t) / dt > 0.5 { return }
+        }
+        if busy || frames.count >= Self.maxFrames { return }
+        if let l = lastPose, now - lastTime < 0.4 || (Self.moved(l, t) < 0.25 && Self.turned(l, t) < 0.3) { return }
+        busy = true
+        lastPose = t
+        lastTime = now
+        var depth: [Float] = [], dw = 0, dh = 0
+        if let d = frame.sceneDepth?.depthMap {
+            CVPixelBufferLockBaseAddress(d, .readOnly)
+            dw = CVPixelBufferGetWidth(d); dh = CVPixelBufferGetHeight(d)
+            let row = CVPixelBufferGetBytesPerRow(d)
+            if let base = CVPixelBufferGetBaseAddress(d) {
+                depth = [Float](repeating: 0, count: dw * dh)
+                for y in 0..<dh {
+                    let line = base.advanced(by: y * row).assumingMemoryBound(to: Float32.self)
+                    for x in 0..<dw { depth[y * dw + x] = line[x] }
+                }
+            }
+            CVPixelBufferUnlockBaseAddress(d, .readOnly)
+        }
+        let buf = frame.capturedImage, k = frame.camera.intrinsics
+        let res = SIMD2(Float(frame.camera.imageResolution.width), Float(frame.camera.imageResolution.height))
+        taken += 1
+        let url = dir.appendingPathComponent("f\(taken).jpg")
+        queue.async { [weak self] in
+            guard let self = self else { return }
+            // 75% of the camera's size keeps the model small enough for the phone's 3D viewer
+            let img = CIImage(cvPixelBuffer: buf).transformed(by: CGAffineTransform(scaleX: 0.75, y: 0.75))
+            let opts = [CIImageRepresentationOption(rawValue: kCGImageDestinationLossyCompressionQuality as String): 0.75]
+            var ok = false
+            if let cs = CGColorSpace(name: CGColorSpace.sRGB), let data = self.ci.jpegRepresentation(of: img, colorSpace: cs, options: opts) {
+                ok = (try? data.write(to: url)) != nil
+            }
+            DispatchQueue.main.async {
+                self.busy = false
+                guard ok, !self.stopping else { return }
+                self.frames.append(CaptureFrame(file: url, transform: t, intrinsics: k, res: res, depth: depth, dw: dw, dh: dh))
+                self.updateHint()
+            }
+        }
+    }
+
+    @objc private func cancelTapped() {
+        stopping = true
+        arView.session.pause()
+        try? FileManager.default.removeItem(at: dir)
+        finish(.failure(RoomScanError.cancelled))
+    }
+
+    @objc private func doneTapped() {
+        if frames.count < 3 { hint.text = "Not enough yet. Walk slowly round the room, pointing at every wall."; return }
+        stopping = true
+        let anchors = arView.session.currentFrame?.anchors.compactMap { $0 as? ARMeshAnchor } ?? []
+        arView.session.pause()
+        doneButton.isEnabled = false
+        cancelButton.isEnabled = false
+        spinner.startAnimating()
+        hint.text = "Building the 3D model. This can take a minute."
+        let dir = self.dir
+        // wait for the last photo to be written, then build away from the screen's thread
+        queue.async {
+            DispatchQueue.main.async {
+                let frames = self.frames
+                DispatchQueue.global(qos: .userInitiated).async {
+                    let result: Result<[String: Any], Error>
+                    do { result = .success(try MeshModelBuilder.build(anchors: anchors, frames: frames)) } catch { result = .failure(error) }
+                    try? FileManager.default.removeItem(at: dir)
+                    DispatchQueue.main.async { self.spinner.stopAnimating(); self.finish(result) }
+                }
+            }
+        }
+    }
+
+    private func finish(_ result: Result<[String: Any], Error>) {
+        guard !finished else { return }
+        finished = true
+        dismiss(animated: true) { self.onFinish?(result) }
+    }
+}
+
+enum MeshModelError: LocalizedError {
+    case empty
+    var errorDescription: String? { "The scan didn't pick up any surfaces. Try again, walking slowly with the room well lit." }
+}
+
+/// Lays the photos onto the LiDAR mesh and writes a .glb.
+/// Each triangle takes its colour from the photo that saw it best: square on, close, near the middle
+/// of the picture and not hidden behind something (checked with that photo's LiDAR depth).
+/// Neighbouring triangles are nudged to use the same photo, which hides most seams.
+/// The photos themselves become the textures, so there is no resampling and no loss of detail.
+enum MeshModelBuilder {
+    struct Cam {
+        let inv: simd_float4x4, pos: SIMD3<Float>, fx: Float, fy: Float, cx: Float, cy: Float, w: Float, h: Float
+        let depth: [Float], dw: Int, dh: Int
+        init(_ f: CaptureFrame) {
+            inv = simd_inverse(f.transform)
+            pos = SIMD3(f.transform.columns.3.x, f.transform.columns.3.y, f.transform.columns.3.z)
+            fx = f.intrinsics.columns.0.x; fy = f.intrinsics.columns.1.y; cx = f.intrinsics.columns.2.x; cy = f.intrinsics.columns.2.y
+            w = f.res.x; h = f.res.y; depth = f.depth; dw = f.dw; dh = f.dh
+        }
+        /// pixel position in the full camera image and distance in front of the camera, or nil if behind it
+        func project(_ p: SIMD3<Float>) -> (u: Float, v: Float, z: Float)? {
+            let c = inv * SIMD4(p, 1)
+            let z = -c.z
+            if z < 0.05 { return nil }
+            return (cx + fx * c.x / z, cy - fy * c.y / z, z)
+        }
+        func inside(_ q: (u: Float, v: Float, z: Float), margin: Float) -> Bool {
+            q.u >= margin && q.v >= margin && q.u <= w - margin && q.v <= h - margin
+        }
+        func hidden(_ q: (u: Float, v: Float, z: Float)) -> Bool {
+            guard dw > 0, dh > 0, depth.count == dw * dh else { return false }
+            let x = min(dw - 1, max(0, Int(q.u / w * Float(dw)))), y = min(dh - 1, max(0, Int(q.v / h * Float(dh))))
+            let d = depth[y * dw + x]
+            return d > 0 && q.z > d + 0.08 + 0.03 * q.z
+        }
+    }
+
+    static func build(anchors: [ARMeshAnchor], frames: [CaptureFrame]) throws -> [String: Any] {
+        // 1. the whole mesh in world coordinates
+        var pts: [SIMD3<Float>] = []
+        var tris: [UInt32] = []
+        for a in anchors {
+            let g = a.geometry, base = UInt32(pts.count)
+            let vs = g.vertices, vp = vs.buffer.contents().advanced(by: vs.offset)
+            for i in 0..<vs.count {
+                let f = vp.advanced(by: i * vs.stride).assumingMemoryBound(to: Float.self)
+                let w = a.transform * SIMD4(f[0], f[1], f[2], 1)
+                pts.append(SIMD3(w.x, w.y, w.z))
+            }
+            let fs = g.faces, fp = fs.buffer.contents(), n = fs.indexCountPerPrimitive
+            guard n == 3 else { continue }
+            for i in 0..<(fs.count * 3) {
+                let idx: UInt32 = fs.bytesPerIndex == 2
+                    ? UInt32(fp.advanced(by: i * 2).assumingMemoryBound(to: UInt16.self).pointee)
+                    : fp.advanced(by: i * 4).assumingMemoryBound(to: UInt32.self).pointee
+                tris.append(base + idx)
+            }
+        }
+        let nt = tris.count / 3
+        if nt == 0 { throw MeshModelError.empty }
+        let cams = frames.map(Cam.init)
+
+        // 2. the best three photos for each triangle
+        let K = 3
+        var cand = [Int32](repeating: -1, count: nt * K), score = [Float](repeating: 0, count: nt * K)
+        for t in 0..<nt {
+            let a = pts[Int(tris[t * 3])], b = pts[Int(tris[t * 3 + 1])], c = pts[Int(tris[t * 3 + 2])]
+            let cr = simd_cross(b - a, c - a), area = simd_length(cr)
+            if area < 1e-9 { continue }
+            let nrm = cr / area, mid = (a + b + c) / 3
+            for (ci, cam) in cams.enumerated() {
+                let to = cam.pos - mid, d = simd_length(to)
+                if d < 0.15 || d > 6 { continue }
+                let facing = abs(simd_dot(nrm, to / d))
+                if facing < 0.2 { continue }
+                guard let q = cam.project(mid), cam.inside(q, margin: 8) else { continue }
+                if cam.hidden(q) { continue }
+                guard let qa = cam.project(a), let qb = cam.project(b), let qc = cam.project(c),
+                      cam.inside(qa, margin: 1), cam.inside(qb, margin: 1), cam.inside(qc, margin: 1) else { continue }
+                let r = min(1, hypot((q.u - cam.cx) / cam.w, (q.v - cam.cy) / cam.h) * 2)
+                let s = facing * (1 - 0.4 * r) / (0.5 + d)
+                // keep the top K, best first
+                var j = K - 1
+                if s <= score[t * K + j] && cand[t * K + j] >= 0 { continue }
+                while j > 0 && (cand[t * K + j - 1] < 0 || score[t * K + j - 1] < s) {
+                    cand[t * K + j] = cand[t * K + j - 1]; score[t * K + j] = score[t * K + j - 1]; j -= 1
+                }
+                cand[t * K + j] = Int32(ci); score[t * K + j] = s
+            }
+        }
+
+        // 3. smooth: triangles that share a corner prefer the same photo, if it saw them nearly as well
+        var choice = (0..<nt).map { cand[$0 * K] }
+        var start = [Int](repeating: 0, count: pts.count + 1)
+        for v in tris { start[Int(v) + 1] += 1 }
+        for i in 0..<pts.count { start[i + 1] += start[i] }
+        var fill = start, adj = [Int32](repeating: 0, count: tris.count)
+        for (i, v) in tris.enumerated() { adj[fill[Int(v)]] = Int32(i / 3); fill[Int(v)] += 1 }
+        for _ in 0..<2 {
+            var next = choice
+            for t in 0..<nt where cand[t * K] >= 0 {
+                var votes = [Int32: Int](), total = 0
+                for k in 0..<3 {
+                    let v = Int(tris[t * 3 + k])
+                    for e in start[v]..<start[v + 1] { let o = Int(adj[e]); if o != t, choice[o] >= 0 { votes[choice[o], default: 0] += 1; total += 1 } }
+                }
+                var best = choice[t], bestV: Float = -1
+                for j in 0..<K where cand[t * K + j] >= 0 {
+                    let c = cand[t * K + j], share = total > 0 ? Float(votes[c] ?? 0) / Float(total) : 0
+                    let v = score[t * K + j] * (0.6 + 0.8 * share)
+                    if v > bestV { bestV = v; best = c }
+                }
+                next[t] = best
+            }
+            choice = next
+        }
+
+        // 4. one part per photo, with each corner's place in that photo as its texture coordinate
+        var groups = [Int32: [Int]]()
+        for t in 0..<nt { groups[choice[t], default: []].append(t) }
+        let glb = GLBWriter()
+        var prims: [[String: Any]] = [], materials: [[String: Any]] = [], textures: [[String: Any]] = [], images: [[String: Any]] = []
+        var used = 0
+        for key in groups.keys.sorted() {
+            let list = groups[key]!
+            var local = [UInt32: UInt32](), pos: [Float] = [], uv: [Float] = [], idx: [UInt32] = []
+            let cam: Cam? = key >= 0 ? cams[Int(key)] : nil
+            for t in list {
+                for k in 0..<3 {
+                    let gv = tris[t * 3 + k]
+                    if let l = local[gv] { idx.append(l); continue }
+                    let p = pts[Int(gv)], l = UInt32(pos.count / 3)
+                    local[gv] = l; idx.append(l)
+                    pos += [p.x, p.y, p.z]
+                    if let cam = cam, let q = cam.project(p) { uv += [q.u / cam.w, q.v / cam.h] } else { uv += [0, 0] }
+                }
+            }
+            var attrs: [String: Any] = ["POSITION": glb.floats(pos, type: "VEC3", target: 34962, bounds: true)]
+            var mat: [String: Any] = ["doubleSided": true, "extensions": ["KHR_materials_unlit": [String: Any]()]]
+            if let _ = cam, let jpg = try? Data(contentsOf: frames[Int(key)].file) {
+                attrs["TEXCOORD_0"] = glb.floats(uv, type: "VEC2", target: 34962, bounds: false)
+                images.append(["bufferView": glb.view(jpg, target: nil), "mimeType": "image/jpeg"])
+                textures.append(["source": images.count - 1, "sampler": 0])
+                mat["pbrMetallicRoughness"] = ["baseColorTexture": ["index": textures.count - 1], "metallicFactor": 0, "roughnessFactor": 1]
+                used += 1
+            } else {
+                // seen by no photo: plain grey
+                mat["pbrMetallicRoughness"] = ["baseColorFactor": [0.72, 0.72, 0.72, 1], "metallicFactor": 0, "roughnessFactor": 1]
+            }
+            materials.append(mat)
+            prims.append(["attributes": attrs, "indices": glb.uints(idx), "material": materials.count - 1])
+        }
+        var json: [String: Any] = [
+            "asset": ["version": "2.0", "generator": "Point Survey 3D capture"],
+            "scene": 0, "scenes": [["nodes": [0]]],
+            "nodes": [["mesh": 0, "name": "3D capture"]],
+            "meshes": [["name": "3D capture", "primitives": prims]],
+            "materials": materials,
+            "extensionsUsed": ["KHR_materials_unlit"],
+        ]
+        if !images.isEmpty {
+            json["images"] = images; json["textures"] = textures
+            json["samplers"] = [["magFilter": 9729, "minFilter": 9987, "wrapS": 33071, "wrapT": 33071]]
+        }
+        let url = try RoomScanPlugin.scanURL("model", ext: "glb")
+        try glb.write(json: json, to: url)
+        return ["glbPath": url.path, "triangles": nt, "photos": used]
+    }
+}
+
+/// Minimal binary glTF (.glb) writer: one buffer, packed views, accessors.
+final class GLBWriter {
+    private var bin = Data()
+    private var views: [[String: Any]] = []
+    private var accessors: [[String: Any]] = []
+
+    private func pad() { while bin.count % 4 != 0 { bin.append(0) } }
+
+    func view(_ d: Data, target: Int?) -> Int {
+        pad()
+        var v: [String: Any] = ["buffer": 0, "byteOffset": bin.count, "byteLength": d.count]
+        if let target = target { v["target"] = target }
+        bin.append(d)
+        views.append(v)
+        return views.count - 1
+    }
+
+    func floats(_ a: [Float], type: String, target: Int, bounds: Bool) -> Int {
+        let n = type == "VEC3" ? 3 : 2
+        let d = a.withUnsafeBufferPointer { Data(buffer: $0) }
+        var acc: [String: Any] = ["bufferView": view(d, target: target), "componentType": 5126, "count": a.count / n, "type": type]
+        if bounds, a.count >= n {
+            var lo = [Float](repeating: .greatestFiniteMagnitude, count: n), hi = [Float](repeating: -.greatestFiniteMagnitude, count: n)
+            for (i, x) in a.enumerated() { lo[i % n] = min(lo[i % n], x); hi[i % n] = max(hi[i % n], x) }
+            acc["min"] = lo; acc["max"] = hi
+        }
+        accessors.append(acc)
+        return accessors.count - 1
+    }
+
+    func uints(_ a: [UInt32]) -> Int {
+        let d = a.withUnsafeBufferPointer { Data(buffer: $0) }
+        accessors.append(["bufferView": view(d, target: 34963), "componentType": 5125, "count": a.count, "type": "SCALAR"])
+        return accessors.count - 1
+    }
+
+    func write(json j: [String: Any], to url: URL) throws {
+        pad()
+        var json = j
+        json["buffers"] = [["byteLength": bin.count]]
+        json["bufferViews"] = views
+        json["accessors"] = accessors
+        var jd = try JSONSerialization.data(withJSONObject: json)
+        while jd.count % 4 != 0 { jd.append(0x20) }
+        var out = Data()
+        func u32(_ v: UInt32) { var x = v.littleEndian; withUnsafeBytes(of: &x) { out.append(contentsOf: $0) } }
+        u32(0x46546C67); u32(2); u32(UInt32(12 + 8 + jd.count + 8 + bin.count))
+        u32(UInt32(jd.count)); u32(0x4E4F534A); out.append(jd)
+        u32(UInt32(bin.count)); u32(0x004E4942); out.append(bin)
+        try out.write(to: url)
     }
 }
