@@ -146,8 +146,8 @@ const near = (a, b, t = .03) => Math.abs(a - b) <= t;
 
   // ---- ACC2-6: portfolio net cash
   await part('portfolio', async () => { const let1 = { status: 'let', price: 92000, tenancy: { rent: 1000, docs: {} } }, A = await solo({ ...let1, deal: {} }); await A.put('properties', prop({ ...let1, id: 'p2', address: 'Two', deal: { gdv: 160000 } })); await A.pg.evaluate(() => localStorage.setItem('ps-homeview', 'numbers')); await A.go2('');
-    const t = await A.text('.stats'), net = await A.pg.locator('.pfrow[href*="p2"]').innerText(); const m = t.match(/£([\d,]+) net cash a month, leaving out 1 without an end value/); ok('net cash a month leaves out a let with no end value, and says so', m && net.replace(/\s+/g, ' ').includes(`£${m[1]} net a month`), [t, net]);
-    await A.patch('properties', 'p1', { refi: { loan: 100000, rate: 6 } }); await A.go2(''); ok('a real mortgage is enough without an end value', /net cash a month(?!, leaving)/.test(await A.text('.stats')) && /£[\d,]+ net a month/.test((await A.pg.locator('.pfrow[href*="p1"]').innerText()).replace(/\s+/g, ' ')), await A.text('.stats')); return A; });
+    const t = await A.text('.stats:not(#pftot)'), net = await A.pg.locator('.pfrow[href*="p2"]').innerText(); const m = t.match(/£([\d,]+) net cash a month, leaving out 1 without an end value/); ok('net cash a month leaves out a let with no end value, and says so', m && net.replace(/\s+/g, ' ').includes(`£${m[1]} net a month`), [t, net]);
+    await A.patch('properties', 'p1', { refi: { loan: 100000, rate: 6 } }); await A.go2(''); ok('a real mortgage is enough without an end value', /net cash a month(?!, leaving)/.test(await A.text('.stats:not(#pftot)')) && /£[\d,]+ net a month/.test((await A.pg.locator('.pfrow[href*="p1"]').innerText()).replace(/\s+/g, ' ')), await A.text('.stats:not(#pftot)')); return A; });
 
   // ---- ACC2-15: typing slips
   await part('typed sizes', async () => { const A = await solo(); const want = [['3 65', 3.65], ['3m 65', 3.65], ['3m65', 3.65], ['3.65', 3.65], ['3,65', 3.65], ['3.65 m', 3.65], ['3.', 3], ['3 6', 1.07], ['12-2', 0], ['3.65 x 3', 0], ['3.6 or so', 0], ['365cm', 0]];
