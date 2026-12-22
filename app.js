@@ -4107,11 +4107,13 @@ async function applyScanResult(P, s, res, { roomId = null, floor = null, silent 
   await db.put('scans', s).catch(() => {});
   routeState.floor = floor; scheduleSync(9000); // hold the upload while Undo is on screen
   const undo = async () => {
-    for (const id of created) await db.del('rooms', id);
-    for (const b of before) await db.put('rooms', b);
     s.links = []; s.roomId = null; await db.put('scans', s).catch(() => {});
+    for (const id of created) await db.del('rooms', id).catch(() => {});
+    for (const b of before) await db.put('rooms', b).catch(() => {});
   };
   if (silent) return { undo, updated: pairs.length - created.length, added: created.length, failed, skipped };
+  // a save that failed part-way is put back as it was: the scan isn't linked and nothing claims it worked
+  if (failed) { await undo(); render(); return; }
   render();
   const one = res.single || fixed ? (await db.get('rooms', ids[0]).catch(() => null))?.name || 'the room' : '';
   toast(one ? `Sizes added to ${one}` : `Scan linked: ${pairs.length - created.length} room${pairs.length - created.length === 1 ? '' : 's'} updated, ${created.length} added${skipped ? `, ${skipped} small bit${skipped === 1 ? '' : 's'} left out` : ''}`, { label: 'Undo', fn: async () => { await undo(); render(); } });
