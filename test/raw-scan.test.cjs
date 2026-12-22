@@ -52,8 +52,12 @@ let b;
   await pg.goto(U); await pg.click('#demo'); await pg.waitForFunction(() => location.hash.includes('/p/')); await pg.waitForTimeout(1500);
   const pid = await pg.evaluate(() => location.hash.split('/')[2]);
   // upstairs keeps only the two bedrooms, so the small bit of landing floor matches no room
-  await pg.evaluate(async () => { const db = await new Promise(r => { const q = indexedDB.open('point-survey'); q.onsuccess = () => r(q.result); }); const all = await new Promise(r => { const q = db.transaction('rooms').objectStore('rooms').getAll(); q.onsuccess = () => r(q.result); });
-    await new Promise(r => { const tx = db.transaction('rooms', 'readwrite'); for (const x of all) if (x.floor === 'First' && !/^Bedroom/.test(x.name)) tx.objectStore('rooms').delete(x.id); tx.oncomplete = r; }); });
+  const gone = await pg.evaluate(async pid => { const db = await new Promise((r, j) => { const q = indexedDB.open('point-survey'); q.onsuccess = () => r(q.result); q.onerror = () => j(q.error); });
+    const all = await new Promise((r, j) => { const q = db.transaction('rooms').objectStore('rooms').getAll(); q.onsuccess = () => r(q.result); q.onerror = () => j(q.error); });
+    const del = all.filter(x => x.propertyId === pid && x.floor === 'First' && !/^Bedroom/.test(x.name));
+    await new Promise((r, j) => { const tx = db.transaction('rooms', 'readwrite'); for (const x of del) tx.objectStore('rooms').delete(x.id); tx.oncomplete = r; tx.onerror = tx.onabort = () => j(tx.error); });
+    return del.length; }, pid);
+  if (!gone) throw new Error('setup: no upstairs rooms to clear');
   await pg.goto(`${U}#/p/${pid}/plan`); await pg.reload(); await pg.waitForSelector('#addscan');
   const [fc] = await Promise.all([pg.waitForEvent('filechooser'), pg.click('#addscan')]); await fc.setFiles(file);
   await pg.waitForSelector('.toast.act', { timeout: 30000 });

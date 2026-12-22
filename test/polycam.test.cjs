@@ -64,6 +64,15 @@ let b;
   await pg.goto(`${U}#/p/${pid}/3d`); await pg.waitForTimeout(2500);
   ok('3D view builds with the scanned door and window as gaps', await pg.locator('canvas').count() >= 1 && !errs.length, errs);
   if (process.env.SHOT3D) { await pg.click('#v3walls'); await pg.click('#v3f [data-f="Ground"]').catch(() => {}); await pg.waitForTimeout(900); await pg.screenshot({ path: process.env.SHOT3D }); }
+  // a save that fails part-way leaves the room as it was, the scan unlinked, and no "Sizes added" message
+  await pg.goto(`${U}#/p/${pid}/rooms`); await pg.waitForTimeout(700); await pg.locator('a[href*="/r/"]').nth(1).click(); await pg.waitForTimeout(700);
+  const len0 = await v('length'), dlg = [];
+  pg.removeAllListeners('dialog'); pg.on('dialog', d => { dlg.push(d.message()); d.dismiss(); });
+  await pg.evaluate(() => { const put = IDBObjectStore.prototype.put; IDBObjectStore.prototype.put = function (...a) { if (this.name === 'rooms') throw new Error('disk full'); return put.apply(this, a); }; });
+  const [fc2] = await Promise.all([pg.waitForEvent('filechooser'), pg.click('#polyroom')]); await fc2.setFiles(file); await pg.waitForTimeout(3000);
+  const t2 = await pg.locator('.toast').allInnerTexts();
+  const links = await pg.evaluate(async () => { const db = await new Promise(r => { const q = indexedDB.open('point-survey'); q.onsuccess = () => r(q.result); }); return new Promise(r => { const q = db.transaction('scans').objectStore('scans').getAll(); q.onsuccess = () => r(q.result.map(x => (x.links || []).length)); }); });
+  ok('failed save: told so, room unchanged, scan not linked, no success message', dlg.some(m => /Could not save/.test(m)) && (await v('length')) === len0 && !t2.some(x => /Sizes added|Scan linked/.test(x)) && links.filter(n => n).length === 1, { dlg, len0, now: await v('length'), t2, links });
   ok('no page errors', !errs.length, errs);
   await b.close(); process.exit(fails ? 1 : 0);
 })().catch(async e => { console.log('FAIL  crashed: ' + e.message); await b?.close(); process.exit(1); });
