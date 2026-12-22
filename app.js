@@ -1377,6 +1377,11 @@ function scanShape(r, w, h) {
   const pts = Array.isArray(S.shape) && S.shape.length >= 3 && S.shape.every(p => Array.isArray(p) && isFinite(+p[0]) && isFinite(+p[1])) ? S.shape.map(p => `${n(p[0])},${n(p[1])}`).join(' ') : null;
   return pts ? `<rect class="hit" width="${w}" height="${h}"/><polygon points="${pts}"/>${lines(S.doors, 'pdoor')}${lines(S.windows, 'pwin')}` : `<rect width="${w}" height="${h}"/>${lines(S.doors, 'pdoor')}${lines(S.windows, 'pwin')}`;
 }
+// a scan turned a quarter with its room (w: the room's new length, its old width), so its shape, openings and quantities still count
+function turnScan(S, w) {
+  const f = (x, y) => [Math.round((w - y) * 1000) / 1000, +x], seg = a => Array.isArray(a) ? a.map(s => Array.isArray(s) && s.length === 4 ? [...f(s[0], s[1]), ...f(s[2], s[3])] : s) : a;
+  return { ...S, L: S.W, W: S.L, shape: Array.isArray(S.shape) ? S.shape.map(p => Array.isArray(p) ? f(p[0], p[1]) : p) : S.shape, doors: seg(S.doors), windows: seg(S.windows) };
+}
 function planSvg(rooms, { interactive = false, sel = null } = {}) {
   let maxX = 6, maxY = 6;
   const at = v => Number.isFinite(+v) ? +v : 0; // positions go straight into the drawing, so only a number ever gets through
@@ -1438,7 +1443,7 @@ async function tabPlan(P, el) {
   bindViewer(P);
   scansHtml(P, floor).then(h => { const el = document.getElementById('scans'); if (el && el.isConnected) { el.innerHTML = h; bindScans(P, floor); } }).catch(() => {});
   const rot = document.getElementById('rot');
-  if (rot) rot.onclick = async () => { const r = rooms.find(x => x.id === sel); [r.length, r.width] = [r.width, r.length]; await saveRec('rooms', r); render(); };
+  if (rot) rot.onclick = async () => { const r = rooms.find(x => x.id === sel); const S = scanOf(r); [r.length, r.width] = [r.width, r.length]; if (S) r.scan = turnScan(S, dims(r).L); await saveRec('rooms', r); render(); };
   const svg = el.querySelector('svg.plan'); if (!svg) return;
   let drag = null;
   const pt = e => { const p = svg.createSVGPoint(); p.x = e.clientX; p.y = e.clientY; return p.matrixTransform(svg.getScreenCTM().inverse()); };
@@ -4010,7 +4015,7 @@ async function scansHtml(P, floor) {
   <p class="hint">Walk room to room: tap Room done in each, then Next room. Every room lands on the plan in its real place, and upstairs goes on the next floor up.</p>
   <button class="btn block" id="lidarscan">${ic('box')} Scan one room with LiDAR${floor ? ` (${esc(floor)} floor)` : ''}</button>
   <button class="btn block" id="capmodel">${ic('camera')} Capture a photo-real 3D model</button>
-  <p class="hint">Walk slowly round, about a metre from the walls, and point at every surface. The phone keeps photos as you go and lays them onto the LiDAR mesh. Room sizes still come from the LiDAR scans above.</p>` : ''}
+  <p class="hint">Walk slowly round, about a metre from the walls, and point at every surface. The phone keeps photos as you go and lays them onto the LiDAR mesh. It also reads the room sizes it can see and shows them to you before anything changes.</p>` : ''}
   <button class="btn block" id="addscan">${ic('box')} Upload Polycam scan${floor ? ` for ${esc(floor)} floor` : ''}</button>
   <p class="hint">Scans stay on this phone. They're too big to sync and aren't in backups, so keep the originals in Polycam.</p>`;
 }
@@ -4194,8 +4199,8 @@ async function lidarScan(P, roomId, floor) {
   try { await db.put('scans', s); } catch (e) { alert('Could not save the scan: ' + e.message); return; }
   return reviewAndApply(P, s, res, { roomId, floor, native: true });
 }
-// Photo-real 3D model: the phone's LiDAR mesh with its own photos laid on. Kept for viewing only;
-// it doesn't change any room sizes (the RoomPlan scans and Polycam Room mode do that).
+// Photo-real 3D model: the phone's LiDAR mesh with its own photos laid on. Kept for viewing, and measured like any raw mesh:
+// the sizes it shows go through the review sheet.
 async function captureModel(P, floor) {
   const RS = RoomScan(); if (!RS) return;
   const ok = await lidarOk(RS); if (!ok) return;
@@ -4306,27 +4311,29 @@ function matchScan(P, s, res, { roomId = null, floor = null } = {}) {
   const rows = pairs.map(([i, r0]) => {
     const sc = res.rooms[i], area = sc.irregular ? sc.area : sc.L * sc.W;
     if (!r0) { n++; const ty = sc.type || (aspectOf(sc) > 2.2 && sc.W < 1.6 ? 'hall' : 'other'), tn = { bedroom: 'Bedroom', kitchen: 'Kitchen', living: 'Living room', bathroom: 'Bathroom', hall: 'Hall' }[ty];
-      return { sc, r0, area, type: ty, name: tn ? `${tn} (scanned)` : res.single ? 'Scanned room' : `Scanned room ${n}`, on: true }; }
+      return { sc, r0, area, type: ty, name: tn ? `${tn} (scanned)` : res.single ? 'Scanned room' : `Scanned room ${n}`, on: !sc.open }; }
     // a size confirmed on site, or one the scan disagrees with by more than 15%, is only replaced by a yes
     const d = dims(r0), off = (x, y) => Math.abs(x - y) / y, ok = d.has && !!r0.sizeOk;
     const far = d.has && (off(area, d.floor) > .15 || (d.lw && (off(sc.L, Math.max(d.L, d.W)) > .15 || off(sc.W, Math.min(d.L, d.W)) > .15)));
-    return { sc, r0, area, d, name: r0.name, ok, far, on: !ok && !far };
+    return { sc, r0, area, d, name: r0.name, ok, far, on: !ok && !far && !sc.open };
   });
   const ord = x => x.r0 ? P.rooms.indexOf(x.r0) : Infinity; rows.sort((a, b) => ord(a) === ord(b) ? 0 : ord(a) - ord(b)); // in the order of the rooms list, new ones last
   return { res, fixed, floor, pool, rows, left };
 }
 // "You have / Scan says", room by room, with a tick for each. Resolves true once confirmed (the ticks are left on the rows), false if closed.
 // native: an in-app scan, whose sizes can't be read again from the saved file, so leaving is confirmed first.
+const okHeight = h => h > 1.8 && h < 5; // the only heights a scan may write
 function reviewScan(plans, native = false) {
   const all = plans.flatMap(p => p.rows), left = plans.flatMap(p => p.left), sized = left.filter(Boolean), pct = (x, y) => Math.round(Math.abs(x - y) / y * 100);
   const row = (x, i) => { const { sc, d } = x, p = d?.has ? pct(x.area, d.floor) : 0;
-    const why = [x.ok && 'You confirmed this size', x.far && (p > 15 ? `The scan is ${p}% ${x.area > d.floor ? 'bigger' : 'smaller'}` : 'The length or width is more than 15% different')].filter(Boolean).join('. ');
+    const why = [x.ok && 'You confirmed this size', x.far && (p > 15 ? `The scan is ${p}% ${x.area > d.floor ? 'bigger' : 'smaller'}` : 'The length or width is more than 15% different'), sc.open && 'One side has no wall in the scan: it may be only part of the room'].filter(Boolean).join('. ');
     return `<label class="srow"><input type="checkbox" data-sr="${i}" ${x.on ? 'checked' : ''}><span class="srb"><b>${esc(x.name)}</b>${x.r0 ? '' : ' <span class="tag ok">New room</span>'}${sc.two ? ' <span class="tag warn">May be two rooms</span>' : ''}
-      <span class="srv"><span>You have</span><span>${d?.has ? sizeTxt(d) : x.r0 ? 'no size yet' : 'not in your list'}</span><span>Scan says</span><span><b>${f2(sc.L)} × ${f2(sc.W)} m · ${f1(x.area)} m²</b></span></span>
+      <span class="srv"><span>You have</span><span>${d?.has ? sizeTxt(d) : x.r0 ? 'no size yet' : 'not in your list'}</span><span>Scan says</span><span><b>${f2(sc.L)} × ${f2(sc.W)} m · ${f1(x.area)} m²</b></span><span>Height</span><span>${okHeight(sc.H) ? `<b>${f2(sc.H)} m</b>${d?.has ? `, you have ${f2(d.H)} m` : ''}` : 'not read, so yours is kept'}</span></span>
       ${sc.two ? '<small class="warn">Over 20 m² or 6.5 m long. Check it isn\'t two rooms joined by an opening.</small>' : ''}${why ? `<small class="warn">${why}${x.on ? '' : ', so it\'s not ticked'}.</small>` : ''}</span></label>`; };
   let i = 0;
   const m = modal(`<h3>Check the scan sizes</h3><p class="hint">Nothing is saved yet. Ticked rooms take the scan's size. Rooms you leave unticked keep theirs.</p>
     ${plans.some(p => p.res.low) ? '<div class="callout a">This scan shows little of the walls above the doors, so rooms joined by a wide opening may have been read as one. Next time, point the phone at the tops of the walls too.</div>' : ''}
+    ${plans.some(p => p.res.unread) ? '<div class="callout a">This scan shows another floor level that couldn\'t be measured. The sizes below are for one floor only. Scan the other floor on its own.</div>' : plans.length === 1 && plans[0].res.storeys ? '<div class="callout a">This scan covers more than one floor. The size below is from the lowest one. To use every floor, upload it on the Plan tab.</div>' : ''}
     ${all.length > 2 ? '<button type="button" class="btn small" id="srall"></button>' : ''}
     ${plans.map(p => p.rows.length ? `${plans.length > 1 ? `<h4>${esc(p.floor)} floor</h4>` : ''}<div class="srows">${p.rows.map(x => row(x, i++)).join('')}</div>` : '').join('')}
     ${left.length ? `<p class="hint">Left out: ${left.length} ${plans.some(p => p.fixed) ? 'other' : 'small'} piece${left.length === 1 ? '' : 's'} of floor${sized.length ? ` (${sized.map(v => f1(v) + ' m²').join(', ')})` : ''}.</p>` : ''}
@@ -4369,7 +4376,7 @@ async function applyScanResult(P, s, plan, { silent = false } = {}) {
       }
       if (whole) { r.length = f2(sc.u); r.width = f2(sc.w); r.px = sc.px; r.py = sc.py; }
       else { const flip = dnum(r.length) && dnum(r.width) && dnum(r.length) < dnum(r.width); r.length = f2(flip ? sc.W : sc.L); r.width = f2(flip ? sc.L : sc.W); }
-      if (sc.H > 1.8 && sc.H < 5) r.height = f2(sc.H);
+      if (okHeight(sc.H)) r.height = f2(sc.H);
       r.areaOverride = sc.irregular ? sc.area.toFixed(1) : ''; r.areaSrc = sc.irregular ? 'scan' : ''; // so a size typed later can drop it
       const dw = sc.doors != null ? sc : res.single && res.named ? res : null; if (dw) { if (dw.doors != null && (dw.doors || !r.doors)) r.doors = String(dw.doors); if (dw.windows != null && (dw.windows || !r.windows)) r.windows = String(dw.windows); } // a 0 may be a missed door, so it only fills a blank
       const g = scanFor(r, sc); if (g) r.scan = g; else delete r.scan;
@@ -4410,7 +4417,8 @@ async function applyScanResult(P, s, plan, { silent = false } = {}) {
 // a storey group in a whole-house scan, such as Polycam's "Story 0" (three.js writes it "Story_0")
 const isStoreyNode = o => !o.isMesh && /^(story|storey|floor|level)[\s_-]*\d+$/i.test((o.name || '').trim());
 // A whole-house Polycam scan comes as one group per storey ("Story 0", "Story 1"...): read each storey on its own.
-// Returns the lowest storey's result, with every storey in .storeys when there is more than one.
+// Returns the lowest storey's result, with every storey in .storeys when there is more than one, or .unread: how many
+// more floor levels were seen but had no room that could be measured.
 function analyseScan(T, root) {
   root.updateMatrixWorld(true);
   const st = []; root.traverse(o => { if (isStoreyNode(o)) st.push(o); });
@@ -4420,7 +4428,60 @@ function analyseScan(T, root) {
     if (res.length >= 2) return { ...res[0], storeys: res };
     if (res.length) return res[0];
   }
-  return analyseOne(T, root);
+  // one mesh with no storey groups, such as the app's own capture: cut it apart by floor level
+  const levels = splitLevels(T, root), res = levels.map(o => analyseOne(T, o)).filter(Boolean);
+  if (res.length >= 2) return { ...res[0], storeys: res };
+  return levels.length ? res[0] && { ...res[0], unread: levels.length - 1 } : analyseOne(T, root);
+}
+// A raw mesh that spans more than one floor level, cut into one group per storey, lowest first; [] when it has only one.
+// A level is a good spread of upward surface at least 1.8 m above the one below with walls standing round it at chest height,
+// so a wardrobe or cupboard top isn't one. The cut follows the upper floor, which may be a step or two lower at the back.
+function splitLevels(T, root) {
+  let named = false; const meshes = [], v = new T.Vector3();
+  root.traverse(o => { if (!isStoreyNode(o) && /door|window|opening|wall|floor/i.test(o.name || '')) named = true; if (o.isMesh && o.geometry?.attributes?.position) meshes.push(o); });
+  if (named || !meshes.length) return [];
+  const cnt = o => { const g = o.geometry; return Math.floor((g.index ? g.index.count : g.attributes.position.count) / 3) * 3; };
+  let A = new Float32Array(meshes.reduce((t, o) => t + cnt(o), 0) * 3), n = 0, lo = Infinity, hi = -Infinity;
+  for (const o of meshes) { const pos = o.geometry.attributes.position, idx = o.geometry.index;
+    for (let j = 0, m = cnt(o); j < m; j++) { v.fromBufferAttribute(pos, idx ? idx.getX(j) : j).applyMatrix4(o.matrixWorld); A[n++] = v.x; A[n++] = v.y; A[n++] = v.z; if (v.y < lo) lo = v.y; if (v.y > hi) hi = v.y; } }
+  const unit = hi - lo >= 1500 ? 1000 : hi - lo >= 150 ? 100 : 1, m2 = unit * unit, bin = .05 * unit;
+  if (hi - lo < 3.6 * unit) return []; // not tall enough for two storeys
+  // which way a triangle faces (1 up, 0 upright, -1 anything else) and its area
+  const face = i => { const ux = A[i + 3] - A[i], uy = A[i + 4] - A[i + 1], uz = A[i + 5] - A[i + 2], vx = A[i + 6] - A[i], vy = A[i + 7] - A[i + 1], vz = A[i + 8] - A[i + 2], nx = uy * vz - uz * vy, ny = uz * vx - ux * vz, nz = ux * vy - uy * vx, l = Math.hypot(nx, ny, nz); return [l && ny > .8 * l ? 1 : l && Math.abs(ny) < .4 * l ? 0 : -1, l / 2]; };
+  const nb = Math.ceil((hi - lo) / bin) + 1, up = new Float64Array(nb), wl = new Float64Array(nb), at = y => Math.min(nb - 1, Math.max(0, Math.floor((y - lo) / bin)));
+  for (let i = 0; i < n; i += 9) { const [f, a] = face(i); if (f === 1) up[at((A[i + 1] + A[i + 4] + A[i + 7]) / 3)] += a;
+    else if (f === 0) { const b0 = at(Math.min(A[i + 1], A[i + 4], A[i + 7])), b1 = at(Math.max(A[i + 1], A[i + 4], A[i + 7])); for (let b = b0; b <= b1; b++) wl[b] += a / (b1 - b0 + 1); } }
+  const spread = b => up[b] + (up[b + 1] || 0), sum = (a, y0, y1) => { let t = 0; for (let b = y0; b < y1 && b < nb; b++) t += a[b]; return t; };
+  const most = up.reduce((m, _, b) => Math.max(m, spread(b)), 0), min = Math.max(2 * m2, most * .1), lv = [];
+  for (let b = 0; b < nb; b++) { if (spread(b) < min || (lv.length && b - lv.at(-1) < 36)) continue;
+    const w = sum(wl, b + 18, b + 34); if (w >= 2 * m2 && (!lv.length || w >= .2 * sum(wl, lv[0] + 18, lv[0] + 34))) lv.push(b); }
+  if (lv.length < 2) return [];
+  const out = [], c = .2 * unit; let rest = A.subarray(0, n);
+  for (const b of lv.slice(1)) {
+    // the upper floor's own height, square by square; a square with none (a stairwell) takes its neighbour's
+    let main = b; for (let k = b; k <= b + 14 && k < nb; k++) if (up[k] > up[main]) main = k;
+    const y0 = lo + (b - 1) * bin, y1 = lo + (main + 1) * bin; let x0 = Infinity, x1 = -Infinity, z0 = Infinity, z1 = -Infinity;
+    for (let i = 0; i < rest.length; i += 3) { x0 = Math.min(x0, rest[i]); x1 = Math.max(x1, rest[i]); z0 = Math.min(z0, rest[i + 2]); z1 = Math.max(z1, rest[i + 2]); }
+    const nu = Math.floor((x1 - x0) / c) + 1, nw = Math.floor((z1 - z0) / c) + 1; if (nu * nw > 1e6) return [];
+    const cut = new Float32Array(nu * nw).fill(Infinity), ci = i => Math.floor(((rest[i + 2] + rest[i + 5] + rest[i + 8]) / 3 - z0) / c) * nu + Math.floor(((rest[i] + rest[i + 3] + rest[i + 6]) / 3 - x0) / c);
+    A = rest; for (let i = 0; i < rest.length; i += 9) { const y = (rest[i + 1] + rest[i + 4] + rest[i + 7]) / 3; if (y >= y0 && y <= y1 && face(i)[0] === 1) { const k = ci(i); cut[k] = Math.min(cut[k], y); } }
+    let q = []; cut.forEach((y, k) => { if (y < Infinity) q.push(k); });
+    while (q.length) { const nx = []; for (const k of q) { const i = k % nu; for (const j of [i > 0 ? k - 1 : -1, i < nu - 1 ? k + 1 : -1, k - nu, k + nu]) if (j >= 0 && j < cut.length && cut[j] === Infinity) { cut[j] = cut[k]; nx.push(j); } } q = nx; }
+    const below = [], above = [];
+    for (let i = 0; i < rest.length; i += 9) {
+      const y = cut[ci(i)] - .08 * unit, a = rest[i + 1], b = rest[i + 4], d = rest[i + 7];
+      if (a >= y && b >= y && d >= y) { for (let k = 0; k < 9; k++) above.push(rest[i + k]); continue; }
+      if (a <= y && b <= y && d <= y) { for (let k = 0; k < 9; k++) below.push(rest[i + k]); continue; }
+      // a wall that runs through both storeys is cut in two
+      for (const [to, sg] of [[below, -1], [above, 1]]) { const p = [];
+        for (const [e, f] of [[0, 3], [3, 6], [6, 0]]) { const E = [rest[i + e], rest[i + e + 1], rest[i + e + 2]], F = [rest[i + f], rest[i + f + 1], rest[i + f + 2]], de = (E[1] - y) * sg, df = (F[1] - y) * sg;
+          if (de >= 0) p.push(E); if ((de > 0 && df < 0) || (de < 0 && df > 0)) p.push(E.map((x, k) => x + (F[k] - x) * de / (de - df))); }
+        for (let k = 1; k + 1 < p.length; k++) to.push(...p[0], ...p[k], ...p[k + 1]); }
+    }
+    out.push(below); rest = Float32Array.from(above);
+  }
+  out.push(rest);
+  return out.map(a => { const g = new T.BufferGeometry(); g.setAttribute('position', new T.BufferAttribute(Float32Array.from(a), 3)); const o = new T.Mesh(g); o.updateMatrixWorld(true); return o; });
 }
 function analyseOne(T, root) {
   const KINDS = [['door', /door/], ['window', /window/], ['opening', /opening/], ['wall', /wall/], ['floor', /floor/]];
@@ -4460,7 +4521,7 @@ function analyseOne(T, root) {
   // The floor is the lowest level with a good spread of upward-facing surface, plus any level a step or two below it.
   // Rooms are cut apart by the wall surface above the door heads, where doorways and wide openings are closed. With too
   // little mesh that high, walls between knee and head height are used instead, and only narrow doorways come apart.
-  let cutWalls = null, rawHigh = false;
+  let cutWalls = null, rawHigh = false, rawUp = [], rawDn = [], wallSeen = null; // wallSeen: where any upright surface stands, at any height a wall would
   const rawFloor = () => {
     const up = [], dn = [], wl = [], bin = .05 * unit, hUp = new Map(), hDn = new Map(), add = (m, y, v) => { const h = Math.floor(y / bin); m.set(h, (m.get(h) || 0) + v); };
     for (const o of meshes) { const k = kindOf(o); if (k && k !== 'floor') continue;
@@ -4473,7 +4534,7 @@ function analyseOne(T, root) {
         to.push(a.x, a.y, a.z, b.x, b.y, b.z, c.x, c.y, c.z);
         if (to !== wl) add(to === up ? hUp : hDn, (a.y + b.y + c.y) / 3, len / 2);
       } }
-    if (!up.length) return [];
+    rawUp = up; rawDn = dn; if (!up.length) return [];
     // upward area in 5 cm steps; the main floor is the lowest step with at least a quarter of the biggest step's area
     const most = m => Math.max(...m.values()), at = h => hUp.get(h) || 0, m2 = unit * unit;
     const peak = most(hUp), main = Math.min(...[...hUp].filter(([, v]) => v >= peak * .25).map(([h]) => h));
@@ -4503,6 +4564,7 @@ function analyseOne(T, root) {
           for (let z = 0; z <= m; z++) { const k = ci(q[0] + (q[2] - q[0]) * z / m, q[1] + (q[3] - q[1]) * z / m); if (k < 0 || k >= w.length || w[k] || y < floorAt(k) + band[0] * unit - 1e-9) continue; w[k] = 1; count++; } } }
       return { w, count }; };
     cutWalls = (nu, nw, ci) => { steps(nu, nw, ci); return rawHigh ? slice(hiBand, nu, nw, ci).w : slice([.9, 1.7], nu, nw, ci).w; };
+    wallSeen = (nu, nw, ci) => slice([.3, Math.max(1.7, hiBand[1])], nu, nw, ci).w;
     // enough wall up there? compare the length of wall line at one height in each band
     { let mnx = Infinity, mxx = -Infinity, mnz = Infinity, mxz = -Infinity; for (let i = 0; i < wl.length; i += 3) { mnx = Math.min(mnx, wl[i]); mxx = Math.max(mxx, wl[i]); mnz = Math.min(mnz, wl[i + 2]); mxz = Math.max(mxz, wl[i + 2]); }
       const nu = Math.ceil((mxx - mnx) / cell) + 1, nw = Math.ceil((mxz - mnz) / cell) + 1, ci = (x, z) => Math.floor((z - mnz) / cell) * nu + Math.floor((x - mnx) / cell);
@@ -4595,10 +4657,25 @@ function analyseOne(T, root) {
     for (let k = 0; k < U.length; k++) if (U[k] >= ua - 1e-9 && U[k] <= ub && Wv[k] >= wa - 1e-9 && Wv[k] <= wb) { kept++; u0 = Math.min(u0, U[k]); u1 = Math.max(u1, U[k]); w0 = Math.min(w0, Wv[k]); w1 = Math.max(w1, Wv[k]); }
     return { u0, w0, du: u1 - u0, dw: w1 - w0, kept };
   };
+  // A raw mesh: each room's own ceiling level less its own floor level, from the surfaces over its footprint. The spread of
+  // every point would add a stairwell, a light fitting or noise. Two levels a metre or more apart are never both ceilings here:
+  // the lower counts, so a floor above can't be measured through.
+  const level = (list, ix, ok, pick) => { const h = new Map(), bin = .05 * unit;
+    for (let i = 0; i < list.length; i += 9) { const y = (list[i + 1] + list[i + 4] + list[i + 7]) / 3; if (!ok(y)) continue;
+      const k = Math.floor(((list[i + 2] + list[i + 5] + list[i + 8]) / 3 - z0) / cell) * nu + Math.floor(((list[i] + list[i + 3] + list[i + 6]) / 3 - x0) / cell); if (keep.get(region[k]) !== ix) continue;
+      const a = Math.abs((list[i + 5] - list[i + 2]) * (list[i + 6] - list[i]) - (list[i + 3] - list[i]) * (list[i + 8] - list[i + 2])) / 2, b = Math.floor(y / bin), q = h.get(b) || [0, 0]; q[0] += a; q[1] += a * y; h.set(b, q); }
+    const near = (b, w = 1) => { let a = 0, ay = 0; for (let k = b - w; k <= b + w; k++) { const q = h.get(k); if (q) { a += q[0]; ay += q[1]; } } return [a, ay]; };
+    const all = [...h.keys()].sort((p, q) => p - q), most = Math.max(0, ...all.map(b => near(b)[0])), big = all.filter(b => near(b)[0] >= most * .25);
+    if (!big.length) return null;
+    const [a, ay] = near(pick(big, b => near(b)[0]), 3); return { y: ay / a, a }; };
+  const top = lim => (bs, area) => bs.filter(b => b - bs[0] <= lim).reduce((m, b) => area(b) > area(m) + 1e-9 ? b : m); // the biggest within lim steps of the lowest
+  const surfaceH = (ix, area) => { if (!region || !rawUp.length) return 0;
+    const f = level(rawUp, ix, y => y < yLo + .8 * unit, top(6)), c = f && level(rawDn, ix, y => y > f.y + 1.8 * unit, top(20));
+    return c && c.a >= Math.max(.5, area * .15) * unit * unit ? (c.y - f.y) / unit : 0; }; // too little ceiling seen: the walls' height stands in
   const rooms = comps.map((c, i) => {
     const e = region ? trimmed(pts[i].x, pts[i].z) : ext(ang, pts[i].x, pts[i].z), yy = region ? pts[i].y : ys;
     if (region) c.area = e.kept * cellA;
-    const H = yy.length > 20 ? (pct(yy, named ? 1 : .99) - pct(yy, named ? 0 : .01)) / unit : 0;
+    const H = surfaceH(i, c.area) || (yy.length > 20 ? (pct(yy, named ? 1 : .99) - pct(yy, named ? 0 : .01)) / unit : 0);
     const du = r2((e.du + pad) / unit), dw = r2((e.dw + pad) / unit), rect = r2(du * dw);
     return { id: c.id, u: du, w: dw, L: Math.max(du, dw), W: Math.min(du, dw), H: r2(H), area: r2(c.area || rect), rect, u0: (e.u0 - pad / 2) / unit, w0: (e.w0 - pad / 2) / unit };
   }).filter(r => r.L > 0 && r.W > 0);
@@ -4608,13 +4685,14 @@ function analyseOne(T, root) {
   const single = rooms.length === 1;
   if (named && region) namedGeo(rooms, parts, ang, unit, yLo / unit);
   const raw = !named && !counts.floor;
-  if (raw && region) for (const r of rooms) { rawGeo(r, region, nu, nw, x0, z0, cell, ang, unit); r.two = r.area > 20 || r.L > 6.5; }
+  const wallAt = raw && region && wallSeen ? wallSeen(nu, nw, (x, z) => Math.floor((z - z0) / cell) * nu + Math.floor((x - x0) / cell)) : null;
+  if (raw && region) for (const r of rooms) { rawGeo(r, region, nu, nw, x0, z0, cell, ang, unit, wallAt); r.two = r.area > 20 || r.L > 6.5; }
   for (const r of rooms) delete r.id;
   return { rooms, single, floorFound: !!region, named, doors: named && single ? counts.door.size : null, windows: named && single ? counts.window.size : null, unit, raw, low: raw && !rawHigh, left, ...rooms[0], y: yLo / unit };
 }
 // A raw scan's room outline: the edge of its floor cells, traced, straightened and turned into the room's own frame
 // (x along u from the room's corner). The room's wall area is worked out in dims(), from this outline.
-function rawGeo(r, lab, nu, nw, x0, z0, cell, ang, unit) {
+function rawGeo(r, lab, nu, nw, x0, z0, cell, ang, unit, wallAt) {
   const id = r.id, inR = (i, j) => i >= 0 && j >= 0 && i < nu && j < nw && lab[j * nu + i] === id;
   // directed boundary edges around the room's cells, keyed by their start corner
   const next = new Map(), key = (i, j) => j * (nu + 1) + i;
@@ -4627,6 +4705,9 @@ function rawGeo(r, lab, nu, nw, x0, z0, cell, ang, unit) {
   const seen = new Set(); let best = [];
   for (const k0 of next.keys()) { if (seen.has(k0)) continue; const loop = []; let k = k0; while (k !== undefined && !seen.has(k)) { seen.add(k); loop.push(k); k = next.get(k); } if (loop.length > best.length) best = loop; }
   if (best.length < 4) return;
+  // how far round the edge there's no wall: a long gap means the scan only covers part of the room
+  if (wallAt) { const R = 4, bare = best.map(k => { const i = k % (nu + 1), j = (k - i) / (nu + 1); for (let y = Math.max(0, j - R); y < Math.min(nw, j + R); y++) for (let x = Math.max(0, i - R); x < Math.min(nu, i + R); x++) if (wallAt[y * nu + x]) return 0; return 1; });
+    let run = 0, mx = 0; for (const x of [...bare, ...bare]) mx = Math.max(mx, run = x ? run + 1 : 0); r.open = Math.min(mx, bare.length) * cell / unit >= 1.2; }
   // corners of the cell outline (grid units), then square it off: the shortest jog under 30 cm is taken out by moving
   // the shorter of its two side walls onto the line of the longer, until none is left. A room scanned square to its
   // walls (the grid follows the main wall angle) comes out as clean right-angled walls, not a staircase.
