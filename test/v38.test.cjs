@@ -43,7 +43,8 @@ const ratio = (a, b) => { const [x, y] = [lum(over(a, b)), lum(b)].sort((p, q) =
     ok('Undo restores the tenancy, past tenants, inventory and contacts', back?.tenancy?.tenants === 'Jane Tenant' && back.pastTen?.length === 1 && back.inv?.signedBy === 'Jane Tenant' && back.purchase?.contacts?.[0]?.name === 'Sol Icitor', back);
     ok('and its rooms, works and photo', (await A.all('rooms')).length === 1 && (await A.all('works')).length === 1 && await A.run(async (_, { db }) => (await db.get('photos', 'ph1'))?.blob?.size > 0));
     await A.sync(); ok('and the cloud copy is live and whole again', c.row('properties', 'p1').deleted === false && /Jane Tenant/.test(JSON.stringify(c.row('properties', 'p1').data)), c.row('properties', 'p1'));
-    await del(); await A.sync(); const row = c.row('properties', 'p1'), txt = JSON.stringify(row.data);
+    // the delete stays on the phone until Undo has gone (v40), so wait for that
+    await del(); await nap(34500); await A.sync(); const row = c.row('properties', 'p1'), txt = JSON.stringify(row.data);
     ok('deleted for good: the uploaded copy has no tenant, inventory or contact', row.deleted === true && !/Jane|Old Tenant|Sol Icitor/.test(txt), txt);
     ok('and keeps the rest, so the property can be recovered', row.data?.address === '1 Test Street' && row.data?.notes === 'Keep me', txt);
     ok('nothing left this machine', !c.stray.length, c.stray); await A.ctx.close(); }

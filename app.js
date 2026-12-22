@@ -1,5 +1,5 @@
-import { db, uid, setOnChange, STORES } from './db.js';
-import { syncConfigured, onSyncState, state as syncState, signIn, signOut, syncNow, scheduleSync, initSync, merge3 } from './sync.js';
+import { db, onPlan, uid, setOnChange, STORES } from './db.js';
+import { syncConfigured, onSyncState, state as syncState, signIn, signOut, syncNow, scheduleSync, stopSync, resumeSync, initSync, merge3, same as alike } from './sync.js';
 import { CONFIG } from './config.js';
 import { ROOM_TYPES, TERRACE_PRESET, WORK_ITEMS, UTILITY_TYPES, VIEWING_CHECKS, COMPLIANCE, ROOM_MIN } from './data.js';
 
@@ -180,8 +180,11 @@ function toast(msg, action) {
   if (!action && document.querySelector('.toast.act')) return; // don't knock an Undo off the screen
   document.querySelectorAll('.toast').forEach(x => x.remove());
   const t = document.createElement('div'); t.setAttribute('role', 'status'); t.className = 'toast' + (document.querySelector('.bnav, .rbar') ? ' high' : ''); t.textContent = msg;
-  if (action) { t.classList.add('act'); const b = document.createElement('button'); b.textContent = action.label; b.onclick = () => { t.remove(); action.fn(); }; t.appendChild(b); }
-  if (action?.ms) addEventListener('hashchange', () => t.remove(), { once: true }); // a long Undo goes when you leave the screen
+  if (action) { t.classList.add('act'); const b = document.createElement('button'); b.textContent = action.label; b.onclick = async () => { t.remove(); try { await action.fn(); } catch (e) { toast(msg, action); throw e; } }; /* it failed: offer it again */ t.appendChild(b); }
+  if (action?.ms) { // a long Undo goes when you leave the screen, or (within) that property
+    const left = () => { if (t.isConnected && action.within && location.hash.split('/')[2] === action.within) return; removeEventListener('hashchange', left); t.remove(); };
+    addEventListener('hashchange', left);
+  }
   document.body.appendChild(t); setTimeout(() => t.remove(), action ? action.ms || 6000 : 2200);
 }
 // A save that fails (phone storage full, database error) gets a red bar that stays until closed,
@@ -197,7 +200,7 @@ function saveErr(e) {
   bar.querySelector('button:last-child').onclick = () => { saveFailed = false; bar.remove(); };
   const rl = bar.querySelector('.sereload'); if (rl) rl.onclick = () => location.reload();
 }
-addEventListener('unhandledrejection', e => { if (e.reason?.psSave) { e.preventDefault(); saveErr(e.reason); } });
+addEventListener('unhandledrejection', e => { if (e.reason?.psGone) return e.preventDefault(); if (e.reason?.psSave) { e.preventDefault(); saveErr(e.reason); } });
 // delete with an Undo button instead of a confirm box
 async function delUndo(store, obj, what) {
   // Safari can lose a Blob read from IndexedDB once its record is deleted: copy the files into memory first
@@ -392,19 +395,36 @@ async function saveRec(store, rec, keys) {
   if (keys && base) { edited = structuredClone(base); for (const k of keys) if (mine[k] === undefined) delete edited[k]; else edited[k] = mine[k]; }
   started.set(rec, structuredClone(edited)); // so a second save started before this one ends counts only its own changes
   let kept;
+  const pid = store === 'properties' ? rec.id : rec.propertyId;
   try {
+    // the property was deleted while this screen was open: nothing is saved, or it would come back empty or leave a room nobody can see
+    if (store !== 'properties' && !await db.get('properties', pid).catch(() => true)) await propGone(pid); // can't tell: the save below says why
     kept = await db.update(store, rec.id, cur => {
-      if (!cur) return { ...rec, ...edited }; // new, or deleted elsewhere while this screen was open
+      if (!cur) return store === 'properties' && base ? undefined : { ...rec, ...edited }; // new, or deleted elsewhere while this screen was open
       return mergeInto(cur, base, edited);
     });
+    if (!kept) await propGone(pid);
   } catch (e) { started.set(rec, base ? merge3(edited, started.get(rec), base, true) : undefined); throw e; } // still to be saved: the next save tries again
   const now = plain(kept);
   adopt(rec, structuredClone(merge3(edited, plain(rec), now, true))); // what arrived meanwhile, without touching anything typed since
   started.set(rec, structuredClone(merge3(edited, started.get(rec), now, true)));
 }
 const saveProp = (P, keys) => saveRec('properties', P.p, keys);
-// the stored record with the changes from base to mine made to it; its files and flags are left as they are
-function mergeInto(cur, base, mine) { const out = merge3(base, mine, cur, true); for (const k of FILE_KEYS) if (k in cur) out[k] = cur[k]; else delete out[k]; return out; }
+// Leaves a screen whose property has gone from this phone, and says so (unless it was deleted here). Always throws, to stop the save
+async function propGone(pid) {
+  if (location.hash.split('/')[2] === pid) {
+    const own = (await db.pending('properties:' + pid))?.deleted;
+    if (location.hash.split('/')[2] === pid) { // nothing else has left the screen meanwhile
+      document.querySelectorAll('dialog[open]').forEach(d => d.close());
+      location.replace('#/');
+      if (!own) { const m = modal('<h3>Property deleted</h3><p>This property was deleted on another device, so it has gone from this phone too. If you were typing something here, it was not saved.</p><button class="btn primary block" id="goneok">OK</button>'); m.querySelector('#goneok').onclick = () => m.close(); }
+    }
+  }
+  throw Object.assign(new Error('This property has been deleted'), { psGone: true });
+}
+// the stored record with the changes from base to mine made to it; its files and flags are left as they are. A field changed
+// on both sides takes mine, or with mineWins false keeps what is stored
+function mergeInto(cur, base, mine, mineWins = true) { const out = merge3(base, mine, cur, mineWins); for (const k of FILE_KEYS) if (k in cur) out[k] = cur[k]; else delete out[k]; return out; }
 // Undo a change to the property (was -> now), keeping anything else that has changed since
 const undoProp = async (was, now) => { await db.update('properties', was.id, cur => cur && mergeInto(cur, now, was)); render(); };
 // A form's fields that were changed since it was drawn or last saved. The others may be out of date, so they aren't written.
@@ -681,7 +701,7 @@ async function renderPropForm(p) {
   const d = document.getElementById('delp');
   if (d) d.onclick = async () => {
     const word = String(p.address || '').trim().split(/\s+/).find(w => /[a-z]/i.test(w)) || 'DELETE';
-    const typed = prompt(`Delete ${p.address || 'this property'} with its rooms, photos and works? It goes from this phone and from sync. If you sync, tenant details, inventories and Purchase contacts are removed from the cloud at the next sync; the rest of the property is kept there for recovery, and photo files for 30 days. Type "${word}" to confirm.`);
+    const typed = prompt(`Delete ${p.address || 'this property'} with its rooms, photos and works? It goes from this phone and from sync. If you sync, the tenant details, inventories, agent, access note, builders' phone and email, and Purchase contacts are removed from the cloud at the next sync; the rest of the property is kept there for recovery, and photo files for 30 days. Type "${word}" to confirm.`);
     if (typed == null) return;
     if (typed.trim().toLowerCase() !== word.toLowerCase()) return toast('Not deleted: the word didn\'t match');
     await deleteProperty(p);
@@ -696,8 +716,7 @@ async function deleteProperty(p) {
   // Safari can lose a Blob read from IndexedDB once its record is deleted
   if (undo) for (const [, x] of parts) for (const k of ['blob', 'thumb']) if (x[k] instanceof Blob) x[k] = new Blob([await x[k].arrayBuffer()], { type: x[k].type });
   clearCal();
-  await db.delProp(p.id);
-  scheduleSync(UNDO_MS + 3000); // hold the upload while Undo is on screen
+  await db.delProp(p.id, undo ? UNDO_MS + 3000 : 0); // the delete can't upload while Undo is on screen, whatever else syncs
   addEventListener('hashchange', () => setTimeout(() => toast('Property deleted', undo ? { label: 'Undo', ms: UNDO_MS, fn: async () => {
     await db.batch([['properties', whole], ...parts.map(([s, { uploaded, ...x }]) => [s, x])]);
     render();
@@ -1360,7 +1379,7 @@ function autoPlace(rooms) {
   let x = 0, y = 0, rowH = 0;
   for (const r of rooms) {
     const d = dims(r); const w = d.L || 3, h = d.W || 3;
-    if (r.px == null || r.py == null) {
+    if (!onPlan(r.px) || !onPlan(r.py)) {
       if (x + w > 9) { x = 0; y += rowH + 0.3; rowH = 0; }
       r.px = x; r.py = y; x += w + 0.3; rowH = Math.max(rowH, h);
       saveRec('rooms', r);
@@ -1384,7 +1403,7 @@ function turnScan(S, w) {
 }
 function planSvg(rooms, { interactive = false, sel = null } = {}) {
   let maxX = 6, maxY = 6;
-  const at = v => Number.isFinite(+v) ? +v : 0; // positions go straight into the drawing, so only a number ever gets through
+  const at = v => onPlan(v) ? +v : 0; // positions go straight into the drawing, so only a sane number ever gets through (one grid line is drawn per metre)
   for (const r of rooms) { const d = dims(r); maxX = Math.max(maxX, at(r.px) + (d.L || 3)); maxY = Math.max(maxY, at(r.py) + (d.W || 3)); }
   const pad = 0.6, vb = `${-pad} ${-pad} ${maxX + pad * 2} ${maxY + pad * 2}`;
   let grid = '';
@@ -2277,12 +2296,24 @@ async function renderSettings() {
   <div class="about"><span class="logo">P</span>Point Survey <span class="appver">${APP_VERSION}</span><br>Viewings, refurbs and reports. Works offline once opened.</div>
   </main>`;
   renderSyncBox();
-  document.getElementById('sf').onchange = async e => {
-    const fd = Object.fromEntries(new FormData(e.currentTarget));
-    const vals = {}; for (const [k, v] of Object.entries(fd)) if (k.startsWith('r_')) vals[k.slice(2)] = num(v);
-    await db.put('settings', { id: 'rates', values: vals });
-    const deal = {}; for (const [k] of DEAL_SETTINGS) if (fd['d_' + k] !== '' && fd['d_' + k] !== undefined) deal[k] = num(fd['d_' + k]); for (const [k] of DEAL_FLAGS) deal[k] = fd['d_' + k] === 'on';
-    await db.put('settings', { id: 'prefs', values: { contingency: num(fd.contingency), dayRate: num(fd.dayRate) || 220, company: fd.company || 'Point Property Management Ltd', preparer: fd.preparer, contact: fd.contact, deal } });
+  // only what was changed on this form is saved: the rest may be older than what another device has sent since
+  const sf = document.getElementById('sf'), read = () => { const v = formVals(sf); for (const [k] of DEAL_FLAGS) v['d_' + k] ??= ''; return v; };
+  let saved = read();
+  sf.onchange = async () => {
+    const was = saved, fd = read(), ch = Object.keys(fd).filter(k => fd[k] !== was[k]), rs = ch.filter(k => k.startsWith('r_')), flag = new Set(DEAL_FLAGS.map(([k]) => 'd_' + k)); saved = fd;
+    try {
+      if (rs.length) await db.update('settings', 'rates', cur => ({ ...cur, id: 'rates', values: { ...cur?.values, ...Object.fromEntries(rs.map(k => [k.slice(2), num(fd[k])])) } }));
+      if (rs.length < ch.length) await db.update('settings', 'prefs', cur => {
+        const values = { ...cur?.values }, deal = values.deal = { ...values.deal };
+        for (const k of ch) {
+          if (k.startsWith('r_')) continue;
+          if (flag.has(k)) deal[k.slice(2)] = fd[k] === 'on';
+          else if (k.startsWith('d_')) { if (fd[k] === '') delete deal[k.slice(2)]; else deal[k.slice(2)] = num(fd[k]); }
+          else values[k] = k === 'contingency' ? num(fd[k]) : k === 'dayRate' ? num(fd[k]) || 220 : k === 'company' ? fd[k] || 'Point Property Management Ltd' : fd[k];
+        }
+        return { ...cur, id: 'prefs', values };
+      });
+    } catch (e) { saved = was; throw e; } // still to be saved: the next change tries again
     toast('Saved');
   };
   document.getElementById('exp').onclick = async e => {
@@ -2328,11 +2359,14 @@ async function renderSettings() {
           m.addEventListener('close', () => res(null));
         });
         if (!mode) return;
-        let n = 0; const how = mode === 'all' ? { restore: true } : { keepStamp: true }, want = async (s, x) => mode === 'all' || !(await db.get(s, x.id));
-        for (const s of ['properties', 'rooms', 'utilities', 'works', 'snags', 'receipts', 'settings']) for (const x of data[s] || []) if ((s !== 'settings' || ['rates', 'prefs'].includes(x.id)) && await want(s, x)) { await db.put(s, x, how); n++; }
-        for (const p of data.photos || []) if (p.blob && await want('photos', p)) { const { uploaded, ...rest } = p; await db.put('photos', { ...rest, blob: unb64(p.blob), thumb: p.thumb ? unb64(p.thumb) : null }, how); n++; }
-        for (const v of data.voice || []) if (v.blob && await want('voice', v)) { const { uploaded, ...rest } = v; await db.put('voice', { ...rest, blob: unb64(v.blob) }, how); n++; }
+        let n = 0, skipped = 0; const how = mode === 'all' ? { restore: true } : { keepStamp: true };
+        // db.put refuses a record whose id isn't one the app could have made
+        const add = async (s, x, files) => { if (typeof x?.id !== 'string' || !x.id) { skipped++; return; } if (mode !== 'all' && await db.get(s, x.id)) return; if (await db.put(s, files ? files(x) : x, how)) n++; else skipped++; };
+        for (const s of ['properties', 'rooms', 'utilities', 'works', 'snags', 'receipts', 'settings']) for (const x of data[s] || []) if (s !== 'settings' || ['rates', 'prefs'].includes(x?.id)) await add(s, x);
+        for (const p of data.photos || []) if (p?.blob) await add('photos', p, ({ uploaded, ...rest }) => ({ ...rest, blob: unb64(p.blob), thumb: p.thumb ? unb64(p.thumb) : null }));
+        for (const v of data.voice || []) if (v?.blob) await add('voice', v, ({ uploaded, ...rest }) => ({ ...rest, blob: unb64(v.blob) }));
         toast(n ? `Restored ${n} item${n === 1 ? '' : 's'}` : 'Nothing was missing'); location.hash = '#/';
+        if (skipped) alert(`${skipped} item${skipped === 1 ? ' was' : 's were'} skipped: ${skipped === 1 ? 'it is' : 'they are'} damaged or ${skipped === 1 ? 'was' : 'were'} not made by Point Survey.`);
       } catch (e) { alert('Restore failed: ' + e.message); }
     };
     i.click();
@@ -3883,6 +3917,7 @@ async function render3d(P, scanId) {
   const rooms = P.rooms.filter(r => r.floor !== 'External' && dims(r).has);
   if (!rooms.length) { msg('Measure some rooms first: the 3D view is built from room sizes and the floor plan.'); return; }
   // lay out rooms that have no plan position yet, for this view only (nothing is saved)
+  for (const r of rooms) if (!onPlan(r.px) || !onPlan(r.py)) r.px = r.py = null;
   for (const f of FLOORS) { if (f === 'External') continue; const unplaced = rooms.filter(r => r.floor === f && r.px == null); let x = Math.max(0, ...rooms.filter(r => r.floor === f && r.px != null).map(r => r.px + (dims(r).L || Math.sqrt(dims(r).floor)))) + (unplaced.length ? 0.5 : 0); for (const r of unplaced) { r.px = x; r.py = 0; x += (dims(r).L || Math.sqrt(dims(r).floor)) + 0.3; } }
   let wallMode = 'low', showPh = true, spread = 2.5, only = 'all';
   const groups = []; const pickables = [];
@@ -5396,17 +5431,19 @@ async function removeScanFiles() {
   try { await RS.deleteScans(); } catch (e) { console.error(e); alert("The 3D scan files couldn't be removed from this phone. Delete the Point Survey app to remove them."); } // an older build has no deleteScans
 }
 function bindErase() {
-  const s = syncState;
   document.getElementById('erase').onclick = async () => {
-    if (s.pending && !confirm(`${s.pending} change(s) haven't uploaded yet and will be lost. Erase anyway?`)) return;
+    const n = (await db.outbox().catch(() => [])).length; // counted now: with no signal, or signed out, the sync count is out of date
+    if (n && !confirm(`${n} change${n === 1 ? " hasn't" : "s haven't"} uploaded yet and will be lost. Erase anyway?`)) return;
     if ((prompt('This deletes everything on this phone. Type ERASE to confirm.') || '').trim().toUpperCase() !== 'ERASE') { toast('Nothing erased'); return; }
+    await stopSync(); // a sync still running would go on writing what it has downloaded
     await signOut('local');
     await removeScanFiles();
-    await db.wipe().catch(() => {}); // empty it first: another open window can hold up deleting the database itself
+    for (let i = 0; i < 3 && await db.left().catch(() => 1); i++) await db.wipe().catch(() => {}); // empty it first: another open window can hold up deleting the database itself
     try { for (const k of await caches.keys()) await caches.delete(k); } catch {}
     try { for (const r of await navigator.serviceWorker?.getRegistrations?.() || []) await r.unregister(); } catch {}
     try { localStorage.clear(); } catch {}
     await new Promise(res => { const q = indexedDB.deleteDatabase('point-survey'); q.onsuccess = q.onerror = q.onblocked = () => res(); setTimeout(res, 3000); });
+    if (await db.left().catch(() => 1)) { resumeSync(); alert('This phone could not be fully erased. Close any other Point Survey windows and try again, or delete the app.'); location.hash = '#/'; render(); return; }
     location.replace(location.pathname);
   };
 }
@@ -5422,7 +5459,8 @@ onSyncState(() => {
   if (done) pulse(document.querySelector('.icon-btn.sync'));
 });
 // pulled changes from another device: refresh, unless you're mid-typing
-window.addEventListener('sync-changed', () => {
+window.addEventListener('sync-changed', async () => {
+  const [, scr, pid] = location.hash.split('/'); if (scr === 'p' && pid && !await db.get('properties', pid).catch(() => true)) return propGone(pid).catch(() => {}); // the property on screen went, even mid-typing
   const a = document.activeElement;
   if (a && /INPUT|TEXTAREA|SELECT/.test(a.tagName)) { a.addEventListener('blur', () => setTimeout(render, 300), { once: true }); return; }
   if (!document.querySelector('dialog[open]')) render();
