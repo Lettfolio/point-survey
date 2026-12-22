@@ -24,6 +24,7 @@ node test/v42.test.cjs              # v42: backup reminder in Settings, red dot 
 node test/v43.test.cjs              # v43: refinance pack figures, workings that add up, company name, lump sum against lines, builder pack, words in number boxes, meter history, feet and inches, backup confirmation
 node test/v44.test.cjs              # v44: locked check-in and dated corrections, past tenancies reprinted, EXIF dates, what's ticked in Tenancy on the PDF, late deposits, one due list on Home, repair report, same as check-in
 node test/v45.test.cjs              # v45: mortgage and cash deals, rooms the verdict is based on, targets beside it, words explained, the Deal button, 11px and 150% text, a preview of standard items
+node test/v46.test.cjs              # v46: builder price sheet out and back, spreadsheet formulas made harmless, signatures on the phone, portfolio and deal spreadsheets, one-page deal summary, portfolio totals, a house already owned
 ```
 
 Each prints PASS or FAIL per check and exits non-zero if anything fails. Nothing here talks to Supabase: `mock-supabase.cjs` stands in for it, answers its requests from memory and blocks every other request that isn't for localhost.
