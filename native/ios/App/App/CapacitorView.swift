@@ -133,8 +133,8 @@ public class RoomScanPlugin: CAPPlugin, CAPBridgedPlugin, QLPreviewControllerDat
             // show it over whatever is on top, or iOS drops the viewer as soon as it appears
             var top = self.bridge?.viewController
             while let next = top?.presentedViewController, !next.isBeingDismissed { top = next }
-            guard let top else { call.reject("The 3D viewer couldn't open. Try again."); return }
-            top.present(ql, animated: true)
+            guard let host = top else { call.reject("The 3D viewer couldn't open. Try again."); return }
+            host.present(ql, animated: true)
             call.resolve()
         }
     }
