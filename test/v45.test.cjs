@@ -70,6 +70,8 @@ const fine = { walls: 'ok' }, nums = t => t.match(/-?£[\d,]+|\d+(?:\.\d+)?%/g) 
     ok('2 it says how many rooms it is based on', /Based on 2 of 4 rooms/.test(t), t); ok('2 and is held at MAYBE, with the reason', await A.verdict() === 'MAYBE' && /Held at MAYBE: only 2 of 4 rooms have been looked at/.test(t), t);
     await pg.click('#vcover a'); await pg.waitForSelector('#roomstodo'); t = await A.text('#tab'); ok('2 the link lists just the rooms not looked at', /Room 3/.test(t) && /Room 4/.test(t) && !/Room 1|Room 2/.test(t), t.slice(0, 500));
     await A.open('p/p1/r/r3', '[data-callok]'); await pg.click('[data-callok]'); ok('2 one tap says a room needs nothing', !!await A.until(async () => Object.values((await A.get('rooms', 'r3')).cond || {}).length > 2));
+    // v47: unanswered viewing checks hold a GO too, so they are answered here and only the rooms decide
+    await A.patch('properties', 'p1', { checks: await pg.evaluate(async () => Object.fromEntries((await import('./data.js')).VIEWING_CHECKS.flatMap(([g, items]) => items.map(x => [`${g}|${x}`, { s: 'ok' }])))) });
     await A.open('p/p1/deal', '.verdict'); ok('2 three of four is enough for a GO', await A.verdict() === 'GO' && /Based on 3 of 4/.test(await A.text('.verdict')), await A.text('.verdict'));
     for (const s of ['bought', 'works', 'let']) { await A.patch('properties', 'p1', { status: s }); await A.patch('rooms', 'r2', { cond: {} }); await A.open('p/p1/deal', '.verdict'); ok(`2 not held once the house is ${s}`, await A.verdict() === 'GO', await A.text('.verdict')); }
     await A.ctx.close();
