@@ -1071,13 +1071,13 @@ function roomPriceToHouse(P, b, r, kept) {
 function worksList(ws, room, rates, showRoom) {
   if (!ws.length) return `<p class="muted">No works items yet.</p>`;
   return `<div class="works">${ws.map(w => {
-    const q = workQty(w, room), t = q * num(w.rate), pr = w.priority || 'essential';
+    const q = workQty(w, room), t = q * num(w.rate), noSz = needsSize(w, q), pr = w.priority || 'essential';
     return `<details class="witem ${w.status}" data-wid="${w.id}" ${openW.has(w.id) ? 'open' : ''}>
-      <summary class="wrow"><span class="dot ${pr}" title="${PRIORITIES.find(p => p[0] === pr)?.[1] || pr}"></span><span class="wname">${esc(w.desc)}<small>${f2(q).replace(/\.00$/, '')} ${esc(w.unit)} @ ${gbp(num(w.rate))}${w.status && w.status !== 'planned' ? ` · <b class="st ${w.status}">${stLabel(w.status)}</b>` : ''}</small></span><span class="wtot">${gbp(t)}</span></summary>
+      <summary class="wrow"><span class="dot ${pr}" title="${PRIORITIES.find(p => p[0] === pr)?.[1] || pr}"></span><span class="wname">${esc(w.desc)}<small>${noSz ? '<b class="warn">No size yet</b>' : `${f2(q).replace(/\.00$/, '')} ${esc(w.unit)}`} @ ${gbp(num(w.rate))}${w.status && w.status !== 'planned' ? ` · <b class="st ${w.status}">${stLabel(w.status)}</b>` : ''}</small></span><span class="wtot">${gbp(t)}</span></summary>
       <div class="wedit">
       <input class="wdesc" value="${esc(w.desc)}" data-f="desc" aria-label="Item description">
       <div class="wsub">
-        <label>Qty<input inputmode="decimal" data-f="qty" value="${w.qtyMode === 'auto' ? f2(q) : esc(w.qty)}" ${w.qtyMode === 'auto' ? 'title="Auto from room size. Edit to override."' : ''}></label><span>${esc(w.unit)}${w.qtyMode === 'auto' ? ' <i>auto</i>' : ''}</span>
+        <label>Qty<input inputmode="decimal" data-f="qty" value="${w.qtyMode === 'auto' ? f2(q) : esc(w.qty)}" ${w.qtyMode === 'auto' ? 'title="Auto from room size. Edit to override."' : noSz ? `placeholder="${esc(w.unit)}?"` : ''}></label><span>${esc(w.unit)}${w.qtyMode === 'auto' ? ' <i>auto</i>' : ''}</span>
         <label>@ £<input inputmode="decimal" data-f="rate" value="${esc(w.rate)}"></label>
       </div>
       <div class="wsub">
@@ -1116,12 +1116,14 @@ function bindWorks(P, ws, room, rates, container, roomOf) {
     if (d.dataset?.wid) d.open ? openW.add(d.dataset.wid) : openW.delete(d.dataset.wid);
     if (d.dataset?.wroom && !(wf.st !== 'all' || wf.pr)) { d.open ? openRooms.add(d.dataset.wroom) : openRooms.delete(d.dataset.wroom); const b = document.getElementById('wexp'); if (b) b.textContent = openRooms.size ? 'Fold all' : 'Open all'; } }, true);
 }
+// area and length items no room size gives (re-roof, repointing, render, tiling): 1 m² would look like a price
+const typedSize = key => ITEM[key]?.q === 'manual' && ['m²', 'm'].includes(ITEM[key].unit);
 let workSeq = 0;
 async function addWork(P, key, roomId, rates, extra = {}) {
   const t = ITEM[key];
   const auto = ['floor', 'walls', 'wc', 'perim'].includes(t.q);
-  const id = uid();
-  await db.put('works', { id, created: new Date().toISOString() + String(++workSeq).padStart(4, '0'), propertyId: P.p.id, roomId, key, desc: t.desc, unit: t.unit, qtyMode: auto ? 'auto' : 'manual', qty: 1, rate: rates[key], status: 'planned', trade: t.trade, ...extra });
+  const id = uid(); if (typedSize(key) && !extra.qty) openW.add(id); // no size to go on: left blank, and opened so it can be typed in
+  await db.put('works', { id, created: new Date().toISOString() + String(++workSeq).padStart(4, '0'), propertyId: P.p.id, roomId, key, desc: t.desc, unit: t.unit, qtyMode: auto ? 'auto' : 'manual', qty: typedSize(key) ? '' : 1, rate: rates[key], status: 'planned', trade: t.trade, ...extra });
   return id;
 }
 // ---------- condition taps: OK / Tired / Replace per element, which build the room's works ----------
@@ -1159,7 +1161,8 @@ const condEls = r => COND_BY_TYPE[r.type] || COND_BY_TYPE.other;
 function condItems(r, el, v) {
   const list = (v && COND_EL[el]?.[v]) || [];
   return list.map(x => { if (x === '$floor') x = ['kitchen', 'bathroom', 'hall', 'utility'].includes(r.type) ? 'lvt' : 'carpet';
-    return typeof x === 'string' ? { key: x } : Array.isArray(x) ? { key: x[0], qty: x[1] } : x; });
+    const n = { window: winCount(r), door: num(r.doors), rad: num(r.rads) }[x]; // as many as the room has, when it says
+    return typeof x === 'string' ? { key: x, ...(n > 1 ? { qty: Math.round(n) } : {}) } : Array.isArray(x) ? { key: x[0], qty: x[1] } : x; });
 }
 const sameItem = (w, x) => w.key === x.key && (x.key !== 'custom' || w.desc === x.desc);
 // Set one element's rating and bring the room's works in line: add what the rating needs (unless the room
@@ -1185,7 +1188,7 @@ async function condWorks(P, r, el, rates) {
   for (const x of want(el)) {
     const ex = left.find(w => sameItem(w, x));
     if (ex) { // already there: follow the quantity this rating asks for (e.g. repoint 10 m² Tired, 30 m² Replace) if it's still ours to change
-      if (x.qty && ex.condKey && +ex.qty !== x.qty && (!ex.status || ex.status === 'planned')) { ex.qty = x.qty; ex.qtyMode = 'manual'; await db.put('works', ex); }
+      if (x.qty && (ex.condKey || needsSize(ex, workQty(ex, r))) && +ex.qty !== x.qty && (!ex.status || ex.status === 'planned')) { ex.qty = x.qty; ex.qtyMode = 'manual'; await db.put('works', ex); }
       continue;
     }
     await addWork(P, x.key, r.id, rates, { condKey: el, ...(x.key === 'custom' ? { desc: x.desc, rate: x.rate, trade: x.trade, unit: 'item' } : {}), ...(x.qty ? { qty: x.qty } : {}) }); added++;
@@ -1235,7 +1238,11 @@ function coveredBy(works, w) {
   for (const [by, c] of Object.entries(COVERS)) if (c.keys.includes(w.key) && works.some(x => x.key === by && (!c.room || x.roomId === w.roomId))) return by;
   return null;
 }
-const overlaps = P => P.works.map(w => ({ w, by: coveredBy(P.works, w) })).filter(o => o.by);
+// only an item with a real quantity covers another: a re-roof with no size (or the 1 m² older versions put in) doesn't pay for the roof repairs
+function overlaps(P) {
+  const rb = Object.fromEntries(P.rooms.map(r => [r.id, r])), real = P.works.filter(w => workQty(w, rb[w.roomId]) > (typedSize(w.key) && w.unit === ITEM[w.key].unit ? 1 : 0));
+  return P.works.map(w => ({ w, by: coveredBy(real, w) })).filter(o => o.by);
+}
 // one Undo for a whole batch of added works; only the lines that batch added are taken off again
 async function undoAdded(P, was, msg) {
   const ids = (await db.byProp('works', P.p.id)).filter(w => !was.has(w.id)).map(w => w.id);
@@ -1290,7 +1297,7 @@ async function tabWorks(P, el) {
     <div class="stat"><span>${P.works.filter(w => w.status === 'quoted').length}</span>items quoted</div>
   </div>
   ${(() => { const un = unsizedWorks(P), r0 = P.rooms.find(r => un.some(w => w.roomId === r.id)); if (!un.length) return '';
-    const txt = `${ic('triangle-alert')}<span><b>${un.length} works line${un.length === 1 ? ' has' : 's have'} no size yet</b>, so ${un.length === 1 ? 'it counts' : 'they count'} as £0 and the total is too low.${r0 ? ` Tap to measure ${esc(r0.name)} first.` : ''}</span>`;
+    const txt = `${ic('triangle-alert')}<span><b>${un.length} works line${un.length === 1 ? ' has' : 's have'} no size yet</b>, so ${un.length === 1 ? 'it counts' : 'they count'} as £0 and the total is too low.${r0 ? (un.some(w => w.roomId === r0.id && !typedSize(w.key)) ? ` Tap to measure ${esc(r0.name)} first.` : ` Tap to type it in ${esc(r0.name)}.`) : ' Open Whole house below and type it in.'}</span>`;
     return r0 ? `<a class="callout a block-link" id="unsized" href="#/p/${P.p.id}/r/${r0.id}">${txt}${ic('chevron-right')}</a>` : `<div class="callout a" id="unsized">${txt}</div>`; })()}
   ${(() => { const ov = overlaps(P); if (!ov.length) return ''; const cost = ov.reduce((t, o) => t + workQty(o.w, roomById[o.w.roomId]) * num(o.w.rate), 0);
     return `<div class="callout r"><b>${ov.length} item${ov.length === 1 ? ' is' : 's are'} counted twice (${gbp(cost)}).</b> ${[...new Set(ov.map(o => o.by))].map(by => `${esc(ov.filter(o => o.by === by).map(o => o.w.desc || ITEM[o.w.key]?.desc).filter((v, i, a) => a.indexOf(v) === i).join(', '))}: already part of ${COVERS[by].what}`).join('. ')}.<br><button class="btn small" id="dedupe">Remove the ${ov.length} duplicate${ov.length === 1 ? '' : 's'}</button></div>`; })()}
@@ -1867,7 +1874,7 @@ async function tabReport(P, el) {
   };
 }
 const dampTxt = r => (r.damp || []).length ? `<p class="small"><b>Damp readings:</b> ${r.damp.map(x => `${esc(x.wall)}${x.h ? ' at ' + esc(x.h) + ' cm' : ''}: ${esc(x.v)}`).join('; ')}</p>` : '';
-const needsSize = (w, q) => !q && w.qtyMode === 'auto' && !!ITEM[w.key]?.q && ITEM[w.key].q !== 'qty';
+const needsSize = (w, q) => !q && (w.qtyMode === 'auto' ? !!ITEM[w.key]?.q && ITEM[w.key].q !== 'qty' : typedSize(w.key));
 const unsizedWorks = P => { const rb = Object.fromEntries(P.rooms.map(r => [r.id, r])); return P.works.filter(w => needsSize(w, workQty(w, rb[w.roomId]))); };
 const qtyTxt = (w, q) => needsSize(w, q) ? 'Measure on site' : ['each', 'item'].includes(w.unit) ? String(Math.round(q * 100) / 100) : f2(q);
 const rateTxt = r => num(r) % 1 ? '£' + num(r).toFixed(2) : gbp(r);
@@ -2436,7 +2443,7 @@ function readiness(P) {
   out.push(noPhoto.length ? ['a', `No photos yet for ${noPhoto.map(r => r.name).join(', ')}`] : ['g', 'Every room has photos']);
   if (roomsNoWorks.length) out.push(['a', `No works listed for ${roomsNoWorks.map(r => r.name).join(', ')} (fine if nothing is needed)`]);
   if (zero.length) out.push(['r', `${zero.length} item(s) have no price`]);
-  if (noQty.length) out.push(['r', `${noQty.length} item(s) have no quantity because their room isn't measured (${[...new Set(noQty.map(w => roomOf[w.roomId]?.name).filter(Boolean))].join(', ')}). The builder pack prints "Measure on site" for them, so quotes won't compare`]);
+  if (noQty.length) out.push(['r', `${noQty.length} item(s) have no size yet (${[...new Set(noQty.map(w => roomOf[w.roomId]?.name || 'Whole house'))].join(', ')}): measure the room or type the quantity. The builder pack prints "Measure on site" for them, so quotes won't compare`]);
   { const ls = lumpNoSpec(P); if (ls.length) out.push(['r', `${ls.length} big item${ls.length > 1 ? 's have' : ' has'} no spec, so builders will price different things: ${ls.slice(0, 4).map(w => w.desc).join(', ')}${ls.length > 4 ? '…' : ''}. Open each in Works and add a spec (standard ones are offered)`]); }
   out.push(P.p.worksStart || P.p.completion ? ['g', 'Start date set'] : ['a', 'No completion or works start date: the timeline assumes two weeks from today']);
   out.push(P.p.budget ? ['g', 'Budget set'] : ['a', 'No works budget set, so the report can\'t show variance']);
