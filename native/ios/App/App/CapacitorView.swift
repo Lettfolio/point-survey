@@ -245,7 +245,9 @@ final class ScanHaptics {
     }
     /// something whole was added: a wall, a door, a photo
     func found() {
-        last = ProcessInfo.processInfo.systemUptime
+        let now = ProcessInfo.processInfo.systemUptime
+        guard now - last > 0.16 else { return }
+        last = now
         firm.impactOccurred(intensity: 0.9)
         firm.prepare()
     }
@@ -392,7 +394,7 @@ class RoomScanViewController: UIViewController, RoomCaptureViewDelegate, RoomCap
             guard self.scanning, n != self.seen else { return }
             if n > self.seen { self.haptics.found() }
             self.seen = n
-            let w = "\(walls) wall\(walls == 1 ? "" : "s")", g = "\(gaps) door\(gaps == 1 ? "" : "s") and windows"
+            let w = "\(walls) wall\(walls == 1 ? "" : "s")", g = gaps == 1 ? "1 door or window" : "\(gaps) doors and windows"
             self.hint.text = "Found \(w)\(gaps > 0 ? ", \(g)" : ""). Keep going until every wall has a white outline, then tap \(self.multi ? "Room done" : "Done")."
         }
     }
