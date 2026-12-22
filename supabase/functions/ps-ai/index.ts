@@ -14,8 +14,11 @@ const MAX_B64 = 2_800_000; // about 2 MB per image after base64
 const ROOM_TYPES = ["hall", "living", "kitchen", "bathroom", "bedroom", "landing", "utility", "external", "other"];
 const FLOORS = ["Ground", "First", "Second", "Basement", "External"];
 
+// The website, and the iPhone app (its pages load from capacitor://localhost). Any other origin is answered as the website, so a browser blocks it.
+const ORIGINS = ["https://lettfolio.github.io", "capacitor://localhost"];
 const cors = {
-  "Access-Control-Allow-Origin": "https://lettfolio.github.io",
+  "Access-Control-Allow-Origin": ORIGINS[0], // set for each request at the bottom
+  "Vary": "Origin",
   "Access-Control-Allow-Headers": "authorization, apikey, content-type, x-client-info",
   "Access-Control-Allow-Methods": "POST, OPTIONS",
 };
@@ -112,7 +115,7 @@ async function readCapped(req: Request, max: number): Promise<string | null> {
   return new TextDecoder().decode(all);
 }
 
-Deno.serve(async (req) => {
+async function handle(req: Request): Promise<Response> {
   if (req.method === "OPTIONS") return new Response("ok", { headers: cors });
   if (req.method !== "POST") return json({ error: "Use POST" }, 405);
 
@@ -150,7 +153,7 @@ Deno.serve(async (req) => {
 
   const key = Deno.env.get("ANTHROPIC_API_KEY");
   if (!key) return json({ error: "AI reading isn't set up yet: the Anthropic API key is missing on the server." }, 503);
-  const client = new Anthropic({ apiKey: key, timeout: 110_000, maxRetries: 1 }); // finish inside the function's time limit
+  const client = new Anthropic({ apiKey: key, timeout: 110_000, maxRetries: 0 }); // finish inside the function's time limit; a slow read tried again would be billed twice
 
   // A read that fails on the AI side gives its place in the daily cap back (up to 20 a day). Only this function can do that
   // (service role), and only for the log row ps_ai_take created for this request.
@@ -223,4 +226,10 @@ Deno.serve(async (req) => {
     console.error(e);
     return json({ error: "AI service unreachable" }, 502);
   }
+}
+
+Deno.serve(async (req) => {
+  const res = await handle(req), origin = req.headers.get("Origin") || "";
+  if (ORIGINS.includes(origin)) res.headers.set("Access-Control-Allow-Origin", origin);
+  return res;
 });

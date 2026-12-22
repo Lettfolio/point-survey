@@ -13,6 +13,10 @@ on:
   pull_request:
   workflow_dispatch:
 
+# the job only reads the code: signing in to Apple uses its own key below
+permissions:
+  contents: read
+
 concurrency:
   group: ios-${{ github.ref }}
   cancel-in-progress: true
@@ -51,7 +55,8 @@ jobs:
           test "${PIPESTATUS[0]}" -eq 0
 
       - name: Build, sign and upload to TestFlight
-        if: env.HAVE_KEYS == 'true' && github.event_name != 'pull_request'
+        # only a push to main or a run started by hand ever gets the Apple key, never a pull request
+        if: env.HAVE_KEYS == 'true' && ((github.event_name == 'push' && github.ref == 'refs/heads/main') || github.event_name == 'workflow_dispatch')
         working-directory: native/ios/App
         env:
           TEAM: ${{ secrets.APPLE_TEAM_ID }}
@@ -89,5 +94,8 @@ jobs:
           # and profile that Xcode makes through the API key (a development profile would need a registered iPhone)
           xcodebuild -exportArchive -archivePath "$RUNNER_TEMP/App.xcarchive" \
             -exportOptionsPlist "$RUNNER_TEMP/export.plist" -exportPath "$RUNNER_TEMP/export" "${AUTH[@]}" | tail -40
-          rm -f "$KEY"
           echo "Uploaded build $BUILD_NO. It appears in TestFlight after Apple's processing, usually 10 to 30 minutes."
+
+      - name: Remove the Apple key
+        if: always()
+        run: rm -f "$RUNNER_TEMP/AuthKey.p8"
