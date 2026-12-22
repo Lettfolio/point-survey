@@ -4216,35 +4216,68 @@ function analyseOne(T, root) {
   const ySpan = pct(ys, .99) - pct(ys, .01);
   if (ySpan >= 1500 && ySpan <= 8000) unit = 1000; else if (ySpan >= 150 && ySpan <= 800) unit = 100; else if (ySpan > 8) unit = span > 1500 ? 1000 : 100;
   const named = counts.wall >= 3;
+  const cell = .05 * unit;
   let yLo = pct(ys, named ? 0 : .01); const band = yLo + .15 * unit;
   const flat = t => { const ux = t[3] - t[0], uy = t[4] - t[1], uz = t[5] - t[2], vx = t[6] - t[0], vy = t[7] - t[1], vz = t[8] - t[2]; const nx = uy * vz - uz * vy, ny = uz * vx - ux * vz, nz = ux * vy - uy * vx; return Math.abs(ny) > .8 * Math.hypot(nx, ny, nz); };
   // A raw LiDAR mesh (Polycam's LiDAR or Space mode): read every triangle, since they're only a few cm across.
-  // The floor is the lowest level with a good spread of upward-facing surface (a ceiling seen from below faces down);
-  // walls are the upright surfaces between knee and head height, so doorways stay open and the rooms can be split at them.
-  let wallXZ = null;
+  // The floor is the lowest level with a good spread of upward-facing surface, plus any level a step or two below it.
+  // Rooms are cut apart by the wall surface above the door heads, where doorways and wide openings are closed. With too
+  // little mesh that high, walls between knee and head height are used instead, and only narrow doorways come apart.
+  let cutWalls = null, rawHigh = false;
   const rawFloor = () => {
-    const up = [], wl = []; let mnY = Infinity;
+    const up = [], dn = [], wl = [], bin = .05 * unit, hUp = new Map(), hDn = new Map(), add = (m, y, v) => { const h = Math.floor(y / bin); m.set(h, (m.get(h) || 0) + v); };
     for (const o of meshes) { const k = kindOf(o); if (k && k !== 'floor') continue;
       const pos = o.geometry.attributes.position, idx = o.geometry.index, n = idx ? idx.count : pos.count, get = j => idx ? idx.getX(j) : j;
       for (let j = 0; j + 2 < n; j += 3) {
         a.fromBufferAttribute(pos, get(j)).applyMatrix4(o.matrixWorld); b.fromBufferAttribute(pos, get(j + 1)).applyMatrix4(o.matrixWorld); c.fromBufferAttribute(pos, get(j + 2)).applyMatrix4(o.matrixWorld);
         const ux = b.x - a.x, uy = b.y - a.y, uz = b.z - a.z, vx = c.x - a.x, vy = c.y - a.y, vz = c.z - a.z;
         const nx = uy * vz - uz * vy, ny = uz * vx - ux * vz, nz = ux * vy - uy * vx, len = Math.hypot(nx, ny, nz); if (!len) continue;
-        if (ny > .8 * len) { up.push([a.x, a.y, a.z, b.x, b.y, b.z, c.x, c.y, c.z, k, len / 2]); if (a.y < mnY) mnY = a.y; }
-        else if (Math.abs(ny) < .3 * len) wl.push((a.x + b.x + c.x) / 3, (a.y + b.y + c.y) / 3, (a.z + b.z + c.z) / 3);
+        const to = Math.abs(ny) > .8 * len ? (ny > 0 ? up : dn) : Math.abs(ny) < .4 * len ? wl : null; if (!to) continue;
+        to.push(a.x, a.y, a.z, b.x, b.y, b.z, c.x, c.y, c.z);
+        if (to !== wl) add(to === up ? hUp : hDn, (a.y + b.y + c.y) / 3, len / 2);
       } }
     if (!up.length) return [];
-    // upward area in 5 cm steps; the floor is the lowest step with at least a quarter of the biggest step's area
-    const bin = .05 * unit, hist = new Map(); for (const t of up) { const h = Math.floor((t[1] + t[4] + t[7]) / 3 / bin); hist.set(h, (hist.get(h) || 0) + t[10]); }
-    const peak = Math.max(...hist.values()), lvl = Math.min(...[...hist].filter(([, v]) => v >= peak * .25).map(([h]) => h));
-    const lo = (lvl - 1) * bin, hi = (lvl + 1) * bin + .1 * unit; yLo = lvl * bin;
-    wallXZ = []; for (let i = 0; i < wl.length; i += 3) { const h = wl[i + 1] - yLo; if (h > .9 * unit && h < 1.7 * unit) wallXZ.push(wl[i], wl[i + 2]); }
-    return up.filter(t => t[1] >= lo && t[4] >= lo && t[7] >= lo && t[1] <= hi && t[4] <= hi && t[7] <= hi).map(t => t.slice(0, 10));
+    // upward area in 5 cm steps; the main floor is the lowest step with at least a quarter of the biggest step's area
+    const most = m => Math.max(...m.values()), at = h => hUp.get(h) || 0, m2 = unit * unit;
+    const peak = most(hUp), main = Math.min(...[...hUp].filter(([, v]) => v >= peak * .25).map(([h]) => h));
+    // a floor a step down (10 to 60 cm) counts from 1.2 m² of it, so a small lower room isn't lost; a big raised one is noted too
+    let base = main, top = main; for (let h = main - 2; h >= main - 12; h--) if (at(h) + at(h - 1) >= 1.2 * m2) base = h;
+    for (let h = main + 1; h <= base + 12; h++) if (at(h) >= peak * .25) top = h;
+    const y0 = yLo = base * bin, y1 = top * bin;
+    // the ceiling: the lowest big spread of downward-facing surface above head height
+    const tall = new Map([...hDn].filter(([h]) => h * bin - y0 > 1.9 * unit)), ceil = tall.size ? (Math.min(...[...tall].filter(([, v]) => v >= most(tall) * .25).map(([h]) => h)) * bin - y0) / unit : 9;
+    const hiBand = [Math.min(2.05, ceil - .25), Math.min(2.45, ceil - .05)];
+    // where the floor steps, heights are taken from the lowest floor within a metre
+    let near = null;
+    const floorAt = k => near ? near[k] : y0;
+    const steps = (nu, nw, ci) => { if (top - base < 2) return;
+      const N = nu * nw, R = 20, lv = new Float32Array(N).fill(Infinity), t = new Float32Array(N); near = new Float32Array(N);
+      for (let i = 0; i < up.length; i += 9) { const y = (up[i + 1] + up[i + 4] + up[i + 7]) / 3; if (y < y0 - bin || y > y1 + bin) continue; const k = ci((up[i] + up[i + 3] + up[i + 6]) / 3, (up[i + 2] + up[i + 5] + up[i + 8]) / 3); if (k >= 0 && k < N) lv[k] = Math.min(lv[k], Math.max(y0, y)); }
+      for (let j = 0; j < nw; j++) for (let i = 0; i < nu; i++) { let m = Infinity; for (let q = Math.max(0, i - R); q <= Math.min(nu - 1, i + R); q++) m = Math.min(m, lv[j * nu + q]); t[j * nu + i] = m; }
+      for (let j = 0; j < nw; j++) for (let i = 0; i < nu; i++) { let m = Infinity; for (let q = Math.max(0, j - R); q <= Math.min(nw - 1, j + R); q++) m = Math.min(m, t[q * nu + i]); near[j * nu + i] = m === Infinity ? y0 : m; } };
+    // wall lines on the grid: the walls sliced level every 8 cm through a height band, so big and small triangles both draw a whole line
+    const slice = (band, nu, nw, ci) => { const w = new Uint8Array(nu * nw), s0 = y0 + band[0] * unit, s1 = y1 + band[1] * unit, dy = .08 * unit; let count = 0;
+      for (let i = 0; i < wl.length; i += 9) {
+        const lo = Math.min(wl[i + 1], wl[i + 4], wl[i + 7]), hi = Math.max(wl[i + 1], wl[i + 4], wl[i + 7]); if (hi < s0 || lo > s1) continue;
+        for (let n = Math.max(0, Math.ceil((lo - s0) / dy)); s0 + n * dy <= Math.min(hi, s1); n++) { const y = s0 + n * dy, q = [];
+          for (const [p, r] of [[0, 3], [3, 6], [6, 0]]) { const ya = wl[i + p + 1], yb = wl[i + r + 1]; if ((ya < y) === (yb < y)) continue; const f = (y - ya) / (yb - ya); q.push(wl[i + p] + (wl[i + r] - wl[i + p]) * f, wl[i + p + 2] + (wl[i + r + 2] - wl[i + p + 2]) * f); }
+          if (q.length < 4) continue;
+          const m = Math.ceil(Math.hypot(q[2] - q[0], q[3] - q[1]) / (cell / 2)) + 1;
+          for (let z = 0; z <= m; z++) { const k = ci(q[0] + (q[2] - q[0]) * z / m, q[1] + (q[3] - q[1]) * z / m); if (k < 0 || k >= w.length || w[k] || y < floorAt(k) + band[0] * unit - 1e-9) continue; w[k] = 1; count++; } } }
+      return { w, count }; };
+    cutWalls = (nu, nw, ci) => { steps(nu, nw, ci); return rawHigh ? slice(hiBand, nu, nw, ci).w : slice([.9, 1.7], nu, nw, ci).w; };
+    // enough wall up there? compare the length of wall line at one height in each band
+    { let mnx = Infinity, mxx = -Infinity, mnz = Infinity, mxz = -Infinity; for (let i = 0; i < wl.length; i += 3) { mnx = Math.min(mnx, wl[i]); mxx = Math.max(mxx, wl[i]); mnz = Math.min(mnz, wl[i + 2]); mxz = Math.max(mxz, wl[i + 2]); }
+      const nu = Math.ceil((mxx - mnx) / cell) + 1, nw = Math.ceil((mxz - mnz) / cell) + 1, ci = (x, z) => Math.floor((z - mnz) / cell) * nu + Math.floor((x - mnx) / cell);
+      if (nu * nw < 6e6 && hiBand[1] > hiBand[0]) { const one = v => slice([v, v - (y1 - y0) / unit], nu, nw, ci).count, h = one((hiBand[0] + hiBand[1]) / 2), l = one(1.3); rawHigh = h > l * .4; } }
+    // what shows where a room is: the floor itself, or (cut above the door heads) also furniture tops and the ceiling over it
+    const out = [], lo = y0 - bin, hi = rawHigh ? y0 + 1.3 * unit : y1 + bin + .1 * unit, take = (l, ok) => { for (let i = 0; i < l.length; i += 9) if (ok(l[i + 1]) && ok(l[i + 4]) && ok(l[i + 7])) out.push(l.slice(i, i + 9)); };
+    take(up, y => y >= lo && y <= hi); if (rawHigh) take(dn, y => y >= y0 + hiBand[0] * unit);
+    return out;
   };
   let ft = counts.floor ? tris.filter(t => t[9] === 'floor') : named ? tris.filter(t => (!t[9] || t[9] === 'floor') && t[1] < band && t[4] < band && t[7] < band && flat(t)) : rawFloor();
   if (!ft.length && named) ft = null;
   // floor grid
-  const cell = .05 * unit;
   let region = null, regionN = 0, nu = 0, nw = 0, x0 = 0, z0 = 0;
   if (ft && ft.length) {
     let mnx = Infinity, mxx = -Infinity, mnz = Infinity, mxz = -Infinity;
@@ -4266,37 +4299,38 @@ function analyseOne(T, root) {
     for (let i = 0; i < nu; i++) st.push(i, (nw - 1) * nu + i); for (let j = 0; j < nw; j++) st.push(j * nu, j * nu + nu - 1);
     while (st.length) { const k = st.pop(); if (out[k] || g[k]) continue; out[k] = 1; const i = k % nu, j = (k - i) / nu; if (i > 0) st.push(k - 1); if (i < nu - 1) st.push(k + 1); if (j > 0) st.push(k - nu); if (j < nw - 1) st.push(k + nu); }
     const fill = new Uint8Array(N); for (let k = 0; k < N; k++) fill[k] = out[k] ? 0 : 1;
-    // walls cut the floor into rooms (doorways stay open: nothing stands there at knee to head height)
-    const floorAll = wallXZ ? fill.slice() : null;
-    if (wallXZ) for (let i = 0; i < wallXZ.length; i += 2) { const ii = Math.floor((wallXZ[i] - x0) / cell), jj = Math.floor((wallXZ[i + 1] - z0) / cell); if (ii >= 0 && jj >= 0 && ii < nu && jj < nw) fill[jj * nu + ii] = 0; }
+    // walls cut the floor into rooms
+    const floorAll = cutWalls ? fill.slice() : null;
+    if (cutWalls) { const w = cutWalls(nu, nw, ci); for (let k = 0; k < N; k++) if (w[k]) fill[k] = 0; }
     // chamfer distance (in cells) to the nearest non-floor cell, or to the nearest core cell
     const dist = (src, inside) => { const d = new Float32Array(N); for (let k = 0; k < N; k++) d[k] = inside ? (src[k] ? 1e9 : 0) : (src[k] ? 0 : 1e9);
       for (let j = 0; j < nw; j++) for (let i = 0; i < nu; i++) { const k = j * nu + i; if (!d[k]) continue; let m = d[k]; if (i > 0) m = Math.min(m, d[k - 1] + 1); if (j > 0) m = Math.min(m, d[k - nu] + 1); if (i > 0 && j > 0) m = Math.min(m, d[k - nu - 1] + 1.414); if (i < nu - 1 && j > 0) m = Math.min(m, d[k - nu + 1] + 1.414); d[k] = m; }
       for (let j = nw - 1; j >= 0; j--) for (let i = nu - 1; i >= 0; i--) { const k = j * nu + i; if (!d[k]) continue; let m = d[k]; if (i < nu - 1) m = Math.min(m, d[k + 1] + 1); if (j < nw - 1) m = Math.min(m, d[k + nu] + 1); if (i < nu - 1 && j < nw - 1) m = Math.min(m, d[k + nu + 1] + 1.414); if (i > 0 && j < nw - 1) m = Math.min(m, d[k + nu - 1] + 1.414); d[k] = m; }
       return d; };
     // split the floor into rooms. Named scans: each separate floor piece is a room. Raw meshes: shrink the floor by
-    // ~40 cm so doorways (up to ~80 cm) break apart, label each piece, then grow the pieces back over the floor.
+    // ~15 cm so small gaps in the wall lines close (~40 cm in the knee-to-head fallback, where doorways up to ~80 cm
+    // are still open), label each piece, then grow the pieces back over the floor.
     const lab = new Int32Array(N); let nl = 0;
     const flood = (mask, k0, id) => { const q = [k0]; lab[k0] = id; while (q.length) { const k = q.pop(), i = k % nu; for (const nk of [i > 0 ? k - 1 : -1, i < nu - 1 ? k + 1 : -1, k - nu, k + nu]) if (nk >= 0 && nk < N && mask[nk] && !lab[nk]) { lab[nk] = id; q.push(nk); } } };
     if (named) { for (let k = 0; k < N; k++) if (fill[k] && !lab[k]) flood(fill, k, ++nl); }
     else {
-      const R = 8.5, din = dist(fill, true), core = new Uint8Array(N); for (let k = 0; k < N; k++) core[k] = din[k] > R ? 1 : 0;
+      const R = rawHigh ? 2.5 : 8.5, din = dist(fill, true), core = new Uint8Array(N); for (let k = 0; k < N; k++) core[k] = din[k] > R ? 1 : 0;
       for (let k = 0; k < N; k++) if (core[k] && !lab[k]) flood(core, k, ++nl);
       let front = []; for (let k = 0; k < N; k++) if (lab[k]) front.push(k);
       for (let step = 0; step < R + 2 && front.length; step++) { const nx = []; for (const k of front) { const i = k % nu; for (const nk of [i > 0 ? k - 1 : -1, i < nu - 1 ? k + 1 : -1, k - nu, k + nu]) if (nk >= 0 && nk < N && fill[nk] && !lab[nk]) { lab[nk] = lab[k]; nx.push(nk); } } front = nx; }
       // and back over the strip of floor the walls were drawn on, so rooms reach their walls' faces
-      if (floorAll) for (let step = 0; step < 6; step++) { const nx = []; for (let k = 0; k < N; k++) if (floorAll[k] && !lab[k]) { const i = k % nu; for (const nk of [i > 0 ? k - 1 : -1, i < nu - 1 ? k + 1 : -1, k - nu, k + nu]) if (nk >= 0 && nk < N && lab[nk]) { nx.push([k, lab[nk]]); break; } } for (const [k, l] of nx) lab[k] = l; }
+      if (floorAll) for (let step = 0; step < (rawHigh ? 1 : 6); step++) { const nx = []; for (let k = 0; k < N; k++) if (floorAll[k] && !lab[k]) { const i = k % nu; for (const nk of [i > 0 ? k - 1 : -1, i < nu - 1 ? k + 1 : -1, k - nu, k + nu]) if (nk >= 0 && nk < N && lab[nk]) { nx.push([k, lab[nk]]); break; } } for (const [k, l] of nx) lab[k] = l; }
     }
     region = lab; regionN = nl;
   }
   const r2 = x => Math.round(x * 100) / 100, cellA = cell * cell / (unit * unit);
-  let comps = [];
+  let comps = [], left = 0; // left: pieces of floor too small to be offered as rooms
   if (region) {
     const cnt = new Array(regionN + 1).fill(0); for (let k = 0; k < region.length; k++) if (region[k]) cnt[region[k]]++;
     for (let id = 1; id <= regionN; id++) if (cnt[id] * cellA >= (named ? .8 : 1.2)) comps.push({ id, area: cnt[id] * cellA });
     comps.sort((p, q) => q.area - p.area);
     // one room plus scraps seen through doorways, or a whole floor of rooms
-    if (comps.length > 1 && (comps[1].area < 3 && comps[1].area < comps[0].area * .25)) comps = comps.slice(0, 1);
+    if (comps.length > 1 && (comps[1].area < 3 && comps[1].area < comps[0].area * .25)) { left = comps.length - 1; comps = comps.slice(0, 1); }
   }
   if (region && !comps.length) return null; // floor found, but no piece big enough to be a room
   // outline points: per room from the floor, or from the walls if there's no floor
@@ -4316,7 +4350,7 @@ function analyseOne(T, root) {
     const cs = Math.cos(ang), sn = Math.sin(ang), U = X.map((x, k) => x * cs + Z[k] * sn), Wv = X.map((x, k) => -x * sn + Z[k] * cs);
     const cut = V => { let lo = Infinity, hi = -Infinity; for (const v of V) { if (v < lo) lo = v; if (v > hi) hi = v; }
       const nb = Math.max(1, Math.ceil((hi - lo) / cell) + 1), h = new Array(nb).fill(0); for (const v of V) h[Math.floor((v - lo) / cell)]++;
-      const nz = h.filter(Boolean).sort((p, q) => p - q), med = nz[nz.length >> 1] || 0, lim = Math.ceil(.3 * unit / cell);
+      const nz = h.filter(Boolean).sort((p, q) => p - q), med = nz[nz.length >> 1] || 0, lim = Math.ceil((rawHigh ? .1 : .3) * unit / cell);
       let a = 0, b = nb - 1; for (let k = 0; k < lim && k < nb && h[k] < med * .5; k++) if (h[k + 1] >= med * .5) { a = k + 1; break; }
       for (let k = 0; k < lim && nb - 1 - k > 0 && h[nb - 1 - k] < med * .5; k++) if (h[nb - 2 - k] >= med * .5) { b = nb - 2 - k; break; }
       return [lo + a * cell, lo + (b + 1) * cell - 1e-9]; };
@@ -4333,17 +4367,16 @@ function analyseOne(T, root) {
   }).filter(r => r.L > 0 && r.W > 0);
   if (!rooms.length) return null;
   const mu = Math.min(...rooms.map(r => r.u0)), mw = Math.min(...rooms.map(r => r.w0));
-  for (const r of rooms) { r.px = r2(r.u0 - mu); r.py = r2(r.w0 - mw); r.irregular = !!region && r.rect - r.area > Math.max(r.rect * .06, .6); }
+  for (const r of rooms) { r.px = r2(r.u0 - mu); r.py = r2(r.w0 - mw); r.irregular = !!region && r.rect - r.area > (rawHigh ? Math.max(r.rect * .04, .15) : Math.max(r.rect * .06, .6)); } // cut above the door heads, the area is close enough to use for small differences too
   const single = rooms.length === 1;
   if (named && region) namedGeo(rooms, parts, ang, unit, yLo / unit);
   const raw = !named && !counts.floor;
-  if (raw && region) for (const r of rooms) rawGeo(r, region, nu, nw, x0, z0, cell, ang, unit);
+  if (raw && region) for (const r of rooms) { rawGeo(r, region, nu, nw, x0, z0, cell, ang, unit); r.two = r.area > 20 || r.L > 6.5; }
   for (const r of rooms) delete r.id;
-
-  return { rooms, single, floorFound: !!region, named, doors: named && single ? counts.door.size : null, windows: named && single ? counts.window.size : null, unit, raw, ...rooms[0], y: yLo / unit };
+  return { rooms, single, floorFound: !!region, named, doors: named && single ? counts.door.size : null, windows: named && single ? counts.window.size : null, unit, raw, low: raw && !rawHigh, left, ...rooms[0], y: yLo / unit };
 }
 // A raw scan's room outline: the edge of its floor cells, traced, straightened and turned into the room's own frame
-// (x along u from the room's corner). Wall area allows 15% for doors and windows, as for a room measured by tape.
+// (x along u from the room's corner). The room's wall area is worked out in dims(), from this outline.
 function rawGeo(r, lab, nu, nw, x0, z0, cell, ang, unit) {
   const id = r.id, inR = (i, j) => i >= 0 && j >= 0 && i < nu && j < nw && lab[j * nu + i] === id;
   // directed boundary edges around the room's cells, keyed by their start corner
@@ -4381,7 +4414,7 @@ function rawGeo(r, lab, nu, nw, x0, z0, cell, ang, unit) {
   const r3 = x => Math.round(x * 1000) / 1000; pts = pts.map(([u, w]) => [r3(Math.min(r.u, Math.max(0, u))), r3(Math.min(r.w, Math.max(0, w)))]);
   let perim = 0; for (let i = 0; i < pts.length; i++) { const a = pts[i], b = pts[(i + 1) % pts.length]; perim += Math.hypot(b[0] - a[0], b[1] - a[1]); }
   const H = r.H > 1.8 && r.H < 5 ? r.H : 2.4;
-  r.geo = { shape: pts, doors: [], windows: [], dsz: [], wsz: [], walls: Math.round(perim * H * .85 * 10) / 10, perim: Math.round(perim * 10) / 10, raw: true };
+  r.geo = { shape: pts, doors: [], windows: [], dsz: [], wsz: [], walls: Math.round(perim * H * .9 * 10) / 10, perim: Math.round(perim * 10) / 10, raw: true };
 }
 // Named parts (Polycam's Room mode, like Apple's RoomPlan) give each room its exact wall area less doors, windows and
 // openings, its skirting length, and where its doors and windows are. Each part is laid flat as a line along its
