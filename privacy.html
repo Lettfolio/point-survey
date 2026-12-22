@@ -15,7 +15,7 @@
 <body>
 <p class="muted">Point Survey, by Lettfolio Ltd</p>
 <h1>Privacy policy</h1>
-<p class="muted">Last updated 21 December 2026</p>
+<p class="muted">Last updated 22 December 2026</p>
 
 <p>Point Survey is a tool for surveying properties, planning refurbishment works and keeping track of the numbers. This page explains what the app does with your information. In short: your surveys are yours, nothing is sold, and there is no advertising or tracking.</p>
 
@@ -25,15 +25,26 @@
 <h2>What stays on your phone</h2>
 <ul>
   <li>Everything you enter (properties, rooms, sizes, works, costs, notes, photos, voice notes) is saved on your device first, and the app works fully offline.</li>
-  <li>LiDAR room scans and photo-real 3D models are made and processed on your iPhone. The 3D model files, and the photos used to build them, stay on your phone and are not uploaded. Only the measurements taken from a room scan (room sizes, wall areas, door and window sizes) are saved with your survey.</li>
+  <li>LiDAR room scans and photo-real 3D models are made and processed on your iPhone. The 3D model files, and the photos used to build them, stay on your phone and are not uploaded. If you back up your iPhone, what the app holds, scans included, may be part of that backup. Only the measurements taken from a room scan (room sizes and shape, wall areas, door and window positions and sizes) are saved with your survey.</li>
+  <li>Removing a scan or a property takes it out of the app, but the 3D file the iPhone app's scanner made stays in the app's private storage until you erase this phone in Settings or delete the app.</li>
   <li>The camera, photo library and microphone are used only when you choose to take a photo, pick one or record a voice note.</li>
 </ul>
 
 <h2>What is synced, and only if you sign in</h2>
-<p>If you sign in, your surveys, photos, voice notes and receipts are copied to our cloud database (Supabase) so they are backed up and appear on your other devices. We store your email address to sign you in. Your data is locked to your account: other users cannot see it. You can use the app without signing in, and then nothing leaves your phone.</p>
+<p>If you sign in, everything you enter (including any tenant and builder details), your photos, voice notes and receipts are copied to our cloud database (Supabase) so they are backed up and appear on your other devices. The 3D scan files are the exception: they are never uploaded. We store your email address to sign you in, and sync is limited to accounts we have approved. The phone stays signed in until you sign out. Signing out leaves your surveys on the phone. Your data is locked to your account: other users cannot see it. You can use the app without signing in, and then nothing leaves your phone.</p>
+
+<h2>Details about other people</h2>
+<p>The app has places for tenants' names, phone numbers, email addresses, rent, deposit and right to rent dates, for inventories, and for the contact details of builders, solicitors and agents. They are used only to show and print your own records.</p>
+<p>When you end a tenancy, its record and inventory are kept with a "keep until" date six years after the tenancy ended, for disputes and your accounts. The app reminds you when that date has passed. It does not delete the record for you: tap Delete record in Tenancy, at any time.</p>
 
 <h2>Optional AI reading</h2>
-<p>If you tap a button such as "Read rooms from a plan" or "Suggest from photos", the image you chose is sent to Anthropic's Claude model to read it, and the suggestions come back for you to check before anything is saved. Images are only sent when you ask. Anthropic does not use this data to train its models.</p>
+<p>AI reading only happens when you tap a button for it, and only if you are signed in. The images go through our cloud service to Anthropic's Claude model, and the suggestions come back for you to check before anything is saved.</p>
+<ul>
+  <li><b>Reading a floor plan</b> sends the plan image.</li>
+  <li><b>Suggest from photos</b> sends the photo you opened, or up to four photos of the room, with the room's name, type and size, your notes for that room and the works already listed for it. Check the photos and notes first if someone lives there.</li>
+  <li>We keep a count of each reading (your account, the time and the number of images) to limit daily use. We do not keep the images or the answers from it.</li>
+</ul>
+<p>Anthropic does not use this data to train its models.</p>
 
 <h2>What we don't do</h2>
 <ul>
@@ -43,7 +54,13 @@
 </ul>
 
 <h2>Keeping and deleting your data</h2>
-<p>Data is kept while your account is active. You can delete any property in the app, export a backup at any time from Settings, and erase everything on the phone from Settings. To have your synced data and account deleted, email <a href="mailto:hello@lettfolio.uk">hello@lettfolio.uk</a> and we will do it within 30 days.</p>
+<p>Data is kept while your account is active. You can export a backup at any time from Settings.</p>
+<ul>
+  <li><b>Deleting a property</b> removes it from your phone. If you sync, it also goes from your other devices the next time they sync. Tenancy details, past tenancies, inventories and Purchase contacts are removed from the cloud when the delete syncs. The rest of the property's record stays in the cloud, marked as deleted, so it can be recovered if it was a mistake. Anything you typed about people in notes or in a photo's caption is part of that record.</li>
+  <li><b>Deleted photos and voice notes</b> are removed from cloud storage 30 days after the delete, the next time the phone that deleted them syncs.</li>
+  <li><b>Erase this phone</b>, in Settings, removes everything from this phone, including the 3D scan files, whether or not you are signed in. Your synced copy in the cloud is kept.</li>
+</ul>
+<p>To have your synced data and account deleted, email <a href="mailto:hello@lettfolio.uk">hello@lettfolio.uk</a> and we will do it within 30 days.</p>
 
 <h2>Your rights</h2>
 <p>Under UK GDPR you can ask for a copy of your data, ask us to correct or delete it, or object to how we use it. Email us at the address above. You can also complain to the Information Commissioner's Office at <a href="https://ico.org.uk">ico.org.uk</a>.</p>
