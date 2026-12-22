@@ -120,11 +120,20 @@ public class RoomScanPlugin: CAPPlugin, CAPBridgedPlugin, QLPreviewControllerDat
             call.reject("This scan's 3D file isn't on this phone any more.")
             return
         }
+        // an empty or unreadable file makes the viewer open and shut at once: say so instead
+        let bytes = ((try? FileManager.default.attributesOfItem(atPath: url.path))?[.size] as? NSNumber)?.intValue ?? 0
+        guard bytes > 0, QLPreviewController.canPreview(url as NSURL) else {
+            call.reject("This scan's 3D file can't be opened. Scan the room again to make a new one.")
+            return
+        }
         DispatchQueue.main.async {
             self.previewURL = url
             let ql = QLPreviewController()
             ql.dataSource = self
-            self.bridge?.viewController?.present(ql, animated: true)
+            // show it over whatever is on top, or iOS drops the viewer as soon as it appears
+            var top = self.bridge?.viewController
+            while let next = top?.presentedViewController, !next.isBeingDismissed { top = next }
+            top?.present(ql, animated: true)
             call.resolve()
         }
     }
