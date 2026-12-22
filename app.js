@@ -657,7 +657,7 @@ async function renderPropForm(p) {
   const pf = document.getElementById('pf'); if (!isNew) drawn.set(pf, formVals(pf));
   pf.onsubmit = async e => {
     e.preventDefault();
-    const fd = formVals(pf), fields = isNew ? { ...fd } : typedIn(pf, fd); // editing: only what was changed here
+    const was = drawn.get(pf), fd = formVals(pf), fields = isNew ? { ...fd } : typedIn(pf, fd); // editing: only what was changed here
     for (const k of ['asking', 'price', 'budget']) if (k in fields) fields[k] = num(fields[k]) || '';
     delete fields.preset;
     for (const k of ['asking', 'price', 'budget']) if (fields[k] > 0 && fields[k] < 1000 && confirm(`${{ asking: 'Asking price', price: 'Price', budget: 'Budget' }[k]} ${gbp(fields[k])} looks low. Did you mean ${gbp(fields[k] * 1000)}?`)) fields[k] *= 1000;
@@ -665,7 +665,7 @@ async function renderPropForm(p) {
     if (isNew) { rec = { ...fields, id: uid(), created: new Date().toISOString(), checks: {}, compliance: {}, ...(fields.status === 'accepted' ? { purchase: { ...buyOf({}), ms: { accepted: { date: today(), done: true } } } } : {}) }; await db.put('properties', rec); }
     else { rec = Object.assign(p, fields); const keys = Object.keys(fields);
       if (p.status === 'accepted' && !p.purchase?.ms?.accepted?.date) { const b = buyOf(p); p.purchase = { ...b, ms: { ...b.ms, accepted: { date: today(), done: true } } }; keys.push('purchase'); } // the purchase clock starts today
-      await saveRec('properties', p, keys); }
+      try { await saveRec('properties', p, keys); } catch (e) { drawn.set(pf, was); throw e; } } // not saved: the same fields still count as changed when Save is tapped again
     if (isNew && fd.preset) {
       let i = 0;
       for (const [name, type, floor] of TERRACE_PRESET) await db.put('rooms', { id: uid(), propertyId: rec.id, name, type, floor, height: 2.4, order: i++ });

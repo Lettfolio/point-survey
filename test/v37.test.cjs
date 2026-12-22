@@ -22,6 +22,13 @@ const work = o => ({ id: 'w1', propertyId: 'p1', roomId: 'r1', key: 'custom', de
     await A.pg.evaluate(() => { window.__noopen = true; window.__dbs.forEach(d => d.close()); });
     await A.pg.fill('#rf [name=length]', '4.4'); await A.pg.dispatchEvent('#rf [name=length]', 'change'); await nap(500); ok('database won\'t open at all: the red Not saved bar shows', /Not saved/.test(await A.bar()), await A.bar());
     await A.pg.evaluate(() => { location.hash = '#/p/p1/rooms'; }); await nap(500); const t = await A.text('#app'); ok('and the error screen doesn\'t say the data is safe', /couldn't open/.test(t) && /was not saved/.test(t) && !/Your data is safe/.test(t), t); await A.ctx.close(); }
+  { const A = await solo(); await A.go('p/p1/edit');
+    await A.pg.evaluate(() => { window.__put = IDBObjectStore.prototype.put; IDBObjectStore.prototype.put = function () { throw new DOMException('full', 'QuotaExceededError'); }; });
+    await A.pg.fill('#pf [name=address]', '9 Retry Road'); await A.click('#pf [type=submit], #pf button.primary'); await nap(500);
+    ok('Edit property: a failed save shows Not saved', /Not saved/.test(await A.bar()), await A.bar());
+    await A.pg.evaluate(() => { IDBObjectStore.prototype.put = window.__put; });
+    await A.click('#pf [type=submit], #pf button.primary'); await nap(600);
+    ok('and tapping Save again saves the same change', (await A.get('properties', 'p1')).address === '9 Retry Road', (await A.get('properties', 'p1')).address); await A.ctx.close(); }
   { const A = await solo(); await A.go('p/p1/r/r1'); const p2 = await A.ctx.newPage(); await p2.goto(U + 'manifest.json');
     await p2.evaluate(() => new Promise((r, j) => { const q = indexedDB.open('point-survey', 99); q.onsuccess = () => { q.result.close(); r(); }; q.onerror = () => j(q.error); }));
     await A.pg.fill('#rf [name=length]', '4.2'); await A.pg.dispatchEvent('#rf [name=length]', 'change'); await nap(500); await A.pg.setViewportSize({ width: 320, height: 640 });
