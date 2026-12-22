@@ -29,6 +29,9 @@ const work = o => ({ id: 'w1', propertyId: 'p1', roomId: 'r1', key: 'custom', de
     await A.pg.evaluate(() => { IDBObjectStore.prototype.put = window.__put; });
     await A.click('#pf [type=submit], #pf button.primary'); await nap(600);
     ok('and tapping Save again saves the same change', (await A.get('properties', 'p1')).address === '9 Retry Road', (await A.get('properties', 'p1')).address); await A.ctx.close(); }
+  { const A = await solo({ status: 'accepted' }); await A.go('p/p1/edit');
+    await A.pg.fill('#pf [name=address]', '3 Accepted Road'); await A.click('#pf [type=submit], #pf button.primary'); await nap(600);
+    const p = await A.get('properties', 'p1'); ok('Edit property: an address change on an accepted property does not start the purchase clock', p.address === '3 Accepted Road' && !p.purchase?.ms?.accepted?.date, [p.address, p.purchase]); await A.ctx.close(); }
   { const A = await solo(); await A.go('p/p1/r/r1'); const p2 = await A.ctx.newPage(); await p2.goto(U + 'manifest.json');
     await p2.evaluate(() => new Promise((r, j) => { const q = indexedDB.open('point-survey', 99); q.onsuccess = () => { q.result.close(); r(); }; q.onerror = () => j(q.error); }));
     await A.pg.fill('#rf [name=length]', '4.2'); await A.pg.dispatchEvent('#rf [name=length]', 'change'); await nap(500); await A.pg.setViewportSize({ width: 320, height: 640 });
