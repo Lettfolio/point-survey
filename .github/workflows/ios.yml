@@ -35,9 +35,10 @@ jobs:
         with:
           node-version: 24
 
-      - name: Use the newest Xcode on the runner
+      - name: Use the newest released Xcode on the runner
         run: |
-          X=$(ls -d /Applications/Xcode_*.app | sort -V | tail -1)
+          # not a beta or release candidate (the image links Xcode_27.3.app to one): Apple can refuse uploads built with those
+          X=$(for a in /Applications/Xcode_*.app; do realpath "$a"; done | sort -u | grep -viE 'beta|candidate' | sort -V | tail -1)
           sudo xcode-select -s "$X/Contents/Developer"
           xcodebuild -version
 
