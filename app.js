@@ -68,7 +68,7 @@ const ICONS = {
 const ic = (name, cls = '') => `<svg class="ic ${cls}" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${ICONS[name] || ''}</svg>`;
 
 const $app = document.getElementById('app');
-const APP_VERSION = '38.1'; // fallback only: the version shown comes from sw.js (VERSION), the one place to bump
+const APP_VERSION = '39'; // fallback only: the version shown comes from sw.js (VERSION), the one place to bump
 // Ask the running service worker for its VERSION ('ps-v19' -> '19'); falls back when there is none
 function swVersion() {
   const c = navigator.serviceWorker?.controller; if (!c) return Promise.resolve(APP_VERSION);
@@ -229,8 +229,11 @@ export function imperialToM(v) {
 }
 // metres: accept "3,65" as 3.65, "3.71 m" and feet/inches; anything unparseable counts as 0. Feet and inches that can't be
 // read are 0 too, never their first number: 12'2 and a slip of the thumb must not become 12 metres.
-const dnum = v => { const imp = imperialToM(v); if (imp != null) return imp; const t = sizeText(v); if (isImperial(t)) return 0; const n = parseFloat(t.replace(',', '.')); return isFinite(n) && n > 0 ? n : 0; };
-const sizeUnread = v => !!String(v ?? '').trim() && isImperial(sizeText(v)) && !dnum(v);
+// "3 65" and "3m 65" are 3.65; anything else left over after the number ("12-2", "3.65 x 3") can't be read either.
+const dnum = v => { const imp = imperialToM(v); if (imp != null) return imp; const t = sizeText(v); if (isImperial(t)) return 0;
+  const two = t.match(/^(\d{1,2})(?:\s*m\s*|\s+)(\d{2})(?:\s*c?m)?$/), one = t.match(/^(\d+(?:[.,]\d*)?|[.,]\d+)\s*(?:m|m²|m2|sq\.?\s*m|mtrs?|met(?:re|er)s?)?\.?$/);
+  const n = two ? +`${two[1]}.${two[2]}` : one ? parseFloat(one[1].replace(',', '.')) : 0; return isFinite(n) && n > 0 ? n : 0; };
+const sizeUnread = v => { const t = sizeText(v); return !!t && !dnum(v) && !/^[0.,]+$/.test(t); };
 // A room over 15 m a side (or 150 m² typed in) is a units slip: it's left out of totals and quantities until fixed.
 // a scan's figures count only while the room's length, width and height are still the ones it measured
 export const scanOf = r => { const S = r?.scan; return S && S.L === r.length && S.W === r.width && (S.H == null || String(S.H) === String(r.height ?? '')) && +S.walls > 0 && +S.perim > 0 ? S : null; };
@@ -612,22 +615,23 @@ async function portfolioHtml(props) {
   const shown = rows.filter(r => !grp[2] || grp[2].includes(r.p.status));
   const vOrd = { g: 0, a: 1, r: 2, '': 3 }, big = Number.MAX_SAFE_INTEGER;
   const isOwned = r => ['bought', 'works', 'let'].includes(r.p.status);
-  const by = { new: (a, b) => b.p.created.localeCompare(a.p.created), verdict: (a, b) => vOrd[a.c.rag] - vOrd[b.c.rag], leftin: (a, b) => (a.ready ? a.c.a.leftIn : big) - (b.ready ? b.c.a.leftIn : big), roi: (a, b) => (b.ready && b.c.hasRent ? b.c.a.roi : -big) - (a.ready && a.c.hasRent ? a.c.a.roi : -big), maxbid: (a, b) => (isOwned(b) ? -1 : b.c.maxOffer) - (isOwned(a) ? -1 : a.c.maxOffer), net: (a, b) => (b.ready && b.c.hasRent ? b.c.a.net : -big) - (a.ready && a.c.hasRent ? a.c.a.net : -big) }[sort] || (() => 0);
+  const netOk = r => r.c.hasRent && (r.ready || r.c.a.loanBy === 'actual'); // with no end value and no real loan the mortgage is unknown, so the net is too
+  const by = { new: (a, b) => b.p.created.localeCompare(a.p.created), verdict: (a, b) => vOrd[a.c.rag] - vOrd[b.c.rag], leftin: (a, b) => (a.ready ? a.c.a.leftIn : big) - (b.ready ? b.c.a.leftIn : big), roi: (a, b) => (b.ready && b.c.hasRent ? b.c.a.roi : -big) - (a.ready && a.c.hasRent ? a.c.a.roi : -big), maxbid: (a, b) => (isOwned(b) ? -1 : b.c.maxOffer) - (isOwned(a) ? -1 : a.c.maxOffer), net: (a, b) => (netOk(b) ? b.c.a.net : -big) - (netOk(a) ? a.c.a.net : -big) }[sort] || (() => 0);
   shown.sort(by);
   const owned = rows.filter(r => ['bought', 'works', 'let'].includes(r.p.status));
   const leftIn = owned.filter(r => r.ready).reduce((t, r) => t + r.c.a.leftIn, 0), noGdv = owned.filter(r => !r.ready).length;
   const lets = rows.filter(r => r.p.status === 'let');
-  const rentY = lets.reduce((t, r) => t + num(r.c.d.rent) * 12, 0), netM = lets.filter(r => r.c.hasRent).reduce((t, r) => t + r.c.a.net / 12, 0);
+  const rentY = lets.reduce((t, r) => t + num(r.c.d.rent) * 12, 0), netIn = lets.filter(netOk), netM = netIn.reduce((t, r) => t + r.c.a.net / 12, 0), noNet = lets.length - netIn.length;
   const owedAll = owned.reduce((t, r) => t + r.owed, 0);
   const roiTxt = r => !r.ready || !r.c.hasRent ? '—' : r.c.a.leftIn > 0 ? (r.c.a.roi * 100).toFixed(1) + '%' : r.c.a.net > 0 ? 'All out' : '—';
   return `<div class="stats">
     <div class="stat"><span>${gbp(leftIn)}</span>cash left in owned properties${noGdv ? `<br><small>${noGdv} without an end value</small>` : ''}</div>
-    <div class="stat"><span>${gbp(rentY)}</span>rent a year (let)${lets.length ? `<br><small>${gbp(netM)} net cash a month</small>` : ''}</div>
+    <div class="stat"><span>${gbp(rentY)}</span>rent a year (let)${lets.length ? `<br><small>${netIn.length ? gbp(netM) + ' net cash a month' : ''}${noNet ? `${netIn.length ? ', leaving out ' : 'Net cash needs an end value: '}${noNet}${netIn.length ? ' without an end value' : ' missing'}` : ''}</small>` : ''}</div>
     <div class="stat ${owedAll ? '' : 'good'}"><span>${gbp(owedAll)}</span>still to pay builders</div></div>
   <div class="chips">${PF_GROUPS.map(([k, l, ss]) => { const n = rows.filter(r => !ss || ss.includes(r.p.status)).length; return n || k === 'all' ? `<button data-pfst="${k}" class="${k === st ? 'on' : ''}">${l} <small>${n}</small></button>` : ''; }).join('')}</div>
   <label class="pfsort">Sort by<select id="pfsort">${[['new', 'Newest'], ['verdict', 'Verdict'], ['leftin', 'Least cash left in'], ['roi', 'Best return on cash'], ['net', 'Most net cash a month'], ['maxbid', 'Highest max bid']].map(([k, l]) => `<option value="${k}" ${k === sort ? 'selected' : ''}>${l}</option>`).join('')}</select></label>
   <div class="cards">${shown.map(r => `<a class="card pfrow" href="#/p/${r.p.id}/deal"><div class="prop-top"><b>${esc(r.p.address)}</b><span class="vb ${r.c.rag}">${r.c.rag ? { g: 'GO', a: 'MAYBE', r: 'NO' }[r.c.rag] : '—'}</span></div>
-    <div class="pfgrid"><div><span>${dealPrice(r.p) ? gbp(dealPrice(r.p)) : '—'}</span>${onAsking(r.p) ? 'asking price' : 'price'}</div><div><span>${gbp(r.c.works)}</span>works</div><div><span>${r.ready ? gbp(r.c.a.leftIn) : '—'}</span>left in</div><div><span>${roiTxt(r)}</span>return</div>${isOwned(r) ? `<div><span>${r.ready && r.c.hasRent ? gbp(r.c.a.net / 12) : '—'}</span>net a month</div>` : `<div><span>${r.c.maxOffer ? gbp(r.c.maxOffer) : '—'}</span>max bid${r.c.unsized && r.c.maxOffer ? ' (provisional)' : ''}</div>`}<div><span class="pill ${r.p.status}">${esc(statusLabel(r.p.status))}</span></div></div></a>`).join('') || '<p class="muted">No properties here.</p>'}</div>
+    <div class="pfgrid"><div><span>${dealPrice(r.p) ? gbp(dealPrice(r.p)) : '—'}</span>${onAsking(r.p) ? 'asking price' : 'price'}</div><div><span>${gbp(r.c.works)}</span>works</div><div><span>${r.ready ? gbp(r.c.a.leftIn) : '—'}</span>left in</div><div><span>${roiTxt(r)}</span>return</div>${isOwned(r) ? `<div><span>${netOk(r) ? gbp(r.c.a.net / 12) : '—'}</span>net a month</div>` : `<div><span>${r.c.maxOffer ? gbp(r.c.maxOffer) : '—'}</span>max bid${(r.c.unsized || r.c.gap) && r.c.maxOffer ? ' (provisional)' : ''}</div>`}<div><span class="pill ${r.p.status}">${esc(statusLabel(r.p.status))}</span></div></div></a>`).join('') || '<p class="muted">No properties here.</p>'}</div>
   <p class="hint">Figures come from each property's Deal tab. Return is net cash a year on cash left in after refinance. Let properties use the tenancy rent.</p>`;
 }
 const statusLabel = s => ({ viewing: 'Viewing', offer: 'Offer made', accepted: 'Offer accepted', bought: 'Bought', works: 'Works', let: 'Let', passed: 'Passed' }[s] || s);
@@ -1071,13 +1075,13 @@ function roomPriceToHouse(P, b, r, kept) {
 function worksList(ws, room, rates, showRoom) {
   if (!ws.length) return `<p class="muted">No works items yet.</p>`;
   return `<div class="works">${ws.map(w => {
-    const q = workQty(w, room), t = q * num(w.rate), pr = w.priority || 'essential';
+    const q = workQty(w, room), t = q * num(w.rate), noSz = needsSize(w, q), pr = w.priority || 'essential';
     return `<details class="witem ${w.status}" data-wid="${w.id}" ${openW.has(w.id) ? 'open' : ''}>
-      <summary class="wrow"><span class="dot ${pr}" title="${PRIORITIES.find(p => p[0] === pr)?.[1] || pr}"></span><span class="wname">${esc(w.desc)}<small>${f2(q).replace(/\.00$/, '')} ${esc(w.unit)} @ ${gbp(num(w.rate))}${w.status && w.status !== 'planned' ? ` · <b class="st ${w.status}">${stLabel(w.status)}</b>` : ''}</small></span><span class="wtot">${gbp(t)}</span></summary>
+      <summary class="wrow"><span class="dot ${pr}" title="${PRIORITIES.find(p => p[0] === pr)?.[1] || pr}"></span><span class="wname">${esc(w.desc)}<small>${noSz ? '<b class="warn">No size yet</b>' : `${f2(q).replace(/\.00$/, '')} ${esc(w.unit)}`} @ ${gbp(num(w.rate))}${w.status && w.status !== 'planned' ? ` · <b class="st ${w.status}">${stLabel(w.status)}</b>` : ''}</small></span><span class="wtot">${gbp(t)}</span></summary>
       <div class="wedit">
       <input class="wdesc" value="${esc(w.desc)}" data-f="desc" aria-label="Item description">
       <div class="wsub">
-        <label>Qty<input inputmode="decimal" data-f="qty" value="${w.qtyMode === 'auto' ? f2(q) : esc(w.qty)}" ${w.qtyMode === 'auto' ? 'title="Auto from room size. Edit to override."' : ''}></label><span>${esc(w.unit)}${w.qtyMode === 'auto' ? ' <i>auto</i>' : ''}</span>
+        <label>Qty<input inputmode="decimal" data-f="qty" value="${w.qtyMode === 'auto' ? f2(q) : esc(w.qty)}" ${w.qtyMode === 'auto' ? 'title="Auto from room size. Edit to override."' : noSz ? `placeholder="${esc(w.unit)}?"` : ''}></label><span>${esc(w.unit)}${w.qtyMode === 'auto' ? ' <i>auto</i>' : ''}</span>
         <label>@ £<input inputmode="decimal" data-f="rate" value="${esc(w.rate)}"></label>
       </div>
       <div class="wsub">
@@ -1116,12 +1120,14 @@ function bindWorks(P, ws, room, rates, container, roomOf) {
     if (d.dataset?.wid) d.open ? openW.add(d.dataset.wid) : openW.delete(d.dataset.wid);
     if (d.dataset?.wroom && !(wf.st !== 'all' || wf.pr)) { d.open ? openRooms.add(d.dataset.wroom) : openRooms.delete(d.dataset.wroom); const b = document.getElementById('wexp'); if (b) b.textContent = openRooms.size ? 'Fold all' : 'Open all'; } }, true);
 }
+// area and length items no room size gives (re-roof, repointing, render, tiling): 1 m² would look like a price
+const typedSize = key => ITEM[key]?.q === 'manual' && ['m²', 'm'].includes(ITEM[key].unit);
 let workSeq = 0;
 async function addWork(P, key, roomId, rates, extra = {}) {
   const t = ITEM[key];
   const auto = ['floor', 'walls', 'wc', 'perim'].includes(t.q);
-  const id = uid();
-  await db.put('works', { id, created: new Date().toISOString() + String(++workSeq).padStart(4, '0'), propertyId: P.p.id, roomId, key, desc: t.desc, unit: t.unit, qtyMode: auto ? 'auto' : 'manual', qty: 1, rate: rates[key], status: 'planned', trade: t.trade, ...extra });
+  const id = uid(); if (typedSize(key) && !extra.qty) openW.add(id); // no size to go on: left blank, and opened so it can be typed in
+  await db.put('works', { id, created: new Date().toISOString() + String(++workSeq).padStart(4, '0'), propertyId: P.p.id, roomId, key, desc: t.desc, unit: t.unit, qtyMode: auto ? 'auto' : 'manual', qty: typedSize(key) ? '' : 1, rate: rates[key], status: 'planned', trade: t.trade, ...extra });
   return id;
 }
 // ---------- condition taps: OK / Tired / Replace per element, which build the room's works ----------
@@ -1159,7 +1165,8 @@ const condEls = r => COND_BY_TYPE[r.type] || COND_BY_TYPE.other;
 function condItems(r, el, v) {
   const list = (v && COND_EL[el]?.[v]) || [];
   return list.map(x => { if (x === '$floor') x = ['kitchen', 'bathroom', 'hall', 'utility'].includes(r.type) ? 'lvt' : 'carpet';
-    return typeof x === 'string' ? { key: x } : Array.isArray(x) ? { key: x[0], qty: x[1] } : x; });
+    const n = { window: winCount(r), door: num(r.doors), rad: num(r.rads) }[x]; // as many as the room has, when it says
+    return typeof x === 'string' ? { key: x, ...(n > 1 ? { qty: Math.round(n) } : {}) } : Array.isArray(x) ? { key: x[0], qty: x[1] } : x; });
 }
 const sameItem = (w, x) => w.key === x.key && (x.key !== 'custom' || w.desc === x.desc);
 // Set one element's rating and bring the room's works in line: add what the rating needs (unless the room
@@ -1185,7 +1192,7 @@ async function condWorks(P, r, el, rates) {
   for (const x of want(el)) {
     const ex = left.find(w => sameItem(w, x));
     if (ex) { // already there: follow the quantity this rating asks for (e.g. repoint 10 m² Tired, 30 m² Replace) if it's still ours to change
-      if (x.qty && ex.condKey && +ex.qty !== x.qty && (!ex.status || ex.status === 'planned')) { ex.qty = x.qty; ex.qtyMode = 'manual'; await db.put('works', ex); }
+      if (x.qty && (ex.condKey || needsSize(ex, workQty(ex, r))) && +ex.qty !== x.qty && (!ex.status || ex.status === 'planned')) { ex.qty = x.qty; ex.qtyMode = 'manual'; await db.put('works', ex); }
       continue;
     }
     await addWork(P, x.key, r.id, rates, { condKey: el, ...(x.key === 'custom' ? { desc: x.desc, rate: x.rate, trade: x.trade, unit: 'item' } : {}), ...(x.qty ? { qty: x.qty } : {}) }); added++;
@@ -1235,7 +1242,11 @@ function coveredBy(works, w) {
   for (const [by, c] of Object.entries(COVERS)) if (c.keys.includes(w.key) && works.some(x => x.key === by && (!c.room || x.roomId === w.roomId))) return by;
   return null;
 }
-const overlaps = P => P.works.map(w => ({ w, by: coveredBy(P.works, w) })).filter(o => o.by);
+// only an item with a real quantity covers another: a re-roof with no size (or the 1 m² older versions put in) doesn't pay for the roof repairs
+function overlaps(P) {
+  const rb = Object.fromEntries(P.rooms.map(r => [r.id, r])), real = P.works.filter(w => workQty(w, rb[w.roomId]) > (typedSize(w.key) && w.unit === ITEM[w.key].unit ? 1 : 0));
+  return P.works.map(w => ({ w, by: coveredBy(real, w) })).filter(o => o.by);
+}
 // one Undo for a whole batch of added works; only the lines that batch added are taken off again
 async function undoAdded(P, was, msg) {
   const ids = (await db.byProp('works', P.p.id)).filter(w => !was.has(w.id)).map(w => w.id);
@@ -1290,7 +1301,7 @@ async function tabWorks(P, el) {
     <div class="stat"><span>${P.works.filter(w => w.status === 'quoted').length}</span>items quoted</div>
   </div>
   ${(() => { const un = unsizedWorks(P), r0 = P.rooms.find(r => un.some(w => w.roomId === r.id)); if (!un.length) return '';
-    const txt = `${ic('triangle-alert')}<span><b>${un.length} works line${un.length === 1 ? ' has' : 's have'} no size yet</b>, so ${un.length === 1 ? 'it counts' : 'they count'} as £0 and the total is too low.${r0 ? ` Tap to measure ${esc(r0.name)} first.` : ''}</span>`;
+    const txt = `${ic('triangle-alert')}<span><b>${un.length} works line${un.length === 1 ? ' has' : 's have'} no size yet</b>, so ${un.length === 1 ? 'it counts' : 'they count'} as £0 and the total is too low.${r0 ? (un.some(w => w.roomId === r0.id && !typedSize(w.key)) ? ` Tap to measure ${esc(r0.name)} first.` : ` Tap to type it in ${esc(r0.name)}.`) : ' Open Whole house below and type it in.'}</span>`;
     return r0 ? `<a class="callout a block-link" id="unsized" href="#/p/${P.p.id}/r/${r0.id}">${txt}${ic('chevron-right')}</a>` : `<div class="callout a" id="unsized">${txt}</div>`; })()}
   ${(() => { const ov = overlaps(P); if (!ov.length) return ''; const cost = ov.reduce((t, o) => t + workQty(o.w, roomById[o.w.roomId]) * num(o.w.rate), 0);
     return `<div class="callout r"><b>${ov.length} item${ov.length === 1 ? ' is' : 's are'} counted twice (${gbp(cost)}).</b> ${[...new Set(ov.map(o => o.by))].map(by => `${esc(ov.filter(o => o.by === by).map(o => o.w.desc || ITEM[o.w.key]?.desc).filter((v, i, a) => a.indexOf(v) === i).join(', '))}: already part of ${COVERS[by].what}`).join('. ')}.<br><button class="btn small" id="dedupe">Remove the ${ov.length} duplicate${ov.length === 1 ? '' : 's'}</button></div>`; })()}
@@ -1366,6 +1377,11 @@ function scanShape(r, w, h) {
   const pts = Array.isArray(S.shape) && S.shape.length >= 3 && S.shape.every(p => Array.isArray(p) && isFinite(+p[0]) && isFinite(+p[1])) ? S.shape.map(p => `${n(p[0])},${n(p[1])}`).join(' ') : null;
   return pts ? `<rect class="hit" width="${w}" height="${h}"/><polygon points="${pts}"/>${lines(S.doors, 'pdoor')}${lines(S.windows, 'pwin')}` : `<rect width="${w}" height="${h}"/>${lines(S.doors, 'pdoor')}${lines(S.windows, 'pwin')}`;
 }
+// a scan turned a quarter with its room (w: the room's new length, its old width), so its shape, openings and quantities still count
+function turnScan(S, w) {
+  const f = (x, y) => [Math.round((w - y) * 1000) / 1000, +x], seg = a => Array.isArray(a) ? a.map(s => Array.isArray(s) && s.length === 4 ? [...f(s[0], s[1]), ...f(s[2], s[3])] : s) : a;
+  return { ...S, L: S.W, W: S.L, shape: Array.isArray(S.shape) ? S.shape.map(p => Array.isArray(p) ? f(p[0], p[1]) : p) : S.shape, doors: seg(S.doors), windows: seg(S.windows) };
+}
 function planSvg(rooms, { interactive = false, sel = null } = {}) {
   let maxX = 6, maxY = 6;
   const at = v => Number.isFinite(+v) ? +v : 0; // positions go straight into the drawing, so only a number ever gets through
@@ -1427,7 +1443,7 @@ async function tabPlan(P, el) {
   bindViewer(P);
   scansHtml(P, floor).then(h => { const el = document.getElementById('scans'); if (el && el.isConnected) { el.innerHTML = h; bindScans(P, floor); } }).catch(() => {});
   const rot = document.getElementById('rot');
-  if (rot) rot.onclick = async () => { const r = rooms.find(x => x.id === sel); [r.length, r.width] = [r.width, r.length]; await saveRec('rooms', r); render(); };
+  if (rot) rot.onclick = async () => { const r = rooms.find(x => x.id === sel); const S = scanOf(r); [r.length, r.width] = [r.width, r.length]; if (S) r.scan = turnScan(S, dims(r).L); await saveRec('rooms', r); render(); };
   const svg = el.querySelector('svg.plan'); if (!svg) return;
   let drag = null;
   const pt = e => { const p = svg.createSVGPoint(); p.x = e.clientX; p.y = e.clientY; return p.matrixTransform(svg.getScreenCTM().inverse()); };
@@ -1581,8 +1597,12 @@ async function tabChecks(P, el) {
     const row = e.target.closest('[data-k]');
     if (row && e.target.classList.contains('cnote')) { (checks[row.dataset.k] ||= {}).note = e.target.value; await saveProp(P, ['checks']); toast('Saved'); return; }
     const cr = e.target.closest('[data-c]');
-    if (cr) { const v = (comp[cr.dataset.c] ||= {}); v[e.target.dataset.f] = e.target.value; if (e.target.dataset.f === 'date' && e.target.value && !v.s) { v.s = 'done'; cr.querySelector('select').value = 'done'; }
-      await saveProp(P, ['compliance']); toast('Saved');
+    if (cr) { const v = (comp[cr.dataset.c] ||= {}); const wasOn = v.date, isDate = e.target.dataset.f === 'date'; v[e.target.dataset.f] = e.target.value;
+      // a newer certificate: the old one's expiry goes, or it would still set the due date
+      const mon = COMPLIANCE.find(x => x.key === cr.dataset.c)?.months, old = isDate && !!v.expiry && !!wasOn && e.target.value > wasOn && v.expiry <= addMonths(wasOn, mon || 0);
+      if (old) { v.expiry = ''; const xp = cr.querySelector('[data-f="expiry"]'); if (xp) xp.value = ''; }
+      if (isDate && e.target.value && !v.s) { v.s = 'done'; cr.querySelector('select').value = 'done'; }
+      await saveProp(P, ['compliance']); toast(old ? 'Saved. The old expiry date is cleared' : 'Saved');
       if (['rating', 'area'].includes(e.target.dataset.f)) return render();
       const c = COMPLIANCE.find(x => x.key === cr.dataset.c), dd = certDue(c, v), o = cr.querySelector('.cert-due'); cr.className = `chk comp ${v.s || ''}`;
       if (o) { o.textContent = certDueTxt(dd); o.className = `cert-due ${dd?.over ? 'bad' : dd?.soon ? 'warn' : ''}`; } }
@@ -1867,7 +1887,7 @@ async function tabReport(P, el) {
   };
 }
 const dampTxt = r => (r.damp || []).length ? `<p class="small"><b>Damp readings:</b> ${r.damp.map(x => `${esc(x.wall)}${x.h ? ' at ' + esc(x.h) + ' cm' : ''}: ${esc(x.v)}`).join('; ')}</p>` : '';
-const needsSize = (w, q) => !q && w.qtyMode === 'auto' && !!ITEM[w.key]?.q && ITEM[w.key].q !== 'qty';
+const needsSize = (w, q) => !q && (w.qtyMode === 'auto' ? !!ITEM[w.key]?.q && ITEM[w.key].q !== 'qty' : typedSize(w.key));
 const unsizedWorks = P => { const rb = Object.fromEntries(P.rooms.map(r => [r.id, r])); return P.works.filter(w => needsSize(w, workQty(w, rb[w.roomId]))); };
 const qtyTxt = (w, q) => needsSize(w, q) ? 'Measure on site' : ['each', 'item'].includes(w.unit) ? String(Math.round(q * 100) / 100) : f2(q);
 const rateTxt = r => num(r) % 1 ? '£' + num(r).toFixed(2) : gbp(r);
@@ -1994,7 +2014,7 @@ async function renderPrint(P, mode) {
 // certificate due dates from the issue date: { due, over, soon }
 function certDue(c, v) {
   if (!c.months || !v?.date || v.s === 'na' || !/^\d{4}-\d{2}-\d{2}$/.test(v.date)) return null;
-  const due = /^\d{4}-\d{2}-\d{2}$/.test(v.expiry || '') ? v.expiry : addMonths(v.date, c.months), t = today(); // a shorter term on the certificate wins
+  const due = /^\d{4}-\d{2}-\d{2}$/.test(v.expiry || '') && v.expiry > v.date ? v.expiry : addMonths(v.date, c.months), t = today(); // a shorter term on the certificate wins; one that ran out before this was issued is an old certificate's
   return { due, over: due < t, soon: due >= t && due <= addMonths(t, 2) };
 }
 // EPC: below E can't be let; the government plans C for new tenancies from 2030
@@ -2029,7 +2049,7 @@ function calEvents(P, prefs) {
   add('epc', certDue(COMPLIANCE.find(x => x.key === 'epc'), c.epc)?.due, 'EPC expires', 60);
   add('licence', certDue(COMPLIANCE.find(x => x.key === 'licence'), c.licence)?.due, 'Selective licence expires: apply to renew', 90);
   const tn = p.tenancy || {};
-  if (num(tn.deposit) && tn.depReceived && !tn.depProtected) add('deposit', addDays(tn.depReceived, 30), 'Last day to protect the deposit and serve the prescribed information', 7);
+  if (num(tn.deposit) && tn.depReceived && !tn.depProtected) add('deposit', depositBy(tn.depReceived), 'Last day to protect the deposit and serve the prescribed information', 7);
   add('tstart', tn.start, `Tenancy starts${tn.tenants ? ': ' + tn.tenants : ''}. Readings, alarms test, keys, inventory signed`, 1);
   const ct = p.contract; if (ct?.pcDate) add('retention', addMonths(ct.pcDate, num(ct.retentionMonths) || 3), 'Defects period ends: walk round with the builder, then release the retention', 7);
   return ev.sort((a, b) => a.date.localeCompare(b.date)).map(e => ({ ...e, title: `${e.title} · ${p.address}` }));
@@ -2436,7 +2456,7 @@ function readiness(P) {
   out.push(noPhoto.length ? ['a', `No photos yet for ${noPhoto.map(r => r.name).join(', ')}`] : ['g', 'Every room has photos']);
   if (roomsNoWorks.length) out.push(['a', `No works listed for ${roomsNoWorks.map(r => r.name).join(', ')} (fine if nothing is needed)`]);
   if (zero.length) out.push(['r', `${zero.length} item(s) have no price`]);
-  if (noQty.length) out.push(['r', `${noQty.length} item(s) have no quantity because their room isn't measured (${[...new Set(noQty.map(w => roomOf[w.roomId]?.name).filter(Boolean))].join(', ')}). The builder pack prints "Measure on site" for them, so quotes won't compare`]);
+  if (noQty.length) out.push(['r', `${noQty.length} item(s) have no size yet (${[...new Set(noQty.map(w => roomOf[w.roomId]?.name || 'Whole house'))].join(', ')}): measure the room or type the quantity. The builder pack prints "Measure on site" for them, so quotes won't compare`]);
   { const ls = lumpNoSpec(P); if (ls.length) out.push(['r', `${ls.length} big item${ls.length > 1 ? 's have' : ' has'} no spec, so builders will price different things: ${ls.slice(0, 4).map(w => w.desc).join(', ')}${ls.length > 4 ? '…' : ''}. Open each in Works and add a spec (standard ones are offered)`]); }
   out.push(P.p.worksStart || P.p.completion ? ['g', 'Start date set'] : ['a', 'No completion or works start date: the timeline assumes two weeks from today']);
   out.push(P.p.budget ? ['g', 'Budget set'] : ['a', 'No works budget set, so the report can\'t show variance']);
@@ -2734,14 +2754,18 @@ async function tabInventory(P, el) {
 // ---------- tenancy: who's in, the deposit and the paperwork ----------
 const TEN_DOCS = [['statement', 'Written statement of tenancy terms given (on or before the start)'], ['gsc', 'Gas safety certificate given'], ['eicr', 'EICR given'], ['epc', 'EPC given'], ['h2r', 'How to Rent guide given (if still required for this tenancy)'], ['pi', 'Deposit prescribed information served'], ['inv', 'Inventory signed by the tenant'], ['alarms', 'Smoke and CO alarms tested on day one'], ['meters', 'Meter readings taken and suppliers told'], ['keys', 'Keys handed over and recorded']];
 const SCHEMES = ['DPS', 'TDS', 'mydeposits'];
+// Housing Act 2004 s.213: within 30 days beginning with the day it was received, so that day is day 1
+const depositBy = received => addDays(received, 29);
+// Tenant Fees Act caps, weeks of rent to the penny below (never rounded up past the cap)
+const rentWeeks = (rent, n) => Math.floor(rent * 12 * n * 100 / 52 + 1e-6) / 100;
 const pastTen = P => (P.p.pastTen || []).filter(x => x && x.id);
 function tenancyChecks(P) {
   const t = P.p.tenancy || {}, out = [];
   const old = pastTen(P).filter(x => x.deleteAfter && x.deleteAfter <= today()).length;
   if (old) out.push(['warn', `${old} past tenancy record${old > 1 ? 's are' : ' is'} over six years old. Delete ${old > 1 ? 'them' : 'it'} below.`]);
-  const rent = num(t.rent), cap = rent ? Math.floor(rent * 12 / 52 * 5) : 0;
-  if (cap && num(t.deposit) > cap) out.push(['bad', `Deposit ${gbp(num(t.deposit))} is over the 5-week cap of ${gbp(cap)} for this rent.`]);
-  if (num(t.deposit) && t.depReceived && !t.depProtected) { const due = addDays(t.depReceived, 30); out.push([due < today() ? 'bad' : 'warn', `Protect the deposit and serve the prescribed information by ${dmy(due)} (30 days from receipt).`]); }
+  const rent = num(t.rent), cap = rent ? rentWeeks(rent, 5) : 0;
+  if (cap && Math.round(num(t.deposit) * 100) > Math.round(cap * 100)) out.push(['bad', `Deposit ${rateTxt(t.deposit)} is over the 5-week cap of ${rateTxt(cap)} for this rent.`]);
+  if (num(t.deposit) && t.depReceived && !t.depProtected) { const due = depositBy(t.depReceived); out.push([due < today() ? 'bad' : 'warn', `Protect the deposit and serve the prescribed information by ${dmy(due)} (30 days, counting the day you received it).`]); }
   if (t.start && t.start <= today()) { const miss = TEN_DOCS.filter(([k]) => !t.docs?.[k] && k !== 'h2r'); if (miss.length) out.push(['warn', `${miss.length} item${miss.length > 1 ? 's' : ''} on the move-in list not ticked.`]); }
   return out;
 }
@@ -2762,7 +2786,7 @@ async function tabLet(P, el) {
     <div class="row2">${inp('deposit', 'Deposit £', 'inputmode="decimal"')}<label>Scheme<select data-t="scheme"><option value="">—</option>${SCHEMES.map(x => `<option ${t.scheme === x ? 'selected' : ''}>${x}</option>`).join('')}</select></label></div>
     <div class="row2">${inp('depReceived', 'Deposit received', 'type="date"')}${inp('depProtected', 'Deposit protected', 'type="date"')}</div>
     ${inp('depRef', 'Scheme reference')}
-    ${num(t.rent) ? `<p class="hint">5-week deposit cap at this rent: ${gbp(Math.floor(num(t.rent) * 12 / 52 * 5))}. Holding deposit cap: ${gbp(Math.floor(num(t.rent) * 12 / 52))}.</p>` : ''}</div>
+    ${num(t.rent) ? `<p class="hint">5-week deposit cap at this rent: ${rateTxt(rentWeeks(num(t.rent), 5))}. Holding deposit cap: ${rateTxt(rentWeeks(num(t.rent), 1))}.</p>` : ''}</div>
     <h3>Licence</h3><div class="formcard">${inp('licenceNo', 'Selective licence number (if in a licensing area)')}</div>
     <h3>Move-in paperwork</h3><div class="formcard tenchk">${TEN_DOCS.map(([k, l]) => `<label class="tick"><input type="checkbox" data-doc="${k}" ${t.docs?.[k] ? 'checked' : ''}> ${l}</label>`).join('')}</div>
     ${inp('notes', 'Notes')}
@@ -3002,7 +3026,7 @@ async function tabBuilders(P, el) {
   const quoted = B.filter(b => qTotal(b));
   const full = quoted.filter(complete);
   const lowTot = full.length ? Math.min(...full.map(b => qTotal(b) + gaps[b.id].exc)) : 0; // like for like: excluded lines added back
-  const anyLines = B.some(b => lineSecs(P, b).size || byTradeMode(b)); // both can leave work out, so both get the like-for-like rows
+  const anyLines = B.some(b => lineSecs(P, b).size || byTradeMode(b) || (qTotal(b) && gaps[b.id].nGap)); // a quote that leaves work out, or could, gets the like-for-like rows
   const lineRows = b => { const ls = lineSecs(P, b); return sections.map(s => { const ws = P.works.filter(w => secOfWork(w) === s.id); if (!ws.length) return ''; return `<div class="lsec"><b>${esc(s.name)}</b>${ws.map(w => { const l = b.lines?.[w.id] || {}, e = line({ ...w }); return `<div class="lrow ${l.s === 'exc' ? 'exc' : ''}" data-wid="${w.id}"><span>${esc(w.desc)}<small class="muted">est. ${gbp(e)}</small></span><input data-lp="${w.id}" inputmode="decimal" placeholder="£" aria-label="Price for ${esc(w.desc)}" value="${esc(l.p || '')}" ${l.s === 'exc' ? 'disabled' : ''}><select data-ls="${w.id}" aria-label="Included or not">${LINE_ST.map(([k, t]) => `<option value="${k}" ${(l.s || 'inc') === k ? 'selected' : ''}>${t}</option>`).join('')}</select></div>`; }).join('')}${ls.has(s.id) ? '' : '<small class="muted">Not priced line by line: the room price above is used.</small>'}</div>`; }).join(''); };
   el.innerHTML = `
   <h3>Quotes</h3>
@@ -3026,7 +3050,7 @@ async function tabBuilders(P, el) {
     ${sections.map(s => `<tr><td>${esc(s.name)}</td><td class="n">${gbp(est[s.id])}</td>${B.map(b => { const v = secVal(b, s.id); return `<td class="n ${v && v === lows[s.id] && B.length > 1 ? 'low' : ''} ${v && est[s.id] && v > est[s.id] * 1.3 ? 'hi' : ''}">${v ? gbp(v) : '—'}</td>`; }).join('')}</tr>`).join('')}
     <tr class="tot"><th>Total</th><th class="n">${gbp(wt.sub)}</th>${B.map(b => `<th class="n">${qTotal(b) ? gbp(qTotal(b)) : '—'}${num(b.lump) ? '<br><small>lump sum</small>' : byTradeMode(b) ? `<br><small>by trade${complete(b) ? '' : ', partial'}</small>` : qTotal(b) && !complete(b) ? '<br><small>partial</small>' : ''}</th>`).join('')}</tr>
     ${anyLines ? `<tr><td>Provisional sums in that total</td><td class="n"></td>${B.map(b => `<td class="n">${gaps[b.id].ps ? gbp(gaps[b.id].ps) : '—'}</td>`).join('')}</tr>
-    <tr><td>Left out, at our estimate</td><td class="n"></td>${B.map(b => { const g = gaps[b.id], v = g.exc + g.gap; return `<td class="n ${v ? 'hi' : ''}">${v ? gbp(v) + `<br><small>${g.nExc + g.nGap} line${g.nExc + g.nGap > 1 ? 's' : ''}</small>` : '—'}</td>`; }).join('')}</tr>
+    <tr><td>Left out, at our estimate</td><td class="n"></td>${B.map(b => { const g = gaps[b.id], v = qTotal(b) ? g.exc + g.gap : 0; return `<td class="n ${v ? 'hi' : ''}">${v ? gbp(v) + `<br><small>${g.nExc + g.nGap} line${g.nExc + g.nGap > 1 ? 's' : ''}</small>` : '—'}</td>`; }).join('')}</tr>
     <tr class="tot"><th>Like for like</th><th class="n">${gbp(wt.sub)}</th>${B.map(b => { const g = gaps[b.id]; return `<th class="n">${qTotal(b) ? gbp(qTotal(b) + g.exc + g.gap) : '—'}</th>`; }).join('')}</tr>` : ''}
     <tr><td>Weeks</td><td class="n">${programme(P, prefs).weeks || '—'}</td>${B.map(b => `<td class="n">${esc(b.weeks || '—')}</td>`).join('')}</tr>
     </tbody></table></div><p class="hint">Green = cheapest for that section. Red = more than 30% over our estimate: check what's included.${anyLines ? ' Like for like adds back anything a builder excluded or didn\'t price, at our estimate.' : ''} ${lowTot ? `Lowest complete quote${anyLines ? ' (like for like)' : ''} ${gbp(lowTot)}${wt.sub ? `, ${lowTot > wt.sub ? 'above' : 'below'} our estimate by ${gbp(Math.abs(lowTot - wt.sub))}` : ''}.` : 'No complete quote yet: a partial quote leaves some rooms unpriced.'}</p>` : ''}
@@ -3124,7 +3148,7 @@ function contractSum(P) { const b = (P.p.builders || []).find(x => x.id === P.p.
 function stagePlan(P, chosen) {
   const c = contractOf(P), sum = contractSum(P), ret = Math.round(sum * num(c.retentionPct) / 100), pays = P.p.payments || [];
   const paidFor = st => pays.find(x => x.id === st.payId) || (st.coveredAt ? { date: st.coveredAt, covered: true, amount: 0 } : null);
-  const mine = pays.filter(x => x.builderId === chosen.id);
+  const mine = pays.filter(x => !x.builderId || x.builderId === chosen.id); // paid before any builder was added: theirs, as everywhere else
   // everything paid to this builder so far (except retention) is set against the stages in order
   const paidExRet = mine.filter(x => x.id !== c.retPayId).reduce((t, x) => t + num(x.amount), 0);
   const looseTotal = mine.filter(x => !x.stageId && x.id !== c.retPayId).reduce((t, x) => t + num(x.amount), 0);
@@ -3245,15 +3269,19 @@ const byTradeMode = b => !num(b.lump) && Object.values(b.trades || {}).some(v =>
 function tradeEst(P) { const roomById = Object.fromEntries(P.rooms.map(r => [r.id, r])), t = {}; for (const w of P.works) t[tradeOfW(w)] = (t[tradeOfW(w)] || 0) + workQty(w, roomById[w.roomId]) * num(w.rate); return t; }
 function builderTotal(P, b) { if (num(b.lump)) return num(b.lump) * vatF(b); if (byTradeMode(b)) return Object.values(b.trades).reduce((t, v) => t + num(v), 0) * vatF(b); const ls = lineSecs(P, b); return quoteSections(P).reduce((t, id) => t + builderSection(P, b, id, ls), 0); }
 // what a line-priced quote leaves out, valued at our own estimate, so cheap quotes can be compared like for like
-function builderGaps(P, b) {
+function builderGaps(P, b, count = () => true) { // count: which works to look at
   const g = { exc: 0, nExc: 0, gap: 0, nGap: 0, ps: 0, nLines: 0 };
   const lump = !!num(b.lump), ls = lineSecs(P, b), roomById = Object.fromEntries(P.rooms.map(r => [r.id, r]));
   if (byTradeMode(b)) { // a trade they didn't price is left out, at our estimate
-    for (const w of P.works) if (!(num(b.trades[tradeOfW(w)]) > 0)) { g.gap += workQty(w, roomById[w.roomId]) * num(w.rate); g.nGap++; }
+    for (const w of P.works) if (!count(w)) continue; else if (b.lines?.[w.id]?.s === 'exc') { g.exc += workQty(w, roomById[w.roomId]) * num(w.rate); g.nExc++; } else if (!(num(b.trades[tradeOfW(w)]) > 0)) { g.gap += workQty(w, roomById[w.roomId]) * num(w.rate); g.nGap++; }
     return g;
   }
   for (const w of P.works) {
-    if (!ls.has(secOfWork(w))) continue;
+    if (!count(w)) continue;
+    if (!ls.has(secOfWork(w))) { // no line prices here: one price covers the whole section, and no price at all leaves it all out
+      const v = lump || num(b.quote?.[secOfWork(w)]) > 0 ? 0 : workQty(w, roomById[w.roomId]) * num(w.rate); if (v) { g.gap += v; g.nGap++; }
+      continue;
+    }
     if (lump && b.lines?.[w.id]?.s !== 'exc') { if (num(b.lines?.[w.id]?.p)) { g.nLines++; if (b.lines[w.id].s === 'ps') g.ps += num(b.lines[w.id].p); } continue; } // a lump sum covers every line it doesn't exclude
     const l = b.lines?.[w.id], est = workQty(w, roomById[w.roomId]) * num(w.rate);
     if (l?.s === 'exc') { g.exc += est; g.nExc++; }
@@ -3261,6 +3289,11 @@ function builderGaps(P, b) {
     else { g.nLines++; if (l.s === 'ps') g.ps += num(l.p); }
   }
   return g;
+}
+// work the chosen builder's price doesn't cover, at our estimate. open: only what's still to be done, for a figure that already has the money spent in it
+function contractGap(P, open = false) {
+  const b = (P.p.builders || []).find(x => x.id === P.p.contractor); if (!b || !contractSum(P) || (open && (P.p.status === 'let' || P.p.contract?.pcDate))) return 0;
+  const g = builderGaps(P, b, w => !open || w.status !== 'done'); return g.exc + g.gap;
 }
 // ---------- deal appraisal ----------
 // lending terms and targets that are the same for every deal: set once in Settings, overridden per property on the Deal tab
@@ -3321,11 +3354,11 @@ function appraise(d, price, works) {
   return { sdlt, sdltBase, bridgeLoan, bridgeInterest, bridgeFee, holding, allIn, refiLoan, peak, leftIn, rentY, interest, net, roi: leftIn > 0 ? net / leftIn : Infinity, gross: allIn ? rentY / allIn : 0, stressAt: sAt, stress: refiLoan * sAt / 100 * cover / 12, ltvLoan, loanBy, productFee, feeAdded, retained, est, act, useAct };
 }
 // One works number: say how the figure the deal uses compares with the budget and the schedule.
-function worksNote(P, d, works, t) {
-  const budget = num(P.p.budget), out = [];
+function worksNote(P, d, works, t, gap) {
+  const budget = num(P.p.budget), out = [], left = gap >= 1 ? `<p class="hint warn" id="gapnote">Includes ${gbp(gap)} of work your builder hasn't priced, at our estimate.</p>` : '';
   if (d.worksSource === 'manual' && P.works.length && Math.abs(works - t.total) >= 1) out.push(`You've typed your own figure. The schedule of works comes to ${gbp(t.total)}.`);
   if (budget) out.push(`This is ${gbp(Math.abs(works - budget))} ${works > budget ? 'over' : 'under'} your ${gbp(budget)} works budget.`);
-  return out.length ? `<p class="hint ${budget && works > budget ? 'bad' : ''}">${out.join(' ')}</p>` : '';
+  return left + (out.length ? `<p class="hint ${budget && works > budget ? 'bad' : ''}">${out.join(' ')}</p>` : '');
 }
 // Until there is an offer, the asking price stands in for the price, and every screen that uses it says so.
 const dealPrice = p => num(p.price) || num(p.asking), onAsking = p => !num(p.price) && num(p.asking) > 0;
@@ -3338,7 +3371,8 @@ function dealCalc(P, prefs, spentW = 0, actuals = null) {
   d._paid = Object.fromEntries(['purchase', 'holding', 'finance'].map(k => [k, !!d['act_' + k + '_all'] && d['act_' + k + '_all'] !== 'false']));
   if (actuals) d._act = Object.fromEntries(['purchase', 'holding', 'finance'].filter(k => d['act_' + k] && d['act_' + k] !== 'false').map(k => [k, num(actuals[k])]));
   d.worksSource = P.p.deal?.worksSource || (contract ? 'contract' : 'estimate'); // once a builder is chosen, their price is the default
-  let works = d.worksSource === 'manual' ? num(d.worksManual) : d.worksSource === 'actual' ? worksActual(P, spentW) : d.worksSource === 'contract' && contract ? contract * (1 + num(prefs.contingency) / 100) : t.total;
+  const gap = d.worksSource === 'actual' ? contractGap(P, true) : d.worksSource === 'contract' ? contractGap(P) : 0; // a part-priced quote doesn't make the rest free
+  let works = d.worksSource === 'manual' ? num(d.worksManual) : d.worksSource === 'actual' ? worksActual(P, spentW) + gap : d.worksSource === 'contract' && contract ? (contract + gap) * (1 + num(prefs.contingency) / 100) : t.total;
   const onBudget = !(works > 0) && d.worksSource !== 'manual' && num(P.p.budget) > 0; // nothing priced yet: the budget stands in
   if (onBudget) works = num(P.p.budget);
   const a = appraise(d, price, works);
@@ -3353,23 +3387,23 @@ function dealCalc(P, prefs, spentW = 0, actuals = null) {
   const zeroLines = P.works.filter(w => !(num(w.rate) > 0)).length;
   const unsized = unsizedWorks(P).length;
   const urgent = openDefects(P).filter(x => num(x.sev) === 3 && !num(x.cost) && !defectWorks(P, x).some(w => num(w.rate) > 0)).length;
-  const capped = rag === 'g' && (zeroLines || unsized || urgent) ? [unsized && `${unsized} works line${unsized === 1 ? ' has' : 's have'} no size yet`, zeroLines && `${zeroLines} works line${zeroLines === 1 ? ' has' : 's have'} no price`, urgent && `${urgent} urgent defect${urgent === 1 ? ' is' : 's are'} not priced`].filter(Boolean) : [];
+  const held = [gap >= 1 && `${gbp(gap)} of work isn't priced by your builder`, unsized && `${unsized} works line${unsized === 1 ? ' has' : 's have'} no size yet`, zeroLines && `${zeroLines} works line${zeroLines === 1 ? ' has' : 's have'} no price`, urgent && `${urgent} urgent defect${urgent === 1 ? ' is' : 's are'} not priced`].filter(Boolean), capped = rag === 'g' ? held : [];
   if (capped.length) rag = 'a';
-  return { d, works, a, maxOffer, hasGdv, hasRent, rag, noWorks, capped, unsized, cashOk, minNetY, onBudget };
+  return { d, works, gap: gap >= 1 ? gap : 0, a, maxOffer, hasGdv, hasRent, rag, noWorks, held, capped, unsized, cashOk, minNetY, onBudget };
 }
 // receipts that aren't works costs, added up by group: the Deal tab and the portfolio both use it, so they agree
 const actualsOf = R => Object.fromEntries(['purchase', 'holding', 'finance'].map(k => [k, R.filter(x => x.cat === k).reduce((t, x) => t + num(x.amount), 0)]));
 // the three things that usually go wrong, one line each
 const monthsWarn = d => num(d.months) > 0 && num(d.months) < 6 ? '<p class="hint warn">Under 6 months: many lenders want six months of ownership before they lend on the new value. Some now go sooner, so check with your broker.</p>' : '';
-function whatIfs(d, price, works) {
+function whatIfs(d, price, works, held = []) { // held: unknown costs keep these at MAYBE too
   const minY = num(d.minNet) * 12, tgt = num(d.target);
   return [['Valuation comes in 10% low', { ...d, gdv: num(d.gdv) * 0.9 }, works], ['Works run 20% over', d, works * 1.2], ['Takes three months longer', { ...d, months: num(d.months) + 3 }, works]].map(([l, dd, w]) => {
-    const a = appraise(dd, price, w), rag = a.leftIn <= tgt && a.net > 0 && a.net >= minY ? 'g' : a.leftIn <= tgt * 1.5 && a.net > 0 ? 'a' : 'r';
+    const a = appraise(dd, price, w), rag = a.leftIn <= tgt && a.net > 0 && a.net >= minY ? (held.length ? 'a' : 'g') : a.leftIn <= tgt * 1.5 && a.net > 0 ? 'a' : 'r';
     return { l, a, rag };
   });
 }
-function whatIfHtml(d, price, works, a0) {
-  return `<h3>What if</h3><div class="kv whatif">${whatIfs(d, price, works).map(({ l, a, rag }) => `<div><p><span>${l}</span><b class="vb ${rag}">${{ g: 'GO', a: 'MAYBE', r: 'NO' }[rag]}</b></p><p>${a.leftIn < 0 ? gbp(-a.leftIn) + ' cash out' : gbp(a.leftIn) + ' left in'}${Math.round(a.leftIn - a0.leftIn) ? ` <small>(${a.leftIn > a0.leftIn ? '+' : '−'}${gbp(Math.abs(a.leftIn - a0.leftIn))})</small>` : ''} · <b class="nw">${gbp(a.net)} a year</b></p></div>`).join('')}</div>`;
+function whatIfHtml(d, price, works, a0, held) {
+  return `<h3>What if</h3><div class="kv whatif">${whatIfs(d, price, works, held).map(({ l, a, rag }) => `<div><p><span>${l}</span><b class="vb ${rag}">${{ g: 'GO', a: 'MAYBE', r: 'NO' }[rag]}</b></p><p>${a.leftIn < 0 ? gbp(-a.leftIn) + ' cash out' : gbp(a.leftIn) + ' left in'}${Math.round(a.leftIn - a0.leftIn) ? ` <small>(${a.leftIn > a0.leftIn ? '+' : '−'}${gbp(Math.abs(a.leftIn - a0.leftIn))})</small>` : ''} · <b class="nw">${gbp(a.net)} a year</b></p></div>`).join('')}</div>`;
 }
 async function tabDeal(P, el) {
   const prefs = await getPrefs();
@@ -3381,11 +3415,11 @@ async function tabDeal(P, el) {
   const Rnon = (await db.byProp('receipts', P.p.id).catch(() => [])).filter(x => !isWorksCost(x));
   const actualBy = k => Rnon.filter(x => x.cat === k).reduce((s, x) => s + num(x.amount), 0);
   const calc = () => dealCalc(P, prefs, spentW, actualsOf(Rnon));
-  const outHtml = ({ d, a, maxOffer, hasGdv, hasRent, rag, noWorks, capped, unsized, cashOk, minNetY, onBudget, works }) => {
+  const outHtml = ({ d, a, gap, maxOffer, hasGdv, hasRent, rag, noWorks, held, capped, unsized, cashOk, minNetY, onBudget, works }) => {
     const missing = [!price && 'the price', !hasGdv && 'the end value', !hasRent && 'the rent', noWorks && 'a works cost'].filter(Boolean);
     const dash = '—';
     return `<div class="verdict ${rag}"><span class="vbadge">${rag ? { g: 'GO', a: 'MAYBE', r: 'NO' }[rag] : dash}</span><div>
-    <b>${!rag ? `Add ${missing.join(', ').replace(/, ([^,]*)$/, ' and $1')} to get a verdict` : rag === 'g' ? 'Works against your target' : rag === 'a' ? (capped.length ? unsized ? 'Could work, once every room is measured and priced' : 'Could work, once everything is priced' : 'Close: check the numbers') : 'Misses your target'}</b>
+    <b>${!rag ? `Add ${missing.join(', ').replace(/, ([^,]*)$/, ' and $1')} to get a verdict` : rag === 'g' ? 'Works against your target' : rag === 'a' ? (capped.length ? unsized ? 'Could work, once everything is measured and priced' : 'Could work, once everything is priced' : 'Close: check the numbers') : 'Misses your target'}</b>
     <p>${rag ? `${a.leftIn < 0 ? gbp(-a.leftIn) + ' cash out' : gbp(a.leftIn) + ' left in'} after refinance against a ${gbp(num(d.target))} target, ${gbp(a.net)} net cash a year${!cashOk && a.net > 0 ? ` (under your ${gbp(minNetY)} minimum)` : ''}.${capped.length ? ` Held at MAYBE: ${capped.join(', ').replace(/, ([^,]*)$/, ' and $1')}.` : ''}${onBudget ? ` Works use your ${gbp(works)} budget until the schedule is priced.` : ''}` : noWorks ? 'Nothing is priced yet, so a £0 refurb would make any deal look good. Add works, set a works budget on the property, or type your own figure below.' : 'The verdict compares cash left in after refinance with your target, and needs the rent to check the cash flow.'}</p></div></div>
   <div class="stats">
     <div class="stat"><span>${price ? gbp(a.allIn) : dash}</span>all-in cost</div>
@@ -3393,15 +3427,15 @@ async function tabDeal(P, el) {
     <div class="stat ${hasGdv ? (a.leftIn > num(d.target) ? 'bad' : 'good') : ''}"><span>${hasGdv && price ? gbp(Math.abs(a.leftIn)) : dash}</span>${hasGdv && price && a.leftIn < 0 ? 'cash out at refinance' : 'left in after refinance'}</div>
     <div class="stat ${hasRent && a.net < 0 ? 'bad' : ''}"><span>${hasRent && hasGdv ? gbp(a.net) : dash}</span>net cash a year</div>
     <div class="stat"><span>${!hasRent || !hasGdv || !price ? dash : a.leftIn > 0 ? (a.roi * 100).toFixed(1) + '%' : a.net > 0 ? 'All cash out' : dash}</span>return on cash left in</div>
-    ${maxOffer ? `<div class="stat ${price && maxOffer < price ? 'bad' : 'good'}"><span>${gbp(maxOffer)}</span>max price for target${unsized ? `<br><small>provisional: ${unsized} works line${unsized === 1 ? ' has' : 's have'} no size yet</small>` : ''}${price && maxOffer < price ? `<br><small>${gbp(price - maxOffer)} under ${asking ? 'the asking' : 'your'} price</small>` : ''}</div>` : ''}
+    ${maxOffer ? `<div class="stat ${price && maxOffer < price ? 'bad' : 'good'}"><span>${gbp(maxOffer)}</span>max price for target${unsized ? `<br><small>provisional: ${unsized} works line${unsized === 1 ? ' has' : 's have'} no size yet</small>` : gap ? `<br><small>provisional: ${gbp(gap)} of work is our estimate</small>` : ''}${price && maxOffer < price ? `<br><small>${gbp(price - maxOffer)} under ${asking ? 'the asking' : 'your'} price</small>` : ''}</div>` : ''}
     <div class="stat"><span>${hasRent && price ? (a.gross * 100).toFixed(1) + '%' : dash}</span>gross yield on all-in</div>
   </div>
   ${a.loanBy === 'actual' ? `<div class="callout i"><b>Refinanced${P.p.refi?.lender ? ' with ' + esc(P.p.refi.lender) : ''}${P.p.refi?.date ? ' on ' + dmy(P.p.refi.date) : ''}.</b> These figures use the actual loan of ${gbp(a.refiLoan)}${num(P.p.refi?.rate) ? ` at ${num(P.p.refi.rate)}%` : ''}${num(P.p.refi?.valuation) ? ` and the ${gbp(num(P.p.refi.valuation))} valuation` : ''}.</div>` : hasRent && hasGdv ? (a.loanBy === 'rent' ? `<div class="callout r"><b>The rent limits the mortgage.</b> At ${a.stressAt}% (${num(d.stressRate) ? 'the stress rate' : 'the pay rate'}) and ${num(d.stressCover) || 125}% rent cover, ${gbp(num(d.rent))} a month supports a ${gbp(a.refiLoan)} loan, not the ${gbp(a.ltvLoan)} that ${num(d.refiLtv)}% LTV would give. These figures use the lower loan.</div>` : `<div class="callout i"><b>Lender stress test passes.</b> Rent needs to be at least ${gbp(a.stress)} a month (${num(d.stressCover) || 125}% of interest at ${a.stressAt}%${num(d.stressRate) ? ' stress rate' : ', the pay rate'}).</div>`) : ''}
-  ${rag ? whatIfHtml(d, price, works, a) : ''}`;
+  ${rag ? whatIfHtml(d, price, works, a, held) : ''}`;
   };
-  const workHtml = ({ works, a, d }) => `
+  const workHtml = ({ works, gap, a, d }) => `
     <div><span>${isWales(d) ? 'LTT (higher rates' : 'SDLT (company rates'} on ${gbp(a.sdltBase)})</span>${gbp(a.sdlt)}</div>
-    <div><span>Works</span>${gbp(works)}</div>
+    <div><span>Works</span>${gbp(works)}${gap ? ` <small class="muted">(includes ${gbp(gap)} your builder hasn't priced)</small>` : ''}</div>
     <div><span>Bridge loan / fee / interest</span>${gbp(a.bridgeLoan)} / ${gbp(a.bridgeFee)} / ${gbp(a.bridgeInterest)}</div>
     <div><span>Holding</span>${gbp(a.holding)}</div>
     <div><span>Refinance loan</span>${gbp(a.refiLoan)}</div>
@@ -3424,9 +3458,9 @@ async function tabDeal(P, el) {
     <label class="tick"><input type="checkbox" data-d="wales" ${isWales(d) ? 'checked' : ''}> In Wales: Land Transaction Tax, not SDLT</label>
     <div class="row2">${inp('legal', 'Legal and searches £')}${inp('survey', 'Survey £')}</div></div>
     <h3>Works</h3><div class="formcard">
-    <label>Works figure<select data-d="worksSource"><option value="estimate" ${d.worksSource === 'estimate' ? 'selected' : ''}>Schedule estimate incl. contingency (${gbp(t.total)})</option>${contract ? `<option value="contract" ${d.worksSource === 'contract' ? 'selected' : ''}>Chosen builder + contingency (${gbp(contract * (1 + num(prefs.contingency) / 100))})</option>` : ''}${spentW ? `<option value="actual" ${d.worksSource === 'actual' ? 'selected' : ''}>Actual spend plus what's left on the contract (${gbp(worksActual(P, spentW))})</option>` : ''}<option value="manual" ${d.worksSource === 'manual' ? 'selected' : ''}>Type my own</option></select></label>
+    <label>Works figure<select data-d="worksSource"><option value="estimate" ${d.worksSource === 'estimate' ? 'selected' : ''}>Schedule estimate incl. contingency (${gbp(t.total)})</option>${contract ? `<option value="contract" ${d.worksSource === 'contract' ? 'selected' : ''}>Chosen builder + contingency (${gbp((contract + contractGap(P)) * (1 + num(prefs.contingency) / 100))})</option>` : ''}${spentW ? `<option value="actual" ${d.worksSource === 'actual' ? 'selected' : ''}>Actual spend plus what's left on the contract (${gbp(worksActual(P, spentW) + contractGap(P, true))})</option>` : ''}<option value="manual" ${d.worksSource === 'manual' ? 'selected' : ''}>Type my own</option></select></label>
     ${d.worksSource === 'manual' ? inp('worksManual', 'Works £') : ''}
-    <div id="wnote">${worksNote(P, d, c.works, t)}</div>
+    <div id="wnote">${worksNote(P, d, c.works, t, c.gap)}</div>
     <div class="row2">${inp('months', 'Months to refinance')}${inp('holdMonth', 'Holding cost £/month')}</div>
     <div id="mwarn">${monthsWarn(d)}</div></div>
     <h3>Bridge</h3><div class="formcard">
@@ -3485,7 +3519,7 @@ async function tabDeal(P, el) {
     const n = calc();
     document.getElementById('dealout').innerHTML = outHtml(n);
     document.getElementById('dealwork').innerHTML = workHtml(n);
-    document.getElementById('wnote').innerHTML = worksNote(P, n.d, n.works, t);
+    document.getElementById('wnote').innerHTML = worksNote(P, n.d, n.works, t, n.gap);
     document.getElementById('mwarn').innerHTML = monthsWarn(n.d);
     if (useDefault) e.target.value = n.d[k]; // show the default it went back to
     const sa = document.getElementById('sdltauto'); if (sa) sa.textContent = gbp(taxAuto(n.d, n.a.sdltBase));
@@ -3565,7 +3599,13 @@ function bindOffers(P) {
     P.p.offers = (P.p.offers || []).map(o => o.id === id ? { ...o, [k]: v } : o); const keys = ['offers'];
     if (k === 'status' && v === 'accepted') { P.p.price = num(P.p.offers.find(o => o.id === id).amount); keys.push('price'); }
     await saveProp(P, keys); render(); };
-  box.querySelectorAll('[data-odel]').forEach(b => b.onclick = async () => { const id = b.closest('[data-id]').dataset.id; P.p.offers = (P.p.offers || []).filter(o => o.id !== id); await saveProp(P, ['offers']); render(); });
+  box.querySelectorAll('[data-odel]').forEach(b => b.onclick = async () => { const id = b.closest('[data-id]').dataset.id;
+    const all = P.p.offers || [], gone = all.find(o => o.id === id), was = structuredClone(P.p), keys = ['offers'];
+    P.p.offers = all.filter(o => o.id !== id);
+    // the working price came from this offer: back to the latest one left, else the asking price. A price that's been agreed stays
+    if (num(gone?.amount) === num(P.p.price) && !all.some(o => o.status === 'accepted') && ['viewing', 'offer'].includes(P.p.status || 'viewing')) { P.p.price = num(P.p.offers.at(-1)?.amount) || ''; keys.push('price'); }
+    await saveProp(P, keys); const now = structuredClone(P.p); scheduleSync(9000); render(); // hold the upload while Undo is on screen
+    toast(`Offer deleted. ${num(P.p.price) ? `The deal ${keys.includes('price') ? 'now' : 'still'} uses ${gbp(num(P.p.price))}` : onAsking(P.p) ? `The deal now uses the asking price, ${gbp(num(P.p.asking))}` : 'Add a price for the deal to use'}`, { label: 'Undo', fn: () => undoProp(was, now) }); });
 }
 async function tabBuy(P, el) {
   const B = buyOf(P.p), now = today();
@@ -3975,7 +4015,7 @@ async function scansHtml(P, floor) {
   <p class="hint">Walk room to room: tap Room done in each, then Next room. Every room lands on the plan in its real place, and upstairs goes on the next floor up.</p>
   <button class="btn block" id="lidarscan">${ic('box')} Scan one room with LiDAR${floor ? ` (${esc(floor)} floor)` : ''}</button>
   <button class="btn block" id="capmodel">${ic('camera')} Capture a photo-real 3D model</button>
-  <p class="hint">Walk slowly round, about a metre from the walls, and point at every surface. The phone keeps photos as you go and lays them onto the LiDAR mesh. Room sizes still come from the LiDAR scans above.</p>` : ''}
+  <p class="hint">Walk slowly round, about a metre from the walls, and point at every surface. The phone keeps photos as you go and lays them onto the LiDAR mesh. It also reads the room sizes it can see and shows them to you before anything changes.</p>` : ''}
   <button class="btn block" id="addscan">${ic('box')} Upload Polycam scan${floor ? ` for ${esc(floor)} floor` : ''}</button>
   <p class="hint">Scans stay on this phone. They're too big to sync and aren't in backups, so keep the originals in Polycam.</p>`;
 }
@@ -4159,8 +4199,8 @@ async function lidarScan(P, roomId, floor) {
   try { await db.put('scans', s); } catch (e) { alert('Could not save the scan: ' + e.message); return; }
   return reviewAndApply(P, s, res, { roomId, floor, native: true });
 }
-// Photo-real 3D model: the phone's LiDAR mesh with its own photos laid on. Kept for viewing only;
-// it doesn't change any room sizes (the RoomPlan scans and Polycam Room mode do that).
+// Photo-real 3D model: the phone's LiDAR mesh with its own photos laid on. Kept for viewing, and measured like any raw mesh:
+// the sizes it shows go through the review sheet.
 async function captureModel(P, floor) {
   const RS = RoomScan(); if (!RS) return;
   const ok = await lidarOk(RS); if (!ok) return;
@@ -4271,27 +4311,29 @@ function matchScan(P, s, res, { roomId = null, floor = null } = {}) {
   const rows = pairs.map(([i, r0]) => {
     const sc = res.rooms[i], area = sc.irregular ? sc.area : sc.L * sc.W;
     if (!r0) { n++; const ty = sc.type || (aspectOf(sc) > 2.2 && sc.W < 1.6 ? 'hall' : 'other'), tn = { bedroom: 'Bedroom', kitchen: 'Kitchen', living: 'Living room', bathroom: 'Bathroom', hall: 'Hall' }[ty];
-      return { sc, r0, area, type: ty, name: tn ? `${tn} (scanned)` : res.single ? 'Scanned room' : `Scanned room ${n}`, on: true }; }
+      return { sc, r0, area, type: ty, name: tn ? `${tn} (scanned)` : res.single ? 'Scanned room' : `Scanned room ${n}`, on: !sc.open }; }
     // a size confirmed on site, or one the scan disagrees with by more than 15%, is only replaced by a yes
     const d = dims(r0), off = (x, y) => Math.abs(x - y) / y, ok = d.has && !!r0.sizeOk;
     const far = d.has && (off(area, d.floor) > .15 || (d.lw && (off(sc.L, Math.max(d.L, d.W)) > .15 || off(sc.W, Math.min(d.L, d.W)) > .15)));
-    return { sc, r0, area, d, name: r0.name, ok, far, on: !ok && !far };
+    return { sc, r0, area, d, name: r0.name, ok, far, on: !ok && !far && !sc.open };
   });
   const ord = x => x.r0 ? P.rooms.indexOf(x.r0) : Infinity; rows.sort((a, b) => ord(a) === ord(b) ? 0 : ord(a) - ord(b)); // in the order of the rooms list, new ones last
   return { res, fixed, floor, pool, rows, left };
 }
 // "You have / Scan says", room by room, with a tick for each. Resolves true once confirmed (the ticks are left on the rows), false if closed.
 // native: an in-app scan, whose sizes can't be read again from the saved file, so leaving is confirmed first.
+const okHeight = h => h > 1.8 && h < 5; // the only heights a scan may write
 function reviewScan(plans, native = false) {
   const all = plans.flatMap(p => p.rows), left = plans.flatMap(p => p.left), sized = left.filter(Boolean), pct = (x, y) => Math.round(Math.abs(x - y) / y * 100);
   const row = (x, i) => { const { sc, d } = x, p = d?.has ? pct(x.area, d.floor) : 0;
-    const why = [x.ok && 'You confirmed this size', x.far && (p > 15 ? `The scan is ${p}% ${x.area > d.floor ? 'bigger' : 'smaller'}` : 'The length or width is more than 15% different')].filter(Boolean).join('. ');
+    const why = [x.ok && 'You confirmed this size', x.far && (p > 15 ? `The scan is ${p}% ${x.area > d.floor ? 'bigger' : 'smaller'}` : 'The length or width is more than 15% different'), sc.open && 'One side has no wall in the scan: it may be only part of the room'].filter(Boolean).join('. ');
     return `<label class="srow"><input type="checkbox" data-sr="${i}" ${x.on ? 'checked' : ''}><span class="srb"><b>${esc(x.name)}</b>${x.r0 ? '' : ' <span class="tag ok">New room</span>'}${sc.two ? ' <span class="tag warn">May be two rooms</span>' : ''}
-      <span class="srv"><span>You have</span><span>${d?.has ? sizeTxt(d) : x.r0 ? 'no size yet' : 'not in your list'}</span><span>Scan says</span><span><b>${f2(sc.L)} × ${f2(sc.W)} m · ${f1(x.area)} m²</b></span></span>
+      <span class="srv"><span>You have</span><span>${d?.has ? sizeTxt(d) : x.r0 ? 'no size yet' : 'not in your list'}</span><span>Scan says</span><span><b>${f2(sc.L)} × ${f2(sc.W)} m · ${f1(x.area)} m²</b></span><span>Height</span><span>${okHeight(sc.H) ? `<b>${f2(sc.H)} m</b>${d?.has ? `, you have ${f2(d.H)} m` : ''}` : 'not read, so yours is kept'}</span></span>
       ${sc.two ? '<small class="warn">Over 20 m² or 6.5 m long. Check it isn\'t two rooms joined by an opening.</small>' : ''}${why ? `<small class="warn">${why}${x.on ? '' : ', so it\'s not ticked'}.</small>` : ''}</span></label>`; };
   let i = 0;
   const m = modal(`<h3>Check the scan sizes</h3><p class="hint">Nothing is saved yet. Ticked rooms take the scan's size. Rooms you leave unticked keep theirs.</p>
     ${plans.some(p => p.res.low) ? '<div class="callout a">This scan shows little of the walls above the doors, so rooms joined by a wide opening may have been read as one. Next time, point the phone at the tops of the walls too.</div>' : ''}
+    ${plans.some(p => p.res.unread) ? '<div class="callout a">This scan shows another floor level that couldn\'t be measured. The sizes below are for one floor only. Scan the other floor on its own.</div>' : plans.length === 1 && plans[0].res.storeys ? '<div class="callout a">This scan covers more than one floor. The size below is from the lowest one. To use every floor, upload it on the Plan tab.</div>' : ''}
     ${all.length > 2 ? '<button type="button" class="btn small" id="srall"></button>' : ''}
     ${plans.map(p => p.rows.length ? `${plans.length > 1 ? `<h4>${esc(p.floor)} floor</h4>` : ''}<div class="srows">${p.rows.map(x => row(x, i++)).join('')}</div>` : '').join('')}
     ${left.length ? `<p class="hint">Left out: ${left.length} ${plans.some(p => p.fixed) ? 'other' : 'small'} piece${left.length === 1 ? '' : 's'} of floor${sized.length ? ` (${sized.map(v => f1(v) + ' m²').join(', ')})` : ''}.</p>` : ''}
@@ -4334,7 +4376,7 @@ async function applyScanResult(P, s, plan, { silent = false } = {}) {
       }
       if (whole) { r.length = f2(sc.u); r.width = f2(sc.w); r.px = sc.px; r.py = sc.py; }
       else { const flip = dnum(r.length) && dnum(r.width) && dnum(r.length) < dnum(r.width); r.length = f2(flip ? sc.W : sc.L); r.width = f2(flip ? sc.L : sc.W); }
-      if (sc.H > 1.8 && sc.H < 5) r.height = f2(sc.H);
+      if (okHeight(sc.H)) r.height = f2(sc.H);
       r.areaOverride = sc.irregular ? sc.area.toFixed(1) : ''; r.areaSrc = sc.irregular ? 'scan' : ''; // so a size typed later can drop it
       const dw = sc.doors != null ? sc : res.single && res.named ? res : null; if (dw) { if (dw.doors != null && (dw.doors || !r.doors)) r.doors = String(dw.doors); if (dw.windows != null && (dw.windows || !r.windows)) r.windows = String(dw.windows); } // a 0 may be a missed door, so it only fills a blank
       const g = scanFor(r, sc); if (g) r.scan = g; else delete r.scan;
@@ -4375,7 +4417,8 @@ async function applyScanResult(P, s, plan, { silent = false } = {}) {
 // a storey group in a whole-house scan, such as Polycam's "Story 0" (three.js writes it "Story_0")
 const isStoreyNode = o => !o.isMesh && /^(story|storey|floor|level)[\s_-]*\d+$/i.test((o.name || '').trim());
 // A whole-house Polycam scan comes as one group per storey ("Story 0", "Story 1"...): read each storey on its own.
-// Returns the lowest storey's result, with every storey in .storeys when there is more than one.
+// Returns the lowest storey's result, with every storey in .storeys when there is more than one, or .unread: how many
+// more floor levels were seen but had no room that could be measured.
 function analyseScan(T, root) {
   root.updateMatrixWorld(true);
   const st = []; root.traverse(o => { if (isStoreyNode(o)) st.push(o); });
@@ -4385,7 +4428,60 @@ function analyseScan(T, root) {
     if (res.length >= 2) return { ...res[0], storeys: res };
     if (res.length) return res[0];
   }
-  return analyseOne(T, root);
+  // one mesh with no storey groups, such as the app's own capture: cut it apart by floor level
+  const levels = splitLevels(T, root), res = levels.map(o => analyseOne(T, o)).filter(Boolean);
+  if (res.length >= 2) return { ...res[0], storeys: res };
+  return levels.length ? res[0] && { ...res[0], unread: levels.length - 1 } : analyseOne(T, root);
+}
+// A raw mesh that spans more than one floor level, cut into one group per storey, lowest first; [] when it has only one.
+// A level is a good spread of upward surface at least 1.8 m above the one below with walls standing round it at chest height,
+// so a wardrobe or cupboard top isn't one. The cut follows the upper floor, which may be a step or two lower at the back.
+function splitLevels(T, root) {
+  let named = false; const meshes = [], v = new T.Vector3();
+  root.traverse(o => { if (!isStoreyNode(o) && /door|window|opening|wall|floor/i.test(o.name || '')) named = true; if (o.isMesh && o.geometry?.attributes?.position) meshes.push(o); });
+  if (named || !meshes.length) return [];
+  const cnt = o => { const g = o.geometry; return Math.floor((g.index ? g.index.count : g.attributes.position.count) / 3) * 3; };
+  let A = new Float32Array(meshes.reduce((t, o) => t + cnt(o), 0) * 3), n = 0, lo = Infinity, hi = -Infinity;
+  for (const o of meshes) { const pos = o.geometry.attributes.position, idx = o.geometry.index;
+    for (let j = 0, m = cnt(o); j < m; j++) { v.fromBufferAttribute(pos, idx ? idx.getX(j) : j).applyMatrix4(o.matrixWorld); A[n++] = v.x; A[n++] = v.y; A[n++] = v.z; if (v.y < lo) lo = v.y; if (v.y > hi) hi = v.y; } }
+  const unit = hi - lo >= 1500 ? 1000 : hi - lo >= 150 ? 100 : 1, m2 = unit * unit, bin = .05 * unit;
+  if (hi - lo < 3.6 * unit) return []; // not tall enough for two storeys
+  // which way a triangle faces (1 up, 0 upright, -1 anything else) and its area
+  const face = i => { const ux = A[i + 3] - A[i], uy = A[i + 4] - A[i + 1], uz = A[i + 5] - A[i + 2], vx = A[i + 6] - A[i], vy = A[i + 7] - A[i + 1], vz = A[i + 8] - A[i + 2], nx = uy * vz - uz * vy, ny = uz * vx - ux * vz, nz = ux * vy - uy * vx, l = Math.hypot(nx, ny, nz); return [l && ny > .8 * l ? 1 : l && Math.abs(ny) < .4 * l ? 0 : -1, l / 2]; };
+  const nb = Math.ceil((hi - lo) / bin) + 1, up = new Float64Array(nb), wl = new Float64Array(nb), at = y => Math.min(nb - 1, Math.max(0, Math.floor((y - lo) / bin)));
+  for (let i = 0; i < n; i += 9) { const [f, a] = face(i); if (f === 1) up[at((A[i + 1] + A[i + 4] + A[i + 7]) / 3)] += a;
+    else if (f === 0) { const b0 = at(Math.min(A[i + 1], A[i + 4], A[i + 7])), b1 = at(Math.max(A[i + 1], A[i + 4], A[i + 7])); for (let b = b0; b <= b1; b++) wl[b] += a / (b1 - b0 + 1); } }
+  const spread = b => up[b] + (up[b + 1] || 0), sum = (a, y0, y1) => { let t = 0; for (let b = y0; b < y1 && b < nb; b++) t += a[b]; return t; };
+  const most = up.reduce((m, _, b) => Math.max(m, spread(b)), 0), min = Math.max(2 * m2, most * .1), lv = [];
+  for (let b = 0; b < nb; b++) { if (spread(b) < min || (lv.length && b - lv.at(-1) < 36)) continue;
+    const w = sum(wl, b + 18, b + 34); if (w >= 2 * m2 && (!lv.length || w >= .2 * sum(wl, lv[0] + 18, lv[0] + 34))) lv.push(b); }
+  if (lv.length < 2) return [];
+  const out = [], c = .2 * unit; let rest = A.subarray(0, n);
+  for (const b of lv.slice(1)) {
+    // the upper floor's own height, square by square; a square with none (a stairwell) takes its neighbour's
+    let main = b; for (let k = b; k <= b + 14 && k < nb; k++) if (up[k] > up[main]) main = k;
+    const y0 = lo + (b - 1) * bin, y1 = lo + (main + 1) * bin; let x0 = Infinity, x1 = -Infinity, z0 = Infinity, z1 = -Infinity;
+    for (let i = 0; i < rest.length; i += 3) { x0 = Math.min(x0, rest[i]); x1 = Math.max(x1, rest[i]); z0 = Math.min(z0, rest[i + 2]); z1 = Math.max(z1, rest[i + 2]); }
+    const nu = Math.floor((x1 - x0) / c) + 1, nw = Math.floor((z1 - z0) / c) + 1; if (nu * nw > 1e6) return [];
+    const cut = new Float32Array(nu * nw).fill(Infinity), ci = i => Math.floor(((rest[i + 2] + rest[i + 5] + rest[i + 8]) / 3 - z0) / c) * nu + Math.floor(((rest[i] + rest[i + 3] + rest[i + 6]) / 3 - x0) / c);
+    A = rest; for (let i = 0; i < rest.length; i += 9) { const y = (rest[i + 1] + rest[i + 4] + rest[i + 7]) / 3; if (y >= y0 && y <= y1 && face(i)[0] === 1) { const k = ci(i); cut[k] = Math.min(cut[k], y); } }
+    let q = []; cut.forEach((y, k) => { if (y < Infinity) q.push(k); });
+    while (q.length) { const nx = []; for (const k of q) { const i = k % nu; for (const j of [i > 0 ? k - 1 : -1, i < nu - 1 ? k + 1 : -1, k - nu, k + nu]) if (j >= 0 && j < cut.length && cut[j] === Infinity) { cut[j] = cut[k]; nx.push(j); } } q = nx; }
+    const below = [], above = [];
+    for (let i = 0; i < rest.length; i += 9) {
+      const y = cut[ci(i)] - .08 * unit, a = rest[i + 1], b = rest[i + 4], d = rest[i + 7];
+      if (a >= y && b >= y && d >= y) { for (let k = 0; k < 9; k++) above.push(rest[i + k]); continue; }
+      if (a <= y && b <= y && d <= y) { for (let k = 0; k < 9; k++) below.push(rest[i + k]); continue; }
+      // a wall that runs through both storeys is cut in two
+      for (const [to, sg] of [[below, -1], [above, 1]]) { const p = [];
+        for (const [e, f] of [[0, 3], [3, 6], [6, 0]]) { const E = [rest[i + e], rest[i + e + 1], rest[i + e + 2]], F = [rest[i + f], rest[i + f + 1], rest[i + f + 2]], de = (E[1] - y) * sg, df = (F[1] - y) * sg;
+          if (de >= 0) p.push(E); if ((de > 0 && df < 0) || (de < 0 && df > 0)) p.push(E.map((x, k) => x + (F[k] - x) * de / (de - df))); }
+        for (let k = 1; k + 1 < p.length; k++) to.push(...p[0], ...p[k], ...p[k + 1]); }
+    }
+    out.push(below); rest = Float32Array.from(above);
+  }
+  out.push(rest);
+  return out.map(a => { const g = new T.BufferGeometry(); g.setAttribute('position', new T.BufferAttribute(Float32Array.from(a), 3)); const o = new T.Mesh(g); o.updateMatrixWorld(true); return o; });
 }
 function analyseOne(T, root) {
   const KINDS = [['door', /door/], ['window', /window/], ['opening', /opening/], ['wall', /wall/], ['floor', /floor/]];
@@ -4425,7 +4521,7 @@ function analyseOne(T, root) {
   // The floor is the lowest level with a good spread of upward-facing surface, plus any level a step or two below it.
   // Rooms are cut apart by the wall surface above the door heads, where doorways and wide openings are closed. With too
   // little mesh that high, walls between knee and head height are used instead, and only narrow doorways come apart.
-  let cutWalls = null, rawHigh = false;
+  let cutWalls = null, rawHigh = false, rawUp = [], rawDn = [], wallSeen = null; // wallSeen: where any upright surface stands, at any height a wall would
   const rawFloor = () => {
     const up = [], dn = [], wl = [], bin = .05 * unit, hUp = new Map(), hDn = new Map(), add = (m, y, v) => { const h = Math.floor(y / bin); m.set(h, (m.get(h) || 0) + v); };
     for (const o of meshes) { const k = kindOf(o); if (k && k !== 'floor') continue;
@@ -4438,7 +4534,7 @@ function analyseOne(T, root) {
         to.push(a.x, a.y, a.z, b.x, b.y, b.z, c.x, c.y, c.z);
         if (to !== wl) add(to === up ? hUp : hDn, (a.y + b.y + c.y) / 3, len / 2);
       } }
-    if (!up.length) return [];
+    rawUp = up; rawDn = dn; if (!up.length) return [];
     // upward area in 5 cm steps; the main floor is the lowest step with at least a quarter of the biggest step's area
     const most = m => Math.max(...m.values()), at = h => hUp.get(h) || 0, m2 = unit * unit;
     const peak = most(hUp), main = Math.min(...[...hUp].filter(([, v]) => v >= peak * .25).map(([h]) => h));
@@ -4468,6 +4564,7 @@ function analyseOne(T, root) {
           for (let z = 0; z <= m; z++) { const k = ci(q[0] + (q[2] - q[0]) * z / m, q[1] + (q[3] - q[1]) * z / m); if (k < 0 || k >= w.length || w[k] || y < floorAt(k) + band[0] * unit - 1e-9) continue; w[k] = 1; count++; } } }
       return { w, count }; };
     cutWalls = (nu, nw, ci) => { steps(nu, nw, ci); return rawHigh ? slice(hiBand, nu, nw, ci).w : slice([.9, 1.7], nu, nw, ci).w; };
+    wallSeen = (nu, nw, ci) => slice([.3, Math.max(1.7, hiBand[1])], nu, nw, ci).w;
     // enough wall up there? compare the length of wall line at one height in each band
     { let mnx = Infinity, mxx = -Infinity, mnz = Infinity, mxz = -Infinity; for (let i = 0; i < wl.length; i += 3) { mnx = Math.min(mnx, wl[i]); mxx = Math.max(mxx, wl[i]); mnz = Math.min(mnz, wl[i + 2]); mxz = Math.max(mxz, wl[i + 2]); }
       const nu = Math.ceil((mxx - mnx) / cell) + 1, nw = Math.ceil((mxz - mnz) / cell) + 1, ci = (x, z) => Math.floor((z - mnz) / cell) * nu + Math.floor((x - mnx) / cell);
@@ -4560,10 +4657,25 @@ function analyseOne(T, root) {
     for (let k = 0; k < U.length; k++) if (U[k] >= ua - 1e-9 && U[k] <= ub && Wv[k] >= wa - 1e-9 && Wv[k] <= wb) { kept++; u0 = Math.min(u0, U[k]); u1 = Math.max(u1, U[k]); w0 = Math.min(w0, Wv[k]); w1 = Math.max(w1, Wv[k]); }
     return { u0, w0, du: u1 - u0, dw: w1 - w0, kept };
   };
+  // A raw mesh: each room's own ceiling level less its own floor level, from the surfaces over its footprint. The spread of
+  // every point would add a stairwell, a light fitting or noise. Two levels a metre or more apart are never both ceilings here:
+  // the lower counts, so a floor above can't be measured through.
+  const level = (list, ix, ok, pick) => { const h = new Map(), bin = .05 * unit;
+    for (let i = 0; i < list.length; i += 9) { const y = (list[i + 1] + list[i + 4] + list[i + 7]) / 3; if (!ok(y)) continue;
+      const k = Math.floor(((list[i + 2] + list[i + 5] + list[i + 8]) / 3 - z0) / cell) * nu + Math.floor(((list[i] + list[i + 3] + list[i + 6]) / 3 - x0) / cell); if (keep.get(region[k]) !== ix) continue;
+      const a = Math.abs((list[i + 5] - list[i + 2]) * (list[i + 6] - list[i]) - (list[i + 3] - list[i]) * (list[i + 8] - list[i + 2])) / 2, b = Math.floor(y / bin), q = h.get(b) || [0, 0]; q[0] += a; q[1] += a * y; h.set(b, q); }
+    const near = (b, w = 1) => { let a = 0, ay = 0; for (let k = b - w; k <= b + w; k++) { const q = h.get(k); if (q) { a += q[0]; ay += q[1]; } } return [a, ay]; };
+    const all = [...h.keys()].sort((p, q) => p - q), most = Math.max(0, ...all.map(b => near(b)[0])), big = all.filter(b => near(b)[0] >= most * .25);
+    if (!big.length) return null;
+    const [a, ay] = near(pick(big, b => near(b)[0]), 3); return { y: ay / a, a }; };
+  const top = lim => (bs, area) => bs.filter(b => b - bs[0] <= lim).reduce((m, b) => area(b) > area(m) + 1e-9 ? b : m); // the biggest within lim steps of the lowest
+  const surfaceH = (ix, area) => { if (!region || !rawUp.length) return 0;
+    const f = level(rawUp, ix, y => y < yLo + .8 * unit, top(6)), c = f && level(rawDn, ix, y => y > f.y + 1.8 * unit, top(20));
+    return c && c.a >= Math.max(.5, area * .15) * unit * unit ? (c.y - f.y) / unit : 0; }; // too little ceiling seen: the walls' height stands in
   const rooms = comps.map((c, i) => {
     const e = region ? trimmed(pts[i].x, pts[i].z) : ext(ang, pts[i].x, pts[i].z), yy = region ? pts[i].y : ys;
     if (region) c.area = e.kept * cellA;
-    const H = yy.length > 20 ? (pct(yy, named ? 1 : .99) - pct(yy, named ? 0 : .01)) / unit : 0;
+    const H = surfaceH(i, c.area) || (yy.length > 20 ? (pct(yy, named ? 1 : .99) - pct(yy, named ? 0 : .01)) / unit : 0);
     const du = r2((e.du + pad) / unit), dw = r2((e.dw + pad) / unit), rect = r2(du * dw);
     return { id: c.id, u: du, w: dw, L: Math.max(du, dw), W: Math.min(du, dw), H: r2(H), area: r2(c.area || rect), rect, u0: (e.u0 - pad / 2) / unit, w0: (e.w0 - pad / 2) / unit };
   }).filter(r => r.L > 0 && r.W > 0);
@@ -4573,13 +4685,14 @@ function analyseOne(T, root) {
   const single = rooms.length === 1;
   if (named && region) namedGeo(rooms, parts, ang, unit, yLo / unit);
   const raw = !named && !counts.floor;
-  if (raw && region) for (const r of rooms) { rawGeo(r, region, nu, nw, x0, z0, cell, ang, unit); r.two = r.area > 20 || r.L > 6.5; }
+  const wallAt = raw && region && wallSeen ? wallSeen(nu, nw, (x, z) => Math.floor((z - z0) / cell) * nu + Math.floor((x - x0) / cell)) : null;
+  if (raw && region) for (const r of rooms) { rawGeo(r, region, nu, nw, x0, z0, cell, ang, unit, wallAt); r.two = r.area > 20 || r.L > 6.5; }
   for (const r of rooms) delete r.id;
   return { rooms, single, floorFound: !!region, named, doors: named && single ? counts.door.size : null, windows: named && single ? counts.window.size : null, unit, raw, low: raw && !rawHigh, left, ...rooms[0], y: yLo / unit };
 }
 // A raw scan's room outline: the edge of its floor cells, traced, straightened and turned into the room's own frame
 // (x along u from the room's corner). The room's wall area is worked out in dims(), from this outline.
-function rawGeo(r, lab, nu, nw, x0, z0, cell, ang, unit) {
+function rawGeo(r, lab, nu, nw, x0, z0, cell, ang, unit, wallAt) {
   const id = r.id, inR = (i, j) => i >= 0 && j >= 0 && i < nu && j < nw && lab[j * nu + i] === id;
   // directed boundary edges around the room's cells, keyed by their start corner
   const next = new Map(), key = (i, j) => j * (nu + 1) + i;
@@ -4592,6 +4705,9 @@ function rawGeo(r, lab, nu, nw, x0, z0, cell, ang, unit) {
   const seen = new Set(); let best = [];
   for (const k0 of next.keys()) { if (seen.has(k0)) continue; const loop = []; let k = k0; while (k !== undefined && !seen.has(k)) { seen.add(k); loop.push(k); k = next.get(k); } if (loop.length > best.length) best = loop; }
   if (best.length < 4) return;
+  // how far round the edge there's no wall: a long gap means the scan only covers part of the room
+  if (wallAt) { const R = 4, bare = best.map(k => { const i = k % (nu + 1), j = (k - i) / (nu + 1); for (let y = Math.max(0, j - R); y < Math.min(nw, j + R); y++) for (let x = Math.max(0, i - R); x < Math.min(nu, i + R); x++) if (wallAt[y * nu + x]) return 0; return 1; });
+    let run = 0, mx = 0; for (const x of [...bare, ...bare]) mx = Math.max(mx, run = x ? run + 1 : 0); r.open = Math.min(mx, bare.length) * cell / unit >= 1.2; }
   // corners of the cell outline (grid units), then square it off: the shortest jog under 30 cm is taken out by moving
   // the shorter of its two side walls onto the line of the longer, until none is left. A room scanned square to its
   // walls (the grid follows the main wall angle) comes out as clean right-angled walls, not a staircase.
