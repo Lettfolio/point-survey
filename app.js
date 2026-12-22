@@ -68,7 +68,7 @@ const ICONS = {
 const ic = (name, cls = '') => `<svg class="ic ${cls}" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${ICONS[name] || ''}</svg>`;
 
 const $app = document.getElementById('app');
-const APP_VERSION = '34'; // fallback only: the version shown comes from sw.js (VERSION), the one place to bump
+const APP_VERSION = '35'; // fallback only: the version shown comes from sw.js (VERSION), the one place to bump
 // Ask the running service worker for its VERSION ('ps-v19' -> '19'); falls back when there is none
 function swVersion() {
   const c = navigator.serviceWorker?.controller; if (!c) return Promise.resolve(APP_VERSION);
@@ -234,7 +234,7 @@ export function dims(r) {
   // a LiDAR scan measured the real walls (less doors and windows) and skirting: used while the sizes are still the scan's
   const S = scanOf(r), sc = S && !big;
   const walls = sc ? S.walls + stairX : (perim * H + stairX) * 0.85, perimQ = sc ? S.perim : perim;
-  return { L, W, H, floor, perim: perimQ, walls, wc: walls + floor, has: (L > 0 && W > 0) || ov > 0, lw: L > 0 && W > 0, big, scanned: !!sc };
+  return { L, W, H, floor, perim: perimQ, walls, wc: walls + floor, has: (L > 0 && W > 0) || ov > 0, lw: L > 0 && W > 0, big, scanned: !!sc, rawScan: !!(sc && S.raw) };
 }
 
 // photo blobs -> object URLs (cached)
@@ -870,7 +870,7 @@ async function renderRoom(P, rid) {
     if (dd.big) { document.getElementById('dimout').innerHTML = `<span class="bad">Check the units: sizes are in metres (e.g. 3.65), and this looks too big. It's left out of totals and works quantities until it's fixed.</span>`; return; }
     let warn = dnum(x.height) > 5 ? `<span class="warn">Height looks too big for metres, so 2.4 m is used.</span>` : Math.max(dd.L, dd.W) > 6.5 ? `<span class="warn">Over 6.5 m a side is unusual for a terrace room: check it's in metres.</span>` : '';
     if (!warn && isBed && dd.has) warn = dd.floor < ROOM_MIN.single ? `<span class="bad">Below ${ROOM_MIN.single} m² minimum for a bedroom</span>` : dd.floor < ROOM_MIN.double ? `<span class="warn">Single bedroom size (under ${ROOM_MIN.double} m² for a double)</span>` : `<span class="okc">Double bedroom size</span>`;
-    document.getElementById('dimout').innerHTML = dd.has ? `<b>${f1(dd.floor)} m²</b> (${Math.round(dd.floor * 10.764)} ft²) · walls ${f1(dd.walls)} m² · ${dd.scanned ? 'skirting' : 'perimeter'} ${f1(dd.perim)} m${dd.scanned ? ` <span class="tag ok">${ic('box')}Scanned: less doors and windows</span>` : ''} ${warn ? '<br>' + warn : ''}` : '<span class="muted">Enter length and width in metres (e.g. 3.65)</span>';
+    document.getElementById('dimout').innerHTML = dd.has ? `<b>${f1(dd.floor)} m²</b> (${Math.round(dd.floor * 10.764)} ft²) · walls ${f1(dd.walls)} m² · ${dd.scanned && !dd.rawScan ? 'skirting' : 'perimeter'} ${f1(dd.perim)} m${dd.scanned ? ` <span class="tag ok">${ic('box')}${dd.rawScan ? 'Scanned shape' : 'Scanned: less doors and windows'}</span>` : ''} ${warn ? '<br>' + warn : ''}` : '<span class="muted">Enter length and width in metres (e.g. 3.65)</span>';
   };
   showDims();
   form.oninput = showDims;
@@ -3941,7 +3941,7 @@ function scanFor(r, sc) {
   const g = sc.geo; if (!g) return null;
   const swap = Math.abs(dnum(r.length) - sc.u) > .02 && Math.abs(dnum(r.length) - sc.w) <= .02;
   const f = swap ? p => [p[1], p[0]] : p => p, fs = swap ? s => [s[1], s[0], s[3], s[2]] : s => s;
-  return { L: r.length, W: r.width, H: r.height ?? '', shape: g.shape?.map(f) || null, doors: g.doors.map(fs), windows: g.windows.map(fs), dsz: g.dsz || [], wsz: g.wsz || [], walls: g.walls, perim: g.perim };
+  return { L: r.length, W: r.width, H: r.height ?? '', shape: g.shape?.map(f) || null, doors: g.doors.map(fs), windows: g.windows.map(fs), dsz: g.dsz || [], wsz: g.wsz || [], walls: g.walls, perim: g.perim, ...(g.raw ? { raw: true } : {}) };
 }
 function resFromRoomPlan(d) {
   const pts = rpPts(d); if (pts.length < 3) return null;
@@ -4048,11 +4048,11 @@ async function applyStoreys(P, s, storeys, floor) {
     if (out) undos.push(out.undo);
     // a storey that couldn't be saved: put back every storey done so far, so the house isn't left half changed
     if (out?.failed) { for (const u of undos.reverse()) await u(); render(); alert('Could not save the sizes: ' + (out.failed?.message || out.failed)); return; }
-    if (out) { sum.updated += out.updated; sum.added += out.added; floors.push(fl); links.push(...(s.links || [])); }
+    if (out) { sum.updated += out.updated; sum.added += out.added; sum.skipped = (sum.skipped || 0) + (out.skipped || 0); floors.push(fl); links.push(...(s.links || [])); }
   }
   s.links = links; s.roomId = null; s.floor = floors[0] || s.floor; await db.put('scans', s).catch(() => {});
   routeState.floor = floors[0]; render();
-  toast(`Scan read: ${sum.updated} room${sum.updated === 1 ? '' : 's'} updated, ${sum.added} added across ${floors.length} floor${floors.length === 1 ? '' : 's'}`, { label: 'Undo', fn: async () => { for (const u of undos.reverse()) await u(); render(); } });
+  toast(`Scan read: ${sum.updated} room${sum.updated === 1 ? '' : 's'} updated, ${sum.added} added across ${floors.length} floor${floors.length === 1 ? '' : 's'}${sum.skipped ? `, ${sum.skipped} small bit${sum.skipped === 1 ? '' : 's'} left out` : ''}`, { label: 'Undo', fn: async () => { for (const u of undos.reverse()) await u(); render(); } });
 }
 // Put a scan's rooms into the property: match, size, place on the plan, with one Undo.
 async function applyScanResult(P, s, res, { roomId = null, floor = null, silent = false } = {}) {
@@ -4060,7 +4060,7 @@ async function applyScanResult(P, s, res, { roomId = null, floor = null, silent 
   const fixed = roomId ? P.rooms.find(r => r.id === roomId) : null;
   floor = fixed?.floor || floor || s.floor || FLOORS.find(f => P.rooms.some(r => r.floor === f)) || FLOORS[0];
   const pool = P.rooms.filter(r => r.floor === floor);
-  const pairs = [];
+  const pairs = []; let skipped = 0;
   if (fixed) pairs.push([0, fixed]);
   else {
     const used = new Set(), done = new Set();
@@ -4073,7 +4073,9 @@ async function applyScanResult(P, s, res, { roomId = null, floor = null, silent 
     res.rooms.forEach((sc, i) => { if (done.has(i)) return; for (const r of pool) { if (used.has(r.id)) continue; if (typeClash(sc.type, r.type)) continue; const c = scanCost(r, sc); if (c < 1.6) cand.push([c, i, r]); } });
     cand.sort((a, b) => a[0] - b[0]);
     for (const [, i, r] of cand) if (!done.has(i) && !used.has(r.id)) { pairs.push([i, r]); done.add(i); used.add(r.id); }
-    res.rooms.forEach((_, i) => { if (!done.has(i)) pairs.push([i, null]); });
+    // a raw LiDAR mesh leaves small bits of floor (a stairwell, a cupboard seen through a door): one that matches no
+    // room is left out rather than added as a room
+    res.rooms.forEach((sc, i) => { if (done.has(i)) return; if (res.raw && sc.area < 2) { skipped++; return; } pairs.push([i, null]); });
   }
   const whole = !res.single && !fixed, before = [], created = [], strip = ({ updatedAt, uploaded, ...x }) => x;
   let order = P.rooms.length, n = 0;
@@ -4109,10 +4111,10 @@ async function applyScanResult(P, s, res, { roomId = null, floor = null, silent 
     for (const b of before) await db.put('rooms', b);
     s.links = []; s.roomId = null; await db.put('scans', s).catch(() => {});
   };
-  if (silent) return { undo, updated: pairs.length - created.length, added: created.length, failed };
+  if (silent) return { undo, updated: pairs.length - created.length, added: created.length, failed, skipped };
   render();
   const one = res.single || fixed ? (await db.get('rooms', ids[0]).catch(() => null))?.name || 'the room' : '';
-  toast(one ? `Sizes added to ${one}` : `Scan linked: ${pairs.length - created.length} room${pairs.length - created.length === 1 ? '' : 's'} updated, ${created.length} added`, { label: 'Undo', fn: async () => { await undo(); render(); } });
+  toast(one ? `Sizes added to ${one}` : `Scan linked: ${pairs.length - created.length} room${pairs.length - created.length === 1 ? '' : 's'} updated, ${created.length} added${skipped ? `, ${skipped} small bit${skipped === 1 ? '' : 's'} left out` : ''}`, { label: 'Undo', fn: async () => { await undo(); render(); } });
 }
 
 // Work out room sizes from a scan. glTF is Y-up and in metres.
@@ -4280,14 +4282,59 @@ function analyseOne(T, root) {
     if (region) c.area = e.kept * cellA;
     const H = yy.length > 20 ? (pct(yy, named ? 1 : .99) - pct(yy, named ? 0 : .01)) / unit : 0;
     const du = r2((e.du + pad) / unit), dw = r2((e.dw + pad) / unit), rect = r2(du * dw);
-    return { u: du, w: dw, L: Math.max(du, dw), W: Math.min(du, dw), H: r2(H), area: r2(c.area || rect), rect, u0: (e.u0 - pad / 2) / unit, w0: (e.w0 - pad / 2) / unit };
+    return { id: c.id, u: du, w: dw, L: Math.max(du, dw), W: Math.min(du, dw), H: r2(H), area: r2(c.area || rect), rect, u0: (e.u0 - pad / 2) / unit, w0: (e.w0 - pad / 2) / unit };
   }).filter(r => r.L > 0 && r.W > 0);
   if (!rooms.length) return null;
   const mu = Math.min(...rooms.map(r => r.u0)), mw = Math.min(...rooms.map(r => r.w0));
   for (const r of rooms) { r.px = r2(r.u0 - mu); r.py = r2(r.w0 - mw); r.irregular = !!region && r.rect - r.area > Math.max(r.rect * .06, .6); }
   const single = rooms.length === 1;
   if (named && region) namedGeo(rooms, parts, ang, unit, yLo / unit);
-  return { rooms, single, floorFound: !!region, named, doors: named && single ? counts.door.size : null, windows: named && single ? counts.window.size : null, unit, ...rooms[0], y: yLo / unit };
+  const raw = !named && !counts.floor;
+  if (raw && region) for (const r of rooms) rawGeo(r, region, nu, nw, x0, z0, cell, ang, unit);
+  for (const r of rooms) delete r.id;
+
+  return { rooms, single, floorFound: !!region, named, doors: named && single ? counts.door.size : null, windows: named && single ? counts.window.size : null, unit, raw, ...rooms[0], y: yLo / unit };
+}
+// A raw scan's room outline: the edge of its floor cells, traced, straightened and turned into the room's own frame
+// (x along u from the room's corner). Wall area allows 15% for doors and windows, as for a room measured by tape.
+function rawGeo(r, lab, nu, nw, x0, z0, cell, ang, unit) {
+  const id = r.id, inR = (i, j) => i >= 0 && j >= 0 && i < nu && j < nw && lab[j * nu + i] === id;
+  // directed boundary edges around the room's cells, keyed by their start corner
+  const next = new Map(), key = (i, j) => j * (nu + 1) + i;
+  for (let j = 0; j < nw; j++) for (let i = 0; i < nu; i++) { if (!inR(i, j)) continue;
+    if (!inR(i, j - 1)) next.set(key(i, j), key(i + 1, j));
+    if (!inR(i + 1, j)) next.set(key(i + 1, j), key(i + 1, j + 1));
+    if (!inR(i, j + 1)) next.set(key(i + 1, j + 1), key(i, j + 1));
+    if (!inR(i - 1, j)) next.set(key(i, j + 1), key(i, j)); }
+  // the longest loop is the outside edge (inner loops are holes, such as a chimney breast in the middle)
+  const seen = new Set(); let best = [];
+  for (const k0 of next.keys()) { if (seen.has(k0)) continue; const loop = []; let k = k0; while (k !== undefined && !seen.has(k)) { seen.add(k); loop.push(k); k = next.get(k); } if (loop.length > best.length) best = loop; }
+  if (best.length < 4) return;
+  // corners of the cell outline (grid units), then square it off: the shortest jog under 30 cm is taken out by moving
+  // the shorter of its two side walls onto the line of the longer, until none is left. A room scanned square to its
+  // walls (the grid follows the main wall angle) comes out as clean right-angled walls, not a staircase.
+  let q = best.map(k => { const i = k % (nu + 1); return [i, (k - i) / (nu + 1)]; });
+  const tidy = () => { let ch = true; while (ch && q.length > 4) { ch = false; for (let i = 0; i < q.length; i++) { const a = q[(i + q.length - 1) % q.length], b = q[i], c = q[(i + 1) % q.length];
+    if ((a[0] === b[0] && b[0] === c[0]) || (a[1] === b[1] && b[1] === c[1])) { q.splice(i, 1); ch = true; break; } } } };
+  tidy();
+  const tol = .3 / (cell / unit), len = (a, b) => Math.abs(a[0] - b[0]) + Math.abs(a[1] - b[1]);
+  for (let guard = 0; q.length > 4 && guard < 500; guard++) {
+    const m = q.length; let bi = -1, bl = Infinity;
+    for (let i = 0; i < m; i++) { const l = len(q[i], q[(i + 1) % m]); if (l < bl) { bl = l; bi = i; } }
+    if (bl >= tol) break;
+    const i0 = (bi + m - 1) % m, i1 = bi, i2 = (bi + 1) % m, i3 = (bi + 2) % m, ax = q[i1][0] === q[i2][0] ? 1 : 0; // the jog changes coordinate ax; both side walls are moved to one value of it
+    const pre = len(q[i0], q[i1]), post = len(q[i2], q[i3]), v = pre >= post ? q[i1][ax] : q[i2][ax];
+    for (const k of [i0, i1, i2, i3]) q[k] = ax ? [q[k][0], v] : [v, q[k][1]];
+    q = q.filter((p, i) => i === 0 || p[0] !== q[i - 1][0] || p[1] !== q[i - 1][1]); if (q.length > 1 && q[0][0] === q[q.length - 1][0] && q[0][1] === q[q.length - 1][1]) q.pop();
+    tidy();
+  }
+  const cs = Math.cos(ang), sn = Math.sin(ang);
+  let pts = q.map(([i, j]) => { const x = x0 + i * cell, z = z0 + j * cell; return [(x * cs + z * sn) / unit - r.u0, (-x * sn + z * cs) / unit - r.w0]; });
+  if (pts.length < 3) return;
+  const r3 = x => Math.round(x * 1000) / 1000; pts = pts.map(([u, w]) => [r3(Math.min(r.u, Math.max(0, u))), r3(Math.min(r.w, Math.max(0, w)))]);
+  let perim = 0; for (let i = 0; i < pts.length; i++) { const a = pts[i], b = pts[(i + 1) % pts.length]; perim += Math.hypot(b[0] - a[0], b[1] - a[1]); }
+  const H = r.H > 1.8 && r.H < 5 ? r.H : 2.4;
+  r.geo = { shape: pts, doors: [], windows: [], dsz: [], wsz: [], walls: Math.round(perim * H * .85 * 10) / 10, perim: Math.round(perim * 10) / 10, raw: true };
 }
 // Named parts (Polycam's Room mode, like Apple's RoomPlan) give each room its exact wall area less doors, windows and
 // openings, its skirting length, and where its doors and windows are. Each part is laid flat as a line along its
