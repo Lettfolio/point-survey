@@ -384,7 +384,7 @@ async function getRates() {
 const OLD_COMPANY = 'Point Property Management Ltd', V43_AT = '2026-12-22T18:00:00Z';
 async function getPrefs() {
   const saved = (await db.get('settings', 'prefs'))?.values || {};
-  const company = saved.company ?? ((await db.all('properties')).some(p => !(p.created >= V43_AT)) ? OLD_COMPANY : '');
+  const company = saved.company ?? ((await db.all('properties')).some(p => !p.deleted && !(p.created >= V43_AT)) ? OLD_COMPANY : '');
   const p = { contingency: 10, dayRate: 220, preparer: '', contact: '', ...saved, company, vat: 0 };
   // numbers are put straight into page HTML, so a tampered backup or cloud row can't smuggle markup through them
   for (const k of ['contingency', 'dayRate']) p[k] = num(p[k]);
