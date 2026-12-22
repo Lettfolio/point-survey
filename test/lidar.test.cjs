@@ -7,9 +7,21 @@ let fails = 0; const ok = (name, cond, got) => { console.log(`${cond ? 'PASS' : 
 const useSizes = async pg => { await pg.waitForSelector('#srok', { timeout: 30000 }); for (const c of await pg.locator('[data-sr]').all()) await c.check(); await pg.click('#srok'); };
 let b;
 // a binary glTF like the iPhone app's 3D capture: one textured square, KHR_materials_unlit, the photo embedded as the texture
-function captureGlb() {
+// a whole room the way a LiDAR mesh comes out: floor, ceiling and four walls in 20 cm triangles (4.2 m x 3.4 m, 2.4 m high)
+function roomMesh() {
+  const P = [], I = [], grid = (o, u, v, nu, nv) => { const b = P.length / 3;
+    for (let j = 0; j <= nv; j++) for (let i = 0; i <= nu; i++) P.push(o[0] + u[0] * i + v[0] * j, o[1] + u[1] * i + v[1] * j, o[2] + u[2] * i + v[2] * j);
+    for (let j = 0; j < nv; j++) for (let i = 0; i < nu; i++) { const a = b + j * (nu + 1) + i, c = a + nu + 1; I.push(a, a + 1, c + 1, a, c + 1, c); } };
+  const L = 4.2, W = 3.4, H = 2.4, s = 0.2, n = x => Math.round(x / s);
+  grid([0, 0, 0], [0, 0, s], [s, 0, 0], n(W), n(L)); grid([0, H, 0], [s, 0, 0], [0, 0, s], n(L), n(W));
+  grid([0, 0, 0], [s, 0, 0], [0, s, 0], n(L), n(H)); grid([0, 0, W], [s, 0, 0], [0, s, 0], n(L), n(H));
+  grid([0, 0, 0], [0, 0, s], [0, s, 0], n(W), n(H)); grid([L, 0, 0], [0, 0, s], [0, s, 0], n(W), n(H));
+  return { P, I, max: [L, H, W] };
+}
+function captureGlb(room) {
   const img = require('fs').readFileSync(require('path').join(__dirname, '..', 'icon-192.png'));
-  const pos = Buffer.from(new Float32Array([0, 0, 0, 2, 0, 0, 2, 2.4, 0, 0, 2.4, 0]).buffer), uv = Buffer.from(new Float32Array([0, 1, 1, 1, 1, 0, 0, 0]).buffer), idx = Buffer.from(new Uint32Array([0, 1, 2, 0, 2, 3]).buffer);
+  const m = room ? roomMesh() : { P: [0, 0, 0, 2, 0, 0, 2, 2.4, 0, 0, 2.4, 0], I: [0, 1, 2, 0, 2, 3], max: [2, 2.4, 0] }, nv = m.P.length / 3;
+  const pos = Buffer.from(new Float32Array(m.P).buffer), uv = Buffer.from(new Float32Array(nv * 2).fill(0.5).buffer), idx = Buffer.from(new Uint32Array(m.I).buffer);
   const parts = [], views = []; let off = 0;
   for (const [d, target] of [[pos, 34962], [uv, 34962], [idx, 34963], [img]]) { const padN = (4 - d.length % 4) % 4; views.push({ buffer: 0, byteOffset: off, byteLength: d.length, ...(target ? { target } : {}) }); parts.push(d, Buffer.alloc(padN)); off += d.length + padN; }
   const bin = Buffer.concat(parts);
@@ -17,7 +29,7 @@ function captureGlb() {
     meshes: [{ primitives: [{ attributes: { POSITION: 0, TEXCOORD_0: 1 }, indices: 2, material: 0 }] }],
     materials: [{ doubleSided: true, extensions: { KHR_materials_unlit: {} }, pbrMetallicRoughness: { baseColorTexture: { index: 0 }, metallicFactor: 0, roughnessFactor: 1 } }],
     textures: [{ source: 0, sampler: 0 }], images: [{ bufferView: 3, mimeType: 'image/png' }], samplers: [{ magFilter: 9729, minFilter: 9987, wrapS: 33071, wrapT: 33071 }],
-    accessors: [{ bufferView: 0, componentType: 5126, count: 4, type: 'VEC3', min: [0, 0, 0], max: [2, 2.4, 0] }, { bufferView: 1, componentType: 5126, count: 4, type: 'VEC2' }, { bufferView: 2, componentType: 5125, count: 6, type: 'SCALAR' }],
+    accessors: [{ bufferView: 0, componentType: 5126, count: nv, type: 'VEC3', min: [0, 0, 0], max: m.max }, { bufferView: 1, componentType: 5126, count: nv, type: 'VEC2' }, { bufferView: 2, componentType: 5125, count: m.I.length, type: 'SCALAR' }],
     buffers: [{ byteLength: bin.length }], bufferViews: views };
   let jb = Buffer.from(JSON.stringify(json)); jb = Buffer.concat([jb, Buffer.alloc((4 - jb.length % 4) % 4, 0x20)]);
   const h = Buffer.alloc(12); h.writeUInt32LE(0x46546C67, 0); h.writeUInt32LE(2, 4); h.writeUInt32LE(12 + 8 + jb.length + 8 + bin.length, 8);
@@ -50,7 +62,7 @@ function captureGlb() {
         return { walls, floor: poly, height: 2.47, doors: [at([1, 0], [1.8, 0], .8, 2)], windows: [at([4.2, .5], [4.2, 1.7], 1.2, 1), at([1, 3.1], [2.2, 3.1], 1.2, 1)], openings: [], objects: [], usdzPath: '/icon-192.png' };
       },
       preview: async ({ path }) => { window.__previewed = path; },
-      captureModel: async () => ({ glbPath: '/capture-test.glb', triangles: 2, photos: 1 }),
+      captureModel: async () => ({ glbPath: window.__roomCapture ? '/capture-room.glb' : '/capture-test.glb', triangles: 2, photos: 1 }),
       // whole house, turned 15 degrees: bedroom 4 x 3.5 with a bed, bathroom 2 x 2.2 with a toilet beside it, and one room upstairs
       scanHouse: async () => {
         const t = 15 * Math.PI / 180, R = ([x, z]) => [x * Math.cos(t) - z * Math.sin(t) + 5, x * Math.sin(t) + z * Math.cos(t) + 3];
@@ -128,6 +140,15 @@ function captureGlb() {
   ok('3D model kept with the property, not tied to a room', cap && /^3D model .*\.glb$/.test(cap.name) && cap.size > 1000 && !cap.roomId, cap);
   await pg.goto(`${U}#/p/${pid}/plan`); await pg.waitForSelector('#capmodel');
   ok('3D model listed without the room-linking buttons', await pg.locator('.card.scan', { hasText: '3D model' }).locator('[data-sclink]').count() === 0 && await pg.locator('.card.scan', { hasText: '3D model' }).count() === 1);
+  // a capture that shows a whole room: its size is offered for review, and nothing changes until it is accepted
+  await pg.route('**/capture-room.glb', r => r.fulfill({ body: captureGlb(true), contentType: 'model/gltf-binary' }));
+  const roomList = () => pg.evaluate(async pid => { const db = await new Promise(r => { const q = indexedDB.open('point-survey'); q.onsuccess = () => r(q.result); }); return new Promise(r => { const q = db.transaction('rooms').objectStore('rooms').getAll(); q.onsuccess = () => r(q.result.filter(x => x.propertyId === pid).map(x => ({ name: x.name, length: x.length, width: x.width }))); }); }, pid);
+  const roomsBefore = await roomList();
+  await pg.evaluate(() => { window.__roomCapture = true; });
+  await pg.click('#capmodel'); await pg.waitForFunction(() => /Check the scan sizes/.test(document.querySelector('dialog[open]')?.innerText || ''), null, { timeout: 20000 });
+  const sheet = await pg.locator('dialog[open]').last().innerText();
+  ok('a captured room is measured and shown for review', /4\.[12]\d?/.test(sheet) && /3\.[34]\d?/.test(sheet), sheet.slice(0, 400));
+  ok('nothing is changed roomsBefore the review is accepted', JSON.stringify(await roomList()) === JSON.stringify(roomsBefore));
   ok('no page errors', !errs.length, errs);
   await b.close(); process.exit(fails ? 1 : 0);
 })().catch(async e => { console.log('FAIL  crashed: ' + e.message); await b?.close(); process.exit(1); });
