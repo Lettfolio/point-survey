@@ -3582,7 +3582,13 @@ function bindOffers(P) {
     P.p.offers = (P.p.offers || []).map(o => o.id === id ? { ...o, [k]: v } : o); const keys = ['offers'];
     if (k === 'status' && v === 'accepted') { P.p.price = num(P.p.offers.find(o => o.id === id).amount); keys.push('price'); }
     await saveProp(P, keys); render(); };
-  box.querySelectorAll('[data-odel]').forEach(b => b.onclick = async () => { const id = b.closest('[data-id]').dataset.id; P.p.offers = (P.p.offers || []).filter(o => o.id !== id); await saveProp(P, ['offers']); render(); });
+  box.querySelectorAll('[data-odel]').forEach(b => b.onclick = async () => { const id = b.closest('[data-id]').dataset.id;
+    const all = P.p.offers || [], gone = all.find(o => o.id === id), was = structuredClone(P.p), keys = ['offers'];
+    P.p.offers = all.filter(o => o.id !== id);
+    // the working price came from this offer: back to the latest one left, else the asking price. A price that's been agreed stays
+    if (num(gone?.amount) === num(P.p.price) && !all.some(o => o.status === 'accepted') && ['viewing', 'offer'].includes(P.p.status || 'viewing')) { P.p.price = num(P.p.offers.at(-1)?.amount) || ''; keys.push('price'); }
+    await saveProp(P, keys); const now = structuredClone(P.p); scheduleSync(9000); render(); // hold the upload while Undo is on screen
+    toast(`Offer deleted. ${num(P.p.price) ? `The deal ${keys.includes('price') ? 'now' : 'still'} uses ${gbp(num(P.p.price))}` : onAsking(P.p) ? `The deal now uses the asking price, ${gbp(num(P.p.asking))}` : 'Add a price for the deal to use'}`, { label: 'Undo', fn: () => undoProp(was, now) }); });
 }
 async function tabBuy(P, el) {
   const B = buyOf(P.p), now = today();
