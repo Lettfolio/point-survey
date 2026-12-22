@@ -17,6 +17,7 @@ function rawGlb() {
     const grid = (nu, nv, at, flip) => { for (let i = 0; i < nu; i++) for (let j = 0; j < nv; j++) { const a = at(i, j), b = at(i + 1, j), c = at(i + 1, j + 1), d = at(i, j + 1); flip ? quad(a, d, c, b) : quad(a, b, c, d); } };
     grid(35, 40, (i, j) => [i * st, y0, j * st], true); grid(24, 40, (i, j) => [3.6 + i * st, y0, j * st], true); // floors, facing up
     grid(1, 8, (i, j) => [3.5 + i * st, y0, 1.5 + j * st], true);       // the floor through the doorway
+    if (s === 1) grid(12, 14, (i, j) => [6.5 + i * st, y0, j * st], true); // upstairs, a 1.2 x 1.4 m bit of floor (a stair landing): too small to be a room
     grid(60, 40, (i, j) => [i * st, y0 + H, j * st], false);            // ceiling, facing down
     const nh = Math.round(H / st);
     grid(60, nh, (i, j) => [i * st, y0 + j * st * H / (nh * st), 0], false); grid(60, nh, (i, j) => [i * st, y0 + j * st * H / (nh * st), 4], true);
@@ -50,18 +51,31 @@ let b;
   const errs = []; pg.on('pageerror', e => errs.push(e.message)); pg.on('dialog', d => d.dismiss());
   await pg.goto(U); await pg.click('#demo'); await pg.waitForFunction(() => location.hash.includes('/p/')); await pg.waitForTimeout(1500);
   const pid = await pg.evaluate(() => location.hash.split('/')[2]);
-  await pg.goto(`${U}#/p/${pid}/plan`); await pg.waitForSelector('#addscan');
+  // upstairs keeps only the two bedrooms, so the small bit of landing floor matches no room
+  await pg.evaluate(async () => { const db = await new Promise(r => { const q = indexedDB.open('point-survey'); q.onsuccess = () => r(q.result); }); const all = await new Promise(r => { const q = db.transaction('rooms').objectStore('rooms').getAll(); q.onsuccess = () => r(q.result); });
+    await new Promise(r => { const tx = db.transaction('rooms', 'readwrite'); for (const x of all) if (x.floor === 'First' && !/^Bedroom/.test(x.name)) tx.objectStore('rooms').delete(x.id); tx.oncomplete = r; }); });
+  await pg.goto(`${U}#/p/${pid}/plan`); await pg.reload(); await pg.waitForSelector('#addscan');
   const [fc] = await Promise.all([pg.waitForEvent('filechooser'), pg.click('#addscan')]); await fc.setFiles(file);
   await pg.waitForSelector('.toast.act', { timeout: 30000 });
   const t = await pg.locator('.toast').innerText();
   ok('raw two-storey scan read on two floors', /across 2 floors/.test(t), t);
+  ok('a small bit of floor is left out, not added as a room', /1 small bit left out/.test(t), t);
   const rooms = await pg.evaluate(async () => { const db = await new Promise(r => { const q = indexedDB.open('point-survey'); q.onsuccess = () => r(q.result); }); return new Promise(r => { const q = db.transaction('rooms').objectStore('rooms').getAll(); q.onsuccess = () => r(q.result.filter(x => x.sizeSrc === 'scan').map(x => ({ f: x.floor, d: [+x.length, +x.width].sort((p, q) => q - p), h: +x.height }))); }); });
   // within one 5 cm grid cell
   const near = (f, want) => { const got = rooms.filter(r => r.f === f).map(r => r.d).sort((p, q) => q[1] - p[1]); return got.length === want.length && got.every((d, i) => Math.abs(d[0] - want[i][0]) <= .051 && Math.abs(d[1] - want[i][1]) <= .051); };
   ok('ground floor split at the doorway into 4.0 x 3.5 and 4.0 x 2.4 m', near('Ground', [[4, 3.5], [4, 2.4]]), rooms);
   ok('first floor the same, from its own floor level', near('First', [[4, 3.5], [4, 2.4]]), rooms);
   ok('heights from each storey (2.8 m and 2.6 m)', rooms.filter(r => r.f === 'Ground').every(r => Math.abs(r.h - 2.8) < .06) && rooms.filter(r => r.f === 'First').every(r => Math.abs(r.h - 2.6) < .06), rooms);
+  await pg.goto(`${U}#/p/${pid}/plan`); await pg.waitForTimeout(1000);
+  ok('scanned rooms drawn in their traced shape on the plan', await pg.locator('svg.plan polygon').count() >= 2, await pg.locator('svg.plan polygon').count());
+  const shape = await pg.evaluate(async () => { const db = await new Promise(r => { const q = indexedDB.open('point-survey'); q.onsuccess = () => r(q.result); }); return new Promise(r => { const q = db.transaction('rooms').objectStore('rooms').getAll(); q.onsuccess = () => r(q.result.filter(x => x.scan?.raw).map(x => ({ n: x.scan.shape.length, perim: x.scan.perim, L: +x.length, W: +x.width }))); }); });
+  ok('outline traced as a rectangle (4 corners) with its real perimeter', shape.length === 4 && shape.every(x => x.n === 4 && Math.abs(x.perim - 2 * (x.L + x.W)) < .25), shape);
+  const rid = await pg.evaluate(async () => { const db = await new Promise(r => { const q = indexedDB.open('point-survey'); q.onsuccess = () => r(q.result); }); return new Promise(r => { const q = db.transaction('rooms').objectStore('rooms').getAll(); q.onsuccess = () => r(q.result.find(x => x.scan?.raw)?.id); }); });
+  await pg.goto(`${U}#/p/${pid}/r/${rid}`); await pg.waitForTimeout(900);
+  const dt = await pg.locator('#dimout').innerText().catch(() => '');
+  ok('room sizes say they come from the scanned shape', /Scanned shape/.test(dt) && /perimeter/.test(dt), dt);
   // the viewer
+  await pg.goto(`${U}#/p/${pid}/plan`); await pg.waitForTimeout(800);
   await pg.click('a[href*="/scan/"]'); await pg.waitForSelector('#v3scanbar:not([hidden])', { timeout: 15000 }); await pg.waitForTimeout(1500);
   ok('scan viewer has All, Ground and First buttons', (await pg.locator('#v3st button').allInnerTexts()).join(',') === 'All,Ground,First', await pg.locator('#v3st button').allInnerTexts());
   await pg.click('#v3st button:nth-child(2)'); await pg.waitForTimeout(800);
