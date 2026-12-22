@@ -128,8 +128,9 @@ let b;
     ok('8 metres still get the number pad', await A.pg.getAttribute(L, 'inputmode') === 'decimal');
     await A.pg.click(L); await A.pg.click('[data-ftin]');
     ok("8 one tap gives the keyboard with ' and \", back in the same box", await A.pg.getAttribute(L, 'inputmode') === 'text' && await A.pg.evaluate(() => document.activeElement.name) === 'length');
+    // v47: with the feet keyboard on, a plain number is feet, so a size kept in metres is shown with its m
     await A.pg.keyboard.type("12'"); await A.pg.waitForTimeout(1200); await A.pg.keyboard.type('6'); await A.pg.locator(L).blur(); await A.pg.waitForTimeout(400);
-    ok("8 a pause after 12' doesn't turn it into metres half-typed", await A.pg.inputValue(L) === '3.81', await A.pg.inputValue(L));
+    ok("8 a pause after 12' doesn't turn it into metres half-typed", await A.pg.inputValue(L) === '3.81 m' && (await A.get('rooms', 'k')).length === '3.81', await A.pg.inputValue(L));
     ok('10 no size yet with one side in', /No size/.test(await A.text('.rbar'))); await A.fill('#rf [name=width]', '10ft'); await A.pg.waitForTimeout(300);
     ok('10 the badge says Sized as soon as the sizes are saved', /Sized/.test(await A.text('.rbar')) && !/No size/.test(await A.text('.rbar')), await A.text('.rbar'));
     await A.go('p/p1/walk/k/size'); ok('8 the phone remembers, in the walkthrough too', await A.pg.getAttribute('#wsz [name=length]', 'inputmode') === 'text' && await A.pg.locator('[data-ftin]').count() === 1);

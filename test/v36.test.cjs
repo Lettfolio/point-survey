@@ -65,7 +65,9 @@ let b;
   await pg.evaluate(async r => __do('rooms', [r]), front);
 
   // ---- works lines with no size
-  await prop({ price: 60000, status: 'viewing', deal: { gdv: 160000, rent: 1100, target: 60000 } });
+  // v47: red flags and unanswered viewing checks hold a GO too, so every check is answered Fine and only the sizes decide
+  const checks = await pg.evaluate(async () => Object.fromEntries((await import('./data.js')).VIEWING_CHECKS.flatMap(([g, items]) => items.map(x => [`${g}|${x}`, { s: 'ok' }]))));
+  await prop({ price: 60000, status: 'viewing', checks, deal: { gdv: 160000, rent: 1100, target: 60000 } });
   await go('works'); if (await pg.locator('#dedupe').count()) { await pg.click('#dedupe'); await pg.waitForTimeout(500); }
   ok('no banner while every room is measured', await pg.locator('#unsized').count() === 0);
   await go('deal'); ok('GO while everything is sized', (await text('.vbadge')) === 'GO', await text('.verdict'));
@@ -79,7 +81,8 @@ let b;
   await pg.click('#unsized'); await pg.waitForTimeout(600); ok('banner opens the unmeasured room', pg.url().endsWith(`/r/${kit.id}`), pg.url());
   await go('deal'); const v = await text('.verdict');
   ok('GO held at MAYBE, with the reason', /^MAYBE/.test(v) && v.includes(`${n} works line${n === 1 ? ' has' : 's have'} no size yet`), v);
-  ok('max price marked provisional', /max price for target provisional/.test(await text('#dealout .stats')), await text('#dealout .stats'));
+  // v47: above the price typed, the most the numbers bear is given as a limit under it
+  ok('max price marked provisional', /limit £[\d,]+.* provisional: \d+ works lines? ha(s|ve) no size yet/.test(await text('#dealout .stats')), await text('#dealout .stats'));
   // the portfolio view shows once there are two properties
   await pg.evaluate(async pid => { const p = (await __all('properties')).find(x => x.id === pid); await __do('properties', [{ id: 'other36', address: 'Other', status: 'viewing', created: p.created, checks: {}, compliance: {} }]); localStorage.setItem('ps-homeview', 'numbers'); }, pid);
   const pf = async () => { await pg.goto(U + '#/'); await pg.waitForSelector('.pfrow'); await pg.waitForTimeout(400); return text(`.pfrow[href*="${pid}"]`); };
