@@ -105,7 +105,7 @@ const putIn = (t, s, obj, at) => { t.objectStore(s).put(obj); if (at) t.objectSt
 export function noPeople(p) {
   const { tenancy, pastTen, inv, agent, access, ...rest } = p;
   if (rest.purchase?.contacts) { const { contacts, ...b } = rest.purchase; rest.purchase = b; }
-  if (Array.isArray(rest.builders)) rest.builders = rest.builders.map(({ contact, ...b }) => b);
+  if (Array.isArray(rest.builders)) rest.builders = rest.builders.filter(b => b && typeof b === 'object').map(({ contact, ...b }) => b);
   return rest;
 }
 async function delIn(t, s, id, q, at, more) {

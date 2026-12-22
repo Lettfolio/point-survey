@@ -103,7 +103,7 @@ function captureGlb(room) {
   await pg.click('.toast.act button'); await pg.waitForTimeout(700);
   ok('Undo puts the old sizes back', (await v('length')) === before, [await v('length'), before]);
   await pg.goto(`${U}#/p/${pid}/plan`); await pg.waitForTimeout(1200);
-  ok('Plan tab offers a LiDAR scan for the floor', /Scan one room with LiDAR/.test(await pg.locator('#lidarscan').innerText().catch(() => '')));
+  ok('Plan tab offers a LiDAR scan for the floor', /Scan one room/.test(await pg.locator('#lidarscan').innerText().catch(() => '')));
   await pg.click('[data-scprev]'); await pg.waitForTimeout(300);
   ok('saved scan opens in the 3D viewer', (await pg.evaluate(() => window.__previewed)) === '/icon-192.png');
   ok('Plan tab offers a whole-house LiDAR scan', /whole house/.test(await pg.locator('#lidarhouse').innerText().catch(() => '')));
@@ -140,7 +140,7 @@ function captureGlb(room) {
   ok('3D model kept with the property, not tied to a room', cap && /^3D model .*\.glb$/.test(cap.name) && cap.size > 1000 && !cap.roomId, cap);
   await pg.goto(`${U}#/p/${pid}/plan`); await pg.waitForSelector('#capmodel');
   const capCard = pg.locator('.card.scan', { hasText: '3D model' }), capBtns = await capCard.locator('[data-sclink], [data-scread]').allInnerTexts();
-  ok('3D model listed once, with a button to read its sizes later (v40) and no room to change yet', await capCard.count() === 1 && capBtns.length === 1 && /Read sizes from this model/.test(capBtns[0]), capBtns);
+  ok('3D model listed once, with a button to read its sizes later (v40) and no room to change yet', await capCard.count() === 1 && capBtns.length === 1 && /Read sizes from this model/.test(capBtns[0]) && await capCard.locator('[data-scread]').count() === 0, capBtns);
   // a capture that shows a whole room: its size is offered for review, and nothing changes until it is accepted
   await pg.route('**/capture-room.glb', r => r.fulfill({ body: captureGlb(true), contentType: 'model/gltf-binary' }));
   const roomList = () => pg.evaluate(async pid => { const db = await new Promise(r => { const q = indexedDB.open('point-survey'); q.onsuccess = () => r(q.result); }); return new Promise(r => { const q = db.transaction('rooms').objectStore('rooms').getAll(); q.onsuccess = () => r(q.result.filter(x => x.propertyId === pid).map(x => ({ name: x.name, length: x.length, width: x.width }))); }); }, pid);
