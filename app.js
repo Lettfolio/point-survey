@@ -4222,21 +4222,27 @@ function bareGlb(buf) {
     return out.buffer;
   } catch { return buf; }
 }
+const scanBudget = () => (Number(window.PS_SCAN_MB) || (navigator.maxTouchPoints > 0 ? 220 : 900)) * 1048576; // memory for a model's pictures
 // Keep a model's pictures within what a phone's 3D view can hold: past the budget every picture is made smaller by the same amount,
 // one at a time, before any of them reaches the graphics memory. Without this a big capture closes the app's page.
 async function fitTextures(T, root) {
   const maps = new Set(); root.traverse(o => { for (const m of [].concat(o.material || [])) if (m?.map?.image) maps.add(m.map); });
   const size = t => (t.image.naturalWidth || t.image.width || 0) * (t.image.naturalHeight || t.image.height || 0) * 4 * 1.34; // with its smaller copies
-  const total = [...maps].reduce((n, t) => n + size(t), 0), budget = (navigator.maxTouchPoints > 0 ? 220 : 900) * 1048576;
+  const total = [...maps].reduce((n, t) => n + size(t), 0), budget = scanBudget();
   if (total <= budget) return 1;
   const k = Math.max(.12, Math.sqrt(budget / total));
+  const small = new Map(); // two materials can share one picture: shrink it once, and only then let it go
   for (const t of maps) {
     const im = t.image, w = im.naturalWidth || im.width, h = im.naturalHeight || im.height; if (!w || !h) continue;
-    const c = document.createElement('canvas'); c.width = Math.max(64, Math.round(w * k)); c.height = Math.max(64, Math.round(h * k));
-    c.getContext('2d').drawImage(im, 0, 0, c.width, c.height);
+    let c = small.get(im);
+    if (!c) {
+      c = document.createElement('canvas'); c.width = Math.max(64, Math.round(w * k)); c.height = Math.max(64, Math.round(h * k));
+      try { c.getContext('2d').drawImage(im, 0, 0, c.width, c.height); } catch { continue; }
+      small.set(im, c);
+      if (im.close) im.close(); else if ('src' in im) im.src = ''; // let the full-size picture go
+      await new Promise(r => setTimeout(r)); // one at a time, so the full-size ones are never all in memory together
+    }
     t.image = c; t.needsUpdate = true;
-    if (im.close) im.close(); else if ('src' in im) im.src = ''; // let the full-size picture go
-    await new Promise(r => setTimeout(r)); // one at a time, so the full-size ones are never all in memory together
   }
   return k;
 }
@@ -4247,23 +4253,26 @@ async function leanGlb(T, buf, parse) {
     const dv = new DataView(buf), n = dv.getUint32(12, true); if (dv.getUint32(16, true) !== 0x4E4F534A) return null;
     const j = JSON.parse(new TextDecoder().decode(new Uint8Array(buf, 20, n))), imgs = j.images || [];
     if (imgs.length < 12 || imgs.some(i => i.bufferView == null) || !window.createImageBitmap) return null;
-    const bin = 20 + n + 8, budget = (navigator.maxTouchPoints > 0 ? 220 : 900) * 1048576;
+    const bin = 20 + n + 8, budget = scanBudget();
     const wide = Math.round(Math.min(4096, Math.max(128, Math.sqrt(budget / (imgs.length * 4 * 1.34) * 4 / 3)))); // each picture's share, as a 4:3 photo
-    const gltf = await parse(bareGlb(buf)), texOf = new Map();
-    const tex = async ti => {
-      if (texOf.has(ti)) return texOf.get(ti);
-      const im = imgs[j.textures?.[ti]?.source], v = j.bufferViews[im.bufferView], blob = new Blob([new Uint8Array(buf, bin + (v.byteOffset || 0), v.byteLength)], { type: im.mimeType || 'image/jpeg' });
+    const gltf = await parse(bareGlb(buf)), texOf = new Map(); let widest = 0;
+    // one picture that can't be read leaves its part of the model plain: it must never send the whole file back through the full-size load
+    const tex = async si => {
+      if (texOf.has(si)) return texOf.get(si);
+      texOf.set(si, null);
+      const im = imgs[si], v = j.bufferViews[im.bufferView], blob = new Blob([new Uint8Array(buf, bin + (v.byteOffset || 0), v.byteLength)], { type: im.mimeType || 'image/jpeg' });
       let bm = await createImageBitmap(blob);
       if (bm.width > wide) { const sm = await createImageBitmap(bm, { resizeWidth: wide, resizeHeight: Math.round(bm.height * wide / bm.width), resizeQuality: 'medium' }).catch(() => null); if (sm) { bm.close(); bm = sm; } } // only one full-size picture is ever held
-      const t = new T.Texture(bm); t.flipY = false; t.colorSpace = T.SRGBColorSpace; t.needsUpdate = true; texOf.set(ti, t); return t;
+      const t = new T.Texture(bm); t.flipY = false; t.colorSpace = T.SRGBColorSpace; t.needsUpdate = true; texOf.set(si, t); widest = Math.max(widest, bm.width); return t;
     };
     const mats = new Set(); gltf.scene.traverse(o => { for (const m of [].concat(o.material || [])) if (m) mats.add(m); });
     for (const m of mats) {
       const mi = gltf.parser.associations.get(m)?.materials, ti = j.materials?.[mi]?.pbrMetallicRoughness?.baseColorTexture?.index;
-      if (ti == null || !j.textures?.[ti]) continue;
-      m.map = await tex(ti); m.color?.set?.('#ffffff'); m.needsUpdate = true;
+      const si = j.textures?.[ti]?.source; if (!imgs[si]) continue;
+      const t = await tex(si).catch(() => null); if (!t) continue;
+      m.map = t; m.color?.set?.('#ffffff'); m.needsUpdate = true;
     }
-    document.documentElement.dataset.scanTex = `${texOf.size} pictures, ${wide}px at most`; // for the tests, and for a bug report
+    document.documentElement.dataset.scanTex = `${[...texOf.values()].filter(Boolean).length} pictures, ${widest}px at most`; // for the tests, and for a bug report
     return gltf;
   } catch { return null; }
 }
