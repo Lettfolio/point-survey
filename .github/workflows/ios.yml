@@ -13,13 +13,18 @@ on:
   pull_request:
   workflow_dispatch:
 
+# the job only reads the code: signing in to Apple uses its own key below
+permissions:
+  contents: read
+
 concurrency:
   group: ios-${{ github.ref }}
   cancel-in-progress: true
 
 jobs:
   build:
-    runs-on: macos-latest
+    # GitHub's Xcode 27 image: from April 2027 Apple only accepts uploads built with the iOS 27 SDK (ITMS-90725)
+    runs-on: xcode-27
     timeout-minutes: 45
     env:
       HAVE_KEYS: ${{ secrets.ASC_KEY_P8 != '' && secrets.APPLE_TEAM_ID != '' }}
@@ -30,9 +35,10 @@ jobs:
         with:
           node-version: 24
 
-      - name: Use the newest Xcode on the runner
+      - name: Use the newest released Xcode on the runner
         run: |
-          X=$(ls -d /Applications/Xcode_*.app | sort -V | tail -1)
+          # not a beta or release candidate (the image links Xcode_27.3.app to one): Apple can refuse uploads built with those
+          X=$(for a in /Applications/Xcode_*.app; do realpath "$a"; done | sort -u | grep -viE 'beta|candidate' | sort -V | tail -1)
           sudo xcode-select -s "$X/Contents/Developer"
           xcodebuild -version
 
@@ -51,7 +57,8 @@ jobs:
           test "${PIPESTATUS[0]}" -eq 0
 
       - name: Build, sign and upload to TestFlight
-        if: env.HAVE_KEYS == 'true' && github.event_name != 'pull_request'
+        # only a push to main or a run started by hand ever gets the Apple key, never a pull request
+        if: env.HAVE_KEYS == 'true' && ((github.event_name == 'push' && github.ref == 'refs/heads/main') || github.event_name == 'workflow_dispatch')
         working-directory: native/ios/App
         env:
           TEAM: ${{ secrets.APPLE_TEAM_ID }}
@@ -89,5 +96,8 @@ jobs:
           # and profile that Xcode makes through the API key (a development profile would need a registered iPhone)
           xcodebuild -exportArchive -archivePath "$RUNNER_TEMP/App.xcarchive" \
             -exportOptionsPlist "$RUNNER_TEMP/export.plist" -exportPath "$RUNNER_TEMP/export" "${AUTH[@]}" | tail -40
-          rm -f "$KEY"
           echo "Uploaded build $BUILD_NO. It appears in TestFlight after Apple's processing, usually 10 to 30 minutes."
+
+      - name: Remove the Apple key
+        if: always()
+        run: rm -f "$RUNNER_TEMP/AuthKey.p8"

@@ -9,13 +9,14 @@ node test/sw-release.test.cjs      # the offline update path (starts its own ser
 node test/release-c.test.cjs       # v26: contract and snag PDFs, price by trade, rates from a quote, Wales LTT, end tenancy, one-property backup
 node test/v27.test.cjs             # v27: grouped works picker, 44px targets, instant photo, pulses, expand transitions, before/after wipe
 node test/v28.test.cjs             # v28: label library photos to the missing shots (sheet, viewer dropdown, drag)
-node test/v29.test.cjs             # v29: blurred backdrop, walkthrough focus, swipe between photos with rubber band
+node test/v29.test.cjs             # v29: blurred backdrop, walkthrough shutter (no fading since v38), swipe between photos with rubber band
 node test/lidar.test.cjs           # in-app LiDAR scanner with the iPhone plugin faked: sizes, L-shape area, doors/windows, Undo, 3D preview
 node test/polycam.test.cjs         # v32: Polycam Room-mode named walls/doors/windows, measured floor plan PDF, door and window schedule, 3D openings
 node test/raw-scan.test.cjs         # v34: raw LiDAR mesh (Polycam LiDAR/Space mode): floor from upward surfaces, walls split rooms, one floor per storey; scan viewer storeys, cut-away, measure
 node test/v36.test.cjs              # v36: unsized works lines hold the verdict, sizes in feet and fractions, late extras, portfolio = Deal, double counts, scan review sheet, floor plan PDF pages, 2028-29 bank holidays
 node test/sync.test.cjs             # v37: two phones and two accounts on a pretend Supabase: stale screens, merges, pushes that cross, photos that won't download, delete against edit, Replace with the backup, signing in as someone else
 node test/v37.test.cjs              # v37: dropped or outdated database connection, text part-typed when the app is hidden, Undo for rooms, builders and Purchase items, what is kept when they go
+node test/v38.test.cjs              # v38: markup in plan positions, what a deleted property leaves in the cloud and its Undo, erase while signed out, 320px fit, 44px targets, contrast of the colour tokens
 ```
 
 Each prints PASS or FAIL per check and exits non-zero if anything fails. Nothing here talks to Supabase: `mock-supabase.cjs` stands in for it, answers its requests from memory and blocks every other request that isn't for localhost.

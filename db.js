@@ -77,6 +77,7 @@ const CODE_KEY = /^(id|key|type|status|stage|floor|priority|prio|phase|s|sev|c|c
 const ID_KEY = /^id$|Ids?$/, BAD = /[<>"'`\\]/g;
 let badId = false;
 function clean(o, k) {
+  if (k === 'px' || k === 'py') return o == null || !Number.isFinite(+o) ? null : +o; // where a room sits on the plan: a number, or not placed yet
   if (typeof o === 'string') {
     if (!k || !CODE_KEY.test(k) || !BAD.test(o)) { BAD.lastIndex = 0; return o; }
     BAD.lastIndex = 0;
@@ -95,11 +96,18 @@ function tidy(s, obj) {
 }
 // Inside a transaction: save or delete one record and put it in the upload queue
 const putIn = (t, s, obj, at) => { t.objectStore(s).put(obj); if (at) t.objectStore('outbox').put({ key: s + ':' + obj.id, store: s, id: obj.id, deleted: false, at }); };
+// The last copy of a deleted property is kept for recovery, so the people in it come out first: the tenancy, past tenancies, the
+// inventories and the contacts on the Purchase tab. Undo has its own full copy, and so does a phone that edited the property after the delete
+export function noPeople(p) {
+  const { tenancy, pastTen, inv, ...rest } = p;
+  if (rest.purchase?.contacts) { const { contacts, ...b } = rest.purchase; rest.purchase = b; }
+  return rest;
+}
 async function delIn(t, s, id, q, at, more) {
   // the last copy goes up with the delete, so anything deleted by mistake can still be recovered from the cloud
   const cur = q ? await req(t.objectStore(s).get(id)) : null;
   t.objectStore(s).delete(id);
-  if (q) { const { blob, thumb, uploaded, ...last } = cur || {}; t.objectStore('outbox').put({ key: s + ':' + id, store: s, id, deleted: true, at, last: cur ? last : null, ...more }); }
+  if (q) { const { blob, thumb, uploaded, ...last } = cur || {}; t.objectStore('outbox').put({ key: s + ':' + id, store: s, id, deleted: true, at, last: cur ? s === 'properties' ? noPeople(last) : last : null, ...more }); }
 }
 export const db = {
   get: (s, id) => tx([s], 'readonly', t => req(t.objectStore(s).get(id))),

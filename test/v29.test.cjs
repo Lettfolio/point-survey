@@ -45,10 +45,10 @@ let b;
   ok('arrow key moves to the next photo', /^2 \//.test(await count() || ''), await count());
   await pg.click('dialog[open] .mclose');
 
-  // walkthrough: before the photo is taken, the extras step back and the shutter stands out
+  // walkthrough: before the photo is taken, the shutter is the one green button and nothing is faded
   await go('walk'); await pg.click('main.walk a.btn.primary'); await pg.waitForTimeout(700);
   const wf = await pg.evaluate(() => { const f = document.querySelector('.walkfs.wfocus'); if (!f) return null; return { lib: getComputedStyle(document.querySelector('#wlib')).opacity, cam: getComputedStyle(document.querySelector('#wcamb')).opacity }; });
-  ok('walkthrough dims everything but the shutter', wf && +wf.lib < 0.6 && +wf.cam === 1, wf);
+  ok('walkthrough: the shutter leads and nothing looks switched off (v38)', wf && +wf.lib === 1 && +wf.cam === 1, wf);
 
   // sync icon crossfades only when its state changes (no sync set up here, so check the CSS hook)
   ok('blur crossfade style is in place', await pg.evaluate(() => [...document.styleSheets].some(s => { try { return [...s.cssRules].some(r => r.name === 'ps-blurin'); } catch { return false; } })));
