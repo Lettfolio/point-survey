@@ -677,7 +677,7 @@ details.invroom > summary { display: flex; justify-content: space-between; gap: 
 .vb { flex: none; font-size: .72rem; font-weight: 800; padding: 3px 8px; border-radius: 7px; background: var(--sunk); color: var(--muted); }
 .vb.g { background: var(--ok); color: var(--on-status); } .vb.a { background: #f59e0b; color: var(--on-status); } .vb.r { background: var(--bad); color: var(--on-status); }
 .tenchk label.tick { align-items: flex-start; } .tenchk label.tick input { margin-top: 4px; }
-.print tr.worse td { background: #fee2e2; }
+.print .wt tbody tr.worse td { background: #fee2e2; -webkit-print-color-adjust: exact; print-color-adjust: exact; } /* over the stripe on even rows */
 .hello ~ .seg { margin: 14px 0 12px; } .tab .seg + .formcard, #tab > .seg { margin-bottom: 12px; }
 details.lines > summary, details.invroom > summary { list-style: none; }
 details.lines > summary::-webkit-details-marker, details.invroom > summary::-webkit-details-marker { display: none; }
@@ -1111,7 +1111,7 @@ summary { padding: 12px 0; }
 /* photo viewer: the photo takes the full width with Close over its corner, and can be pinched */
 dialog.modal:has(> .vwrap) > .mclose { margin: 8px 8px -52px 0; }
 .vwrap img.full { touch-action: pan-y pinch-zoom; }
-.bnav a { font-size: min(.68rem, 14px); } /* the labels stay apart if the text size goes up */
+.bnav a { font-size: clamp(11px, .7rem, 14px); } /* the labels stay apart if the text size goes up */
 /* report previews on a phone: wide tables scroll sideways and words stay whole */
 .ptab { max-width: 100%; }
 @media screen {
@@ -1143,3 +1143,52 @@ dialog.modal:has(> .vwrap) > .mclose { margin: 8px 8px -52px 0; }
 .icon-btn.todo::after, h3 .dot { content: ''; width: 10px; height: 10px; border-radius: 50%; background: #f04438; box-shadow: 0 0 0 2px var(--bg, #0b1f1c); }
 .icon-btn.todo::after { position: absolute; top: 4px; right: 4px; }
 h3 .dot { display: inline-block; margin-left: 6px; vertical-align: middle; box-shadow: none; }
+
+/* v43 */
+.prompt > span { display: block; cursor: pointer; }
+.ftin { display: flex; align-items: center; justify-content: space-between; gap: 12px; } .ftin .hint { margin: 6px 0; } .ftin .btn { flex: none; max-width: 45%; }
+.numerr { margin: 4px 0 8px; text-align: left; } .lrow .numerr { grid-column: 1 / -1; } input[aria-invalid] { border-color: var(--bad); }
+[data-lumpnote]:empty { display: none; }
+#bkhead { scroll-margin-top: calc(var(--safe-t, 0px) + 76px); } #bklast { margin: 0 0 6px; }
+
+/* v44 */
+#certs { scroll-margin-top: calc(var(--safe-t, 0px) + 130px); }
+.certlink { border-radius: var(--radius); margin: 12px 0; }
+.nophoto { display: grid; place-items: center; aspect-ratio: 4/3; margin: 0; padding: 6px; text-align: center; background: #eef3f1; border-radius: 4px; }
+.repairph figure { margin: 14px 0; } .repairph img { display: block; max-width: 100%; max-height: 380px; border-radius: 4px; }
+
+/* ---------- v45: plain words, a verdict that stays in view, readable small print ---------- */
+/* the "?" beside a term: a 44px target round a 20px circle. Negative margins keep it from pushing the text about */
+.glb { display: inline-grid; place-items: center; width: 44px; height: 44px; margin: -13px -8px -13px -4px; padding: 0; border: 0; background: none; color: var(--brand-2); vertical-align: middle; cursor: pointer; flex: none; position: relative; z-index: 1; }
+.glb::before { content: "?"; display: grid; place-items: center; width: 20px; height: 20px; border-radius: 50%; border: 1.5px solid currentColor; font: 700 13px/1 var(--font); letter-spacing: 0; }
+.gl { position: relative; min-width: 0; }
+.row2 > .gl, .row3 > .gl { display: flex; flex-direction: column; justify-content: flex-end; }
+.gl > label { padding-right: 0; }
+.gl > .glb { position: absolute; top: 0; right: 0; margin: 0; }
+.gl > label:not(.tick) { margin: 0; padding-top: 12px; } .gl > label:not(.tick)::before { content: ""; float: right; width: 40px; height: 24px; }
+.row2:has(> .gl) { align-items: end; } .row2:has(> .gl) > label { margin-bottom: 0; padding-top: 12px; }
+.gl > label.tick { padding-right: 44px; } .gl > label.tick + .glb { top: 50%; transform: translateY(-50%); }
+.ms > .glb { margin: 0 -8px; }
+dialog.gloss { width: min(420px, 92vw); } dialog.gloss p { margin: 8px 0 4px; line-height: 1.5; }
+.words > summary { min-height: 44px; display: inline-flex; align-items: center; }
+.linkb { display: inline-flex; align-items: center; min-height: 44px; margin: -10px 0; padding: 0; border: 0; background: none; color: var(--brand-2); font: inherit; font-weight: 600; text-decoration: underline; text-align: left; cursor: pointer; }
+button.block-link { width: 100%; font-family: inherit; text-align: left; cursor: pointer; }
+/* the verdict in one line, under the tabs */
+.vstick { position: fixed; left: 0; right: 0; z-index: 28; display: flex; align-items: center; flex-wrap: wrap; gap: 4px 10px; padding: 8px 16px; background: rgba(15, 46, 42, .97); border-bottom: 1px solid var(--line); font-size: .9rem; font-weight: 600; font-variant-numeric: tabular-nums; }
+#dealf input, #dealf select { scroll-margin-top: calc(var(--safe-t) + 230px); }
+.fund { margin: -8px 0 14px; } #askout > .callout { margin-top: 0; }
+.verdict > div { min-width: 0; } .vfoot p { margin: 0 0 8px; } .vfoot p:last-child { margin: 0; } .vfoot b { display: inline; font-size: inherit; color: var(--text-2); }
+/* large text on a small phone: a figure drops to a line of its own before it breaks in two */
+.stats { grid-template-columns: repeat(auto-fit, minmax(min(100%, max(8.4rem, 30%)), 1fr)); }
+.stat span, .wtot, .wbar b, .kv b, .pfgrid span { overflow-wrap: normal; }
+.verdict { flex-wrap: wrap; } .verdict > div { flex: 1 1 11.5rem; } .verdict > .vfoot { flex: 1 0 100%; border-top: 1px solid var(--line-2); padding-top: 10px; }
+.verdict .vbadge { width: auto; min-width: 64px; height: auto; min-height: 64px; padding: 4px 8px; }
+.pfgrid { grid-template-columns: repeat(auto-fit, minmax(min(100%, 5.2rem), 1fr)); }
+.wrow, .wroom > summary, .whatif p, .prop-top { flex-wrap: wrap; } .wrow .wname, .wroom > summary b { flex: 1 1 7rem; }
+.wrow .wtot { margin-left: auto; }
+/* small print: 11px or more on screen. The printed reports keep their own sizes */
+.stat small, .tabs small { font-size: max(12px, .75rem); } main.pad :is(.seg, .chips) small { font-size: max(11px, .78em); } main.pad .wt th { font-size: 11px; }
+main.pad .gantt table { font-size: 12px; } main.pad .gantt small { font-size: 11px; }
+.tri button b { font-size: max(11px, .7rem); }
+.pad .cmpq th { font-size: 12px; } .pad .cmpq small { font-size: 11px; }
+#stdlist label.tick { display: flex; gap: 10px; align-items: center; } #stdlist label.tick span { flex: 1; min-width: 0; } #stdlist summary { min-height: 44px; display: flex; align-items: center; }

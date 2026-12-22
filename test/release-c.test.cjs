@@ -102,7 +102,7 @@ let b;
   // per-property backup
   await pg.goto(U + '#/settings'); await pg.waitForTimeout(900);
   await pg.selectOption('#expwhat', 'tp2'); await pg.click('#exp'); await pg.waitForTimeout(1500);
-  ok('backup of one property only', /^0 photos/.test(await pg.$eval('dialog.modal p', e => e.textContent)), await pg.$eval('dialog.modal p', e => e.textContent));
+  ok('backup of one property only', /^2 Test Street with 0 photos/.test(await pg.$eval('dialog.modal p', e => e.textContent)), await pg.$eval('dialog.modal p', e => e.textContent));
 
   ok('no page errors during the run', !errs.length, errs);
   await b.close();

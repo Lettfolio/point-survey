@@ -102,7 +102,7 @@ const ratio = (a, b) => { const [x, y] = [lum(over(a, b)), lum(b)].sort((p, q) =
   // ---- the asking price stands in until there is an offer
   await A.put('properties', prop({ status: 'viewing', asking: 95000, deal })); await A.go('p/p1/deal'); const dt = await A.pg.innerText('#tab');
   ok('Deal uses the asking price and says so', /Using the asking price, £95,000/.test(dt) && !/Add the (asking|price)/.test(dt) && /GO|MAYBE|NO/.test(await A.pg.innerText('.vbadge')), dt.slice(0, 200));
-  await A.put('properties', prop({ status: 'offer', asking: 95000, price: 90000, deal })); await A.go(''); await A.go('p/p1/deal'); ok('an offered price takes over', await A.pg.locator('#onasking').count() === 0 && /90,000/.test(await A.pg.locator('#dealf input[disabled]').first().inputValue()));
+  await A.put('properties', prop({ status: 'offer', asking: 95000, price: 90000, deal })); await A.go(''); await A.go('p/p1/deal'); ok('an offered price takes over', await A.pg.locator('#onasking').count() === 0 && /90,000/.test(await A.pg.locator('#dealf [data-d=price]').inputValue()));
 
   // ---- one Undo for a bulk add
   await A.go('p/p1/r/r1'); const had = (await A.all('works')).length; await press(A, '#stdpack'); await nap(900); const got = (await A.all('works')).length; await undo(A);

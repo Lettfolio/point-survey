@@ -20,6 +20,10 @@ node test/v38.test.cjs              # v38: markup in plan positions, what a dele
 node test/v39.test.cjs              # v39: part-priced quotes in the Deal, work with no size, deposit deadline, deleting an offer, one capture of two floors, open captures, rotating a scan
 node test/v40.test.cjs              # v40: deletes against later work, screens of deleted properties, erase, records that won't save, Settings rates, scan Undo, captures read again, unsafe ids, crafted scans
 node test/v41.test.cjs              # v41: what each scan gives and the photos that come next, scan cards, Photos tab add and move, walkthrough scan, unsaved property form, verdict on missing sizes, focus after a tap, last Undos
+node test/v42.test.cjs              # v42: backup reminder in Settings, red dot on the Settings icon
+node test/v43.test.cjs              # v43: refinance pack figures, workings that add up, company name, lump sum against lines, builder pack, words in number boxes, meter history, feet and inches, backup confirmation
+node test/v44.test.cjs              # v44: locked check-in and dated corrections, past tenancies reprinted, EXIF dates, what's ticked in Tenancy on the PDF, late deposits, one due list on Home, repair report, same as check-in
+node test/v45.test.cjs              # v45: mortgage and cash deals, rooms the verdict is based on, targets beside it, words explained, the Deal button, 11px and 150% text, a preview of standard items
 ```
 
 Each prints PASS or FAIL per check and exits non-zero if anything fails. Nothing here talks to Supabase: `mock-supabase.cjs` stands in for it, answers its requests from memory and blocks every other request that isn't for localhost.
