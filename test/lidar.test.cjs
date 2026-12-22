@@ -18,6 +18,28 @@ function roomMesh() {
   grid([0, 0, 0], [0, 0, s], [0, s, 0], n(W), n(H)); grid([L, 0, 0], [0, 0, s], [0, s, 0], n(W), n(H));
   return { P, I, max: [L, H, W] };
 }
+// the app's own capture with many photos: the room's mesh cut into 14 parts, each with its own picture and material
+function manyGlb() {
+  const img = require('fs').readFileSync(require('path').join(__dirname, '..', 'icon-512.png')), m = roomMesh(), nv = m.P.length / 3, N = 14, per = Math.floor(m.I.length / 3 / N) * 3;
+  const pos = Buffer.from(new Float32Array(m.P).buffer), uv = Buffer.from(new Float32Array(nv * 2).map((_, k) => { const v = m.P[(k >> 1) * 3 + (k & 1 ? 2 : 0)] + m.P[(k >> 1) * 3 + 1]; return v - Math.floor(v); }).buffer);
+  const parts = [], views = []; let off = 0; const add = (d, target) => { const padN = (4 - d.length % 4) % 4; views.push({ buffer: 0, byteOffset: off, byteLength: d.length, ...(target ? { target } : {}) }); parts.push(d, Buffer.alloc(padN)); off += d.length + padN; return views.length - 1; };
+  add(pos, 34962); add(uv, 34962);
+  const accessors = [{ bufferView: 0, componentType: 5126, count: nv, type: 'VEC3', min: [0, 0, 0], max: m.max }, { bufferView: 1, componentType: 5126, count: nv, type: 'VEC2' }], prims = [], images = [], textures = [], materials = [];
+  for (let i = 0; i < N; i++) {
+    const ix = m.I.slice(i * per, i === N - 1 ? m.I.length : (i + 1) * per), v = add(Buffer.from(new Uint32Array(ix).buffer), 34963);
+    accessors.push({ bufferView: v, componentType: 5125, count: ix.length, type: 'SCALAR' });
+    images.push({ bufferView: add(img), mimeType: 'image/png' }); textures.push({ source: i, sampler: 0 });
+    materials.push({ doubleSided: true, extensions: { KHR_materials_unlit: {} }, pbrMetallicRoughness: { baseColorTexture: { index: i }, metallicFactor: 0, roughnessFactor: 1 } });
+    prims.push({ attributes: { POSITION: 0, TEXCOORD_0: 1 }, indices: accessors.length - 1, material: i });
+  }
+  const bin = Buffer.concat(parts);
+  const json = { asset: { version: '2.0', generator: 'Point Survey 3D capture' }, scene: 0, scenes: [{ nodes: [0] }], nodes: [{ mesh: 0, name: '3D capture' }], extensionsUsed: ['KHR_materials_unlit'], meshes: [{ primitives: prims }], materials, textures, images,
+    samplers: [{ magFilter: 9729, minFilter: 9987, wrapS: 33071, wrapT: 33071 }], accessors, buffers: [{ byteLength: bin.length }], bufferViews: views };
+  let jb = Buffer.from(JSON.stringify(json)); jb = Buffer.concat([jb, Buffer.alloc((4 - jb.length % 4) % 4, 0x20)]);
+  const h = Buffer.alloc(12); h.writeUInt32LE(0x46546C67, 0); h.writeUInt32LE(2, 4); h.writeUInt32LE(12 + 8 + jb.length + 8 + bin.length, 8);
+  const c = (len, type) => { const x = Buffer.alloc(8); x.writeUInt32LE(len, 0); x.writeUInt32LE(type, 4); return x; };
+  return Buffer.concat([h, c(jb.length, 0x4E4F534A), jb, c(bin.length, 0x004E4942), bin]);
+}
 function captureGlb(room) {
   const img = require('fs').readFileSync(require('path').join(__dirname, '..', 'icon-192.png'));
   const m = room ? roomMesh() : { P: [0, 0, 0, 2, 0, 0, 2, 2.4, 0, 0, 2.4, 0], I: [0, 1, 2, 0, 2, 3], max: [2, 2.4, 0] }, nv = m.P.length / 3;
@@ -62,7 +84,7 @@ function captureGlb(room) {
         return { walls, floor: poly, height: 2.47, doors: [at([1, 0], [1.8, 0], .8, 2)], windows: [at([4.2, .5], [4.2, 1.7], 1.2, 1), at([1, 3.1], [2.2, 3.1], 1.2, 1)], openings: [], objects: [], usdzPath: '/icon-192.png' };
       },
       preview: async ({ path }) => { window.__previewed = path; },
-      captureModel: async () => ({ glbPath: window.__roomCapture ? '/capture-room.glb' : '/capture-test.glb', triangles: 2, photos: 1 }),
+      captureModel: async () => ({ glbPath: window.__manyCapture ? '/capture-many.glb' : window.__roomCapture ? '/capture-room.glb' : '/capture-test.glb', triangles: 2, photos: 1 }),
       // whole house, turned 15 degrees: bedroom 4 x 3.5 with a bed, bathroom 2 x 2.2 with a toilet beside it, and one room upstairs
       scanHouse: async () => {
         const t = 15 * Math.PI / 180, R = ([x, z]) => [x * Math.cos(t) - z * Math.sin(t) + 5, x * Math.sin(t) + z * Math.cos(t) + 3];
@@ -150,6 +172,19 @@ function captureGlb(room) {
   const sheet = await pg.locator('dialog[open]').last().innerText();
   ok('a captured room is measured and shown for review', /4\.[12]\d?/.test(sheet) && /3\.[34]\d?/.test(sheet), sheet.slice(0, 400));
   ok('nothing is changed roomsBefore the review is accepted', JSON.stringify(await roomList()) === JSON.stringify(roomsBefore));
+  // a capture with many photos (a real one keeps up to 150): the viewer loads the shape first and each picture at a size a phone can hold
+  await pg.keyboard.press('Escape'); await pg.waitForTimeout(300);
+  await pg.route('**/capture-many.glb', r => r.fulfill({ body: manyGlb(), contentType: 'model/gltf-binary' }));
+  await pg.goto(`${U}#/p/${pid}/plan`); await pg.waitForSelector('#capmodel');
+  await pg.evaluate(() => { window.__roomCapture = false; window.__manyCapture = true; delete document.documentElement.dataset.scanTex; });
+  await pg.click('#capmodel'); await pg.waitForFunction(() => /Check the scan sizes/.test(document.querySelector('dialog[open]')?.innerText || ''), null, { timeout: 20000 });
+  ok('measuring a model does not load its pictures', await pg.evaluate(() => !document.documentElement.dataset.scanTex));
+  const manyId = await pg.evaluate(async () => { const db = await new Promise(r => { const q = indexedDB.open('point-survey'); q.onsuccess = () => r(q.result); }); return new Promise(r => { const q = db.transaction('scans').objectStore('scans').getAll(); q.onsuccess = () => r(q.result.filter(x => x.capture).sort((a, b) => b.blob.size - a.blob.size)[0]?.id); }); });
+  await pg.keyboard.press('Escape'); await pg.waitForTimeout(300);
+  await pg.goto(`${U}#/p/${pid}/scan/${manyId}`); await pg.waitForFunction(() => document.documentElement.dataset.scanTex, null, { timeout: 20000 }).catch(() => {}); await pg.waitForTimeout(1500);
+  const tex = await pg.evaluate(() => document.documentElement.dataset.scanTex || '');
+  ok('a model with many photos opens with every picture, each kept to a size the phone can hold', /^14 pictures, \d+px at most$/.test(tex) && await pg.locator('canvas').count() === 1 && await pg.locator('#v3msg').isHidden(), [tex, await pg.locator('#v3msg').innerText().catch(() => '')]);
+  if (process.env.SHOTMANY) await pg.screenshot({ path: process.env.SHOTMANY });
   ok('no page errors', !errs.length, errs);
   await b.close(); process.exit(fails ? 1 : 0);
 })().catch(async e => { console.log('FAIL  crashed: ' + e.message); await b?.close(); process.exit(1); });

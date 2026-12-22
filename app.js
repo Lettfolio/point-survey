@@ -68,7 +68,7 @@ const ICONS = {
 const ic = (name, cls = '') => `<svg class="ic ${cls}" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${ICONS[name] || ''}</svg>`;
 
 const $app = document.getElementById('app');
-const APP_VERSION = '41'; // fallback only: the version shown comes from sw.js (VERSION), the one place to bump
+const APP_VERSION = '41.1'; // fallback only: the version shown comes from sw.js (VERSION), the one place to bump
 // Ask the running service worker for its VERSION ('ps-v19' -> '19'); falls back when there is none
 function swVersion() {
   const c = navigator.serviceWorker?.controller; if (!c) return Promise.resolve(APP_VERSION);
@@ -3982,6 +3982,7 @@ async function render3d(P, scanId) {
   const msg = t => { const m = document.getElementById('v3msg'); if (m) { m.textContent = t || ''; m.hidden = !t; } };
   const W = () => host.clientWidth, H = () => host.clientHeight;
   const renderer = new T.WebGLRenderer({ antialias: true }); renderer.setPixelRatio(Math.min(2, devicePixelRatio)); renderer.setSize(W(), H()); host.appendChild(renderer.domElement);
+  renderer.domElement.addEventListener('webglcontextlost', e => { e.preventDefault(); S.alive = false; msg('This model is too big for this phone to show. Its sizes and the scan itself are still saved.'); });
   const scene = new T.Scene(); scene.background = new T.Color('#eef4f1');
   const camera = new T.PerspectiveCamera(45, W() / H(), 0.1, 500);
   const controls = new T.OrbitControls(camera, renderer.domElement); controls.enableDamping = true; controls.maxPolarAngle = Math.PI * 0.49;
@@ -3996,11 +3997,13 @@ async function render3d(P, scanId) {
     const sc = await db.get('scans', scanId).catch(() => null);
     if (!S.alive) return;
     if (!sc?.blob) { msg('This scan is no longer on this phone.'); return; }
-    let why = null; const gltf = await loadScanGltf(T, sc).catch(e => { why = e; return null; });
+    let why = null; const gltf = await loadScanGltf(T, sc, { lean: true }).catch(e => { why = e; return null; });
     if (!S.alive) { if (gltf) disposeObj(gltf.scene); return; }
     if (!gltf) { msg(scanErr(why)); return; }
     // show the photos as they are: scan textures are lit already, and a missing metalness value would make them black
     gltf.scene.traverse(o => { if (!o.isMesh) return; const ms = [].concat(o.material).map(m => { if (!m?.map) return m; const b = new T.MeshBasicMaterial({ map: m.map, side: T.DoubleSide }); m.dispose(); return b; }); o.material = Array.isArray(o.material) ? ms : ms[0]; });
+    await fitTextures(T, gltf.scene);
+    if (!S.alive) { disposeObj(gltf.scene); return; }
     scene.add(gltf.scene); box.setFromObject(gltf.scene); fit(); msg(''); loop();
     scanTools(T, { scene, camera, renderer, controls, root: gltf.scene, alive: () => S.alive, floor: sc.floor });
     return;
@@ -4203,10 +4206,71 @@ async function unzipBlob(blob) {
   }
   return files;
 }
-async function loadScanGltf(T, s) {
+// A .glb with its pictures taken out, for measuring: a model with 100 photos would otherwise decode them all just to read the walls,
+// and a phone runs out of memory. Returned as it came if it can't be read this way.
+function bareGlb(buf) {
+  try {
+    const dv = new DataView(buf), n = dv.getUint32(12, true); if (dv.getUint32(16, true) !== 0x4E4F534A) return buf;
+    const j = JSON.parse(new TextDecoder().decode(new Uint8Array(buf, 20, n)));
+    if (!j.images?.length) return buf;
+    delete j.images; delete j.textures; delete j.samplers;
+    for (const m of j.materials || []) { for (const k of ['normalTexture', 'occlusionTexture', 'emissiveTexture']) delete m[k]; const pb = m.pbrMetallicRoughness; if (pb) { delete pb.baseColorTexture; delete pb.metallicRoughnessTexture; } }
+    let js = new TextEncoder().encode(JSON.stringify(j)); const pad = (4 - js.length % 4) % 4, rest = new Uint8Array(buf, 20 + n);
+    const out = new Uint8Array(20 + js.length + pad + rest.length), ov = new DataView(out.buffer);
+    out.set(new Uint8Array(buf, 0, 12)); ov.setUint32(8, out.length, true); ov.setUint32(12, js.length + pad, true); ov.setUint32(16, 0x4E4F534A, true);
+    out.set(js, 20); out.fill(0x20, 20 + js.length, 20 + js.length + pad); out.set(rest, 20 + js.length + pad);
+    return out.buffer;
+  } catch { return buf; }
+}
+// Keep a model's pictures within what a phone's 3D view can hold: past the budget every picture is made smaller by the same amount,
+// one at a time, before any of them reaches the graphics memory. Without this a big capture closes the app's page.
+async function fitTextures(T, root) {
+  const maps = new Set(); root.traverse(o => { for (const m of [].concat(o.material || [])) if (m?.map?.image) maps.add(m.map); });
+  const size = t => (t.image.naturalWidth || t.image.width || 0) * (t.image.naturalHeight || t.image.height || 0) * 4 * 1.34; // with its smaller copies
+  const total = [...maps].reduce((n, t) => n + size(t), 0), budget = (navigator.maxTouchPoints > 0 ? 220 : 900) * 1048576;
+  if (total <= budget) return 1;
+  const k = Math.max(.12, Math.sqrt(budget / total));
+  for (const t of maps) {
+    const im = t.image, w = im.naturalWidth || im.width, h = im.naturalHeight || im.height; if (!w || !h) continue;
+    const c = document.createElement('canvas'); c.width = Math.max(64, Math.round(w * k)); c.height = Math.max(64, Math.round(h * k));
+    c.getContext('2d').drawImage(im, 0, 0, c.width, c.height);
+    t.image = c; t.needsUpdate = true;
+    if (im.close) im.close(); else if ('src' in im) im.src = ''; // let the full-size picture go
+    await new Promise(r => setTimeout(r)); // one at a time, so the full-size ones are never all in memory together
+  }
+  return k;
+}
+// A .glb with many pictures (the app's own capture keeps up to 150): the shape is loaded without them, then each picture is decoded
+// straight to a size that fits the budget, one after another. Null if this file can't be done that way.
+async function leanGlb(T, buf, parse) {
+  try {
+    const dv = new DataView(buf), n = dv.getUint32(12, true); if (dv.getUint32(16, true) !== 0x4E4F534A) return null;
+    const j = JSON.parse(new TextDecoder().decode(new Uint8Array(buf, 20, n))), imgs = j.images || [];
+    if (imgs.length < 12 || imgs.some(i => i.bufferView == null) || !window.createImageBitmap) return null;
+    const bin = 20 + n + 8, budget = (navigator.maxTouchPoints > 0 ? 220 : 900) * 1048576;
+    const wide = Math.round(Math.min(4096, Math.max(128, Math.sqrt(budget / (imgs.length * 4 * 1.34) * 4 / 3)))); // each picture's share, as a 4:3 photo
+    const gltf = await parse(bareGlb(buf)), texOf = new Map();
+    const tex = async ti => {
+      if (texOf.has(ti)) return texOf.get(ti);
+      const im = imgs[j.textures?.[ti]?.source], v = j.bufferViews[im.bufferView], blob = new Blob([new Uint8Array(buf, bin + (v.byteOffset || 0), v.byteLength)], { type: im.mimeType || 'image/jpeg' });
+      let bm = await createImageBitmap(blob);
+      if (bm.width > wide) { const sm = await createImageBitmap(bm, { resizeWidth: wide, resizeHeight: Math.round(bm.height * wide / bm.width), resizeQuality: 'medium' }).catch(() => null); if (sm) { bm.close(); bm = sm; } } // only one full-size picture is ever held
+      const t = new T.Texture(bm); t.flipY = false; t.colorSpace = T.SRGBColorSpace; t.needsUpdate = true; texOf.set(ti, t); return t;
+    };
+    const mats = new Set(); gltf.scene.traverse(o => { for (const m of [].concat(o.material || [])) if (m) mats.add(m); });
+    for (const m of mats) {
+      const mi = gltf.parser.associations.get(m)?.materials, ti = j.materials?.[mi]?.pbrMetallicRoughness?.baseColorTexture?.index;
+      if (ti == null || !j.textures?.[ti]) continue;
+      m.map = await tex(ti); m.color?.set?.('#ffffff'); m.needsUpdate = true;
+    }
+    document.documentElement.dataset.scanTex = `${texOf.size} pictures, ${wide}px at most`; // for the tests, and for a bug report
+    return gltf;
+  } catch { return null; }
+}
+async function loadScanGltf(T, s, { bare = false, lean = false } = {}) {
   const h = await scanHead(s.blob);
   const parse = (data, mgr) => new Promise((ok, no) => new T.GLTFLoader(mgr).parse(data, '', ok, no));
-  if (isGlb(h)) return parse(await s.blob.arrayBuffer());
+  if (isGlb(h)) { const buf = await s.blob.arrayBuffer(); return (lean && await leanGlb(T, buf, parse)) || parse(bare ? bareGlb(buf) : buf); }
   if (isJson(h)) return parse(await s.blob.text());
   if (isZip(h) && !isUsdz(s)) {
     const files = await unzipBlob(s.blob), names = [...files.keys()];
@@ -4369,7 +4433,7 @@ async function captureModel(P, floor) {
   // If it shows no whole room (one wall, a detail), just open it in 3D as before.
   const busy = modal(`<h3>Measuring the rooms…</h3><p class="hint">This takes a few seconds for a big model.</p>`);
   let res = null;
-  try { const T = await import('./vendor/three-bundle.js'); res = analyseScan(T, (await loadScanGltf(T, s)).scene); } catch (e) { res = null; }
+  try { const T = await import('./vendor/three-bundle.js'); res = analyseScan(T, (await loadScanGltf(T, s, { bare: true })).scene); } catch (e) { res = null; }
   if (busy.open) busy.close();
   if (!res) { addEventListener('hashchange', () => setTimeout(() => toast('3D model saved in Plan', undefined, photosNext(P, s))), { once: true }); location.hash = `#/p/${P.p.id}/scan/${s.id}`; return; }
   if (res.storeys) return applyStoreys(P, s, res.storeys, floor);
@@ -4413,7 +4477,7 @@ async function lidarHouse(P, floor) {
 async function linkScan(P, s, { roomId = null, floor = null } = {}) {
   const busy = modal(`<h3>Reading the scan…</h3><p class="hint">This takes a few seconds for a big scan.</p>`);
   let res = null, err = null;
-  try { const T = await import('./vendor/three-bundle.js'); res = analyseScan(T, (await loadScanGltf(T, s)).scene); } catch (e) { err = e; }
+  try { const T = await import('./vendor/three-bundle.js'); res = analyseScan(T, (await loadScanGltf(T, s, { bare: true })).scene); } catch (e) { err = e; }
   if (!busy.open) return;
   busy.close();
   if (!res) { modal(`<h3>Couldn't read sizes</h3><p>${err ? scanErr(err) : "No floor or walls were found in this scan. Scan in Polycam's Room or LiDAR mode and include the floor."}</p><p class="hint">The scan is still saved${err ? '' : ' and you can view it in 3D'}.</p>`); render(); return; }
@@ -4944,7 +5008,7 @@ async function readScanSizes(P, s, roomId) {
   let res = null, err = '';
   try {
     const T = await import('./vendor/three-bundle.js');
-    res = analyseScan(T, (await loadScanGltf(T, s)).scene);
+    res = analyseScan(T, (await loadScanGltf(T, s, { bare: true })).scene);
   } catch (e) { err = e; }
   if (!m.open) return;
   if (!res || !res.L || !res.W) {
