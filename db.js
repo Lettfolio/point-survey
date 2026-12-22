@@ -75,32 +75,37 @@ export function setOnChange(fn) { onChange = fn; }
 // stripped from them. A tampered backup can't then run script in the app.
 const CODE_KEY = /^(id|key|type|status|stage|floor|priority|prio|phase|s|sev|c|cl|scope|unit|trade|mode|rag|cat|kind|tone|rating|epc)$|Ids?$/;
 const ID_KEY = /^id$|Ids?$/, BAD = /[<>"'`\\]/g;
+// Every id the app makes is uid(), a fixed word ('rates') or property:utility. Ids go into storage addresses, so nothing else gets in
+const SAFE_ID = /^[\w:-]{1,100}$/;
+export const AUDIO_EXT = ['m4a', 'webm', 'ogg']; // what the app records in
+export const onPlan = v => v != null && v !== '' && Math.abs(+v) <= 200; // a sane place on the floor plan, in metres. Anything else counts as not placed
 let badId = false;
 function clean(o, k) {
-  if (k === 'px' || k === 'py') return o == null || !Number.isFinite(+o) ? null : +o; // where a room sits on the plan: a number, or not placed yet
+  if (k === 'px' || k === 'py') return onPlan(o) ? +o : null;
   if (typeof o === 'string') {
+    if (k && o && ID_KEY.test(k) && !SAFE_ID.test(o)) badId = true; // never rewrite an id: that could land on another record
     if (!k || !CODE_KEY.test(k) || !BAD.test(o)) { BAD.lastIndex = 0; return o; }
     BAD.lastIndex = 0;
-    if (ID_KEY.test(k)) badId = true; // never rewrite an id: that could land on another record
     return o.replace(BAD, '');
   }
   if (Array.isArray(o)) return o.map(x => clean(x, k));
   if (o && typeof o === 'object' && !(o instanceof Blob)) { for (const kk of Object.keys(o)) o[kk] = clean(o[kk], kk); }
   return o;
 }
-// A record from a backup or the cloud: tidy it, or refuse it if its id isn't safe
+// A record from a backup or the cloud: tidy it, or refuse it if its id (or a voice note's file type) isn't safe
 function tidy(s, obj) {
-  badId = false; clean(obj); if (badId) { console.warn('Skipped a record with an invalid id', s); return false; }
+  badId = false; clean(obj); if (badId || typeof obj.id !== 'string' || !obj.id || (s === 'voice' && obj.ext != null && !AUDIO_EXT.includes(obj.ext))) { console.warn('Skipped a record with an invalid id', s); return false; }
   if (s !== 'settings' && typeof obj.created !== 'string') obj.created = typeof obj.updatedAt === 'string' && !Number.isNaN(Date.parse(obj.updatedAt)) ? obj.updatedAt : nowIso(); // lists sort by it
   return true;
 }
 // Inside a transaction: save or delete one record and put it in the upload queue
 const putIn = (t, s, obj, at) => { t.objectStore(s).put(obj); if (at) t.objectStore('outbox').put({ key: s + ':' + obj.id, store: s, id: obj.id, deleted: false, at }); };
 // The last copy of a deleted property is kept for recovery, so the people in it come out first: the tenancy, past tenancies, the
-// inventories and the contacts on the Purchase tab. Undo has its own full copy, and so does a phone that edited the property after the delete
+// inventories, the agent, the access note, builders' phone and email, and the contacts on the Purchase tab. Undo has its own full copy, and so does a phone that edited the property after the delete
 export function noPeople(p) {
-  const { tenancy, pastTen, inv, ...rest } = p;
+  const { tenancy, pastTen, inv, agent, access, ...rest } = p;
   if (rest.purchase?.contacts) { const { contacts, ...b } = rest.purchase; rest.purchase = b; }
+  if (Array.isArray(rest.builders)) rest.builders = rest.builders.map(({ contact, ...b }) => b);
   return rest;
 }
 async function delIn(t, s, id, q, at, more) {
@@ -150,12 +155,13 @@ export const db = {
     });
     onChange();
   },
-  // a property and everything in it. The parts are marked as going with it, so if it comes back they do too
-  delProp: async pid => {
+  // a property and everything in it. The parts are marked as going with it, so if it comes back they do too.
+  // hold: how long (ms) the delete stays on this phone before it may upload, as Undo is still on offer
+  delProp: async (pid, hold) => {
     const parts = STORES.filter(s => s !== 'properties' && s !== 'settings'), now = nowIso();
     await tx([...parts, 'properties', 'outbox'], 'readwrite', async t => {
       for (const s of parts) for (const id of await req(t.objectStore(s).index('propertyId').getAllKeys(pid))) await delIn(t, s, id, queued(s, id), now, { with: pid });
-      await delIn(t, 'properties', pid, true, now);
+      await delIn(t, 'properties', pid, true, now, hold ? { hold: Date.now() + hold } : {});
     });
     onChange();
   },
@@ -180,11 +186,16 @@ export const db = {
     for (const id of await req(t.objectStore('settings').getAllKeys())) if (/^(seeded|syncCursor):|^(fileTrash|fileRetry|lastSync)$/.test(id)) t.objectStore('settings').delete(id);
     for (const s of ['photos', 'voice']) { const os = t.objectStore(s); for (const id of await req(os.getAllKeys())) { const { uploaded, ...x } = await req(os.get(id)); if (uploaded) os.put(x); } }
   }),
-  // empty this phone (someone else is signing in). Only markers about the app itself stay
+  // empty this phone (someone else is signing in, or it is being passed on). Only markers about the app itself stay
   wipe: () => tx([...STORES, 'outbox', 'syncbase'], 'readwrite', async t => {
     const keep = (await req(t.objectStore('settings').getAll())).filter(x => /^resync:|^clockSkew$/.test(x.id));
     for (const s of [...STORES, 'outbox', 'syncbase']) t.objectStore(s).clear();
     for (const x of keep) t.objectStore('settings').put(x);
+  }),
+  // how many records are on this phone, markers about the app aside: 0 after a wipe that worked
+  left: () => tx([...STORES, 'outbox', 'syncbase'], 'readonly', async t => {
+    let n = 0; for (const s of [...STORES, 'outbox', 'syncbase']) n += (await req(t.objectStore(s).getAllKeys())).filter(k => s !== 'settings' || !/^resync:|^clockSkew$/.test(k)).length;
+    return n;
   }),
 };
 export const uid = () => Date.now().toString(36) + Math.random().toString(36).slice(2, 8);
