@@ -677,7 +677,7 @@ details.invroom > summary { display: flex; justify-content: space-between; gap: 
 .vb { flex: none; font-size: .72rem; font-weight: 800; padding: 3px 8px; border-radius: 7px; background: var(--sunk); color: var(--muted); }
 .vb.g { background: var(--ok); color: var(--on-status); } .vb.a { background: #f59e0b; color: var(--on-status); } .vb.r { background: var(--bad); color: var(--on-status); }
 .tenchk label.tick { align-items: flex-start; } .tenchk label.tick input { margin-top: 4px; }
-.print tr.worse td { background: #fee2e2; }
+.print .wt tbody tr.worse td { background: #fee2e2; -webkit-print-color-adjust: exact; print-color-adjust: exact; } /* over the stripe on even rows */
 .hello ~ .seg { margin: 14px 0 12px; } .tab .seg + .formcard, #tab > .seg { margin-bottom: 12px; }
 details.lines > summary, details.invroom > summary { list-style: none; }
 details.lines > summary::-webkit-details-marker, details.invroom > summary::-webkit-details-marker { display: none; }
@@ -1143,3 +1143,10 @@ dialog.modal:has(> .vwrap) > .mclose { margin: 8px 8px -52px 0; }
 .icon-btn.todo::after, h3 .dot { content: ''; width: 10px; height: 10px; border-radius: 50%; background: #f04438; box-shadow: 0 0 0 2px var(--bg, #0b1f1c); }
 .icon-btn.todo::after { position: absolute; top: 4px; right: 4px; }
 h3 .dot { display: inline-block; margin-left: 6px; vertical-align: middle; box-shadow: none; }
+
+/* v43 */
+.prompt > span { display: block; cursor: pointer; }
+.ftin { display: flex; align-items: center; justify-content: space-between; gap: 12px; } .ftin .hint { margin: 6px 0; } .ftin .btn { flex: none; max-width: 45%; }
+.numerr { margin: 4px 0 8px; text-align: left; } .lrow .numerr { grid-column: 1 / -1; } input[aria-invalid] { border-color: var(--bad); }
+[data-lumpnote]:empty { display: none; }
+#bkhead { scroll-margin-top: calc(var(--safe-t, 0px) + 76px); } #bklast { margin: 0 0 6px; }
