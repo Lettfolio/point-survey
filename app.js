@@ -68,7 +68,7 @@ const ICONS = {
 const ic = (name, cls = '') => `<svg class="ic ${cls}" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${ICONS[name] || ''}</svg>`;
 
 const $app = document.getElementById('app');
-const APP_VERSION = '41.2'; // fallback only: the version shown comes from sw.js (VERSION), the one place to bump
+const APP_VERSION = '42'; // fallback only: the version shown comes from sw.js (VERSION), the one place to bump
 // Ask the running service worker for its VERSION ('ps-v19' -> '19'); falls back when there is none
 function swVersion() {
   const c = navigator.serviceWorker?.controller; if (!c) return Promise.resolve(APP_VERSION);
@@ -583,6 +583,7 @@ async function viewTransition(draw, prev) {
         if (card) name(card, 'ps-expand');
       }
     });
+    t.ready.catch(() => {}); // a second tap skips the first animation: that is not an error
     await t.updateCallbackDone;
     t.finished.finally(() => { named.forEach(el => { el.style.viewTransitionName = ''; }); document.documentElement.classList.remove('vt-expand'); });
   } catch (e) { named.forEach(el => { el.style.viewTransitionName = ''; }); document.documentElement.classList.remove('vt-expand'); if (!drawn) await draw(); }
@@ -616,21 +617,25 @@ function topbar(title, back, right = '', sub = '') {
   return `<header class="top">${back ? `<a class="back" href="${back}" aria-label="Back">${ic('chevron-left', 'l')}</a><h1>${esc(title)}${sub ? `<small>${esc(sub)}</small>` : ''}</h1>` : `<div class="brandmark"><span class="logo">P</span><h1>${esc(title)}</h1></div>`}<div class="top-r">${right}</div></header>`;
 }
 
+// Is a backup due? Only when there is something to lose and neither sync nor a backup is under 3 days old.
+async function backupDue() {
+  const last = (await db.get('settings', 'lastBackup'))?.at;
+  const any = (await db.all('properties')).length || (await db.all('photos')).length;
+  const synced = syncState.user && syncState.lastSync && Date.now() - new Date(syncState.lastSync) < 3 * 864e5;
+  return { last, due: !!(any && !synced && (!last || Date.now() - new Date(last) > 3 * 864e5)) };
+}
 // ---------- home ----------
 async function renderHome() {
   const props = (await db.all('properties')).sort((a, b) => (b.created || '').localeCompare(a.created || ''));
   const photos = await db.all('photos');
-  const last = (await db.get('settings', 'lastBackup'))?.at;
-  const synced = syncState.user && syncState.lastSync && Date.now() - new Date(syncState.lastSync) < 3 * 864e5;
-  const stale = (photos.length || props.length) && !synced && (!last || Date.now() - new Date(last) > 3 * 864e5);
+  const stale = (await backupDue()).due;
   setTimeout(() => { const d = document.getElementById('demo'); if (d) d.onclick = async () => { if (demoBusy) return; d.disabled = true; d.textContent = 'Building demo…'; try { const id = await loadDemo(); location.hash = `#/p/${id}`; } catch (e) { alert('Could not build the demo: ' + e.message); render(); } }; });
   const groups = [['Pipeline', ['viewing', 'offer', 'accepted']], ['In works', ['bought', 'works']], ['Let', ['let']]];
   const view = props.length > 1 && localStorage.getItem('ps-homeview') === 'numbers' ? 'numbers' : 'cards';
   const pf = view === 'numbers' ? await portfolioHtml(props) : '';
   const hour = new Date().getHours();
-  $app.innerHTML = topbar('Point Survey', null, `${syncBadge()}<a class="icon-btn" href="#/settings" aria-label="Settings">${ic('settings')}</a>`) + `
+  $app.innerHTML = topbar('Point Survey', null, `${syncBadge()}<a class="icon-btn${stale ? ' todo' : ''}" href="#/settings" aria-label="${stale ? 'Settings: a backup is due' : 'Settings'}">${ic('settings')}</a>`) + `
   <main class="pad">
-    ${stale ? `<a class="callout a block-link" href="#/settings">${ic('triangle-alert')}<span><b>Back up this phone.</b> ${last ? 'Last backup ' + dmy(last) : 'No backup yet'}. Everything lives only on this phone until you back up or sign in to sync.</span></a>` : ''}
     <div class="hello"><h2>Good ${hour < 12 ? 'morning' : hour < 18 ? 'afternoon' : 'evening'}</h2><p>${props.length ? `${props.length} propert${props.length === 1 ? 'y' : 'ies'} on this phone` : 'Viewings, refurbs and reports in one place'}</p></div>
     ${props.length > 1 ? `<div class="summary">${groups.map(([l, ss]) => `<div><b>${props.filter(p => ss.includes(p.status)).length}</b>${l}</div>`).join('')}</div>` : ''}
     ${(() => { const due = []; for (const p of props) for (const c of COMPLIANCE) { const dd = certDue(c, (p.compliance || {})[c.key]); if (dd && (dd.over || dd.soon)) due.push({ p, c, dd }); }
@@ -2349,7 +2354,7 @@ async function renderCheckout(P, prefs) {
 
 // ---------- settings ----------
 async function renderSettings() {
-  const rates = await getRates(), prefs = await getPrefs();
+  const rates = await getRates(), prefs = await getPrefs(), bk = await backupDue();
   const bprops = (await db.all('properties')).filter(p => !p.deleted).sort((a, b) => String(a.address).localeCompare(String(b.address)));
   let est = '';
   try { const e = await navigator.storage.estimate(); est = `${(e.usage / 1048576).toFixed(1)} MB used`; } catch {}
@@ -2358,7 +2363,8 @@ async function renderSettings() {
   $app.innerHTML = topbar('Settings', '#/') + `<main class="pad">
   <h3>${ic('cloud', 's')} Cloud sync</h3>
   <div id="syncbox"></div>
-  <h3>${ic('download', 's')} Backup</h3>
+  <h3>${ic('download', 's')} Backup${bk.due ? ' <span class="dot" aria-hidden="true"></span>' : ''}</h3>
+  ${bk.due ? `<div class="callout a" id="bkdue">${ic('triangle-alert')}<span><b>Back up this phone.</b> ${bk.last ? 'Last backup ' + dmy(bk.last) : 'No backup yet'}. Everything lives only on this phone until you back up or sign in to sync.</span></div>` : ''}
   <div class="formcard"><p class="hint">This phone holds ${est || 'your data'}${persisted ? ', protected from clean-up' : ''}. Back up after each viewing: Share, then Save to Files (iCloud Drive). Attached 3D scan files aren't included, so keep the originals in the scanning app.</p>
   ${bprops.length > 1 ? `<label>What to back up<select id="expwhat"><option value="">Everything (${bprops.length} properties)</option>${bprops.map(p => `<option value="${p.id}">${esc(p.address || 'Property')} only</option>`).join('')}</select></label><p class="hint">One property makes a smaller file: easier to keep, send or restore. Restore adds it back alongside the others.</p>` : ''}
   <div class="btnrow grow"><button class="btn primary" id="exp">Back up now</button><button class="btn" id="imp">Restore</button></div></div>
@@ -2427,7 +2433,7 @@ async function renderSettings() {
       const name = `point-survey-backup${slug}-${today()}.json`;
       btn.textContent = 'Back up now'; btn.disabled = false;
       const ready = modal(`<h3>Backup ready</h3><p>${photos.length} photos, ${(blob.size / 1048576).toFixed(1)} MB. Tap Share, then <b>Save to Files</b> (iCloud Drive). It holds tenant details, so keep it somewhere private${blob.size > 2e7 ? ', and it is too big to email' : ''}.</p><button class="btn primary block" id="shareb">Share backup</button>`);
-      ready.querySelector('#shareb').onclick = async () => { const sent = await downloadFile(blob, name); if (!sent) return toast('Backup not saved: tap Share again'); ready.close(); if (!only) await db.put('settings', { id: 'lastBackup', at: new Date().toISOString() }); }; // counts only once it has left the app
+      ready.querySelector('#shareb').onclick = async () => { const sent = await downloadFile(blob, name); if (!sent) return toast('Backup not saved: tap Share again'); ready.close(); if (!only) { await db.put('settings', { id: 'lastBackup', at: new Date().toISOString() }); document.getElementById('bkdue')?.remove(); document.querySelector('h3 .dot')?.remove(); } }; // counts only once it has left the app
     } catch (err) {
       btn.textContent = 'Back up now'; btn.disabled = false;
       alert('Backup failed: ' + (err.message || err));
