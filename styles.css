@@ -1150,3 +1150,9 @@ h3 .dot { display: inline-block; margin-left: 6px; vertical-align: middle; box-s
 .numerr { margin: 4px 0 8px; text-align: left; } .lrow .numerr { grid-column: 1 / -1; } input[aria-invalid] { border-color: var(--bad); }
 [data-lumpnote]:empty { display: none; }
 #bkhead { scroll-margin-top: calc(var(--safe-t, 0px) + 76px); } #bklast { margin: 0 0 6px; }
+
+/* v44 */
+#certs { scroll-margin-top: calc(var(--safe-t, 0px) + 130px); }
+.certlink { border-radius: var(--radius); margin: 12px 0; }
+.nophoto { display: grid; place-items: center; aspect-ratio: 4/3; margin: 0; padding: 6px; text-align: center; background: #eef3f1; border-radius: 4px; }
+.repairph figure { margin: 14px 0; } .repairph img { display: block; max-width: 100%; max-height: 380px; border-radius: 4px; }

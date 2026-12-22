@@ -68,7 +68,7 @@ const ICONS = {
 const ic = (name, cls = '') => `<svg class="ic ${cls}" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${ICONS[name] || ''}</svg>`;
 
 const $app = document.getElementById('app');
-const APP_VERSION = '43'; // fallback only: the version shown comes from sw.js (VERSION), the one place to bump
+const APP_VERSION = '44'; // fallback only: the version shown comes from sw.js (VERSION), the one place to bump
 // Ask the running service worker for its VERSION ('ps-v19' -> '19'); falls back when there is none
 function swVersion() {
   const c = navigator.serviceWorker?.controller; if (!c) return Promise.resolve(APP_VERSION);
@@ -175,6 +175,7 @@ const f2 = n => (Math.round(n * 100) / 100).toFixed(2);
 const ymd = d => `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
 const today = () => ymd(new Date());
 const dmy = iso => iso ? new Date(iso).toLocaleDateString('en-GB', { day: 'numeric', month: 'short', year: 'numeric' }) : '';
+const dmyt = iso => new Date(iso).toLocaleString('en-GB', { day: 'numeric', month: 'short', year: 'numeric', hour: '2-digit', minute: '2-digit' });
 const sizeTxt = d => d.lw ? `${f2(d.L)} × ${f2(d.W)} m · ${f1(d.floor)} m²` : `${f1(d.floor)} m² (irregular)`;
 // action: { label, fn, ms, within } puts a button on it, usually Undo. next: { text, href, label } adds a line and a link to the next job,
 // which go once you move to another screen (the Undo stays while you're in that property)
@@ -319,6 +320,29 @@ async function shrink(file, max, q) {
   const src = await decode(file);
   try { return await toBlob(scaled(src, max), q); } finally { src.close?.(); }
 }
+// The camera's own date and time from a JPEG (EXIF DateTimeOriginal), as it reads: 2026-11-20T10:15:00. '' when there is none or it makes no sense
+export function exifTaken(buf) {
+  try {
+    const v = new DataView(buf); if (v.getUint16(0) !== 0xFFD8) return '';
+    for (let o = 2; ;) {
+      const mk = v.getUint16(o), len = v.getUint16(o + 2);
+      if (mk >> 8 !== 0xFF || mk === 0xFFDA || len < 2) return ''; // the picture itself starts here
+      if (mk === 0xFFE1 && v.getUint32(o + 4) === 0x45786966) { // "Exif"
+        const t = o + 10, le = v.getUint16(t) === 0x4949, u16 = p => v.getUint16(t + p, le), u32 = p => v.getUint32(t + p, le);
+        const find = (dir, tag) => { for (let i = 0, n = u16(dir); i < n; i++) if (u16(dir + 2 + i * 12) === tag) return u32(dir + 10 + i * 12); };
+        const sub = find(u32(4), 0x8769), at = sub && find(sub, 0x9003); if (!at) return '';
+        const m = String.fromCharCode(...new Uint8Array(buf, t + at, 19)).match(/^(\d{4}):(\d\d):(\d\d) (\d\d:\d\d:\d\d)$/), iso = m && `${m[1]}-${m[2]}-${m[3]}T${m[4]}`, d = new Date(iso);
+        return m && +m[1] > 1989 && ymd(d) === iso.slice(0, 10) && d - Date.now() < 864e5 ? iso : '';
+      }
+      o += 2 + len;
+    }
+  } catch { return ''; } // cut short or damaged
+}
+// When a photo was taken: its EXIF date, else the file's own date, unless that is only just now (a picker can hand over a copy made this second). '' = not known
+async function takenOf(f) {
+  const x = exifTaken(await f.slice(0, 262144).arrayBuffer().catch(() => new ArrayBuffer(0))), t = f.lastModified; if (x) return { taken: x };
+  return t > 6e11 && Date.now() - t > 12e4 ? { taken: `${ymd(new Date(t))}T${new Date(t).toTimeString().slice(0, 8)}`, takenSrc: 'file' } : { taken: '' };
+}
 async function savePhotoFiles(files, meta) {
   let n = 0;
   try {
@@ -329,7 +353,7 @@ async function savePhotoFiles(files, meta) {
       const blob = await toBlob(full, 0.82);
       const thumb = await toBlob(scaled(full, 360), 0.7);
       full.width = full.height = 0;
-      await db.put('photos', { id: uid(), created: new Date().toISOString(), caption: '', ...meta, blob, thumb });
+      await db.put('photos', { id: uid(), created: new Date().toISOString(), caption: '', ...await takenOf(f), ...meta, blob, thumb });
       n++;
     }
   } catch (e) {
@@ -572,7 +596,7 @@ function render() {
         renderAgain = false;
         const same = location.hash === lastHash, y = window.scrollY, prev = lastHash;
         lastHash = location.hash;
-        const draw = async () => { document.body.classList.toggle('navin', !same); const k = same ? focusKey() : null; await route(); window.scrollTo(0, same ? y : 0); if (!same && location.hash === '#/settings' && !/^#\/p\//.test(prev || '') && document.getElementById('bkdue')) document.getElementById('bkhead')?.scrollIntoView(); /* what the red dot is about; a link from inside a property wants another part */ bindWipes(); refocus(k); };
+        const draw = async () => { document.body.classList.toggle('navin', !same); const k = same ? focusKey() : null; await route(); window.scrollTo(0, same ? y : 0); if (!same && location.hash === '#/settings' && !/^#\/p\//.test(prev || '') && document.getElementById('bkdue')) document.getElementById('bkhead')?.scrollIntoView(); /* what the red dot is about; a link from inside a property wants another part */ if (!same && location.hash.endsWith('/checks/certs')) document.getElementById('certs')?.scrollIntoView(); bindWipes(); refocus(k); };
         if (!same && prev !== null && document.startViewTransition && !reduceMotion() && !document.querySelector('dialog[open]')) await viewTransition(draw, prev);
         else await draw();
         runPulses();
@@ -623,7 +647,7 @@ async function route() {
       if (parts[2] === 'walk') return await renderWalk(P, parts[3], parts[4]);
       if (parts[2] === '3d') return await render3d(P);
       if (parts[2] === 'scan') return await render3d(P, parts[3]);
-      if (parts[2] === 'print') { await renderPrint(P, parts[3] || 'builder'); return wrapTables(); }
+      if (parts[2] === 'print') { await renderPrint(P, parts[3] || 'builder', parts[4]); return wrapTables(); }
       return await renderProp(P, parts[2] || 'overview');
     }
     renderHome();
@@ -656,9 +680,10 @@ async function renderHome() {
   <main class="pad">
     <div class="hello"><h2>Good ${hour < 12 ? 'morning' : hour < 18 ? 'afternoon' : 'evening'}</h2><p>${props.length ? `${props.length} propert${props.length === 1 ? 'y' : 'ies'} on this phone` : 'Viewings, refurbs and reports in one place'}</p></div>
     ${props.length > 1 ? `<div class="summary">${groups.map(([l, ss]) => `<div><b>${props.filter(p => ss.includes(p.status)).length}</b>${l}</div>`).join('')}</div>` : ''}
-    ${(() => { const due = []; for (const p of props) for (const c of COMPLIANCE) { const dd = certDue(c, (p.compliance || {})[c.key]); if (dd && (dd.over || dd.soon)) due.push({ p, c, dd }); }
-      due.sort((a, b) => a.dd.due.localeCompare(b.dd.due));
-      return due.length ? `<h3>Certificates due</h3><div class="todo-list">${due.map(({ p, c, dd }) => `<a class="todo-row ${dd.over ? 'bad' : ''}" href="#/p/${p.id}/checks"><b>${ic(dd.over ? 'triangle-alert' : 'calendar-plus')}</b><span>${esc(c.label.replace(/ \(.*/, ''))} · ${esc(p.address)}<br><small>${certDueTxt(dd)}</small></span>${ic('chevron-right')}</a>`).join('')}</div>` : ''; })()}
+    ${(() => { const due = props.flatMap(p => dueOf(p).map(d => ({ ...d, p }))).sort((a, b) => a.due.localeCompare(b.due)), now = due.filter(d => d.over), later = due.filter(d => !d.over), keep = later.length > 4 ? 3 : 4;
+      const row = ({ p, over, to, what, sub }) => `<a class="todo-row ${over ? 'bad' : ''}" href="#/p/${p.id}/${to}"><b>${ic(over ? 'triangle-alert' : 'calendar-plus')}</b><span>${esc(what)} · ${esc(p.address)}<br><small>${esc(sub)}</small></span>${ic('chevron-right')}</a>`;
+      setTimeout(() => { const b = document.getElementById('duemore'); if (b) b.onclick = () => { b.insertAdjacentHTML('beforebegin', later.slice(keep).map(row).join('')); b.previousElementSibling.focus(); b.remove(); }; });
+      return due.length ? `<h3>Certificates and deposits due</h3><div class="todo-list" id="due">${[...now, ...later.slice(0, keep)].map(row).join('')}${later.length > keep ? `<button class="todo-row more" id="duemore"><span>Show ${later.length - keep} more, not due yet</span>${ic('chevron-down')}</button>` : ''}</div>` : ''; })()}
     ${props.length > 1 ? `<div class="seg" role="group" aria-label="View"><button data-hv="cards" aria-pressed="${view === 'cards'}" class="${view === 'cards' ? 'on' : ''}">Properties</button><button data-hv="numbers" aria-pressed="${view === 'numbers'}" class="${view === 'numbers' ? 'on' : ''}">Portfolio numbers</button></div>` : ''}
     ${view === 'numbers' ? pf : ''}
     ${view === 'numbers' ? '' : `${props.length > 4 ? `<label class="search">${ic('search', 's')}<input id="q" type="search" placeholder="Search address or postcode" aria-label="Search properties"></label>` : ''}
@@ -873,10 +898,13 @@ async function tabOverview(P, el) {
   if (after && P.works.length && !P.p.contractor) go('builders', '', 'Choose a builder (add quotes in Builders)', '', 'hard-hat');
   if (after && !P.p.worksStart) go('edit', '', 'Set the works start date for the programme', '', 'calendar-plus');
   const openSnags = after ? (await db.byProp('snags', P.p.id).catch(() => [])).filter(x => x.status === 'open').length : 0;
-  if (tabShown(P.p, 'let')) for (const [tone, m] of tenancyChecks(P)) go('let', '', m, tone === 'bad' ? 'bad' : '', 'door-open');
+  const od = []; // overdue: these go first, and are never behind "Show all"
+  if (tabShown(P.p, 'let')) for (const [tone, m, late] of tenancyChecks(P)) { go('let', '', m, tone === 'bad' ? 'bad' : '', 'door-open'); if (late) od.push(next.pop()); }
   { const u = openDefects(P).filter(d => d.sev === 3).length; if (u) go('defects', u, `urgent defect${u > 1 ? 's' : ''} logged`, 'bad'); }
   if (openSnags) go('snags', openSnags, `open snag${openSnags > 1 ? 's' : ''}`, 'bad');
-  { const od = overdueCerts(P); if (od.length) go('checks', od.length, `certificate${od.length > 1 ? 's' : ''} overdue: ${od.map(c => c.label.replace(/ \(.*/, '')).join(', ')}`, 'bad'); }
+  { const oc = overdueCerts(P); if (oc.length) { go('checks/certs', oc.length, `certificate${oc.length > 1 ? 's' : ''} overdue: ${oc.map(certName).join(', ')}`, 'bad'); od.push(next.pop()); } }
+  { const none = noCerts(P.p); if (none) { go('checks/certs', '', none, 'bad', 'triangle-alert'); od.push(next.pop()); } }
+  next.unshift(...od); const shown = Math.max(od.length, next.length > 6 ? 5 : 6);
   const cover = P.photos.find(p => p.stage === 'viewing' && P.rooms.find(r => r.id === p.roomId)?.type === 'external') || P.photos.find(p => p.stage === 'viewing' && p.roomId) || P.photos.find(p => p.roomId && p.thumb);
   const promptsTot = P.rooms.reduce((s, r) => s + (ROOM_TYPES[r.type]?.prompts || []).length, 0);
   const up = calEvents(P, prefs).filter(e => e.date >= today());
@@ -897,7 +925,7 @@ async function tabOverview(P, el) {
     <h2>${esc(P.p.address)}</h2>
     <p>${[esc(P.p.postcode || ''), P.p.price ? gbp(P.p.price) : '', `${P.rooms.length} rooms`, `${P.photos.length} photos`].filter(Boolean).join(' · ')}</p></div></div>
   <h3 class="first">Still to do</h3>
-  ${next.length ? `<div class="todo-list" id="todo">${next.slice(0, next.length > 6 ? 5 : 6).join('')}${next.length > 6 ? `<button class="todo-row more" id="todoall"><span>Show all ${next.length}</span>${ic('chevron-down')}</button>` : ''}</div>` : `<div class="allgood">${ic('circle-check')}All the basics are captured.</div>`}
+  ${next.length ? `<div class="todo-list" id="todo">${next.slice(0, shown).join('')}${next.length > shown ? `<button class="todo-row more" id="todoall"><span>Show all ${next.length}</span>${ic('chevron-down')}</button>` : ''}</div>` : `<div class="allgood">${ic('circle-check')}All the basics are captured.</div>`}
   <div class="tiles two">${shortcuts.map(([k, l, sub, i, g]) => `<a class="tile t-${g}" href="#/p/${P.p.id}/${k}"><span class="tile-ic" aria-hidden="true">${ic(i)}</span><b>${l}</b><small>${sub}</small></a>`).join('')}</div>
   <div class="stats">
     <div class="stat ${budget ? (t.total > budget ? 'bad' : 'good') : ''}"><span>${gbp(t.total)}</span>works estimate${budget ? `<br><small>${gbp(Math.abs(t.total - budget))} ${t.total > budget ? 'over' : 'under'} the ${gbp(budget)} budget</small>` : ''}</div>
@@ -919,7 +947,7 @@ async function tabOverview(P, el) {
   <h3>Notes on the day</h3><div id="ovoice"></div>
   <label class="form"><textarea id="qn" rows="4" aria-label="Quick notes" placeholder="Anything you notice: smells, neighbours, agent comments...">${esc(P.p.quickNotes || '')}</textarea></label>`;
   mountVoice(P, document.getElementById('ovoice'), null);
-  const ta = document.getElementById('todoall'); if (ta) ta.onclick = () => { document.getElementById('todo').innerHTML = next.join(''); document.querySelectorAll('#todo a')[5]?.focus(); };
+  const ta = document.getElementById('todoall'); if (ta) ta.onclick = () => { document.getElementById('todo').innerHTML = next.join(''); document.querySelectorAll('#todo a')[shown]?.focus(); };
   const ics = document.getElementById('ics'); if (ics) ics.onclick = () => exportCalendar(P, calEvents(P, prefs).filter(e => e.date >= today()));
   const qn = document.getElementById('qn');
   qn.onchange = async () => { P.p.quickNotes = qn.value; await saveProp(P, ['quickNotes']); toast('Saved'); };
@@ -1107,22 +1135,22 @@ async function renderRoom(P, rid) {
 }
 
 // Delete a room with its own photos and planned works. What also belongs to something else is kept under Whole house: photos of
-// receipts, snags, defects and utilities, voice notes, and works that are quoted, done, priced by a builder or tied to a receipt or defect.
+// receipts, snags, defects, utilities and locked inventories, voice notes, and works that are quoted, done, priced by a builder or tied to a receipt or defect.
 async function deleteRoom(P, r) {
   const pid = P.p.id, here = x => x.roomId === r.id, many = (n, w) => `${n} ${w}${n === 1 ? '' : 's'}`;
   const [p, photos, works, receipts, snags, voice] = await Promise.all([db.get('properties', pid), ...['photos', 'works', 'receipts', 'snags', 'voice'].map(s => db.byProp(s, pid))]);
   const defects = p.defects || [], builders = p.builders || [], linked = new Set([...receipts, ...snags, ...defects].map(x => x.photoId).filter(Boolean));
-  const keepPh = x => x.stage === 'receipt' || x.snagId || x.defectId || x.utilityId || linked.has(x.id);
+  const keepPh = x => x.stage === 'receipt' || x.snagId || x.defectId || x.utilityId || linked.has(x.id) || photoHeld({ ...P, p, photos }, x.id);
   const keepW = w => ['quoted', 'done'].includes(w.status) || builders.some(b => lineUsed(b.lines?.[w.id]) || num(b.quote?.[r.id]) > 0) || receipts.some(x => x.workId === w.id) || defects.some(d => d.id === w.defectId || d.workId === w.id || (d.workIds || []).includes(w.id));
   const ph = photos.filter(here), ws = works.filter(here), gonePh = ph.filter(x => !keepPh(x)), goneW = ws.filter(w => !keepW(w)), keptW = ws.filter(keepW), keptPh = ph.filter(keepPh), notes = voice.filter(here);
   const goes = [gonePh.length && many(gonePh.length, 'photo'), goneW.length && many(goneW.length, 'planned works item')].filter(Boolean).join(' and ');
-  const stays = [keptW.length && `${many(keptW.length, 'works item')} (quoted, done, priced, or for a receipt or defect)`, keptPh.length && `${many(keptPh.length, 'photo')} of receipts, snags, defects or utilities`, notes.length && many(notes.length, 'voice note')].filter(Boolean);
+  const stays = [keptW.length && `${many(keptW.length, 'works item')} (quoted, done, priced, or for a receipt or defect)`, keptPh.length && `${many(keptPh.length, 'photo')} of receipts, snags, defects, utilities or a locked inventory`, notes.length && many(notes.length, 'voice note')].filter(Boolean);
   if (!confirm(`Delete ${r.name}${goes ? ` with its ${goes}` : ''}?${stays.length ? `\n\nKept under Whole house: ${stays.join('; ')}.` : ''}`)) return;
   // Safari can lose a Blob read from IndexedDB once its record is deleted: copy the files into memory first
   for (const x of gonePh) for (const k of ['blob', 'thumb']) if (x[k] instanceof Blob) { try { x[k] = new Blob([await x[k].arrayBuffer()], { type: x[k].type }); } catch {} }
   const moved = [...[['photos', keptPh], ['receipts', receipts.filter(here)], ['snags', snags.filter(here)], ['voice', notes]].flatMap(([s, l]) => l.map(x => [s, x, { ...x, roomId: null }])),
     ...keptW.map(w => ['works', w, { ...w, roomId: null, desc: `${w.desc} (${r.name})`, ...(w.qtyMode === 'auto' ? { qty: Math.round(workQty(w, r) * 100) / 100, qtyMode: 'manual' } : {}) }])]; // no room to measure it from now
-  const p2 = structuredClone(p);
+  const p2 = structuredClone(p); if (lockAt(p2.inv) && !p2.inv.lock) p2.inv.lock = lockOf({ ...P, p: p2, photos }); // the locked check-in keeps the room
   for (const d of p2.defects || []) if (here(d)) d.roomId = null;
   for (const b of p2.builders || []) roomPriceToHouse({ ...P, p, works }, b, r, keptW);
   moved.push(['properties', p, p2]);
@@ -1563,7 +1591,7 @@ async function tabUtilities(P, el) {
       ${u.location ? '' : `<div class="btnrow"><button type="button" class="btn small" data-uset="Not present">Not present</button><button type="button" class="btn small" data-uset="Couldn't find it">Couldn't find it</button></div>`}
       ${t.meter ? `<div class="row3"><label>Serial no.<input data-f="serial" value="${esc(u.serial || '')}"></label><label>Reading<input data-f="reading" inputmode="decimal" value="${esc(u.reading || '')}"></label><label>Date<input type="date" data-f="readingDate" value="${esc(u.readingDate || '')}"></label></div>` : ''}
       ${t.meter ? `<div class="row2"><label>${t.key === 'elecmeter' ? 'MPAN' : t.key === 'gasmeter' ? 'MPRN' : 'Account no.'}<input data-f="supplyNo" value="${esc(u.supplyNo || '')}"></label><label>Supplier<input data-f="supplier" value="${esc(u.supplier || '')}"></label></div>
-      <div class="mhist"><b>Reading history</b>${(u.readings || []).length ? `<table class="wt"><tbody>${u.readings.map((x, i) => `<tr><td>${esc(x.label)}</td><td>${dmy(x.date)}</td><td class="n">${esc(x.reading)}</td><td><button type="button" class="icon-btn" data-mdel="${i}" aria-label="Delete reading">${ic('trash-2', 's')}</button></td></tr>`).join('')}</tbody></table>` : '<p class="hint">Keep each reading: on completion, while empty, at check-in and at check-out.</p>'}
+      <div class="mhist"><b>Reading history</b>${(u.readings || []).length ? `<table class="wt"><tbody>${u.readings.map((x, i) => `<tr><td>${esc(x.label)}${x.past ? '<br><small class="muted">past tenancy</small>' : ''}</td><td>${dmy(x.date)}</td><td class="n">${esc(x.reading)}</td><td><button type="button" class="icon-btn" data-mdel="${i}" aria-label="Delete reading">${ic('trash-2', 's')}</button></td></tr>`).join('')}</tbody></table>` : '<p class="hint">Keep each reading: on completion, while empty, at check-in and at check-out.</p>'}
       <div class="row3"><select class="mlabel" aria-label="Which reading">${['Completion', 'While empty', 'Check-in', 'Check-out', 'Other'].map(l => `<option>${l}</option>`).join('')}</select><input class="mval" inputmode="decimal" placeholder="Reading" aria-label="Reading"><input class="mdate" type="date" value="${today()}" aria-label="Date"></div>
       <button type="button" class="btn small" data-madd="${t.key}">${ic('plus', 's')} Add to history</button></div>` : ''}
       ${t.key === 'boiler' ? `<div class="row2"><label>Make / model<input data-f="model" value="${esc(u.model || '')}"></label><label>Age / year<input data-f="age" value="${esc(u.age || '')}"></label></div>` : ''}
@@ -1633,7 +1661,7 @@ async function tabChecks(P, el) {
     return `<div class="chk ${c.s || ''}" data-k="${esc(k)}"><span>${esc(it)}</span><div class="tri" role="group" aria-label="${esc(it)}">${[['ok', ic('check'), 'Fine'], ['issue', ic('triangle-alert'), 'Issue'], ['na', '<b>N/A</b>', 'Not applicable']].map(([s, l, a]) => `<button data-s="${s}" class="${c.s === s ? 'on' : ''}" aria-label="${a}" aria-pressed="${c.s === s}">${l}</button>`).join('')}</div>
     ${c.s === 'issue' || c.note ? `<input class="cnote" placeholder="What did you see?" aria-label="Note: ${esc(it)}" value="${esc(c.note || '')}">` : ''}
     ${c.s === 'issue' && CHECK_WORKS[k] ? cwHtml(P, k, rates) : ''}</div>`; }).join('')}` : ''; }).join('')}
-  <h3>Compliance (after purchase)</h3>
+  <h3 id="certs">${P.p.status === 'let' ? 'Certificates and compliance' : 'Compliance (after purchase)'}</h3>
   ${COMPLIANCE.map(c => { const v = comp[c.key] || {}; const dd = certDue(c, v); return `<div class="chk comp ${v.s || ''}" data-c="${c.key}"><span>${esc(c.label)}</span>
     <div class="row2"><select data-f="s" aria-label="Status">${[['', 'To do'], ['done', 'Done'], ['na', 'N/A']].map(([s, l]) => `<option value="${s}" ${(v.s || '') === s ? 'selected' : ''}>${l}</option>`).join('')}</select>
     <label class="cdate"><small>${c.months ? 'Issue date (on the certificate)' : 'Date done'}</small><input type="date" data-f="date" value="${esc(v.date || '')}"></label></div>
@@ -1849,15 +1877,16 @@ function openViewer(P, p, fromEl, dir = 0) {
     const list = viewerList(P), at = list.findIndex(x => x.id === p.id);
     const shotHtml = () => { const rm = P.rooms.find(x => x.id === p.roomId), pr = ROOM_TYPES[rm?.type]?.prompts || []; if (!rm || !pr.length) return '';
         const miss = new Set(missingPrompts(rm, P.photos, p.stage));
-        return `<label>Shot<select id="shotp"><option value="">Extra (no shot)</option>${pr.map(x => `<option value="${esc(x)}" ${p.prompt === x ? 'selected' : ''}>${esc(x)}${miss.has(x) ? ' (missing)' : ''}</option>`).join('')}${p.prompt && !pr.includes(p.prompt) ? `<option selected value="${esc(p.prompt)}">${esc(p.prompt)}</option>` : ''}</select></label>`; };
+        return `<label>Shot<select id="shotp" ${off}><option value="">Extra (no shot)</option>${pr.map(x => `<option value="${esc(x)}" ${p.prompt === x ? 'selected' : ''}>${esc(x)}${miss.has(x) ? ' (missing)' : ''}</option>`).join('')}${p.prompt && !pr.includes(p.prompt) ? `<option selected value="${esc(p.prompt)}">${esc(p.prompt)}</option>` : ''}</select></label>`; };
+    const held = photoHeld(P, p.id), off = held ? 'disabled' : '';
     const m = modal(`<div class="vwrap"><img class="full" src="${photoUrl(p, true)}" alt="" draggable="false">${list.length > 1 ? `<span class="vcount">${at + 1} / ${list.length}</span>` : ''}</div>${list.length > 1 ? '<p class="hint vhint">Swipe the photo for the next one.</p>' : ''}<div class="form">
-      <label>Caption<input id="cap" value="${esc(p.caption)}"></label>
-      ${P.rooms.length && !['plan', 'receipt'].includes(p.stage) ? `<label>Room<select id="phmove">${P.rooms.some(r => r.id === p.roomId) ? '' : '<option value="">No room</option>'}${P.rooms.map(r => `<option value="${r.id}" ${r.id === p.roomId ? 'selected' : ''}>${esc(r.name)}</option>`).join('')}</select></label><p class="hint" id="moved" role="status"></p>` : ''}
+      <label>Caption<input id="cap" value="${esc(p.caption)}" ${off}></label>
+      ${P.rooms.length && !['plan', 'receipt'].includes(p.stage) ? `<label>Room<select id="phmove" ${off}>${P.rooms.some(r => r.id === p.roomId) ? '' : '<option value="">No room</option>'}${P.rooms.map(r => `<option value="${r.id}" ${r.id === p.roomId ? 'selected' : ''}>${esc(r.name)}</option>`).join('')}</select></label><p class="hint" id="moved" role="status"></p>` : ''}
       <div id="shotbox">${shotHtml()}</div>
-      <label>Stage<select id="stg">${(o => STAGES.map(o).join('') + `<optgroup label="Other uses">${[['checkout', 'Check-out'], ['utility', 'Utility'], ['plan', 'Plan'], ['receipt', 'Receipt']].map(o).join('')}</optgroup>`)(([k, l]) => `<option value="${k}" ${p.stage === k ? 'selected' : ''}>${l}</option>`)}</select></label>
-      <p class="muted">${dmy(p.created)}</p>
+      <label>Stage<select id="stg" ${off}>${(o => STAGES.map(o).join('') + `<optgroup label="Other uses">${[['checkout', 'Check-out'], ['utility', 'Utility'], ['plan', 'Plan'], ['receipt', 'Receipt']].map(o).join('')}</optgroup>`)(([k, l]) => `<option value="${k}" ${p.stage === k ? 'selected' : ''}>${l}</option>`)}</select></label>
+      <p class="muted">${photoWhen(p)}</p>
       ${p.stage === 'plan' ? `<button class="btn tint block" id="aiplan">${ic('sparkles')} Read rooms from this plan</button>` : p.roomId && P.rooms.some(r => r.id === p.roomId) ? `<button class="btn tint block" id="aione">${ic('sparkles')} Suggest notes and works from this photo</button>` : ''}
-      <div class="btnrow grow"><button class="btn" id="mkup">${ic('pencil')} Mark up</button><button class="btn" id="share">${ic('share')} Share</button></div><div class="dangerzone"><button class="btn danger" id="pdel">${ic('trash-2')} Delete photo</button></div></div>`, true);
+      <div class="btnrow grow"><button class="btn" id="mkup">${ic('pencil')} Mark up</button><button class="btn" id="share">${ic('share')} Share</button></div>${held ? `<p class="hint" id="pheld">This photo is part of ${esc(held)}, so it can't be deleted or relabelled. Marking it up saves a separate copy.</p>` : `<div class="dangerzone"><button class="btn danger" id="pdel">${ic('trash-2')} Delete photo</button></div>`}</div>`, true);
     if (dir) { m.classList.add('noanim'); m.querySelector('img.full').animate?.([{ transform: `translateX(${dir * 60}px)`, opacity: .2 }, { transform: 'none', opacity: 1 }], { duration: reduceMotion() ? 0 : 220, easing: 'cubic-bezier(.2, .8, .2, 1)' }); }
     else expandFrom(fromEl, m);
     swipeViewer(m, list, at, next => { const nm = openViewer(P, list[next], null, next > at ? 1 : -1); m.remove(); if (changed) { changed = false; render(); } return nm; });
@@ -1879,7 +1908,7 @@ function openViewer(P, p, fromEl, dir = 0) {
       p.roomId = r.id; changed = true; mv.querySelector('option[value=""]')?.remove();
       await saveRec('photos', p); m.querySelector('#shotbox').innerHTML = shotHtml(); bindShot(); m.querySelector('#moved').textContent = `Moved to ${r.name}`;
     };
-    m.querySelector('#pdel').onclick = async () => { m.remove(); await delUndo('photos', p, 'Photo'); };
+    const del = m.querySelector('#pdel'); if (del) del.onclick = async () => { m.remove(); if (await heldNow(P.p.id, p.id)) { toast('Not deleted: this photo is now part of a locked record'); return render(); } await delUndo('photos', p, 'Photo'); };
     m.querySelector('#share').onclick = async () => {
       const file = new File([p.blob], `photo-${p.id}.jpg`, { type: 'image/jpeg' });
       if (navigator.canShare?.({ files: [file] })) await navigator.share({ files: [file] }).catch(() => {});
@@ -2006,7 +2035,7 @@ async function tabReport(P, el) {
     ${rc('builder', 'hard-hat', 'Builder pack', 'Rooms and sizes, floor plans, schedule of works <i>without prices</i>, utility locations and before photos. For getting quotes.')}
     ${rc('owner', 'clipboard-check', 'Owner report', 'Everything, with costs, contingency, budget check, checklist issues and compliance.')}
     ${rc('inventory', 'list-checks', 'Tenancy inventory', 'Schedule of condition for check-in: condition and cleanliness per item, After photos, meter readings, keys, certificates and sign-off. Fill it in on the Inventory tab.')}
-    ${P.p.inv?.lockedAt ? rc('checkout', 'list-checks', 'Check-out report', 'Each item at check-out against the locked check-in record, with photos, readings and proposed deductions.') : ''}
+    ${lockAt(P.p.inv) ? rc('checkout', 'list-checks', 'Check-out report', 'Each item at check-out against the locked check-in, with photos, readings and proposed deductions.') : ''}
     ${rc('plan', 'map', 'Measured floor plan', 'Each floor drawn to scale with real room shapes, doors and windows, plus room sizes, floor areas and a door and window schedule. For lenders, valuers, agents and builders.')}
     ${rc('refi', 'pound-sterling', 'Refinance pack', 'For the valuer, lender and broker: what was bought and spent, rooms and floor area, certificates, rent and comparables, before and after photos, receipts.')}
     ${rc('after', 'images', 'Before and after', 'Side-by-side photos room by room, for the refinance valuer, the lender or your records.')}
@@ -2058,7 +2087,7 @@ function openingsHtml(P) {
 // who a PDF is from: only what has been typed in Settings
 const brandHtml = prefs => prefs.company ? `<div class="brand"><i>P</i>${esc(prefs.company).toUpperCase()}</div>` : '';
 const footWho = (prefs, by) => [prefs.company, by, prefs.contact].filter(Boolean).map(x => esc(x) + ' · ').join('');
-async function renderPrint(P, mode) {
+async function renderPrint(P, mode, arg) {
   const rates = await getRates(), prefs = await getPrefs();
   const prices = mode === 'owner';
   const t = worksTotals(P, prefs);
@@ -2066,8 +2095,12 @@ async function renderPrint(P, mode) {
   const gia = P.rooms.filter(r => r.floor !== 'External').reduce((s, r) => s + dims(r).floor, 0);
   if (mode === 'sow') return renderSow(P, rates, prefs);
   if (mode === 'snags') return renderSnagsPrint(P, prefs);
-  if (mode === 'inventory') return renderInventory(P, prefs);
-  if (mode === 'checkout') return renderCheckout(P, prefs);
+  if (['inventory', 'checkout'].includes(mode)) {
+    const x = arg && pastTen(P).find(t => t.id === arg), draw = mode === 'inventory' ? renderInventory : renderCheckout;
+    if (arg && !x) { location.replace(`#/p/${P.p.id}/let`); return; }
+    return x ? draw(pastP(P, x), { ...prefs, ...x.snap?.who }) : draw(P, prefs);
+  }
+  if (mode === 'repair') return renderRepair(P, prefs, arg);
   if (mode === 'refi') return renderRefi(P, prefs);
   if (mode === 'contract') return renderContractPrint(P, prefs);
   const title = { builder: 'Builder pack: schedule of works for pricing', owner: 'Property survey and works report', after: 'Before and after', plan: 'Measured floor plan' }[mode];
@@ -2177,6 +2210,23 @@ function epcNote(v, P) {
   return out.length ? `<p class="cert-due">${out.join('<br>')}</p>` : '';
 }
 const certDueTxt = d => !d ? '' : d.over ? `Overdue: was due ${dmy(d.due)}` : `Due ${dmy(d.due)}`;
+const certName = c => c.label.replace(/ \(.*/, '');
+// a let property with nothing at all recorded for a certificate every let needs (N/A counts as recorded)
+const LET_CERTS = [['gsc', 'gas safety'], ['eicr', 'EICR'], ['epc', 'EPC']];
+function noCerts(p) {
+  const none = p.status === 'let' ? LET_CERTS.filter(([k]) => { const v = (p.compliance || {})[k]; return !v || !(v.s || v.date || v.expiry || v.ref || v.rating); }).map(x => x[1]) : [];
+  return none.length ? `No ${none.join(', ').replace(/, ([^,]*)$/, ' or $1')} record` : '';
+}
+// What a property has due, for the one list on Home: { to: the tab that fixes it, over, due, what, sub }
+function dueOf(p) {
+  const comp = p.compliance || {}, dep = depositCheck(p.tenancy || {}), none = noCerts(p), out = [];
+  if (dep) out.push({ to: 'let', over: dep.tone === 'bad', due: dep.due, what: dep.what, sub: dep.sub });
+  for (const c of COMPLIANCE) { const v = comp[c.key], dd = certDue(c, v);
+    if (dd && (dd.over || dd.soon)) out.push({ to: 'checks/certs', over: dd.over, due: dd.due, what: certName(c), sub: certDueTxt(dd) });
+    else if (!dd && p.status === 'let' && v?.s === 'done' && LET_CERTS.some(x => x[0] === c.key)) out.push({ to: 'checks/certs', over: false, due: '9998', what: certName(c), sub: 'Marked done with no issue date, so the app can\'t tell when it runs out' }); }
+  if (none) out.push({ to: 'checks/certs', over: true, due: '9999', what: none, sub: 'Let, with nothing recorded. Add the issue date, or mark it N/A' });
+  return out;
+}
 function overdueCerts(P) { return COMPLIANCE.filter(c => certDue(c, (P.p.compliance || {})[c.key])?.over); }
 
 // ---------- reminders: dated events exported to the phone's calendar ----------
@@ -2317,36 +2367,98 @@ async function renderRefi(P, prefs) {
   };
 }
 
+// ---------- the locked check-in, and past tenancies ----------
+// Locking puts a copy of the check-in in inv.lock: { at, date, rooms: [{ id, name, sizes, items }], photos: [{ id, caption, dates }] }. Nothing changes that
+// copy afterwards, here or by a merge from another phone. Corrections go in inv.corr, each with its time, and are shown on top of it:
+// { id, at, roomId, itemId, item, f: c | cl | n | item | date, from, to }. Inventories locked before v44 have only lockedAt: theirs is worked out.
+const lockAt = inv => inv?.lock?.at || inv?.lockedAt || '';
+const keepOf = (o, ks) => Object.fromEntries(ks.filter(k => o[k] !== undefined).map(k => [k, structuredClone(o[k])]));
+const roomMeta = r => keepOf(r, ['id', 'name', 'type', 'floor', 'length', 'width', 'height', 'areaOverride']), photoMeta = p => keepOf(p, ['id', 'roomId', 'stage', 'prompt', 'caption', 'created', 'taken', 'takenSrc', 'markedFrom']);
+function mkLock(P, at, had = () => true) {
+  const inv = P.p.inv;
+  return { at, date: inv.date || '', rooms: P.rooms.filter(x => inv.rooms?.[x.id]).map(x => ({ ...roomMeta(x), items: structuredClone(inv.rooms[x.id]) })), photos: tenPhotos(P, 'after').filter(had).map(photoMeta) };
+}
+const lockOf = P => !lockAt(P.p.inv) ? null : P.p.inv.lock || mkLock(P, P.p.inv.lockedAt, p => p.created <= P.p.inv.lockedAt);
+const corrOf = inv => (inv?.corr || []).filter(x => x?.id).sort((a, b) => String(a.at).localeCompare(String(b.at)));
+// a locked room's items with the corrections made, then any items added since
+function nowItems(inv, room) {
+  const C = corrOf(inv), list = [...(room.items || []), ...C.filter(x => x.f === 'item' && x.roomId === room.id).map(x => ({ id: x.itemId, name: x.to }))].map(x => ({ ...x }));
+  for (const x of C) if (['c', 'cl', 'n'].includes(x.f)) { const it = list.find(y => y.id === x.itemId); if (it) { it[x.f] = x.to; it.fixed = x.at; } }
+  return list;
+}
+const nowDate = (inv, L) => corrOf(inv).filter(x => x.f === 'date').pop()?.to ?? (L || inv).date;
+// The last tenancy's photos and readings stay out of the next one. invFrom: when the last one was ended here; readings are marked past.
+// For one ended before v44 all there is to go on is its end date: that day's check-out was still theirs.
+const oldEnd = P => pastTen(P).filter(x => !x.snap).map(x => x.endedAt || '').sort().pop() || '';
+const sinceOld = (P, day, isOut) => { const e = oldEnd(P); return !e || day > e || day === e && !isOut; };
+const tenPhotos = (P, stage) => P.photos.filter(p => p.stage === stage && p.roomId && !(stage === 'after' && p.defectId) && p.created > (P.p.invFrom || '') && sinceOld(P, p.created.slice(0, 10), stage === 'checkout'));
+const tenReadings = (P, u) => (u.readings || []).filter(x => !x.past && sinceOld(P, x.date || '', x.label === 'Check-out'));
+const lateOf = (P, L) => { const had = new Set(L.photos.map(x => x.id)); return tenPhotos(P, 'after').filter(p => !had.has(p.id)); };
+// Why a photo can't be deleted or relabelled: it belongs to a locked check-in, or to a past tenancy's record. '' = it can
+function photoHeld(P, id) {
+  if (lockOf(P)?.photos.some(x => x.id === id)) return 'the locked check-in record';
+  const t = pastTen(P).find(x => [...(x.snap?.photos || []), ...(x.inv?.lock?.photos || [])].some(y => y.id === id));
+  return t ? `the record of a past tenancy (${t.tenants || 'tenant'}, ended ${dmy(t.endedAt)})` : '';
+}
+const heldNow = async (pid, id) => { const F = await loadProp(pid); return F ? photoHeld(F, id) : ''; }; // the screen may be older than the lock
+// Everything a past tenancy's papers print that isn't in the tenancy or the inventory. It lives in pastTen, so it goes with Delete record
+function tenSnap(P, prefs) {
+  const L = lockOf(P), had = L ? L.photos : [], ids = new Set(had.map(x => x.id));
+  return { address: P.p.address || '', postcode: P.p.postcode || '', who: keepOf(prefs, ['company', 'preparer', 'contact']), rooms: P.rooms.map(roomMeta),
+    photos: [...had, ...[...tenPhotos(P, 'after'), ...tenPhotos(P, 'checkout')].filter(p => !ids.has(p.id)).map(photoMeta)],
+    utils: P.utils.map(u => ({ ...keepOf(u, ['id', 'type', 'roomId', 'location', 'serial', 'supplyNo']), readings: structuredClone(tenReadings(P, u)) })),
+    compliance: Object.fromEntries(Object.entries(P.p.compliance || {}).filter(([, v]) => v?.date).map(([k, v]) => [k, { date: v.date }])) };
+}
+const hasInv = x => !!lockAt(x.inv) || Object.values(x.inv?.rooms || {}).some(l => l.some(invRecorded));
+const hasOut = x => !!lockAt(x.inv) && !!(x.inv.out?.date || Object.keys(x.inv.out?.items || {}).length || x.snap?.photos?.some(p => p.stage === 'checkout'));
+// The property as it was for a past tenancy, for the same print views. Ended before v44: the items are there, the photos and readings weren't kept
+function pastP(P, x) {
+  const s = x.snap, live = new Map(P.photos.map(p => [p.id, p])), inv = x.inv || {}, gone = s ? [] : Object.keys(inv.rooms || {}).filter(id => !P.rooms.some(r => r.id === id)).map(id => ({ id, name: 'Room since deleted' }));
+  return { past: x, works: [], rooms: s?.rooms || [...P.rooms, ...gone], utils: s?.utils || [], photos: (s?.photos || inv.lock?.photos || []).map(m => ({ blob: live.get(m.id)?.blob, thumb: live.get(m.id)?.thumb, ...m })),
+    p: { id: P.p.id, address: s?.address ?? P.p.address, postcode: s?.postcode ?? P.p.postcode, tenancy: x, inv, compliance: s?.compliance || {} } };
+}
+const pastNote = P => !P.past ? '' : `<p class="small" id="pastnote"><b>Past tenancy, ended ${dmy(P.past.endedAt)}.</b> ${P.past.snap ? 'Printed from the record kept when it was ended.' : 'It was ended before version 44 of the app, so its photographs, meter readings and certificate dates were not kept with it. The items are as recorded.'}</p>`;
+const invBack = P => `<a class="btn small" href="#/p/${P.p.id}/${P.past ? 'let' : 'report'}">${ic('chevron-left', 's')} Back</a>`;
+
 async function renderInventory(P, prefs) {
-  const comp = P.p.compliance || {}, inv = P.p.inv || {}, tn = P.p.tenancy || {};
-  const invDate = inv.date || today();
+  const comp = P.p.compliance || {}, inv = P.p.inv || {}, tn = P.p.tenancy || {}, docs = tn.docs || {}, L = lockOf(P), at = lockAt(inv);
+  const rooms = L ? L.rooms : P.rooms.map(r => ({ ...r, items: inv.rooms?.[r.id] || invEls(r).map(n => ({ name: n })) })), roomName = id => (rooms.find(r => r.id === id) || P.rooms.find(r => r.id === id))?.name || '';
+  const live = new Map(P.photos.map(p => [p.id, p])), shots = L ? L.photos.map(m => ({ ...live.get(m.id), ...m })) : tenPhotos(P, 'after').filter(p => rooms.some(r => r.id === p.roomId)), late = L ? lateOf(P, L) : [], C = L ? corrOf(inv) : [];
+  const invDate = (L || inv).date, dateTxt = invDate ? dmy(invDate) : P.past ? 'date not recorded' : dmy(today());
+  const given = (k, l, date = '') => `<tr><td>${l}</td><td>${date}</td><td class="${docs[k] ? '' : 'blank'}">${docs[k] ? 'Yes' : ''}</td></tr>`; // what isn't ticked stays blank, to fill in by hand
+  // a locked entry prints as it was locked, with what it was corrected to under it
+  const cell = (it, f) => `<td>${esc(it[f] || '')}${C.filter(x => x.itemId === it.id && x.f === f).map(x => `<br><small>Corrected ${dmy(x.at)}: ${esc(x.to || 'blank')}</small>`).join('')}</td>`;
   const meters = UTILITY_TYPES.filter(t => t.meter);
   const body = `
-  <p class="small">This inventory and schedule of condition records the property at the start of the tenancy. Please check it, note anything you disagree with in the comments column, and sign the last page within 7 days of moving in. Unless noted, items are clean and in good working order. Photographs are dated and form part of this record.</p>
+  ${pastNote(P)}
+  <p class="small">This inventory and schedule of condition records the property at the start of the tenancy. Please check it, note anything you disagree with in the comments column, and sign the agreement within 7 days of moving in. Unless noted, items are clean and in good working order. Photographs form part of this record. A date marked “taken” comes from the photo file; any other is the date the photo was added.</p>
   <p class="small"><b>Condition terms:</b> New: unused. Good: clean, no marks or damage. Fair: minor marks or wear. Poor: worn, damaged or needs attention.</p>
-  <div class="pstats"><div><b>${dmy(invDate)}</b>check-in${inv.lockedAt ? `<br><small>record locked ${dmy(inv.lockedAt)}</small>` : ''}</div><div><b>${P.rooms.length}</b>areas</div><div><b>${P.photos.filter(p => p.stage === 'after').length}</b>completion photos</div></div>
+  <div class="pstats"><div><b>${dateTxt}</b>check-in${at ? `<br><small>record locked ${dmy(at)}</small>` : ''}</div><div><b>${rooms.length}</b>areas</div><div><b>${shots.length}</b>photos at check-in${late.length ? `<br><small>${late.length} added since</small>` : ''}</div></div>
+  ${C.length ? `<p class="small"><b>${C.length} correction${C.length === 1 ? ' has' : 's have'} been made since the record was locked.</b> Each is shown under the entry it corrects and listed in the addendum.</p>` : ''}
   <h2>Tenancy</h2><table class="wt inv"><tbody><tr><td>Tenant(s)</td><td class="${tn.tenants ? '' : 'blank'}">${esc(tn.tenants || '')}</td></tr><tr><td>Tenancy start date</td><td class="${tn.start ? '' : 'blank'}">${dmy(tn.start)}</td></tr>${tn.deposit ? `<tr><td>Deposit</td><td>${gbp(num(tn.deposit))}${tn.scheme ? ' protected with ' + esc(tn.scheme) : ''}${tn.depRef ? ', ref ' + esc(tn.depRef) : ''}</td></tr>` : ''}${(w => `<tr><td>Landlord / agent</td><td class="${w ? '' : 'blank'}">${w}</td></tr>`)([prefs.company || prefs.preparer, prefs.contact].filter(Boolean).map(esc).join(' · '))}</tbody></table>
   <h2>Meter readings at check-in</h2>
   <table class="wt"><thead><tr><th>Meter</th><th>Location</th><th>Serial</th><th>Reading</th><th>Date</th></tr></thead><tbody>
-  ${meters.map(t => { const u = P.utils.find(x => x.type === t.key) || {}; const rn = P.rooms.find(r => r.id === u.roomId)?.name; return `<tr><td>${t.label}</td><td>${esc([rn, u.location].filter(Boolean).join(': '))}</td><td>${esc([u.serial, u.supplyNo].filter(Boolean).join(' · '))}</td>${(() => { const ci = (u.readings || []).filter(x => x.label === 'Check-in').pop(); return ci ? `<td>${esc(ci.reading)}</td><td>${dmy(ci.date)}</td>` : '<td class="blank"></td><td class="blank"></td>'; })()}</tr>`; }).join('')}</tbody></table>
+  ${meters.map(t => { const u = P.utils.find(x => x.type === t.key) || {}; const rn = P.rooms.find(r => r.id === u.roomId)?.name; return `<tr><td>${t.label}</td><td>${esc([rn, u.location].filter(Boolean).join(': '))}</td><td>${esc([u.serial, u.supplyNo].filter(Boolean).join(' · '))}</td>${(() => { const ci = tenReadings(P, u).filter(x => x.label === 'Check-in').pop(); return ci ? `<td>${esc(ci.reading)}</td><td>${dmy(ci.date)}</td>` : '<td class="blank"></td><td class="blank"></td>'; })()}</tr>`; }).join('')}</tbody></table>
   <h2>Where things are</h2><table class="wt"><tbody>${UTILITY_TYPES.filter(t => !t.meter).map(t => { const u = P.utils.find(x => x.type === t.key); if (!u?.location) return ''; const rn = P.rooms.find(r => r.id === u.roomId)?.name; return `<tr><td>${t.label}</td><td>${esc([rn, u.location].filter(Boolean).join(': '))}</td></tr>`; }).join('')}</tbody></table>
-  <h2>Keys and fobs handed over</h2><table class="wt"><thead><tr><th>Key</th><th>Number</th></tr></thead><tbody>${['Front door', 'Back door', 'Window keys', 'Other'].map(k => `<tr><td>${k}</td><td class="blank"></td></tr>`).join('')}</tbody></table>
+  <h2>Keys and fobs handed over</h2><table class="wt"><thead><tr><th>Key</th><th>Number</th></tr></thead><tbody>${docs.keys ? '<tr><td>Keys handed over and recorded</td><td>Yes</td></tr>' : ''}${['Front door', 'Back door', 'Window keys', 'Other'].map(k => `<tr><td>${k}</td><td class="blank"></td></tr>`).join('')}</tbody></table>
   <h2>Safety and documents given to the tenant</h2><table class="wt"><thead><tr><th>Item</th><th>Date</th><th>Given</th></tr></thead><tbody>
-  ${[['gsc', 'Gas safety certificate'], ['eicr', 'Electrical installation condition report (EICR)'], ['epc', 'Energy performance certificate (EPC)'], ['h2r', 'How to Rent guide'], ['deposit', 'Deposit protection prescribed information']].map(([k, l]) => `<tr><td>${l}</td><td>${comp[k]?.date ? dmy(comp[k].date) : ''}</td><td class="blank"></td></tr>`).join('')}
-  <tr><td>Smoke alarms tested and working at check-in</td><td></td><td class="blank"></td></tr><tr><td>CO alarm tested and working at check-in</td><td></td><td class="blank"></td></tr></tbody></table>
-  ${P.rooms.map(r => {
-    const use = P.photos.filter(p => p.roomId === r.id && p.stage === 'after');
-    const d = dims(r), items = inv.rooms?.[r.id] || invEls(r).map(n => ({ name: n }));
+  ${[['statement', 'Written statement of tenancy terms'], ['gsc', 'Gas safety certificate'], ['eicr', 'Electrical installation condition report (EICR)'], ['epc', 'Energy performance certificate (EPC)'], ['h2r', 'How to Rent guide'], ['pi', 'Deposit protection prescribed information', 'deposit']].map(([k, l, c = k]) => given(k, l, comp[c]?.date ? dmy(comp[c].date) : '')).join('')}
+  ${docs.alarms ? given('alarms', 'Smoke and CO alarms tested on day one') : given('', 'Smoke alarms tested and working at check-in') + given('', 'CO alarm tested and working at check-in')}</tbody></table>
+  ${rooms.map(r => {
+    const use = withoutMarkedOriginals(shots.filter(p => p.roomId === r.id)), d = dims(r);
     return `<section class="pb inv-room"><h2>${esc(r.name)} <small>${d.has ? sizeTxt(d) : ''}</small></h2>
     <table class="wt inv"><thead><tr><th>Item</th><th>Condition</th><th>Cleanliness</th><th>Notes</th><th>Tenant comments</th></tr></thead><tbody>
-    ${items.map(x => `<tr><td>${esc(x.name)}</td><td>${esc(x.c || '')}</td><td>${esc(x.cl || '')}</td><td>${esc(x.n || '')}</td><td class="blank"></td></tr>`).join('')}
+    ${r.items.map(x => `<tr><td>${esc(x.name)}</td>${cell(x, 'c')}${cell(x, 'cl')}${cell(x, 'n')}<td class="blank"></td></tr>`).join('')}
     <tr><td>Other</td><td></td><td></td><td></td><td class="blank"></td></tr></tbody></table>
-    ${use.length ? `<div class="pgrid">${withoutMarkedOriginals(use).slice(0, 12).map(photoFig).join('')}</div>` : '<p class="small">No photographs for this area.</p>'}</section>`; }).join('')}
+    ${use.length ? `<div class="pgrid">${(L ? use : use.slice(0, 12)).map(photoFig).join('')}</div>` : `<p class="small">${P.past && !P.past.snap && !L?.photos.length ? 'Photographs not kept.' : 'No photographs for this area.'}</p>`}</section>`; }).join('')}
   <section class="pb"><h2>Agreement</h2><p class="small">We agree that this inventory is a fair record of the property and its contents at the start of the tenancy, subject to any comments noted above.</p>
-  <table class="wt sign"><tbody><tr><td>Tenant</td><td class="blank"></td><td>Date</td><td class="blank"></td></tr><tr><td>Tenant</td><td class="blank"></td><td>Date</td><td class="blank"></td></tr><tr><td>For the landlord</td><td class="blank"></td><td>Date</td><td class="blank"></td></tr></tbody></table></section>`;
-  $app.innerHTML = `<div class="noprint printbar"><a class="btn small" href="#/p/${P.p.id}/report">${ic('chevron-left', 's')} Back</a><button class="btn primary small" id="doprint">${ic('download', 's')} Save PDF</button></div>
+  <table class="wt sign"><tbody><tr><td>Tenant</td><td class="blank"></td><td>Date</td><td class="blank"></td></tr><tr><td>Tenant</td><td class="blank"></td><td>Date</td><td class="blank"></td></tr><tr><td>For the landlord</td><td class="blank"></td><td>Date</td><td class="blank"></td></tr></tbody></table></section>
+  ${C.length || late.length ? `<section class="pb" id="invadd"><h2>Addendum: added after the record was locked</h2><p class="small">The record above is as it was locked on ${dmyt(at)}. What follows was added afterwards and was not part of it.</p>
+  ${C.length ? `<h3>Corrections</h3><table class="wt" id="invcorr"><thead><tr><th>Made on</th><th>Area</th><th>What</th><th>Was</th><th>Now</th></tr></thead><tbody>${C.map(x => `<tr><td>${dmyt(x.at)}</td><td>${esc(roomName(x.roomId))}</td>${corrCells(x)}</tr>`).join('')}</tbody></table>` : ''}
+  ${late.length ? `<h3>Photographs added after check-in</h3><div class="pgrid" id="invlate">${withoutMarkedOriginals(late).map(p => photoFig({ ...p, late: p.created > at ? `added after check-in, ${dmy(p.created)}` : 'not in the record when it was locked', caption: [roomName(p.roomId), p.caption || p.prompt].filter(Boolean).join(': ') })).join('')}</div>` : ''}</section>` : ''}`;
+  $app.innerHTML = `<div class="noprint printbar">${invBack(P)}<button class="btn primary small" id="doprint">${ic('download', 's')} Save PDF</button></div>
   <article class="print">
-    <header class="phead">${brandHtml(prefs)}<h1>Inventory and schedule of condition</h1><p class="addr">${esc(P.p.address)}${P.p.postcode ? ', ' + esc(P.p.postcode) : ''}</p><p>Check-in ${dmy(invDate)}</p></header>
+    <header class="phead">${brandHtml(prefs)}<h1>Inventory and schedule of condition</h1><p class="addr">${esc(P.p.address)}${P.p.postcode ? ', ' + esc(P.p.postcode) : ''}</p><p>Check-in ${dateTxt}</p></header>
     ${body}
     <footer class="pfoot">${footWho(prefs)}Inventory · ${esc(P.p.address)}</footer>
   </article>`;
@@ -2357,30 +2469,52 @@ async function renderInventory(P, prefs) {
   };
 }
 
+// One defect on a page, to send to the landlord
+async function renderRepair(P, prefs, id) {
+  const d = (P.p.defects || []).find(x => x.id === id); if (!d) { location.replace(`#/p/${P.p.id}/defects`); return; }
+  const rb = Object.fromEntries(P.rooms.map(r => [r.id, r])), cost = w => workQty(w, rb[w.roomId]) * num(w.rate), ws = defectWorks(P, d), ph = P.photos.find(p => p.id === d.photoId), un = ws.filter(w => !cost(w)).length;
+  $app.innerHTML = `<div class="noprint printbar"><a class="btn small" href="#/p/${P.p.id}/defects">${ic('chevron-left', 's')} Back</a><button class="btn primary small" id="doprint">${ic('download', 's')} Save PDF</button></div>
+  <article class="print repair">
+    <header class="phead">${brandHtml(prefs)}<h1>Repair report</h1><p class="addr">${esc(P.p.address)}${P.p.postcode ? ', ' + esc(P.p.postcode) : ''}</p><p>Prepared ${dmy(today())}${prefs.preparer ? ' by ' + esc(prefs.preparer) : ''}</p></header>
+    <table class="wt"><tbody><tr><td>Logged</td><td>${dmy(d.created)}</td></tr><tr><td>Where</td><td>${esc(rb[d.roomId]?.name || 'Whole house')}</td></tr><tr><td>Part</td><td>${esc(d.element)}</td></tr>
+    <tr><td>What's wrong</td><td>${esc(d.desc)}${d.cause && DAMP_CAUSES[d.cause] ? `<br><small>Likely cause: ${esc(DAMP_CAUSES[d.cause][0])}</small>` : ''}</td></tr><tr><td>Rating</td><td><b>${SEV[d.sev][0]}</b>: ${esc(SEV[d.sev][1])}</td></tr>${d.done ? `<tr><td>Status</td><td>Dealt with ${dmy(d.doneAt)}</td></tr>` : ''}</tbody></table>
+    ${ph ? `<div class="repairph">${photoFig(ph)}</div>` : ''}
+    <h2>Work to put it right</h2>
+    ${ws.length ? `<table class="wt"><thead><tr><th>Work</th><th>Trade</th><th class="n">Estimated cost</th></tr></thead><tbody>${ws.map(w => `<tr><td>${esc(printDesc(w))}${w.status === 'done' ? ' <small>(done)</small>' : ''}</td><td>${esc(w.trade || '')}</td><td class="n">${cost(w) ? gbp(cost(w)) : 'To be priced'}</td></tr>`).join('')}
+    ${ws.length > 1 ? `<tr class="tot"><th>Total${un ? ' so far' : ''}</th><th></th><th class="n">${gbp(ws.reduce((t, w) => t + cost(w), 0))}</th></tr>` : ''}</tbody></table>` : '<p class="small">No work has been listed or priced yet.</p>'}
+    <footer class="pfoot">${footWho(prefs)}Repair report · ${esc(P.p.address)}</footer>
+  </article>`;
+  document.getElementById('doprint').onclick = async () => {
+    await Promise.all([...document.querySelectorAll('.print img')].map(i => i.complete ? 0 : new Promise(r => { i.onload = i.onerror = r; })));
+    const old = document.title; document.title = `${P.p.address} - Repair report`; window.print(); setTimeout(() => { document.title = old; }, 1000);
+  };
+}
 async function renderCheckout(P, prefs) {
   const inv = P.p.inv || { rooms: {} }, out = inv.out || { items: {} }, tn = P.p.tenancy || {};
   const meters = UTILITY_TYPES.filter(t => t.meter);
-  const rd = (u, l) => (u.readings || []).filter(x => x.label === l).pop();
+  const rd = (u, l) => tenReadings(P, u).filter(x => x.label === l).pop(), L = lockOf(P), at = lockAt(inv), inDate = nowDate(inv, L), outPh = tenPhotos(P, 'checkout'), fixes = corrOf(inv).length;
+  const outDate = out.date ? dmy(out.date) : P.past ? 'date not recorded' : dmy(today());
   let total = 0;
-  const rooms = P.rooms.map(r => {
-    const items = inv.rooms?.[r.id] || [], ph = P.photos.filter(p => p.roomId === r.id && p.stage === 'checkout');
+  const rooms = lockRooms(P).map(r => {
+    const items = r.items, ph = outPh.filter(p => p.roomId === r.id);
     const rows = items.map(it => { const o = out.items?.[it.id], worse = outChanged(it, o); total += num(o?.charge);
-      return `<tr class="${worse ? 'worse' : ''}"><td>${esc(it.name)}</td><td>${esc([it.c, it.cl].filter(Boolean).join(', '))}${it.n ? `<br><small>${esc(it.n)}</small>` : ''}</td><td>${o ? esc([o.c, o.cl].filter(Boolean).join(', ')) : 'Not checked'}${o?.n ? `<br><small>${esc(o.n)}</small>` : ''}</td><td class="n">${num(o?.charge) ? gbp(num(o.charge)) : ''}</td></tr>`; }).join('');
-    return `<section class="pb inv-room"><h2>${esc(r.name)}</h2>${items.length ? `<table class="wt inv"><thead><tr><th>Item</th><th>At check-in ${dmy(inv.date)}</th><th>At check-out</th><th class="n">Charge</th></tr></thead><tbody>${rows}</tbody></table>` : '<p class="small">No check-in record for this area.</p>'}
+      return `<tr class="${worse ? 'worse' : ''}"><td>${esc(it.name)}</td><td>${esc([it.c, it.cl].filter(Boolean).join(', '))}${it.n ? `<br><small>${esc(it.n)}</small>` : ''}${it.fixed ? `<br><small>corrected ${dmy(it.fixed)}</small>` : ''}</td><td>${o ? esc([o.c, o.cl].filter(Boolean).join(', ')) : 'Not checked'}${o?.n ? `<br><small>${esc(o.n)}</small>` : ''}</td><td class="n">${num(o?.charge) ? gbp(num(o.charge)) : ''}</td></tr>`; }).join('');
+    return `<section class="pb inv-room"><h2>${esc(r.name)}</h2>${items.length ? `<table class="wt inv"><thead><tr><th>Item</th><th>At check-in ${dmy(inDate)}</th><th>At check-out</th><th class="n">Charge</th></tr></thead><tbody>${rows}</tbody></table>` : '<p class="small">No check-in record for this area.</p>'}
     ${ph.length ? `<div class="pgrid">${withoutMarkedOriginals(ph).slice(0, 12).map(photoFig).join('')}</div>` : ''}</section>`;
   }).join('');
   const body = `
-  <div class="pstats"><div><b>${dmy(inv.date)}</b>check-in${inv.lockedAt ? `<br><small>locked ${dmy(inv.lockedAt)}</small>` : ''}</div><div><b>${dmy(out.date || today())}</b>check-out</div><div><b>${gbp(total)}</b>proposed deductions</div></div>
+  ${pastNote(P)}
+  <div class="pstats"><div><b>${dmy(inDate)}</b>check-in${at ? `<br><small>locked ${dmy(at)}</small>` : ''}</div><div><b>${outDate}</b>check-out</div><div><b>${gbp(total)}</b>proposed deductions</div></div>
   <h2>Tenancy</h2><table class="wt inv"><tbody><tr><td>Tenant(s)</td><td>${esc(tn.tenants || '')}</td></tr><tr><td>Tenancy start</td><td>${dmy(tn.start)}</td></tr><tr><td>Deposit</td><td>${tn.deposit ? gbp(num(tn.deposit)) : ''}${tn.scheme ? ' · ' + esc(tn.scheme) : ''}${tn.depRef ? ' · ref ' + esc(tn.depRef) : ''}</td></tr></tbody></table>
-  <p class="small">This report compares the property at check-out with the signed check-in inventory. Rows highlighted are worse than at check-in beyond fair wear and tear. Charges are proposals for agreement with the tenant, or for the deposit scheme's dispute service if not agreed.</p>
+  <p class="small">This report compares the property at check-out with the check-in inventory${at ? `, locked on ${dmy(at)}` : ''}${fixes ? ' and corrected since where marked (the inventory lists each correction)' : ''}. Rows highlighted are worse than at check-in beyond fair wear and tear. Charges are proposals for agreement with the tenant, or for the deposit scheme's dispute service if not agreed.</p>
   <h2>Meter readings</h2><table class="wt"><thead><tr><th>Meter</th><th>Check-in</th><th>Check-out</th></tr></thead><tbody>
   ${meters.map(t => { const u = P.utils.find(x => x.type === t.key) || {}, a = rd(u, 'Check-in'), b = rd(u, 'Check-out'); return `<tr><td>${t.label}</td><td>${a ? `${esc(a.reading)} <small>${dmy(a.date)}</small>` : ''}</td><td class="${b ? '' : 'blank'}">${b ? `${esc(b.reading)} <small>${dmy(b.date)}</small>` : ''}</td></tr>`; }).join('')}</tbody></table>
   ${rooms}
   <section class="pb"><h2>Proposed deductions: ${gbp(total)}</h2>
   <table class="wt sign"><tbody><tr><td>Tenant</td><td class="blank"></td><td>Date</td><td class="blank"></td></tr><tr><td>For the landlord</td><td class="blank"></td><td>Date</td><td class="blank"></td></tr></tbody></table></section>`;
-  $app.innerHTML = `<div class="noprint printbar"><a class="btn small" href="#/p/${P.p.id}/inventory">${ic('chevron-left', 's')} Back</a><button class="btn primary small" id="doprint">${ic('download', 's')} Save PDF</button></div>
+  $app.innerHTML = `<div class="noprint printbar">${P.past ? invBack(P) : `<a class="btn small" href="#/p/${P.p.id}/inventory">${ic('chevron-left', 's')} Back</a>`}<button class="btn primary small" id="doprint">${ic('download', 's')} Save PDF</button></div>
   <article class="print">
-    <header class="phead">${brandHtml(prefs)}<h1>Check-out report</h1><p class="addr">${esc(P.p.address)}${P.p.postcode ? ', ' + esc(P.p.postcode) : ''}</p><p>Check-out ${dmy(out.date || today())}</p></header>
+    <header class="phead">${brandHtml(prefs)}<h1>Check-out report</h1><p class="addr">${esc(P.p.address)}${P.p.postcode ? ', ' + esc(P.p.postcode) : ''}</p><p>Check-out ${outDate}</p></header>
     ${body}
     <footer class="pfoot">${footWho(prefs)}Check-out · ${esc(P.p.address)}</footer>
   </article>`;
@@ -2772,7 +2906,9 @@ window.addEventListener('pagehide', flush);
 
 // Report photos: a marked-up copy stands in for its original, and each photo prints with its caption and date
 function withoutMarkedOriginals(list) { const marked = new Set(list.map(p => p.markedFrom).filter(Boolean)); return list.filter(p => !marked.has(p.id)); }
-const photoFig = p => `<figure><img src="${photoUrl(p, true)}" alt=""><figcaption class="pcap">${esc(p.caption || p.prompt || '')}${p.caption || p.prompt ? ' · ' : ''}${dmy(p.created)}</figcaption></figure>`;
+// photos saved before v44 have no taken field, so they keep the plain date they were added
+const photoWhen = p => p.taken ? `taken ${dmyt(p.taken)}${p.takenSrc === 'file' ? ' (file date)' : ''}` : 'taken' in p ? `added ${dmy(p.created)}` : dmy(p.created);
+const photoFig = p => `<figure>${p.blob ? `<img src="${photoUrl(p, true)}" alt="">` : '<p class="small nophoto">This photo is not on this phone.</p>'}<figcaption class="pcap">${esc(p.caption || p.prompt || '')}${p.caption || p.prompt ? ' · ' : ''}${photoWhen(p)}${p.late ? ' · ' + p.late : ''}</figcaption></figure>`;
 
 // ---------- photo markup ----------
 function markupPhoto(P, p) {
@@ -2895,54 +3031,93 @@ function invOf(P) { return P.p.inv || (P.p.inv = { date: '', rooms: {}, out: { d
 function invItems(P, r) { const inv = invOf(P); return inv.rooms[r.id] || (inv.rooms[r.id] = invEls(r).map(n => ({ id: uid(), name: n }))); }
 const invRecorded = it => !!(it.c || it.cl || it.n);
 const outChanged = (it, o) => !!o && (COND.indexOf(o.c) > COND.indexOf(it.c) || CLEAN.indexOf(o.cl) > CLEAN.indexOf(it.cl) || num(o.charge) > 0);
+// the check-in's rooms for the locked views: as locked with corrections applied, then any room made since
+const lockRooms = P => { const inv = P.p.inv || {}, L = lockOf(P), l = L?.rooms || []; return L ? [...l, ...P.rooms.filter(r => !l.some(x => x.id === r.id))].map((r, i) => ({ ...r, since: i >= l.length, items: nowItems(inv, i < l.length ? r : { id: r.id }) })) : P.rooms.map(r => ({ ...r, items: inv.rooms?.[r.id] || [] })); };
+const CORR_F = { c: 'Condition', cl: 'Cleanliness', n: 'Notes', item: 'Item added', date: 'Check-in date' };
+const corrCells = x => { const v = t => x.f === 'date' && t ? dmy(t) : esc(t || (x.f === 'item' ? '' : 'blank')); return `<td>${x.item ? esc(x.item) + '<br>' : ''}<small>${CORR_F[x.f] || ''}</small></td><td>${v(x.from)}</td><td>${v(x.to)}</td>`; };
 async function tabInventory(P, el) {
-  const inv = invOf(P), locked = !!inv.lockedAt;
-  const mode = locked && routeState.invMode === 'out' ? 'out' : 'in';
+  const inv = invOf(P), L = lockOf(P), locked = !!L, late = L ? lateOf(P, L) : [];
+  const mode = locked && routeState.invMode === 'out' ? 'out' : 'in', fix = locked && mode === 'in' && routeState.invFix === P.p.id, ro = locked && !fix;
   const out = inv.out || (inv.out = { date: '', items: {} });
+  const rooms = locked ? lockRooms(P) : P.rooms.map(r => ({ ...r, items: invItems(P, r) })), roomName = id => rooms.find(r => r.id === id)?.name || '';
+  const inPh = L ? L.photos : tenPhotos(P, 'after'), outPh = tenPhotos(P, 'checkout');
+  // typed on another phone after the lock: the merge kept it out of the locked copy, so say so rather than lose it quietly
+  const stray = L ? Object.values(inv.rooms || {}).flat().filter(x => { const y = rooms.flatMap(r => r.items).find(z => z.id === x.id); return y ? ['c', 'cl', 'n'].some(k => (x[k] || '') !== (y[k] || '') && !corrOf(inv).some(c => c.itemId === x.id && c.f === k)) : invRecorded(x); }) : [];
   const sel = (attr, id, list, v, dis) => `<select data-${attr}="${id}" aria-label="${attr === 'c' || attr === 'oc' ? 'Condition' : 'Cleanliness'}" ${dis ? 'disabled' : ''}><option value="">${attr.endsWith('c') ? 'Condition' : 'Clean?'}</option>${list.map(x => `<option ${v === x ? 'selected' : ''}>${x}</option>`).join('')}</select>`;
   const charges = Object.values(out.items || {}).reduce((t, o) => t + num(o.charge), 0);
+  const corrHtml = () => { const C = corrOf(inv); return C.length ? `<h3>Corrections since the lock</h3><div class="tablewrap"><table class="wt"><thead><tr><th>Made on</th><th>What</th><th>Was</th><th>Now</th></tr></thead><tbody>${C.map(x => `<tr><td>${dmyt(x.at)}<br><small>${esc(roomName(x.roomId))}</small></td>${corrCells(x)}</tr>`).join('')}</tbody></table></div>` : ''; };
   el.innerHTML = `
   <div class="seg" role="group" aria-label="Inventory stage"><button data-im="in" aria-pressed="${mode === 'in'}" class="${mode === 'in' ? 'on' : ''}">Check-in</button><button data-im="out" aria-pressed="${mode === 'out'}" class="${mode === 'out' ? 'on' : ''}" ${locked ? '' : 'disabled'}>Check-out</button></div>
   <div class="formcard" id="invhead">${mode === 'in' ? `
-    <div class="row2"><label>Check-in date<input type="date" data-ih="date" value="${esc(inv.date || '')}" ${locked ? 'disabled' : ''}></label><label>Tenant(s)<input value="${esc(P.p.tenancy?.tenants || '')}" disabled placeholder="Set in Tenancy"></label></div>
-    ${locked ? `<p class="okc small">${ic('check', 's')} Check-in record locked ${dmy(inv.lockedAt)}. It can't be changed now, so it stands as evidence.</p><button type="button" class="btn small" id="invunlock">Unlock to correct a mistake</button>`
-      : `<p class="hint">Record each item's condition and cleanliness on the day, with After photos. Then lock it: the PDF shows the lock date, and check-out compares against it.</p><button type="button" class="btn primary block" id="invlock" ${inv.date ? '' : 'disabled'}>${ic('check')} Lock the check-in record${inv.date ? '' : ' (set the date first)'}</button>`}`
+    <div class="row2"><label>Check-in date<input type="date" data-ih="date" value="${esc((L ? nowDate(inv, L) : inv.date) || '')}" ${ro ? 'disabled' : ''}></label><label>Tenant(s)<input value="${esc(P.p.tenancy?.tenants || '')}" disabled placeholder="Set in Tenancy"></label></div>
+    ${locked ? `<p class="okc small">${ic('check', 's')} Check-in locked ${dmyt(L.at)}, with ${L.photos.length} photo${L.photos.length === 1 ? '' : 's'}.</p>
+      ${fix ? `<div class="callout a"><b>Making corrections.</b> The locked entry stays on the record. Each change you make is listed under it with today's date, and prints on the inventory.</div>`
+        : `<p class="hint">The app keeps the items and photos as they were when you locked them. A correction, or a photo added now, is listed separately with its own date. Meter readings, keys and documents aren't locked: they print from Utilities and Tenancy.</p>`}
+      <button type="button" class="btn small" id="invfix">${fix ? 'Finish corrections' : 'Correct a mistake'}</button>`
+      : `<p class="hint">Record each item's condition and cleanliness on the day, with After photos. Then lock it: the items and photos are kept as they are, the PDF shows the lock date, and check-out compares against it.</p><button type="button" class="btn primary block" id="invlock" ${inv.date ? '' : 'disabled'}>${ic('check')} Lock the check-in record${inv.date ? '' : ' (set the date first)'}</button>`}`
     : `<div class="row2"><label>Check-out date<input type="date" data-oh="date" value="${esc(out.date || '')}"></label><label>Proposed deductions<input value="${gbp(charges)}" disabled></label></div>
-    <p class="hint">Only note what's worse than at check-in, allowing for fair wear and tear. Put a figure against anything you'll claim from the deposit.</p>`}</div>
-  ${P.rooms.map(r => { const items = invItems(P, r), done = items.filter(mode === 'in' ? invRecorded : it => out.items[it.id]).length, nph = P.photos.filter(p => p.roomId === r.id && p.stage === (mode === 'in' ? 'after' : 'checkout')).length;
-    return `<details class="card invroom" data-rid="${r.id}" ${routeState.openInv === r.id ? 'open' : ''}><summary><b>${esc(r.name)}</b><small class="muted">${done}/${items.length} ${mode === 'in' ? 'recorded' : 'checked'} · ${nph} ${mode === 'in' ? 'After' : 'check-out'} photo${nph === 1 ? '' : 's'}</small></summary>
+    <p class="hint">Note what's worse than at check-in, allowing for fair wear and tear, then tap Same as check-in for the rest of the room. Put a figure against anything you'll claim from the deposit.</p>`}</div>
+  ${stray.length ? `<div class="callout a" id="invstray"><b>${stray.length} item${stray.length === 1 ? ' was' : 's were'} changed on another phone after the lock:</b> ${esc(stray.map(x => x.name + (invRecorded(x) ? ` (${[x.c, x.cl, x.n].filter(Boolean).join(', ')})` : '')).join('; '))}. ${stray.length === 1 ? "It isn't" : "They aren't"} in the locked record. If ${stray.length === 1 ? "it's" : "they're"} right, add ${stray.length === 1 ? 'it' : 'them'} as corrections.</div>` : ''}
+  <div id="corrs">${mode === 'in' ? corrHtml() : ''}</div>
+  ${rooms.map(r => { const items = r.items, done = items.filter(mode === 'in' ? invRecorded : it => out.items[it.id]).length, nph = (mode === 'in' ? inPh : outPh).filter(p => p.roomId === r.id).length, nl = mode === 'in' ? late.filter(p => p.roomId === r.id).length : 0;
+    return `<details class="card invroom" data-rid="${r.id}" ${routeState.openInv === r.id ? 'open' : ''}><summary><b>${esc(r.name)}</b><small class="muted">${r.since ? 'not in the locked check-in' : `${done}/${items.length} ${mode === 'in' ? 'recorded' : 'checked'}`} · ${nph} ${mode === 'in' ? 'After' : 'check-out'} photo${nph === 1 ? '' : 's'}${nl ? `, ${nl} added since` : ''}</small></summary>
       ${mode === 'in' && !locked ? `<button type="button" class="btn small" data-iall="${r.id}">${ic('check', 's')} Fill blanks as Good and Clean</button>` : ''}
+      ${mode === 'out' && items.some(it => invRecorded(it) && !out.items[it.id]) ? `<button type="button" class="btn small" data-osame="${r.id}">${ic('check', 's')} ${done ? 'The rest is' : 'All'} the same as check-in</button>` : ''}
       <div class="invitems">${items.map(it => { const o = out.items[it.id] || {};
         return `<div class="invit ${mode === 'out' && outChanged(it, out.items[it.id]) ? 'worse' : ''}" data-iid="${it.id}"><b>${esc(it.name)}</b>
-        ${mode === 'in' ? `<div class="row2">${sel('c', it.id, COND, it.c, locked)}${sel('cl', it.id, CLEAN, it.cl, locked)}</div><input data-n="${it.id}" value="${esc(it.n || '')}" placeholder="Notes: marks, make, colour" aria-label="Notes" ${locked ? 'disabled' : ''}>`
-          : `<small class="muted">In: ${esc([it.c, it.cl, it.n].filter(Boolean).join(', ') || 'not recorded')}</small><div class="row2">${sel('oc', it.id, COND, o.c)}${sel('ocl', it.id, CLEAN, o.cl)}</div><div class="row2"><input data-on="${it.id}" value="${esc(o.n || '')}" placeholder="What's changed" aria-label="Check-out notes"><input data-och="${it.id}" inputmode="decimal" value="${esc(o.charge || '')}" placeholder="Charge £" aria-label="Deduction £"></div>`}</div>`; }).join('')}</div>
-      ${mode === 'in' && !locked ? `<form class="inline invadd" data-radd="${r.id}"><input name="name" placeholder="e.g. Curtain pole" aria-label="Add an item to ${esc(r.name)}" required><button class="btn small">${ic('plus', 's')} Add</button></form>` : ''}
-      <button type="button" class="btn small block" data-iph="${r.id}">${ic('camera', 's')} Add ${mode === 'in' ? 'After' : 'check-out'} photos</button></details>`; }).join('')}
+        ${mode === 'in' ? `<div class="row2">${sel('c', it.id, COND, it.c, ro)}${sel('cl', it.id, CLEAN, it.cl, ro)}</div><input data-n="${it.id}" value="${esc(it.n || '')}" placeholder="Notes: marks, make, colour" aria-label="Notes" ${ro ? 'disabled' : ''}>`
+          : `<small class="muted">In: ${esc([it.c, it.cl, it.n].filter(Boolean).join(', ') || 'not recorded')}${it.fixed ? ` (corrected ${dmy(it.fixed)})` : ''}</small><div class="row2">${sel('oc', it.id, COND, o.c)}${sel('ocl', it.id, CLEAN, o.cl)}</div><div class="row2"><input data-on="${it.id}" value="${esc(o.n || '')}" placeholder="What's changed" aria-label="Check-out notes"><input data-och="${it.id}" inputmode="decimal" value="${esc(o.charge || '')}" placeholder="Charge £" aria-label="Deduction £"></div>`}</div>`; }).join('')}</div>
+      ${mode === 'in' && !ro ? `<form class="inline invadd" data-radd="${r.id}"><input name="name" placeholder="e.g. Curtain pole" aria-label="Add an item to ${esc(r.name)}" required><button class="btn small">${ic('plus', 's')} Add</button></form>` : ''}
+      ${P.rooms.some(x => x.id === r.id) ? `<button type="button" class="btn small block" data-iph="${r.id}">${ic('camera', 's')} Add ${mode === 'in' ? locked ? 'photos (dated after check-in)' : 'After photos' : 'check-out photos'}</button>` : ''}</details>`; }).join('')}
   <div class="btnrow grow"><a class="btn" href="#/p/${P.p.id}/print/inventory">${ic('file-text')} Inventory PDF</a>${locked ? `<a class="btn" href="#/p/${P.p.id}/print/checkout">${ic('file-text')} Check-out report</a>` : ''}</div>`;
-  const save = () => saveProp(P, ['inv']);
+  // one locked before v44 gets its own copy the first time anything is saved to it
+  const save = () => { const i = invOf(P); if (lockAt(i) && !i.lock) i.lock = structuredClone(L); return saveProp(P, ['inv']); };
+  const correct = x => { const i = invOf(P), id = uid(); i.corr = [...(i.corr || []), { id, at: new Date().toISOString(), ...x }]; return id; };
   el.querySelectorAll('[data-im]').forEach(b => b.onclick = () => { routeState.invMode = b.dataset.im; render(); });
   el.querySelectorAll('details.invroom').forEach(d => d.addEventListener('toggle', () => { if (d.open) routeState.openInv = d.dataset.rid; }));
-  const item = id => { for (const l of Object.values(inv.rooms)) { const it = l.find(x => x.id === id); if (it) return it; } };
+  const item = id => { const all = locked ? lockRooms(P) : Object.values(invOf(P).rooms).map(items => ({ items })); for (const r of all) { const it = r.items.find(x => x.id === id); if (it) return { it, r }; } return {}; };
+  el.addEventListener('focusin', e => { e.target._corr = null; });
   el.onchange = async e => {
-    const t = e.target, ds = t.dataset;
+    const t = e.target, ds = t.dataset, inv = invOf(P), out = inv.out || (inv.out = { date: '', items: {} }); out.items ||= {}; // read again: a save or a sync can replace them
+    if (locked && (ds.ih || ds.c || ds.cl || ds.n)) {
+      if (!fix) return;
+      const f = ds.ih ? 'date' : ds.c ? 'c' : ds.cl ? 'cl' : 'n', { it, r } = ds.ih ? {} : item(ds[f]), old = inv.corr?.find(x => x.id === t._corr); if (!ds.ih && !it) return;
+      const from = old ? old.from : (ds.ih ? nowDate(inv, L) : it[f]) || '';
+      // a date wheel, or the app being hidden mid-word, saves more than once: still the one correction
+      if (old && t.value !== from) Object.assign(old, { to: t.value, at: new Date().toISOString() });
+      else if (old) inv.corr = inv.corr.filter(x => x !== old);
+      else if (t.value !== from) t._corr = correct({ f, from, to: t.value, ...(it ? { itemId: it.id, item: it.name, roomId: r.id } : {}) });
+      if (t.tagName === 'SELECT') t._corr = null;
+      await save(); document.getElementById('corrs').innerHTML = corrHtml(); toast('Correction recorded'); return;
+    }
     if (ds.ih) inv.date = t.value;
     else if (ds.oh) out.date = t.value;
-    else if (ds.c) item(ds.c).c = t.value; else if (ds.cl) item(ds.cl).cl = t.value; else if (ds.n) item(ds.n).n = t.value;
+    else if (ds.c) item(ds.c).it.c = t.value; else if (ds.cl) item(ds.cl).it.cl = t.value; else if (ds.n) item(ds.n).it.n = t.value;
     else { const id = ds.oc || ds.ocl || ds.on || ds.och; if (!id) return; const o = out.items[id] || (out.items[id] = {});
       if (ds.oc) o.c = t.value; else if (ds.ocl) o.cl = t.value; else if (ds.on) o.n = t.value; else o.charge = decNum(t.value) || '';
-      t.closest('.invit').classList.toggle('worse', outChanged(item(id), o)); }
+      t.closest('.invit').classList.toggle('worse', outChanged(item(id).it, o)); }
     await save();
     if (ds.ih || ds.och) render();
   };
-  el.querySelectorAll('[data-iall]').forEach(b => b.onclick = async () => { for (const it of inv.rooms[b.dataset.iall] || []) { it.c ||= 'Good'; it.cl ||= 'Clean'; } routeState.openInv = b.dataset.iall; await save(); render(); });
-  el.querySelectorAll('[data-radd]').forEach(f => f.onsubmit = async e => { e.preventDefault(); const n = new FormData(f).get('name').trim(); if (!n) return; inv.rooms[f.dataset.radd].push({ id: uid(), name: n }); routeState.openInv = f.dataset.radd; await save(); render(); });
+  el.querySelectorAll('[data-iall]').forEach(b => b.onclick = async () => { for (const it of invOf(P).rooms[b.dataset.iall] || []) { it.c ||= 'Good'; it.cl ||= 'Clean'; } routeState.openInv = b.dataset.iall; await save(); render(); });
+  // what's been noted already stays; an item with nothing recorded at check-in has nothing to be the same as
+  el.querySelectorAll('[data-osame]').forEach(b => b.onclick = async () => { const o = invOf(P).out.items;
+    for (const it of lockRooms(P).find(r => r.id === b.dataset.osame)?.items || []) if (invRecorded(it) && !o[it.id]) o[it.id] = { c: it.c || '', cl: it.cl || '', ...(it.c || it.cl ? {} : { n: 'Same as check-in' }) };
+    routeState.openInv = b.dataset.osame; await save(); render(); });
+  el.querySelectorAll('[data-radd]').forEach(f => f.onsubmit = async e => { e.preventDefault(); const n = new FormData(f).get('name').trim(), rid = f.dataset.radd; if (!n) return;
+    if (locked) correct({ f: 'item', itemId: uid(), item: n, roomId: rid, from: '', to: n }); else invOf(P).rooms[rid].push({ id: uid(), name: n }); routeState.openInv = rid; await save(); render(); });
   el.querySelectorAll('[data-iph]').forEach(b => b.onclick = async () => {
     const files = await pickPhotos({ multiple: true }); if (!files.length) return;
     await savePhotoFiles(files, { propertyId: P.p.id, roomId: b.dataset.iph, stage: mode === 'in' ? 'after' : 'checkout', prompt: mode === 'in' ? 'Inventory' : 'Check-out' });
     routeState.openInv = b.dataset.iph; render();
   });
-  const lk = document.getElementById('invlock'); if (lk) lk.onclick = async () => { inv.lockedAt = new Date().toISOString(); await save(); toast('Check-in record locked'); render(); };
-  const ul = document.getElementById('invunlock'); if (ul) ul.onclick = async () => { if (!confirm('Unlock the check-in record? Only do this to correct a mistake before the tenant signs it.')) return; delete inv.lockedAt; await save(); render(); };
+  const lk = document.getElementById('invlock'); if (lk) lk.onclick = async () => {
+    const all = rooms.flatMap(r => r.items), blank = all.filter(x => !invRecorded(x)).length;
+    if (!confirm(`Lock the check-in record?${blank ? `\n\n${blank} of ${all.length} items have nothing recorded.` : ''}\n\nIt can't be unlocked. After this a change is listed as a correction with its date, and the photos in it can't be deleted.`)) return;
+    await save(); const F = await loadProp(P.p.id); if (!F) return; // what's stored now, so photos and rooms from another phone are in it
+    if (!lockAt(F.p.inv)) { for (const r of F.rooms) invItems(F, r); F.p.inv.lock = mkLock(F, F.p.inv.lockedAt = new Date().toISOString()); await saveProp(F, ['inv']); toast('Check-in record locked'); }
+    render(); };
+  const fx = document.getElementById('invfix'); if (fx) fx.onclick = () => { routeState.invFix = fix ? null : P.p.id; render(); };
 }
 
 // ---------- tenancy: who's in, the deposit and the paperwork ----------
@@ -2953,13 +3128,24 @@ const depositBy = received => addDays(received, 29);
 // Tenant Fees Act caps, weeks of rent to the penny below (never rounded up past the cap)
 const rentWeeks = (rent, n) => Math.floor(rent * 12 * n * 100 / 52 + 1e-6) / 100;
 const pastTen = P => (P.p.pastTen || []).filter(x => x && x.id);
+// The deposit against its deadline. bad = missed, whether it is still unprotected or was protected late; null = nothing to say
+function depositCheck(t) {
+  if (!(num(t.deposit) > 0)) return null;
+  const got = t.depReceived, prot = t.depProtected, due = got ? depositBy(got) : '', claim = 'The tenant can claim one to three times the deposit';
+  if (!got) return prot ? null : { tone: 'warn', due: '9998', what: 'Deposit not protected', sub: 'Add the date it was received to see the deadline', m: 'Add the date the deposit was received: it has to be protected within 30 days of that.' };
+  if (prot && prot < got) return { tone: 'warn', due: '9998', what: 'Deposit dates', sub: `Protected ${dmy(prot)}, before it was received`, m: `The deposit is down as protected on ${dmy(prot)}, before it was received on ${dmy(got)}. Check the dates.` };
+  if (prot && prot > due) return { tone: 'bad', due, what: 'Deposit protected late', sub: `Protected ${dmy(prot)}, deadline was ${dmy(due)}`, m: `Deposit protected late: on ${dmy(prot)}, after the deadline of ${dmy(due)}. ${claim}, even though it is protected now. Take advice.` };
+  if (prot) return null;
+  return due < today() ? { tone: 'bad', due, what: 'Deposit not protected', sub: `Overdue: the deadline was ${dmy(due)}`, m: `Deposit overdue. Protect the deposit and serve the prescribed information now: it had to be done by ${dmy(due)} (30 days, counting the day you received it). ${claim}.` }
+    : { tone: 'warn', due, what: 'Deposit not protected', sub: `Protect it by ${dmy(due)}`, m: `Protect the deposit and serve the prescribed information by ${dmy(due)} (30 days, counting the day you received it).` };
+}
 function tenancyChecks(P) {
   const t = P.p.tenancy || {}, out = [];
   const old = pastTen(P).filter(x => x.deleteAfter && x.deleteAfter <= today()).length;
   if (old) out.push(['warn', `${old} past tenancy record${old > 1 ? 's are' : ' is'} over six years old. Delete ${old > 1 ? 'them' : 'it'} below.`]);
   const rent = num(t.rent), cap = rent ? rentWeeks(rent, 5) : 0;
   if (cap && Math.round(num(t.deposit) * 100) > Math.round(cap * 100)) out.push(['bad', `Deposit ${rateTxt(t.deposit)} is over the 5-week cap of ${rateTxt(cap)} for this rent.`]);
-  if (num(t.deposit) && t.depReceived && !t.depProtected) { const due = depositBy(t.depReceived); out.push([due < today() ? 'bad' : 'warn', `Protect the deposit and serve the prescribed information by ${dmy(due)} (30 days, counting the day you received it).`]); }
+  const dep = depositCheck(t); if (dep) out.push([dep.tone, dep.m, dep.tone === 'bad']);
   if (t.start && t.start <= today()) { const miss = TEN_DOCS.filter(([k]) => !t.docs?.[k] && k !== 'h2r'); if (miss.length) out.push(['warn', `${miss.length} item${miss.length > 1 ? 's' : ''} on the move-in list not ticked.`]); }
   return out;
 }
@@ -2970,6 +3156,7 @@ async function tabLet(P, el) {
   el.innerHTML = `
   ${P.p.status === 'let' ? '' : `<div class="callout i">${ic('info')}<span>Fill this in when you find a tenant. <button type="button" class="btn small" id="setlet">Mark the property as Let</button></span></div>`}
   ${tenancyChecks(P).map(([tone, m]) => `<div class="callout ${tone === 'bad' ? 'r' : 'a'}">${ic('triangle-alert')}<span>${esc(m)}</span></div>`).join('')}
+  <a class="todo-row certlink" href="#/p/${P.p.id}/checks/certs"><b>${ic('clipboard-check')}</b><span>Certificates: dates and expiry<br><small>${LET_CERTS.map(([k, l]) => { const v = (P.p.compliance || {})[k] || {}, dd = certDue(COMPLIANCE.find(c => c.key === k), v); return `${l[0].toUpperCase() + l.slice(1)}: ${v.s === 'na' ? 'N/A' : dd ? dd.over ? `<span class="bad">overdue ${dmy(dd.due)}</span>` : `due ${dmy(dd.due)}` : v.s === 'done' ? 'done, no date' : 'not recorded'}`; }).join(' · ')}</small></span>${ic('chevron-right')}</a>
   <form id="tenf" class="form">
     <h3>Tenant</h3><div class="formcard">
     ${inp('tenants', 'Tenant name(s)')}
@@ -2985,23 +3172,27 @@ async function tabLet(P, el) {
     <h3>Move-in paperwork</h3><div class="formcard tenchk">${TEN_DOCS.map(([k, l]) => `<label class="tick"><input type="checkbox" data-doc="${k}" ${t.docs?.[k] ? 'checked' : ''}> ${l}</label>`).join('')}</div>
     ${inp('notes', 'Notes')}
   </form>
-  ${t.tenants || t.start ? `<h3>End this tenancy</h3><div class="card form" id="endten"><p class="hint">When the tenant has moved out and the deposit is settled: the tenancy and inventory are kept as a past record (for disputes and your accounts) and these fields are cleared for the next tenant. Personal details should go after six years; the app reminds you.</p>
+  ${t.tenants || t.start || lockAt(P.p.inv) ? `<h3>End this tenancy</h3><div class="card form" id="endten"><p class="hint">When the tenant has moved out and the deposit is settled: the tenancy, inventory and check-out report are kept as a past record you can open and print (for disputes and your accounts), and these fields are cleared for the next tenant. Personal details should go after six years; the app reminds you.</p>
     <label>Date the tenancy ended<input type="date" id="tenend" value="${today()}"></label><button type="button" class="btn small" id="tenendb">End tenancy and archive it</button></div>` : ''}
-  ${pastTen(P).length ? `<h3>Past tenancies</h3><div class="cards">${pastTen(P).map(x => `<div class="card" data-pt="${x.id}"><b>${esc(x.tenants || 'Tenant')}</b><div class="muted">${x.start ? dmy(x.start) : '?'} to ${dmy(x.endedAt)} · ${x.rent ? gbp(num(x.rent)) + '/month · ' : ''}${x.inv?.lockedAt ? 'inventory kept' : 'no inventory'}</div>
-    <div class="small ${x.deleteAfter <= today() ? 'bad' : 'muted'}">${x.deleteAfter <= today() ? 'Over six years old: delete it now' : 'Keep until ' + dmy(x.deleteAfter)}</div><div class="btnrow"><button type="button" class="btn small ${x.deleteAfter <= today() ? 'danger' : ''}" data-ptdel="${x.id}">Delete record</button></div></div>`).join('')}</div>` : ''}
+  ${pastTen(P).length ? `<h3>Past tenancies</h3><div class="cards">${pastTen(P).map(x => `<div class="card" data-pt="${x.id}"><b>${esc(x.tenants || 'Tenant')}</b><div class="muted">${x.start ? dmy(x.start) : '?'} to ${dmy(x.endedAt)} · ${x.rent ? gbp(num(x.rent)) + '/month · ' : ''}${hasInv(x) ? `inventory kept${lockAt(x.inv) ? '' : ' (never locked)'}` : 'no inventory'}</div>
+    ${hasInv(x) && !x.snap ? '<div class="small muted">Photos and meter readings not kept: it was ended before version 44</div>' : ''}
+    <div class="small ${x.deleteAfter <= today() ? 'bad' : 'muted'}">${x.deleteAfter <= today() ? 'Over six years old: delete it now' : 'Keep until ' + dmy(x.deleteAfter)}</div><div class="btnrow">${hasInv(x) ? `<a class="btn small" href="#/p/${P.p.id}/print/inventory/${x.id}">${ic('file-text', 's')} Inventory</a>` : ''}${hasOut(x) ? `<a class="btn small" href="#/p/${P.p.id}/print/checkout/${x.id}">${ic('file-text', 's')} Check-out report</a>` : ''}<button type="button" class="btn small ${x.deleteAfter <= today() ? 'danger' : ''}" data-ptdel="${x.id}">Delete record</button></div></div>`).join('')}</div>` : ''}
   <p class="hint">Rules here follow England's Renters' Rights Act changes from May 2026 as best we know: tenancies are periodic and the tenant gets a written statement of terms. Check current guidance on GOV.UK before each new let. A record, not legal advice.</p>`;
   const sl = document.getElementById('setlet'); if (sl) sl.onclick = async () => { P.p.status = 'let'; await saveProp(P, ['status']); toast('Marked as Let'); render(); };
   const eb = document.getElementById('tenendb'); if (eb) eb.onclick = async () => {
     const end = document.getElementById('tenend').value || today();
     if (!confirm(`End the tenancy for ${P.p.tenancy?.tenants || 'this tenant'} on ${dmy(end)}? It moves to Past tenancies with the inventory, and the fields here are cleared.`)) return;
-    const cur = P.p.tenancy || {}, y = new Date(end + 'T12:00:00'); y.setFullYear(y.getFullYear() + 6);
-    P.p.pastTen = [...(P.p.pastTen || []), { ...cur, id: uid(), endedAt: end, deleteAfter: ymd(y), inv: P.p.inv || null }];
-    P.p.tenancy = { docs: {} }; P.p.inv = null;
-    await saveProp(P, ['pastTen', 'tenancy', 'inv']); clearCal(); toast('Tenancy archived'); render();
+    const F = await loadProp(P.p.id); if (!F) return; // as stored now, with anything another phone has sent
+    const was = plain(F.p), y = new Date(end + 'T12:00:00'); y.setFullYear(y.getFullYear() + 6);
+    if (lockAt(F.p.inv)) F.p.inv.lock = lockOf(F);
+    const now = { ...was, pastTen: [...(was.pastTen || []), { ...was.tenancy, id: uid(), endedAt: end, deleteAfter: ymd(y), inv: F.p.inv ? plain(F.p.inv) : null, snap: tenSnap(F, await getPrefs()) }], tenancy: { docs: {} }, inv: null, invFrom: new Date().toISOString() };
+    // the readings are marked as this tenancy's in the same step, so the next check-in can't start with them
+    await db.batch([['properties', was, cur => cur && mergeInto(cur, was, now)], ...F.utils.filter(u => u.readings?.length).map(u => ['utilities', u, cur => cur && { ...cur, readings: (cur.readings || []).map(x => ({ ...x, id: x.id || uid(), past: true })) }])]);
+    routeState.invFix = null; routeState.invMode = 'in'; clearCal(); toast('Tenancy archived'); render();
   };
   el.querySelectorAll('[data-ptdel]').forEach(b => b.onclick = async () => {
     const x = pastTen(P).find(r => r.id === b.dataset.ptdel);
-    if (!confirm(`Delete the record for ${x.tenants || 'this tenant'}? Their details and the archived inventory go from this phone and from sync. Photos stay in Photos.`)) return;
+    if (!confirm(`Delete the record for ${x.tenants || 'this tenant'}? Their details and the archived inventory go from this phone and from sync${x.deleteAfter > today() ? `, though its keep-until date is ${dmy(x.deleteAfter)}` : ''}. Photos stay in Photos, where you can then delete them.`)) return;
     P.p.pastTen = pastTen(P).filter(r => r !== x); await saveProp(P, ['pastTen']); toast('Record deleted'); render();
   });
   document.getElementById('tenf').onchange = async e => {
@@ -3144,7 +3335,7 @@ async function tabDefects(P, el) {
     return `<div class="card snag sev${d.sev} ${d.done ? 'done' : ''}" data-did="${d.id}">${ph ? `<img src="${photoUrl(ph)}" data-view="${ph.id}" alt="">` : ''}
       <div class="snag-b"><b><span class="sevb s${d.sev}">${SEV[d.sev][0]}</span> ${esc(d.desc)}</b><div class="muted">${esc(room(d.roomId))} · ${dmy(d.created)}${d.cause && DAMP_CAUSES[d.cause] ? ' · ' + esc(DAMP_CAUSES[d.cause][0].split(' (')[0]) : ''}</div>
       ${w ? `<div class="tags"><span class="tag ${cost ? 'ok' : 'warn'}">${ic('hammer')}${ws.length > 1 ? `In schedule: ${ws.length} items` : `In schedule: ${esc(w.desc)}`}${cost ? ` · ${gbp(cost)}` : ': set its price in Works'}</span></div>` : ''}
-      <div class="btnrow">${w ? '' : `<button class="btn small primary" data-dact="sched">${ic('plus', 's')} Add to schedule</button>`}${d.done ? `<span class="tag ok">${ic('check')}Dealt with ${dmy(d.doneAt)}</span><button class="btn small" data-dact="reopen">Reopen</button>` : `<button class="btn small" data-dact="done">Dealt with</button>`}<button class="x" data-dact="del" aria-label="Delete defect">${ic('trash-2')}</button></div></div></div>`; };
+      <div class="btnrow"><a class="btn small" href="#/p/${P.p.id}/print/repair/${d.id}">${ic('file-text', 's')} Repair report</a>${w ? '' : `<button class="btn small primary" data-dact="sched">${ic('plus', 's')} Add to schedule</button>`}${d.done ? `<span class="tag ok">${ic('check')}Dealt with ${dmy(d.doneAt)}</span><button class="btn small" data-dact="reopen">Reopen</button>` : `<button class="btn small" data-dact="done">Dealt with</button>`}<button class="x" data-dact="del" aria-label="Delete defect">${ic('trash-2')}</button></div></div></div>`; };
   const n3 = openDefects(P).filter(d => d.sev === 3).length;
   el.innerHTML = `<p class="hint">Log what's wrong with the building as you survey it, element by element. Urgent and repair defects go straight into the schedule of works and the estimate, at the cost you type or your usual rates. They print in the builder pack and owner report.</p>
   ${D.length ? `<div class="stats"><div class="stat ${n3 ? 'bad' : ''}"><span>${n3}</span>urgent open</div><div class="stat"><span>${openDefects(P).length}</span>open in total</div><div class="stat"><span>${D.filter(d => defectWorks(P, d).length).length}</span>in the schedule</div></div>` : ''}
@@ -5441,7 +5632,7 @@ async function renderWalk(P, rid, step) {
     if (!shot) { shot = document.createElement('div'); shot.className = 'wshot'; document.querySelector('main')?.prepend(shot); }
     previewInto(shot, files[0]); shot.scrollIntoView?.({ block: 'nearest' });
     const n = await savePhotoFiles(files.slice(0, 1), { propertyId: P.p.id, roomId: r.id, stage, prompt: st.pr });
-    if (n) { if (replace) for (const old of have) await db.del('photos', old.id); location.replace(replace || !last ? href(nextSt) : location.hash); if (!replace && last) render(); }
+    if (n) { if (replace) for (const old of have) if (await heldNow(P.p.id, old.id)) toast('The earlier photo is part of a locked record, so it was kept'); else await db.del('photos', old.id); location.replace(replace || !last ? href(nextSt) : location.hash); if (!replace && last) render(); }
     else render(); // not saved: take the preview off so the screen shows what's really stored
   };
   document.getElementById('wcam')?.addEventListener('click', () => go(true, true));
