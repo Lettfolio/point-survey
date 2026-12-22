@@ -1,6 +1,6 @@
 // Cloud sync with Supabase (plain fetch, no SDK). The phone stays the primary copy:
 // every change is saved locally first and pushed from the outbox when there's signal.
-import { db, SYNCED, setClockSkew, nowIso, noPeople } from './db.js';
+import { db, SYNCED, setClockSkew, nowIso, noPeople, AUDIO_EXT } from './db.js';
 import { CONFIG } from './config.js';
 
 const URL_ = CONFIG.supabaseUrl, KEY = CONFIG.supabaseKey, BUCKET = 'ps-photos';
@@ -75,16 +75,18 @@ async function token() {
   }
   return a;
 }
+let stopping = false; const calls = new Set(); // set while this phone is being erased; the requests on their way
 async function api(path, opts = {}, timeoutMs = 30000) {
   const a = await token(); if (!a) throw new Error('Not signed in');
-  const ac = new AbortController(); const timer = setTimeout(() => ac.abort(), timeoutMs);
+  if (stopping) throw new Error('Sync stopped');
+  const ac = new AbortController(); calls.add(ac); const timer = setTimeout(() => ac.abort(), timeoutMs);
   try {
     const r = await fetch(`${URL_}${path}`, { ...opts, signal: ac.signal, headers: { apikey: KEY, Authorization: `Bearer ${a.access}`, ...(opts.headers || {}) } });
     if (!r.ok) { const t = await r.text().catch(() => ''); const e = new Error(`${r.status} ${t.slice(0, 200)}`); e.status = r.status; throw e; }
     if (opts.blob) return await r.blob();
     return r;
   } catch (e) { if (e.name === 'AbortError') throw new Error('Connection timed out'); throw e; }
-  finally { clearTimeout(timer); }
+  finally { clearTimeout(timer); calls.delete(ac); }
 }
 const userKey = async k => `${k}:${(await getAuth())?.user?.id || 'none'}`;
 
@@ -100,12 +102,14 @@ async function seedOutbox() {
 
 // ---------- push ----------
 const strip = (s, x) => { if (s !== 'photos' && s !== 'voice') return x; const { blob, thumb, uploaded, ...rest } = x; return rest; };
-const audioPath = (me, x) => `${me}/${x.id}.${x.ext || 'm4a'}`;
-async function upload(path, blob) {
-  await api(`/storage/v1/object/${BUCKET}/${path}`, { method: 'POST', headers: { 'Content-Type': (blob.type || 'image/jpeg').split(';')[0], 'x-upsert': 'true', 'cache-control': '31536000' }, body: blob }, 120000);
+const audioName = x => `${x.id}.${AUDIO_EXT.includes(x.ext) ? x.ext : 'm4a'}`;
+const filePath = (me, name) => [BUCKET, me, name].map(encodeURIComponent).join('/'); // an id can never reach another address
+async function upload(me, name, blob) {
+  const type = (blob.type || '').split(';')[0], audio = !/\.jpg$/.test(name);
+  await api(`/storage/v1/object/${filePath(me, name)}`, { method: 'POST', headers: { 'Content-Type': !audio ? 'image/jpeg' : /^audio\/[\w.+-]+$/.test(type) ? type : 'audio/mp4', 'x-upsert': 'true', 'cache-control': '31536000' }, body: blob }, 120000);
 }
 const ROWS = '/rest/v1/ps_records', COLS = 'select=store,id,data,deleted,updated_at', FILES = ['photos', 'voice'];
-const noSignal = e => /timed out|Failed to fetch|NetworkError|Load failed/i.test(e?.message || '');
+const noSignal = e => stopping || /timed out|Failed to fetch|NetworkError|Load failed/i.test(e?.message || '');
 const rowUrl = (me, s, id) => `${ROWS}?owner=eq.${me}&store=eq.${s}&id=eq.${encodeURIComponent(id)}`;
 const fetchRow = async (me, s, id) => (await (await api(`${rowUrl(me, s, id)}&${COLS}`)).json())[0];
 // Write a row only if the cloud still holds the version this phone last saw (its updated_at), or, for one it has never seen,
@@ -119,26 +123,33 @@ async function sendRow(row, at) {
   if (now && t1 - t0 < 5000) { const sk = Date.parse(now) - (t0 + t1) / 2; setClockSkew(sk); await db.put('settings', { id: 'clockSkew', ms: sk }); }
   return now;
 }
+// A photo's or voice note's file, if the cloud hasn't got it yet
+async function sendFile(store, x, me) {
+  if (!FILES.includes(store) || x.uploaded || !(x.blob instanceof Blob)) return;
+  await upload(me, store === 'photos' ? `${x.id}.jpg` : audioName(x), x.blob);
+  if (store === 'photos' && x.thumb instanceof Blob) await upload(me, `${x.id}_t.jpg`, x.thumb);
+  await db.patch(store, x.id, { uploaded: true });
+}
 // what goes up for a queued item (undefined = nothing there any more). Photo and audio files go before their row
 async function rowFor(it, me) {
   if (it.deleted) {
-    // the row keeps the last copy (recoverable with SQL; a property's without its tenants) and when it was deleted; photo and audio files are kept 30 days, then purged
+    // the row keeps the last copy (recoverable with SQL; a property's without the people in it) and when it was deleted; photo and audio files are kept 30 days, then purged
     const last = it.last && it.store === 'properties' ? noPeople(it.last) : it.last; // again here: it may be queued by an older version, or be another device's copy
-    const files = it.store === 'photos' ? [`${me}/${it.id}.jpg`, `${me}/${it.id}_t.jpg`] : it.store === 'voice' ? ['m4a', 'webm', 'ogg'].map(e => `${me}/${it.id}.${e}`) : [];
+    const files = it.store === 'photos' ? [`${me}/${it.id}.jpg`, `${me}/${it.id}_t.jpg`] : it.store === 'voice' ? AUDIO_EXT.map(e => `${me}/${it.id}.${e}`) : [];
     if (files.length) { const tr = (await db.get('settings', 'fileTrash'))?.items || []; await db.put('settings', { id: 'fileTrash', items: [...tr.filter(t => !(t.store === it.store && t.id === it.id)), { store: it.store, id: it.id, files, at: tr.find(t => t.store === it.store && t.id === it.id)?.at || new Date().toISOString() }] }); } // a retry after a failed push must not add it twice
     return { owner: me, store: it.store, id: it.id, property_id: last?.propertyId || (it.store === 'properties' ? it.id : null), data: last ? { ...last, deletedAt: it.at, ...(it.with ? { deletedWith: it.with } : {}) } : null, deleted: true };
   }
   const x = await db.get(it.store, it.id); if (!x) return;
-  if (it.store === 'photos' && !x.uploaded && x.blob instanceof Blob) {
-    await upload(`${me}/${x.id}.jpg`, x.blob);
-    if (x.thumb instanceof Blob) await upload(`${me}/${x.id}_t.jpg`, x.thumb);
-    await db.patch('photos', x.id, { uploaded: true });
-  }
-  if (it.store === 'voice' && !x.uploaded && x.blob instanceof Blob) {
-    await upload(audioPath(me, x), x.blob);
-    await db.patch('voice', x.id, { uploaded: true });
-  }
+  await sendFile(it.store, x, me);
   return { owner: me, store: it.store, id: it.id, property_id: x.propertyId || null, data: strip(it.store, x), deleted: false };
+}
+// Something new in a property that another device deleted and that has already gone from this phone (a photo still saving when the
+// delete arrived): on its own nobody could see it, so the property comes back
+async function needsProp(it, c) {
+  const pid = (await db.get(it.store, it.id))?.propertyId;
+  if (!pid || await db.get('properties', pid) || await db.pending('properties:' + pid)) return;
+  const row = await fetchRow(c.me, 'properties', pid);
+  if (row?.deleted && row.data) { await bringBack(row, c); c.back.add(pid); }
 }
 async function pushItem(key, c) {
   for (let n = 0; n < 5; n++) {
@@ -147,9 +158,13 @@ async function pushItem(key, c) {
       if (await db.get('properties', it.with)) { c.back.add(it.with); return; } // which has come back since
       if (await db.pending('properties:' + it.with)) return; // which has to go first, so other phones know what this belongs to
     }
-    const row = await rowFor(it, c.me);
-    const at = row && await sendRow(row, (await db.base(key))?.at);
+    const wait = it.deleted ? it.hold - Date.now() : 0;
+    if (wait > 0 && wait < 120000) { c.wait = Math.max(c.wait || 0, wait); return; } // Undo is still on screen: not yet, whatever set this sync off
+    if (!it.deleted && it.store !== 'properties') await needsProp(it, c);
+    const row = await rowFor(it, c.me), base = await db.base(key);
+    const at = row && await sendRow(row, base?.at);
     if (!row || at) {
+      if (row && !row.deleted && it.store === 'properties' && base && !base.data) c.back.add(it.id); // it was deleted in the cloud: what went with it comes back too
       if (at) await db.setBase(key, row.deleted ? null : row.data, at);
       await db.unqueue(key, it.at);
       state.pending = Math.max(0, state.pending - 1); emit();
@@ -226,6 +241,12 @@ function missed(c, store, id, tried) {
   if (tried) c.seen.add(key); else if (was) return; // not tried this time: it keeps its place in the queue
   c.files.set(key, { store, id, n, next: Date.now() + (WAIT[n] ?? 0) * 6e4 });
 }
+// One record that can't be saved here must not hold up the ones after it: note the error and carry on. False if it failed
+async function tryRow(c, fn) {
+  try { await fn(); return true; }
+  catch (e) { if (noSignal(e)) throw e; c.err ||= e; return false; }
+}
+const isFull = e => e?.name === 'QuotaExceededError';
 // is this file worth trying now? Once a sync at most, and not before its wait is up unless the user asked
 const fileDue = (c, key) => { const f = c.files.get(key); return !c.stopFiles && !c.seen.has(key) && (!f || c.all || f.n < WAIT.length && f.next <= Date.now()); };
 async function keepList(c) { state.missing = c.files.size; await db.put('settings', { id: 'fileRetry', items: [...c.files.values()] }); }
@@ -233,20 +254,23 @@ async function keepList(c) { state.missing = c.files.size; await db.put('setting
 async function install(row, local, c) {
   const { store, id } = row, { deletedAt, deletedWith, ...rec } = row.data;
   if (FILES.includes(store)) {
-    const get = (p, ms) => api(`/storage/v1/object/authenticated/${BUCKET}/${p}`, { blob: true }, ms);
+    const get = (name, ms) => api(`/storage/v1/object/authenticated/${filePath(c.me, name)}`, { blob: true }, ms);
     if (!local?.blob && !fileDue(c, store + ':' + id)) { missed(c, store, id); return false; }
     try {
-      rec.blob = local?.blob || await get(store === 'photos' ? `${c.me}/${id}.jpg` : audioPath(c.me, rec), 120000);
-      if (store === 'photos') rec.thumb = local?.thumb || await get(`${c.me}/${id}_t.jpg`, 60000).catch(() => null);
+      rec.blob = local?.blob || await get(store === 'photos' ? `${id}.jpg` : audioName({ ...rec, id }), 120000);
+      if (store === 'photos') rec.thumb = local?.thumb || await get(`${id}_t.jpg`, 60000).catch(() => null);
     } catch (e) { if (noSignal(e)) c.stopFiles = true; missed(c, store, id, true); return false; } // no signal: leave the other files for later too
-    rec.uploaded = true; c.files.delete(store + ':' + id);
+    rec.uploaded = true;
   }
-  if (await db.put(store, rec, { sync: true }) === false) return false; // edited here meanwhile: that edit is merged when it goes up
+  try { if (await db.put(store, rec, { sync: true }) === false) return false; } // edited here meanwhile: that edit is merged when it goes up
+  catch (e) { if (!FILES.includes(store) || local) throw e; if (isFull(e)) c.err ||= e; missed(c, store, id, true); return false; } // no room for the file: listed to try again
+  c.files.delete(store + ':' + id);
   await db.setBase(store + ':' + id, row.data, row.updated_at); c.changed++;
   return true;
 }
 // Bring this phone in line with one row from the cloud
 async function applyRow(row, c) {
+  if (stopping) throw new Error('Sync stopped');
   const { store, id, data, updated_at: at } = row;
   if (store === 'settings' ? !['rates', 'prefs'].includes(id) : !SYNCED.has(store)) return; // only shared settings: never the sign-in or sync cursors
   if (!data && !row.deleted || data && data.id !== undefined && data.id !== id) return; // a row must describe itself
@@ -261,9 +285,16 @@ async function applyRow(row, c) {
       return;
     }
     if (kept) { c.back.add(pid); return; }
-    if (pend) await db.unqueue(key, pend.at);
-    if (store === 'properties') for (const s of [...SYNCED, 'scans']) if (s !== 'properties') for (const x of await db.byProp(s, id)) { // everything in it goes too
-      await db.del(s, x.id, await db.pending(s + ':' + x.id) ? { with: id } : { sync: true }); } // one with changes the cloud hasn't seen sends its last copy up, for recovery
+    if (store === 'properties') {
+      const parts = [], after = (t, add = 0) => Date.parse(t) + add > Date.parse(gone || at), skew = Date.parse(nowIso()) - Date.now();
+      for (const s of [...SYNCED, 'scans']) if (s !== 'properties') for (const x of await db.byProp(s, id)) parts.push([s, x, await db.pending(s + ':' + x.id)]);
+      // something in it was added or changed after the delete (scans never sync, so they go by when they were made): the property outlives it, whole
+      if ((local || data) && parts.some(([s, x, q]) => s === 'scans' ? after(x.created, skew) : !q?.deleted && (after(q?.at) || after(x.updatedAt)))) { c.back.add(id); return bringBack(row, c); }
+      for (const [s, x] of parts) await sendFile(s, x, c.me); // a file the cloud hasn't got goes up before anything is taken off this phone
+      if (pend) await db.unqueue(key, pend.at);
+      // everything in it goes too. One with changes the cloud hasn't seen sends its last copy up, for recovery
+      for (const [s, x, q] of parts) await db.del(s, x.id, q ? { with: id } : { sync: true });
+    } else if (pend) await db.unqueue(key, pend.at);
     if (local) { await db.del(store, id, { sync: true }); c.changed++; }
     return;
   }
@@ -305,13 +336,17 @@ async function revive(c) {
       for (const row of rows) {
         const key = row.store + ':' + row.id; let pend = await db.pending(key);
         if (pend?.deleted && pend.with === pid) { await db.unqueue(key, pend.at); pend = null; }
-        if (!row.deleted) await applyRow(row, c);
-        else if (!pend && row.data?.deletedWith === pid) await bringBack(row, c);
+        await tryRow(c, async () => { if (!row.deleted) await applyRow(row, c); else if (!pend && row.data?.deletedWith === pid) await bringBack(row, c); });
       }
       if (rows.length < 200) break;
     }
     // things deleted with it here before the cloud ever had them
-    for (const it of await db.outbox()) if (it.deleted && it.with === pid) { await db.unqueue(it.key, it.at); if (it.last && !FILES.includes(it.store)) { await db.put(it.store, it.last, { keepStamp: true }); c.changed++; } }
+    for (const it of await db.outbox()) if (it.deleted && it.with === pid) {
+      await db.unqueue(it.key, it.at); if (!it.last) continue;
+      if (!FILES.includes(it.store)) { await db.put(it.store, it.last, { keepStamp: true }); c.changed++; }
+      else if (await install({ store: it.store, id: it.id, data: it.last }, null, c)) { await db.dropBase(it.key); await db.queue(it.store, it.id); } // its file went up before it was taken off this phone
+      else await db.put('outbox', { ...it, with: null }); // it won't download now: its last copy still goes up, for recovery
+    }
     c.back.delete(pid);
   }
   return any;
@@ -331,10 +366,10 @@ async function pull(c) {
   const cursor = (await db.get('settings', cursorKey))?.at || '1970-01-01T00:00:00Z';
   // re-read a few seconds of overlap so rows committed late aren't missed (re-applying is harmless)
   let last = cursor === '1970-01-01T00:00:00Z' ? cursor : new Date(new Date(cursor).getTime() - 5000).toISOString();
-  let maxSeen = cursor;
+  let maxSeen = cursor, stuck = false; // the bookmark stops at the first record that couldn't be saved, so it is read again next time
   for (;;) {
     const rows = await (await api(`${ROWS}?${COLS}&updated_at=gt.${encodeURIComponent(last)}&order=updated_at.asc&limit=200`)).json();
-    for (const row of rows) { last = row.updated_at; if (row.updated_at > maxSeen) maxSeen = row.updated_at; await applyRow(row, c); }
+    for (const row of rows) { last = row.updated_at; if (!await tryRow(c, () => applyRow(row, c))) stuck = true; else if (!stuck && row.updated_at > maxSeen) maxSeen = row.updated_at; }
     if (rows.length < 200) break;
   }
   await keepList(c); // before the bookmark moves past them
@@ -345,14 +380,17 @@ async function pull(c) {
 let again = false;
 export async function syncNow(all) { // all = the user asked: try every missing file again now
   if (!syncConfigured()) return;
+  if (stopping) return;
   if (state.running) { again = true; return; }
   state.running = true; // claimed before the first await, so two syncs can't start together
   const a = await getAuth().catch(() => undefined); // undefined = couldn't read it; null = signed out
   if (a === undefined) { state.running = false; state.error = 'Could not read the sign-in on this phone. Close and reopen the app.'; emit(); return; }
   state.user = a?.user?.email || null; // signed out in another tab: show it
   if (!a) { state.running = false; emit(); return; }
+  const count = async () => { try { state.pending = (await db.outbox()).length; } catch { /* keep the last count */ } };
+  await count();
   if (!navigator.onLine) { state.running = false; state.error = 'Offline: changes are saved on the phone and will upload later'; emit(); return; }
-  state.error = null; state.pending = (await db.outbox()).length; emit();
+  state.error = null; emit();
   const c = { me: a.user.id, all: all === true, back: new Set(), files: new Map(), seen: new Set(), changed: 0 };
   try {
     for (const x of (await db.get('settings', 'fileRetry'))?.items || []) c.files.set(x.store + ':' + x.id, x);
@@ -366,15 +404,22 @@ export async function syncNow(all) { // all = the user asked: try every missing 
     await part(() => pull(c));
     if (await part(() => revive(c))) again = true;
     await keepList(c);
-    if (err) throw err;
+    if (err ||= c.err) throw err;
     await purgeFiles().catch(() => {});
     state.lastSync = new Date().toISOString();
     await db.put('settings', { id: 'lastSync', at: state.lastSync });
-  } catch (e) { const m = e.message || String(e); state.error = /^(401|403)|row-level security|42501/.test(m) ? 'This account is not approved for sync, or the sign-in expired. Sign out and in again.' : m; }
-  state.running = false; state.pending = (await db.outbox()).length; emit();
+  } catch (e) { const m = e.message || String(e); state.error = isFull(e) ? 'This phone is out of storage, so some of what other devices sent could not be saved. Free some space, then tap Sync now.' : /^(401|403)|row-level security|42501/.test(m) ? 'This account is not approved for sync, or the sign-in expired. Sign out and in again.' : m; }
+  await count(); state.running = false; emit();
+  if (c.wait) scheduleSync(c.wait + 500);
   if (c.changed) window.dispatchEvent(new Event('sync-changed'));
   if (again) { again = false; setTimeout(syncNow, 500); }
 }
+// The phone is about to be erased: stop syncing for good, and wait until nothing more can be written. resumeSync undoes it
+export async function stopSync() {
+  stopping = true; clearTimeout(t); calls.forEach(x => x.abort());
+  for (let i = 0; state.running && i < 200; i++) await new Promise(r => setTimeout(r, 50));
+}
+export const resumeSync = () => { stopping = false; };
 let t;
 export function scheduleSync(ms = 4000) { clearTimeout(t); t = setTimeout(syncNow, ms); }
 export async function initSync() {
