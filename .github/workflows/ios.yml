@@ -60,7 +60,14 @@ jobs:
           KEY_P8: ${{ secrets.ASC_KEY_P8 }}
         run: |
           set -o pipefail
-          KEY="$RUNNER_TEMP/AuthKey.p8"; printf '%s' "$KEY_P8" > "$KEY"
+          # tidy the pasted key: Windows line endings, stray spaces, a missing header or final newline
+          KEY="$RUNNER_TEMP/AuthKey.p8"
+          BODY=$(printf '%s' "$KEY_P8" | tr -d '\r' | grep -v -- '-----' | tr -d ' \t\n')
+          { echo '-----BEGIN PRIVATE KEY-----'; printf '%s' "$BODY" | fold -w 64; echo; echo '-----END PRIVATE KEY-----'; } > "$KEY"
+          if ! openssl pkey -in "$KEY" -noout 2>/dev/null; then
+            echo "::error::ASC_KEY_P8 isn't a readable .p8 key ($(printf '%s' "$BODY" | wc -c | tr -d ' ') characters after tidying; a real one is about 200). Paste the whole AuthKey file again, including the BEGIN and END lines."
+            exit 1
+          fi
           AUTH=(-allowProvisioningUpdates -authenticationKeyPath "$KEY" -authenticationKeyID "$KEY_ID" -authenticationKeyIssuerID "$ISSUER")
           BUILD_NO=$(( 100 + ${{ github.run_number }} ))
           xcodebuild -project App.xcodeproj -scheme App -configuration Release \
