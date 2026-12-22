@@ -68,7 +68,7 @@ const ICONS = {
 const ic = (name, cls = '') => `<svg class="ic ${cls}" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${ICONS[name] || ''}</svg>`;
 
 const $app = document.getElementById('app');
-const APP_VERSION = '35.1'; // fallback only: the version shown comes from sw.js (VERSION), the one place to bump
+const APP_VERSION = '36'; // fallback only: the version shown comes from sw.js (VERSION), the one place to bump
 // Ask the running service worker for its VERSION ('ps-v19' -> '19'); falls back when there is none
 function swVersion() {
   const c = navigator.serviceWorker?.controller; if (!c) return Promise.resolve(APP_VERSION);
@@ -181,7 +181,8 @@ function toast(msg, action) {
   document.querySelectorAll('.toast').forEach(x => x.remove());
   const t = document.createElement('div'); t.className = 'toast' + (document.querySelector('.bnav, .rbar') ? ' high' : ''); t.textContent = msg;
   if (action) { t.classList.add('act'); const b = document.createElement('button'); b.textContent = action.label; b.onclick = () => { t.remove(); action.fn(); }; t.appendChild(b); }
-  document.body.appendChild(t); setTimeout(() => t.remove(), action ? 6000 : 2200);
+  if (action?.ms) addEventListener('hashchange', () => t.remove(), { once: true }); // a long Undo goes when you leave the screen
+  document.body.appendChild(t); setTimeout(() => t.remove(), action ? action.ms || 6000 : 2200);
 }
 // A save that fails (phone storage full, database error) gets a red bar that stays until closed,
 // so typed figures never vanish without a word. Toasts hide themselves, so they aren't used for this.
@@ -205,24 +206,33 @@ const openW = new Set(), openRooms = new Set(), openU = new Set(), chkKeep = new
 // hide the fixed bottom bars while typing so they never sit over the field
 addEventListener('focusin', e => { if (e.target.matches?.('input:not([type=checkbox]):not([type=radio]), select, textarea')) document.body.classList.add('kb'); });
 addEventListener('focusout', () => setTimeout(() => { if (!document.activeElement?.matches?.('input, select, textarea')) document.body.classList.remove('kb'); }, 50));
-// Feet and inches (12'2", 12' 2, 12ft 2in, 12 ft) -> metres; null if the text isn't imperial
+// A typed size, tidied: curly quotes made straight, 2½ as "2 1/2", and a trailing bracket dropped, as listings print both units: 12'2" (3.71m)
+const FRAC = { '½': '1/2', '¼': '1/4', '¾': '3/4', '⅛': '1/8', '⅜': '3/8', '⅝': '5/8', '⅞': '7/8', '⅓': '1/3', '⅔': '2/3' };
+const sizeText = v => String(v ?? '').trim().toLowerCase().replace(/[‘’′]/g, "'").replace(/[“”″]/g, '"').replace(/''/g, '"').replace(/[½¼¾⅛⅜⅝⅞⅓⅔]/g, c => ' ' + FRAC[c]).replace(/\s*[([][^)\]]*[)\]]?$/, '').trim();
+const isImperial = t => /['"]|ft|feet|foot|in\b|inch/.test(t);
+// Feet and inches (12'2", 12' 2½", 12'2 1/2", 12ft 2.5in, 12 ft) -> metres; null if the text isn't imperial or can't be read
 export function imperialToM(v) {
-  const t = String(v ?? '').trim().toLowerCase().replace(/[’′]/g, "'").replace(/[”″]/g, '"').replace(/''/g, '"');
+  const t = sizeText(v);
   // "12 2" is how 12 ft 2 in gets typed one-handed: two whole numbers, the second under 12
   const sp = t.match(/^(\d{1,2})\s+(\d{1,2})$/);
   if (sp && +sp[2] < 12) return Math.round((+sp[1] * 12 + +sp[2]) * 0.0254 * 100) / 100 || null;
-  if (!/['"]|ft|feet|foot|in\b|inch/.test(t)) return null;
-  const m = t.match(/^(\d+(?:[.,]\d+)?)\s*(?:'|ft|feet|foot)\s*(?:(\d+(?:[.,]\d+)?)\s*(?:"|in|inch|inches)?)?\s*$/) || t.match(/^()(\d+(?:[.,]\d+)?)\s*(?:"|in|inch|inches)\s*$/);
+  if (!isImperial(t)) return null;
+  const n = String.raw`\d+(?:[.,]\d+)?`, inch = String.raw`(?:(${n})(?:\s+(\d+)\/(\d+))?|(\d+)\/(\d+))`;
+  const m = t.match(new RegExp(String.raw`^(${n})\s*(?:'|ft|feet|foot)\s*(?:${inch}\s*(?:"|in|inch|inches)?)?$`)) || t.match(new RegExp(String.raw`^()${inch}\s*(?:"|in|inch|inches)$`));
   if (!m) return null;
-  const ft = parseFloat((m[1] || '0').replace(',', '.')), inch = parseFloat((m[2] || '0').replace(',', '.'));
-  const metres = (ft * 12 + inch) * 0.0254;
+  const top = m[3] || m[5], bot = m[4] || m[6]; if (bot && !+bot) return null;
+  const f = x => parseFloat((x || '0').replace(',', '.')), metres = (f(m[1]) * 12 + f(m[2]) + (top ? top / bot : 0)) * 0.0254;
   return metres > 0 ? Math.round(metres * 100) / 100 : null;
 }
-// metres: accept "3,65" as 3.65 and feet/inches; anything unparseable counts as 0
-const dnum = v => { const imp = imperialToM(v); if (imp != null) return imp; const n = parseFloat(String(v ?? '').trim().replace(',', '.')); return isFinite(n) && n > 0 ? n : 0; };
+// metres: accept "3,65" as 3.65, "3.71 m" and feet/inches; anything unparseable counts as 0. Feet and inches that can't be
+// read are 0 too, never their first number: 12'2 and a slip of the thumb must not become 12 metres.
+const dnum = v => { const imp = imperialToM(v); if (imp != null) return imp; const t = sizeText(v); if (isImperial(t)) return 0; const n = parseFloat(t.replace(',', '.')); return isFinite(n) && n > 0 ? n : 0; };
+const sizeUnread = v => !!String(v ?? '').trim() && isImperial(sizeText(v)) && !dnum(v);
 // A room over 15 m a side (or 150 m² typed in) is a units slip: it's left out of totals and quantities until fixed.
 // a scan's figures count only while the room's length, width and height are still the ones it measured
 export const scanOf = r => { const S = r?.scan; return S && S.L === r.length && S.W === r.width && (S.H == null || String(S.H) === String(r.height ?? '')) && +S.walls > 0 && +S.perim > 0 ? S : null; };
+// Doors and windows come off the walls at about 1.5 m² each when the room's counts are known (never more than half the wall), else 10%
+const lessOpenings = (gross, r) => { const n = Math.max(0, num(r.doors)) + Math.max(0, num(r.windows)); return n ? Math.max(gross / 2, gross - 1.5 * n) : gross * 0.9; };
 export function dims(r) {
   const L0 = dnum(r.length), W0 = dnum(r.width), H0 = dnum(r.height), ov0 = dnum(r.areaOverride);
   const big = L0 > 15 || W0 > 15 || ov0 > 150; // a height over 5 m is ignored (2.4 m is used) rather than dropping the room
@@ -233,8 +243,17 @@ export function dims(r) {
   const SH = dnum(r.stairH), stairX = SH > H && SH <= 8 ? (SH - H) * (L || Math.sqrt(floor)) : 0;
   // a LiDAR scan measured the real walls (less doors and windows) and skirting: used while the sizes are still the scan's
   const S = scanOf(r), sc = S && !big;
-  const walls = sc ? S.walls + stairX : (perim * H + stairX) * 0.85, perimQ = sc ? S.perim : perim;
+  // (a raw mesh only gives the outline, so its doors and windows come off the same way as a taped room's)
+  const perimQ = sc ? S.perim : perim, walls = sc && !S.raw ? S.walls + stairX : lessOpenings(perimQ * H + stairX, r);
   return { L, W, H, floor, perim: perimQ, walls, wc: walls + floor, has: (L > 0 && W > 0) || ov > 0, lw: L > 0 && W > 0, big, scanned: !!sc, rawScan: !!(sc && S.raw) };
+}
+
+// A size typed over a scan's: the floor area the scan worked out no longer fits, so it goes (one typed by hand stays), and the room no longer counts as scanned
+function sizeEdited(r, x) {
+  if (dnum(x.length) === dnum(r.length) && dnum(x.width) === dnum(r.width)) return x;
+  if (r.areaSrc === 'scan' && String(x.areaOverride ?? r.areaOverride ?? '') === String(r.areaOverride ?? '')) x.areaOverride = '';
+  if (r.sizeSrc === 'scan') x.sizeSrc = '';
+  return x;
 }
 
 // photo blobs -> object URLs (cached)
@@ -545,7 +564,7 @@ async function portfolioHtml(props) {
   const rows = props.map(p => {
     const P = { p, rooms: rooms.filter(r => r.propertyId === p.id), works: works.filter(w => w.propertyId === p.id), photos: [], utils: [] };
     const spent = (p.payments || []).reduce((t, x) => t + num(x.amount), 0) + receipts.filter(x => x.propertyId === p.id && isWorksCost(x)).reduce((t, x) => t + num(x.amount), 0);
-    const c = dealCalc(P, prefs, spent), owed = Math.max(0, contractSum(P) - (p.payments || []).filter(x => !x.builderId || x.builderId === p.contractor).reduce((t, x) => t + num(x.amount), 0));
+    const c = dealCalc(P, prefs, spent, actualsOf(receipts.filter(x => x.propertyId === p.id))), owed = Math.max(0, contractSum(P) - (p.payments || []).filter(x => !x.builderId || x.builderId === p.contractor).reduce((t, x) => t + num(x.amount), 0));
     return { p, c, spent, owed, ready: c.hasGdv && !!num(p.price) };
   });
   const st = routeState.pfSt || 'all', sort = routeState.pfSort || 'new', grp = PF_GROUPS.find(g => g[0] === st) || PF_GROUPS[0];
@@ -567,7 +586,7 @@ async function portfolioHtml(props) {
   <div class="chips">${PF_GROUPS.map(([k, l, ss]) => { const n = rows.filter(r => !ss || ss.includes(r.p.status)).length; return n || k === 'all' ? `<button data-pfst="${k}" class="${k === st ? 'on' : ''}">${l} <small>${n}</small></button>` : ''; }).join('')}</div>
   <label class="pfsort">Sort by<select id="pfsort">${[['new', 'Newest'], ['verdict', 'Verdict'], ['leftin', 'Least cash left in'], ['roi', 'Best return on cash'], ['net', 'Most net cash a month'], ['maxbid', 'Highest max bid']].map(([k, l]) => `<option value="${k}" ${k === sort ? 'selected' : ''}>${l}</option>`).join('')}</select></label>
   <div class="cards">${shown.map(r => `<a class="card pfrow" href="#/p/${r.p.id}/deal"><div class="prop-top"><b>${esc(r.p.address)}</b><span class="vb ${r.c.rag}">${r.c.rag ? { g: 'GO', a: 'MAYBE', r: 'NO' }[r.c.rag] : '—'}</span></div>
-    <div class="pfgrid"><div><span>${num(r.p.price) ? gbp(num(r.p.price)) : '—'}</span>price</div><div><span>${gbp(r.c.works)}</span>works</div><div><span>${r.ready ? gbp(r.c.a.leftIn) : '—'}</span>left in</div><div><span>${roiTxt(r)}</span>return</div>${isOwned(r) ? `<div><span>${r.ready && r.c.hasRent ? gbp(r.c.a.net / 12) : '—'}</span>net a month</div>` : `<div><span>${r.c.maxOffer ? gbp(r.c.maxOffer) : '—'}</span>max bid</div>`}<div><span class="pill ${r.p.status}">${esc(statusLabel(r.p.status))}</span></div></div></a>`).join('') || '<p class="muted">No properties here.</p>'}</div>
+    <div class="pfgrid"><div><span>${num(r.p.price) ? gbp(num(r.p.price)) : '—'}</span>price</div><div><span>${gbp(r.c.works)}</span>works</div><div><span>${r.ready ? gbp(r.c.a.leftIn) : '—'}</span>left in</div><div><span>${roiTxt(r)}</span>return</div>${isOwned(r) ? `<div><span>${r.ready && r.c.hasRent ? gbp(r.c.a.net / 12) : '—'}</span>net a month</div>` : `<div><span>${r.c.maxOffer ? gbp(r.c.maxOffer) : '—'}</span>max bid${r.c.unsized && r.c.maxOffer ? ' (provisional)' : ''}</div>`}<div><span class="pill ${r.p.status}">${esc(statusLabel(r.p.status))}</span></div></div></a>`).join('') || '<p class="muted">No properties here.</p>'}</div>
   <p class="hint">Figures come from each property's Deal tab. Return is net cash a year on cash left in after refinance. Let properties use the tenancy rent.</p>`;
 }
 const statusLabel = s => ({ viewing: 'Viewing', offer: 'Offer made', accepted: 'Offer accepted', bought: 'Bought', works: 'Works', let: 'Let', passed: 'Passed' }[s] || s);
@@ -866,7 +885,8 @@ async function renderRoom(P, rid) {
 
   const form = document.getElementById('rf');
   const showDims = () => {
-    const x = Object.fromEntries(new FormData(form)); const dd = dims({ ...x, scan: r.scan });
+    const x = sizeEdited(r, Object.fromEntries(new FormData(form))), dd = dims({ ...x, scan: r.scan }), bad = ['length', 'width', 'height'].find(k => sizeUnread(x[k]));
+    if (bad) { document.getElementById('dimout').innerHTML = `<span class="bad">Can't read that ${bad}. Type it as 3.71, or in feet and inches like 12'2" or 12' 2½".</span>`; return; }
     if (dd.big) { document.getElementById('dimout').innerHTML = `<span class="bad">Check the units: sizes are in metres (e.g. 3.65), and this looks too big. It's left out of totals and works quantities until it's fixed.</span>`; return; }
     let warn = dnum(x.height) > 5 ? `<span class="warn">Height looks too big for metres, so 2.4 m is used.</span>` : Math.max(dd.L, dd.W) > 6.5 ? `<span class="warn">Over 6.5 m a side is unusual for a terrace room: check it's in metres.</span>` : '';
     if (!warn && isBed && dd.has) warn = dd.floor < ROOM_MIN.single ? `<span class="bad">Below ${ROOM_MIN.single} m² minimum for a bedroom</span>` : dd.floor < ROOM_MIN.double ? `<span class="warn">Single bedroom size (under ${ROOM_MIN.double} m² for a double)</span>` : `<span class="okc">Double bedroom size</span>`;
@@ -879,7 +899,9 @@ async function renderRoom(P, rid) {
     const conv = [];
     for (const k of ['length', 'width', 'height']) { const el = form.querySelector(`[name=${k}]`); const m = el && imperialToM(el.value); if (m != null) { conv.push(`${el.value.trim()} = ${m.toFixed(2)} m`); el.value = m.toFixed(2); } }
     if (conv.length) showDims();
-    const x = Object.fromEntries(new FormData(form));
+    const ov = form.querySelector('[name=areaOverride]'), x = sizeEdited(r, Object.fromEntries(new FormData(form)));
+    if (ov.value !== x.areaOverride) { ov.value = x.areaOverride; showDims(); }
+    if (x.areaOverride !== String(r.areaOverride ?? '')) r.areaSrc = '';
     Object.assign(r, x); await db.put('rooms', r);
     { const h = document.querySelector('.top h1'); if (h?.firstChild) h.firstChild.nodeValue = r.name; }
     const rwEl = document.getElementById('rworks'); if (rwEl) rwEl.innerHTML = worksList(rw, r, rates);
@@ -1017,7 +1039,7 @@ const COND_EL = {
   roof:     { l: 'Roof', tired: ['roof'], replace: [['reroof', 45], 'scaffold'] },
   chimney:  { l: 'Chimney', tired: ['chimney'], replace: ['chimney', 'flashing'] },
   brick:    { l: 'Brickwork and pointing', tired: [['repoint', 10]], replace: [['repoint', 30]] },
-  gutters:  { l: 'Gutters and downpipes', tired: ['gutters'], replace: [['castgut', 20], 'gutters'] },
+  gutters:  { l: 'Gutters and downpipes', tired: ['gutters'], replace: [['castgut', 20]] },
   frontdoor:{ l: 'Front door', tired: [CX('Front door: ease, new lock and furniture', 150, 'Joiner')], replace: ['frontdoor'] },
   backdoor: { l: 'Rear door', tired: [CX('Rear door: ease, new lock and furniture', 150, 'Joiner')], replace: ['backdoor'] },
   yard:     { l: 'Yard and walls', tired: ['yard'], replace: ['yard', 'skip'] },
@@ -1105,8 +1127,9 @@ const STD = {
 };
 // Work that another item already pays for: a rewire comes with sockets, lights, alarms, a new consumer
 // unit and its own certificate (which stands in for an EICR); hacking off and replastering a room's walls
-// leaves nothing to skim. Counting both doubles the cost.
-const COVERS = { rewire: { keys: ['socket', 'light', 'alarm', 'cu', 'eicr'], room: false, what: 'the full rewire' }, hackoff: { keys: ['skimw'], room: true, what: 'hacking off and replastering' } };
+// leaves nothing to skim, nor does overboarding a ceiling; new gutters or a re-roof leave none to repair. Counting both doubles the cost.
+const COVERS = { rewire: { keys: ['socket', 'light', 'alarm', 'cu', 'eicr'], room: false, what: 'the full rewire' }, hackoff: { keys: ['skimw'], room: true, what: 'hacking off and replastering' },
+  ceilpb: { keys: ['skimc'], room: true, what: 'overboarding and skimming the ceiling' }, castgut: { keys: ['gutters'], room: false, what: 'replacing the gutters' }, reroof: { keys: ['roof'], room: false, what: 'the re-roof' } };
 function coveredBy(works, w) {
   for (const [by, c] of Object.entries(COVERS)) if (c.keys.includes(w.key) && works.some(x => x.key === by && (!c.room || x.roomId === w.roomId))) return by;
   return null;
@@ -1160,6 +1183,9 @@ async function tabWorks(P, el) {
     <div class="stat"><span>${gbp(t.done)}</span>marked done<br><small>${t.sub ? Math.round(t.done / t.sub * 100) : 0}% of the work</small></div>
     <div class="stat"><span>${P.works.filter(w => w.status === 'quoted').length}</span>items quoted</div>
   </div>
+  ${(() => { const un = unsizedWorks(P), r0 = P.rooms.find(r => un.some(w => w.roomId === r.id)); if (!un.length) return '';
+    const txt = `${ic('triangle-alert')}<span><b>${un.length} works line${un.length === 1 ? ' has' : 's have'} no size yet</b>, so ${un.length === 1 ? 'it counts' : 'they count'} as £0 and the total is too low.${r0 ? ` Tap to measure ${esc(r0.name)} first.` : ''}</span>`;
+    return r0 ? `<a class="callout a block-link" id="unsized" href="#/p/${P.p.id}/r/${r0.id}">${txt}${ic('chevron-right')}</a>` : `<div class="callout a" id="unsized">${txt}</div>`; })()}
   ${(() => { const ov = overlaps(P); if (!ov.length) return ''; const cost = ov.reduce((t, o) => t + workQty(o.w, roomById[o.w.roomId]) * num(o.w.rate), 0);
     return `<div class="callout r"><b>${ov.length} item${ov.length === 1 ? ' is' : 's are'} counted twice (${gbp(cost)}).</b> ${[...new Set(ov.map(o => o.by))].map(by => `${esc(ov.filter(o => o.by === by).map(o => o.w.desc || ITEM[o.w.key]?.desc).filter((v, i, a) => a.indexOf(v) === i).join(', '))}: already part of ${COVERS[by].what}`).join('. ')}.<br><button class="btn small" id="dedupe">Remove the ${ov.length} duplicate${ov.length === 1 ? '' : 's'}</button></div>`; })()}
   ${P.works.length ? '' : `<div class="empty" style="margin-top:14px">${ic('hammer')}<b>No schedule yet</b><p>Generate one from the rooms you've measured, then delete what you don't need.</p></div>`}
@@ -1725,6 +1751,7 @@ async function tabReport(P, el) {
 }
 const dampTxt = r => (r.damp || []).length ? `<p class="small"><b>Damp readings:</b> ${r.damp.map(x => `${esc(x.wall)}${x.h ? ' at ' + esc(x.h) + ' cm' : ''}: ${esc(x.v)}`).join('; ')}</p>` : '';
 const needsSize = (w, q) => !q && w.qtyMode === 'auto' && !!ITEM[w.key]?.q && ITEM[w.key].q !== 'qty';
+const unsizedWorks = P => { const rb = Object.fromEntries(P.rooms.map(r => [r.id, r])); return P.works.filter(w => needsSize(w, workQty(w, rb[w.roomId]))); };
 const qtyTxt = (w, q) => needsSize(w, q) ? 'Measure on site' : ['each', 'item'].includes(w.unit) ? String(Math.round(q * 100) / 100) : f2(q);
 const rateTxt = r => num(r) % 1 ? '£' + num(r).toFixed(2) : gbp(r);
 const slug = s => String(s).toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '');
@@ -1765,15 +1792,17 @@ async function renderPrint(P, mode) {
   let body = '';
   if (mode === 'plan') {
     const inside = P.rooms.filter(r => r.type !== 'external'), scanned = inside.filter(r => r.sizeSrc === 'scan' && dims(r).has).length;
-    const src = r => !dims(r).has ? '—' : r.sizeSrc === 'scan' ? 'Scan' : sizeFromPlan(r) ? "Agent's plan (estimate)" : 'Tape';
+    // a scan by named parts (RoomPlan, Polycam's Room mode) is good to a couple of cm; a raw mesh is read on a 5 cm grid
+    const fine = r => { const S = scanOf(r); return !!S && !S.raw; }, scans = inside.filter(r => r.sizeSrc === 'scan' && dims(r).has);
+    const src = r => !dims(r).has ? '—' : r.sizeSrc === 'scan' ? (fine(r) ? 'Scan' : 'Scan (5 cm grid)') : sizeFromPlan(r) ? "Agent's plan (estimate)" : 'Tape';
+    const sizes = (rs, title) => rs.length ? `<h3>${title}</h3><table class="wt"><thead><tr><th>Room</th><th>L × W × H (m)</th><th>Floor m²</th><th>ft²</th><th>Measured by</th></tr></thead><tbody>
+    ${rs.map(r => { const d = dims(r); return `<tr><td>${esc(r.name)}</td><td>${d.lw ? `${f2(d.L)} × ${f2(d.W)} × ${f2(d.H)}` : '—'}</td><td>${d.has ? f1(d.floor) : '—'}</td><td>${d.has ? Math.round(d.floor * 10.764) : '—'}</td><td>${src(r)}</td></tr>`; }).join('')}</tbody></table>` : '';
     body = `<div class="pstats"><div><b>${f1(gia)} m²</b>internal floor area (${Math.round(gia * 10.764)} ft²)</div><div><b>${inside.length}</b>rooms</div><div><b>${P.rooms.filter(r => r.type === 'bedroom').length}</b>bedrooms</div><div><b>${scanned} of ${inside.length}</b>rooms measured by scan</div></div>
-    ${floorsUsed.map(f => { const rs = P.rooms.filter(r => r.floor === f); autoPlace(rs); return `<section class="pb"><h2>${esc(f)} floor <small>${f1(rs.reduce((a, r) => a + dims(r).floor, 0))} m²</small></h2><div class="plans one"><figure>${planSvg(rs)}<figcaption>Grid squares are 1 m. Amber: doors. Blue: windows. Scanned rooms are drawn in their measured shape.</figcaption></figure></div></section>`; }).join('')}
-    <h2>Room sizes</h2>
-    <table class="wt"><thead><tr><th>Room</th><th>Floor</th><th>L × W × H (m)</th><th>Floor m²</th><th>ft²</th><th>Measured by</th></tr></thead><tbody>
-    ${inside.map(r => { const d = dims(r); return `<tr><td>${esc(r.name)}</td><td>${esc(r.floor)}</td><td>${d.lw ? `${f2(d.L)} × ${f2(d.W)} × ${f2(d.H)}` : '—'}</td><td>${d.has ? f1(d.floor) : '—'}</td><td>${d.has ? Math.round(d.floor * 10.764) : '—'}</td><td>${src(r)}</td></tr>`; }).join('')}
-    <tr><th colspan="3">Total internal floor area</th><th>${f1(gia)}</th><th>${Math.round(gia * 10.764)}</th><th></th></tr></tbody></table>
+    ${floorsUsed.map((f, i) => { const rs = P.rooms.filter(r => r.floor === f); autoPlace(rs); return `<section class="pfloor${i ? ' pb' : ''}"><h2>${esc(f)} floor <small>${f1(rs.reduce((a, r) => a + dims(r).floor, 0))} m²</small></h2><div class="plans one"><figure>${planSvg(rs)}<figcaption>Grid squares are 1 m. Amber: doors. Blue: windows. Scanned rooms are drawn in their measured shape.</figcaption></figure></div>${sizes(inside.filter(r => r.floor === f), 'Room sizes')}</section>`; }).join('')}
+    ${sizes(inside.filter(r => !floorsUsed.includes(r.floor)), 'Other rooms')}
+    <table class="wt keep"><tbody><tr><th>Total internal floor area</th><th>${f1(gia)} m²</th><th>${Math.round(gia * 10.764)} ft²</th></tr></tbody></table>
     ${openingsHtml(P)}
-    <p class="small">Internal floor area is the sum of the rooms, so it leaves out wall thicknesses, stairs and cupboards not measured as rooms. Scan sizes are typically within 1 to 2 cm; others are by tape or estimated from the agent's plan, as marked. Check critical sizes on site before ordering.</p>`;
+    <p class="small">Internal floor area is the sum of the rooms, so it leaves out wall thicknesses, stairs and cupboards not measured as rooms. ${scans.some(fine) ? `Sizes marked Scan are typically within 1 to 2 cm. ` : ''}${scans.some(r => !fine(r)) ? 'Sizes marked Scan (5 cm grid) are read from a 3D mesh in 5 cm steps: check them with a tape before ordering anything to size. ' : ''}Others are by tape or estimated from the agent's plan, as marked. Check critical sizes on site before ordering.</p>`;
   } else if (mode === 'after') {
     body = P.rooms.map(r => {
       const ps = P.photos.filter(p => p.roomId === r.id);
@@ -2199,7 +2228,10 @@ const PHASE_OF = { strip: 'strip', clear: 'strip', skip: 'strip', roof: 'externa
 // share of an item's price that is labour on site (drives duration)
 const LAB = { kitchen: .3, bathroom: .4, window: .3, frontdoor: .25, backdoor: .25, door: .4, carpet: .25, lvt: .35, boiler: .35, rad: .4, cu: .5, clear: .8, skip: 0, epc: 0, eicr: 0, gsc: 0, clean: .9 };
 const phaseOf = w => w.phase || PHASE_OF[w.key] || 'second';
-const HOLIDAYS = new Set(['2026-12-25', '2026-12-28', '2027-01-01', '2027-03-26', '2027-03-29', '2027-05-03', '2027-05-31', '2027-08-30', '2027-12-27', '2027-12-28']);
+// England and Wales bank holidays, moved to the next working day when they fall on a weekend
+const HOLIDAYS = new Set(['2026-12-25', '2026-12-28', '2027-01-01', '2027-03-26', '2027-03-29', '2027-05-03', '2027-05-31', '2027-08-30', '2027-12-27', '2027-12-28',
+  '2028-01-03', '2028-04-14', '2028-04-17', '2028-05-01', '2028-05-29', '2028-08-28', '2028-12-25', '2028-12-26',
+  '2029-01-01', '2029-03-30', '2029-04-02', '2029-05-07', '2029-05-28', '2029-08-27', '2029-12-25', '2029-12-26']);
 // weekends, bank holidays and a Christmas shutdown (24 Dec to 2 Jan)
 const isWork = d => { const k = ymd(d), md = k.slice(5); return d.getDay() % 6 !== 0 && !HOLIDAYS.has(k) && !(md >= '12-24' || md <= '01-02'); };
 // a bad date (from a damaged backup or sync) must never hang the app: fall back to today and cap the loops
@@ -2280,7 +2312,7 @@ function readiness(P) {
   const noPhoto = P.rooms.filter(r => !P.photos.some(p => p.roomId === r.id));
   const zero = P.works.filter(w => !num(w.rate));
   const roomOf = Object.fromEntries(P.rooms.map(r => [r.id, r]));
-  const noQty = P.works.filter(w => needsSize(w, workQty(w, roomOf[w.roomId])));
+  const noQty = unsizedWorks(P);
   const roomsNoWorks = inside.filter(r => !P.works.some(w => w.roomId === r.id));
   out.push(P.works.length ? ['g', `${P.works.length} works items`] : ['r', 'No works items yet: use Works → Generate a full schedule']);
   out.push(unsized.length ? ['a', `${unsized.length} room(s) not measured, so area-based quantities are missing: ${unsized.map(r => r.name).join(', ')}`] : ['g', 'All rooms measured']);
@@ -2960,7 +2992,8 @@ function extrasAgreed(P) { return (P.p.contract?.variations || []).filter(v => v
 function contractSum(P) { const b = (P.p.builders || []).find(x => x.id === P.p.contractor); return b ? builderTotal(P, b) + extrasAgreed(P) : 0; }
 // What each stage costs and what is still to pay. Stages are shares of the contract sum (quote plus agreed
 // extras). Money already paid to this builder outside the stages (e.g. a deposit) counts towards the
-// first unpaid stages, so the stages can't add up to more than the contract.
+// first unpaid stages, so the stages can't add up to more than the contract. The first unpaid stage also carries anything
+// the paid stages fell short by, such as an extra agreed after they were paid: what's paid, due and held always adds up.
 function stagePlan(P, chosen) {
   const c = contractOf(P), sum = contractSum(P), ret = Math.round(sum * num(c.retentionPct) / 100), pays = P.p.payments || [];
   const paidFor = st => pays.find(x => x.id === st.payId) || (st.coveredAt ? { date: st.coveredAt, covered: true, amount: 0 } : null);
@@ -2968,19 +3001,23 @@ function stagePlan(P, chosen) {
   // everything paid to this builder so far (except retention) is set against the stages in order
   const paidExRet = mine.filter(x => x.id !== c.retPayId).reduce((t, x) => t + num(x.amount), 0);
   const looseTotal = mine.filter(x => !x.stageId && x.id !== c.retPayId).reduce((t, x) => t + num(x.amount), 0);
-  let cum = 0;
+  let cum = 0, first = true;
+  const whole = Math.round(c.stages.reduce((t, st) => t + num(st.pct), 0)) === 100 && !c.stages.some(st => num(st.amount));
   const rows = c.stages.map((st, i) => {
-    const last = i === c.stages.length - 1, amt = (num(st.amount) || Math.round(sum * num(st.pct) / 100)) - (last ? ret : 0), pd = paidFor(st);
+    // the last stage takes up the odd pound from rounding the others
+    const last = i === c.stages.length - 1, amt = last && whole ? Math.round(sum) - ret - cum : (num(st.amount) || Math.round(sum * num(st.pct) / 100)) - (last ? ret : 0), pd = paidFor(st);
     cum += amt;
-    const due = pd ? 0 : Math.max(0, Math.min(amt, cum - paidExRet));
-    return { st, last, amt, pd, credit: pd ? 0 : amt - due, due };
+    const left = cum - paidExRet, due = pd ? 0 : Math.max(0, first ? left : Math.min(amt, left));
+    if (!pd) first = false;
+    return { st, last, amt, pd, credit: pd ? 0 : Math.max(0, amt - due), carry: pd ? 0 : Math.max(0, due - amt), due };
   });
   const paidTotal = mine.reduce((t, x) => t + num(x.amount), 0);
-  return { c, sum, ret, rows, paidFor, looseTotal, paidTotal, next: rows.find(r => !r.pd) };
+  const next = rows.find(r => !r.pd);
+  return { c, sum, ret, rows, paidFor, looseTotal, paidTotal, next, owed: rows.length && !next ? Math.max(0, sum - ret - paidExRet) : 0 }; // owed: agreed after the last stage was paid
 }
 function contractHtml(P, chosen) {
   const c = contractOf(P), base = builderTotal(P, chosen), pays = P.p.payments || [];
-  const { sum, ret, rows, looseTotal, paidTotal, next: nx } = stagePlan(P, chosen), next = nx?.st;
+  const { sum, ret, rows, looseTotal, paidTotal, owed, next: nx } = stagePlan(P, chosen), next = nx?.st;
   const retDue = c.pcDate ? addMonths(c.pcDate, num(c.retentionMonths) || 3) : '';
   const retPaid = pays.find(x => x.id === c.retPayId);
   const vars = c.variations || [];
@@ -2988,7 +3025,7 @@ function contractHtml(P, chosen) {
   return `<h3>Contract with ${esc(chosen.name || 'builder')}</h3>
   <div class="stats">
     <div class="stat"><span>${gbp(sum)}</span>contract sum<br><small>${gbp(base)} quote${extrasAgreed(P) ? ` + ${gbp(extrasAgreed(P))} extras` : ''}</small></div>
-    <div class="stat ${next ? '' : 'good'}"><span>${next ? gbp(nx.due) : '—'}</span>${next ? `next payment<br><small>when: ${esc(next.trigger || next.name)}</small>` : c.stages.length ? 'all stages paid' : 'no stages set'}</div>
+    <div class="stat ${next || owed >= 1 ? '' : 'good'}"><span>${next ? gbp(nx.due) : owed >= 1 ? gbp(owed) : '—'}</span>${!next && owed >= 1 ? 'still to pay<br><small>agreed after the last stage was paid: use Record a payment</small>' : next ? `next payment<br><small>when: ${esc(next.trigger || next.name)}</small>` : c.stages.length ? 'all stages paid' : 'no stages set'}</div>
     <div class="stat"><span>${gbp(ret)}</span>retention ${num(c.retentionPct)}%<br><small>${retPaid ? 'released ' + dmy(retPaid.date) : retDue ? 'release ' + dmy(retDue) : 'held after completion'}</small></div>
   </div>
   <div class="card form" id="ctr">
@@ -2997,10 +3034,10 @@ function contractHtml(P, chosen) {
     ${looseTotal ? `<p class="small">${gbp(looseTotal)} already paid to ${esc(chosen.name || 'this builder')} outside the stages counts towards the first unpaid stages.</p>` : ''}
     <p class="small ${paidTotal > sum ? 'bad' : 'muted'}">Paid so far ${gbp(paidTotal)} of ${gbp(sum)}${paidTotal > sum ? `: ${gbp(paidTotal - sum)} more than the contract sum` : ''}.</p>
     ${c.stages.length ? `<label>Date for the next payment<input type="date" id="spdate" value="${today()}"></label><div class="stages">
-    ${rows.map(({ st, last, amt, pd, credit, due }) => { return `<div class="stage ${pd ? 'paid' : st === next ? 'next' : ''}" data-st="${st.id}">
+    ${rows.map(({ st, last, amt, pd, credit, carry, due }) => { return `<div class="stage ${pd ? 'paid' : st === next ? 'next' : ''}" data-st="${st.id}">
       <input data-sf="name" value="${esc(st.name)}" aria-label="Stage name">
       <small class="muted">${esc(st.trigger || '')}</small>
-      <div class="stage-row"><label class="pctl"><input data-sf="pct" inputmode="decimal" value="${esc(st.pct)}" aria-label="Percent of contract sum"> %</label><b>${gbp(pd || !credit ? amt : due)}</b>${last && ret ? `<small class="muted">less ${gbp(ret)} retention</small>` : ''}${credit ? `<small class="muted">${gbp(amt)} less ${gbp(credit)} paid earlier</small>` : ''}
+      <div class="stage-row"><label class="pctl"><input data-sf="pct" inputmode="decimal" value="${esc(st.pct)}" aria-label="Percent of contract sum"> %</label><b>${pd ? (pd.covered ? '—' : gbp(num(pd.amount))) : gbp(due)}</b>${last && ret && !pd ? `<small class="muted">less ${gbp(ret)} retention</small>` : ''}${carry >= 1 ? `<small class="muted">${gbp(amt)} plus ${gbp(carry)} not covered by the stages already paid</small>` : ''}${credit ? `<small class="muted">${gbp(amt)} less ${gbp(credit)} paid earlier</small>` : ''}
       ${pd ? `<span class="okc small">${ic('check', 's')} ${pd.covered ? 'Covered by earlier payments' : 'Paid'} ${dmy(pd.date)}</span>` : `<button type="button" class="btn small ${st === next ? 'primary' : ''}" data-spay="${st.id}" data-amt="${due}">${due > 0 ? 'Mark paid' : 'Mark done (already paid)'}</button>`}</div></div>`; }).join('')}
     </div>
     <p class="small ${Math.round(c.stages.reduce((t, st) => t + num(st.pct), 0)) === 100 ? 'muted' : 'bad'}">Stages add up to ${c.stages.reduce((t, st) => t + num(st.pct), 0)}% of the contract sum.</p>` : `<button type="button" class="btn primary block" id="ststd">${ic('list-checks')} Set up standard stage payments</button>`}
@@ -3143,17 +3180,18 @@ function appraise(d, price, works) {
   const refiLoan = actualLoan ? num(d._loan) : Math.min(ltvLoan, rentLoan), loanBy = actualLoan ? 'actual' : rentLoan < ltvLoan ? 'rent' : 'ltv';
   // product fee: paid in cash, or added to the loan (no cash now, but interest on it for ever)
   const productFee = refiLoan * Math.max(0, v('productFee')) / 100, feeAdded = !!d.productFeeAdd && d.productFeeAdd !== 'false';
-  // costs you've recorded can replace the estimates, group by group (purchase, holding, finance)
+  // costs you've recorded can replace the estimates, group by group (purchase, holding, finance). Until a group is marked
+  // all paid the higher of the two is used, so bills still to come don't drop out of a part-paid deal
   const act = d._act || {}, est = { purchase: v('reservation') + v('pack') + sdlt + v('legal') + v('survey'), holding, finance: bridgeFee + v('bridgeCosts') + bridgeInterest };
-  const used = k => act[k] > 0 ? act[k] : est[k];
+  const useAct = k => act[k] > 0 && (!!d._paid?.[k] || act[k] >= est[k]), used = k => useAct(k) ? act[k] : est[k];
   const allIn = price + used('purchase') + works + used('holding') + used('finance') + v('refiCosts') + (feeAdded ? 0 : productFee);
   // retained interest is held back from the bridge advance on day one, so more cash is needed up front
   const retained = !!d.bridgeRetained && d.bridgeRetained !== 'false';
-  const peak = allIn - (retained || act.finance > 0 ? 0 : bridgeInterest) - v('refiCosts') - (feeAdded ? 0 : productFee) - bridgeLoan;
+  const peak = allIn - (retained || useAct('finance') ? 0 : bridgeInterest) - v('refiCosts') - (feeAdded ? 0 : productFee) - bridgeLoan;
   const leftIn = allIn - refiLoan;
   const rentY = v('rent') * 12, interest = (refiLoan + (feeAdded ? productFee : 0)) * v('refiRate') / 100;
   const net = rentY - interest - rentY * (v('running') + Math.max(0, v('voids'))) / 100 - v('insurance') - v('licence');
-  return { sdlt, sdltBase, bridgeLoan, bridgeInterest, bridgeFee, holding, allIn, refiLoan, peak, leftIn, rentY, interest, net, roi: leftIn > 0 ? net / leftIn : Infinity, gross: allIn ? rentY / allIn : 0, stressAt: sAt, stress: refiLoan * sAt / 100 * cover / 12, ltvLoan, loanBy, productFee, feeAdded, retained, est, act };
+  return { sdlt, sdltBase, bridgeLoan, bridgeInterest, bridgeFee, holding, allIn, refiLoan, peak, leftIn, rentY, interest, net, roi: leftIn > 0 ? net / leftIn : Infinity, gross: allIn ? rentY / allIn : 0, stressAt: sAt, stress: refiLoan * sAt / 100 * cover / 12, ltvLoan, loanBy, productFee, feeAdded, retained, est, act, useAct };
 }
 // One works number: say how the figure the deal uses compares with the budget and the schedule.
 function worksNote(P, d, works, t) {
@@ -3168,6 +3206,7 @@ function dealCalc(P, prefs, spentW = 0, actuals = null) {
   d._pc = P.p.postcode;
   if (P.p.status === 'let' && num(P.p.tenancy?.rent) > 0) d.rent = num(P.p.tenancy.rent); // once let, the real rent
   if (num(rf.loan) > 0) { d._loan = num(rf.loan); if (num(rf.valuation) > 0) d.gdv = num(rf.valuation); if (num(rf.rate) > 0) d.refiRate = num(rf.rate); }
+  d._paid = Object.fromEntries(['purchase', 'holding', 'finance'].map(k => [k, !!d['act_' + k + '_all'] && d['act_' + k + '_all'] !== 'false']));
   if (actuals) d._act = Object.fromEntries(['purchase', 'holding', 'finance'].filter(k => d['act_' + k] && d['act_' + k] !== 'false').map(k => [k, num(actuals[k])]));
   d.worksSource = P.p.deal?.worksSource || (contract ? 'contract' : 'estimate'); // once a builder is chosen, their price is the default
   let works = d.worksSource === 'manual' ? num(d.worksManual) : d.worksSource === 'actual' ? worksActual(P, spentW) : d.worksSource === 'contract' && contract ? contract * (1 + num(prefs.contingency) / 100) : t.total;
@@ -3183,11 +3222,14 @@ function dealCalc(P, prefs, spentW = 0, actuals = null) {
   let rag = !hasGdv || !price || !hasRent || noWorks ? '' : a.leftIn <= num(d.target) && cashOk ? 'g' : a.leftIn <= num(d.target) * 1.5 && a.net > 0 ? 'a' : 'r';
   // unknown costs: hold a GO at MAYBE until they're priced
   const zeroLines = P.works.filter(w => !(num(w.rate) > 0)).length;
+  const unsized = unsizedWorks(P).length;
   const urgent = openDefects(P).filter(x => num(x.sev) === 3 && !num(x.cost) && !defectWorks(P, x).some(w => num(w.rate) > 0)).length;
-  const capped = rag === 'g' && (zeroLines || urgent) ? [zeroLines && `${zeroLines} works line${zeroLines === 1 ? ' has' : 's have'} no price`, urgent && `${urgent} urgent defect${urgent === 1 ? ' is' : 's are'} not priced`].filter(Boolean) : [];
+  const capped = rag === 'g' && (zeroLines || unsized || urgent) ? [unsized && `${unsized} works line${unsized === 1 ? ' has' : 's have'} no size yet`, zeroLines && `${zeroLines} works line${zeroLines === 1 ? ' has' : 's have'} no price`, urgent && `${urgent} urgent defect${urgent === 1 ? ' is' : 's are'} not priced`].filter(Boolean) : [];
   if (capped.length) rag = 'a';
-  return { d, works, a, maxOffer, hasGdv, hasRent, rag, noWorks, capped, cashOk, minNetY, onBudget };
+  return { d, works, a, maxOffer, hasGdv, hasRent, rag, noWorks, capped, unsized, cashOk, minNetY, onBudget };
 }
+// receipts that aren't works costs, added up by group: the Deal tab and the portfolio both use it, so they agree
+const actualsOf = R => Object.fromEntries(['purchase', 'holding', 'finance'].map(k => [k, R.filter(x => x.cat === k).reduce((t, x) => t + num(x.amount), 0)]));
 // the three things that usually go wrong, one line each
 const monthsWarn = d => num(d.months) > 0 && num(d.months) < 6 ? '<p class="hint warn">Under 6 months: many lenders want six months of ownership before they lend on the new value. Some now go sooner, so check with your broker.</p>' : '';
 function whatIfs(d, price, works) {
@@ -3209,20 +3251,20 @@ async function tabDeal(P, el) {
   const spentW = await worksSpent(P);
   const Rnon = (await db.byProp('receipts', P.p.id).catch(() => [])).filter(x => !isWorksCost(x));
   const actualBy = k => Rnon.filter(x => x.cat === k).reduce((s, x) => s + num(x.amount), 0);
-  const calc = () => dealCalc(P, prefs, spentW, { purchase: actualBy('purchase'), holding: actualBy('holding'), finance: actualBy('finance') });
-  const outHtml = ({ d, a, maxOffer, hasGdv, hasRent, rag, noWorks, capped, cashOk, minNetY, onBudget, works }) => {
+  const calc = () => dealCalc(P, prefs, spentW, actualsOf(Rnon));
+  const outHtml = ({ d, a, maxOffer, hasGdv, hasRent, rag, noWorks, capped, unsized, cashOk, minNetY, onBudget, works }) => {
     const missing = [!price && 'the price', !hasGdv && 'the end value', !hasRent && 'the rent', noWorks && 'a works cost'].filter(Boolean);
     const dash = '—';
     return `<div class="verdict ${rag}"><span class="vbadge">${rag ? { g: 'GO', a: 'MAYBE', r: 'NO' }[rag] : dash}</span><div>
-    <b>${!rag ? `Add ${missing.join(', ').replace(/, ([^,]*)$/, ' and $1')} to get a verdict` : rag === 'g' ? 'Works against your target' : rag === 'a' ? (capped.length ? 'Could work, once everything is priced' : 'Close: check the numbers') : 'Misses your target'}</b>
-    <p>${rag ? `${a.leftIn < 0 ? gbp(-a.leftIn) + ' cash out' : gbp(a.leftIn) + ' left in'} after refinance against a ${gbp(num(d.target))} target, ${gbp(a.net)} net cash a year${!cashOk && a.net > 0 ? ` (under your ${gbp(minNetY)} minimum)` : ''}.${capped.length ? ` Held at MAYBE: ${capped.join(' and ')}.` : ''}${onBudget ? ` Works use your ${gbp(works)} budget until the schedule is priced.` : ''}` : noWorks ? 'Nothing is priced yet, so a £0 refurb would make any deal look good. Add works, set a works budget on the property, or type your own figure below.' : 'The verdict compares cash left in after refinance with your target, and needs the rent to check the cash flow.'}</p></div></div>
+    <b>${!rag ? `Add ${missing.join(', ').replace(/, ([^,]*)$/, ' and $1')} to get a verdict` : rag === 'g' ? 'Works against your target' : rag === 'a' ? (capped.length ? unsized ? 'Could work, once every room is measured and priced' : 'Could work, once everything is priced' : 'Close: check the numbers') : 'Misses your target'}</b>
+    <p>${rag ? `${a.leftIn < 0 ? gbp(-a.leftIn) + ' cash out' : gbp(a.leftIn) + ' left in'} after refinance against a ${gbp(num(d.target))} target, ${gbp(a.net)} net cash a year${!cashOk && a.net > 0 ? ` (under your ${gbp(minNetY)} minimum)` : ''}.${capped.length ? ` Held at MAYBE: ${capped.join(', ').replace(/, ([^,]*)$/, ' and $1')}.` : ''}${onBudget ? ` Works use your ${gbp(works)} budget until the schedule is priced.` : ''}` : noWorks ? 'Nothing is priced yet, so a £0 refurb would make any deal look good. Add works, set a works budget on the property, or type your own figure below.' : 'The verdict compares cash left in after refinance with your target, and needs the rent to check the cash flow.'}</p></div></div>
   <div class="stats">
     <div class="stat"><span>${price ? gbp(a.allIn) : dash}</span>all-in cost</div>
     <div class="stat"><span>${price ? gbp(a.peak) : dash}</span>cash needed before refinance</div>
     <div class="stat ${hasGdv ? (a.leftIn > num(d.target) ? 'bad' : 'good') : ''}"><span>${hasGdv && price ? gbp(Math.abs(a.leftIn)) : dash}</span>${hasGdv && price && a.leftIn < 0 ? 'cash out at refinance' : 'left in after refinance'}</div>
     <div class="stat ${hasRent && a.net < 0 ? 'bad' : ''}"><span>${hasRent && hasGdv ? gbp(a.net) : dash}</span>net cash a year</div>
     <div class="stat"><span>${!hasRent || !hasGdv || !price ? dash : a.leftIn > 0 ? (a.roi * 100).toFixed(1) + '%' : a.net > 0 ? 'All cash out' : dash}</span>return on cash left in</div>
-    ${maxOffer ? `<div class="stat ${price && maxOffer < price ? 'bad' : 'good'}"><span>${gbp(maxOffer)}</span>max price for target${price && maxOffer < price ? `<br><small>${gbp(price - maxOffer)} under your price</small>` : ''}</div>` : ''}
+    ${maxOffer ? `<div class="stat ${price && maxOffer < price ? 'bad' : 'good'}"><span>${gbp(maxOffer)}</span>max price for target${unsized ? `<br><small>provisional: ${unsized} works line${unsized === 1 ? ' has' : 's have'} no size yet</small>` : ''}${price && maxOffer < price ? `<br><small>${gbp(price - maxOffer)} under your price</small>` : ''}</div>` : ''}
     <div class="stat"><span>${hasRent && price ? (a.gross * 100).toFixed(1) + '%' : dash}</span>gross yield on all-in</div>
   </div>
   ${a.loanBy === 'actual' ? `<div class="callout i"><b>Refinanced${P.p.refi?.lender ? ' with ' + esc(P.p.refi.lender) : ''}${P.p.refi?.date ? ' on ' + dmy(P.p.refi.date) : ''}.</b> These figures use the actual loan of ${gbp(a.refiLoan)}${num(P.p.refi?.rate) ? ` at ${num(P.p.refi.rate)}%` : ''}${num(P.p.refi?.valuation) ? ` and the ${gbp(num(P.p.refi.valuation))} valuation` : ''}.</div>` : hasRent && hasGdv ? (a.loanBy === 'rent' ? `<div class="callout r"><b>The rent limits the mortgage.</b> At ${a.stressAt}% (${num(d.stressRate) ? 'the stress rate' : 'the pay rate'}) and ${num(d.stressCover) || 125}% rent cover, ${gbp(num(d.rent))} a month supports a ${gbp(a.refiLoan)} loan, not the ${gbp(a.ltvLoan)} that ${num(d.refiLtv)}% LTV would give. These figures use the lower loan.</div>` : `<div class="callout i"><b>Lender stress test passes.</b> Rent needs to be at least ${gbp(a.stress)} a month (${num(d.stressCover) || 125}% of interest at ${a.stressAt}%${num(d.stressRate) ? ' stress rate' : ', the pay rate'}).</div>`) : ''}
@@ -3237,10 +3279,11 @@ async function tabDeal(P, el) {
     ${a.productFee ? `<div><span>Product fee</span>${gbp(a.productFee)}${a.feeAdded ? ' (added to the loan)' : ''}</div>` : ''}
     <div><span>Rent / interest a year</span>${gbp(a.rentY)} / ${gbp(a.interest)}</div>
     ${spentW || Rnon.length ? `<div><span>Actual so far: works / purchase / holding / finance</span>${gbp(spentW)} / ${gbp(actualBy('purchase'))} / ${gbp(actualBy('holding'))} / ${gbp(actualBy('finance'))}</div>` : ''}
-    ${['purchase', 'holding', 'finance'].map(k => a.act?.[k] > 0 ? `<div><span>${k[0].toUpperCase() + k.slice(1)} costs: using what you've recorded</span>${gbp(a.act[k])} <small class="muted">(estimate ${gbp(a.est[k])})</small></div>` : '').join('')}
+    ${['purchase', 'holding', 'finance'].map(k => a.act?.[k] > 0 ? `<div><span>${k[0].toUpperCase() + k.slice(1)} costs: ${a.useAct(k) ? "using what you've recorded" : `using the estimate until it's all paid (${gbp(a.act[k])} recorded so far)`}</span>${a.useAct(k) ? `${gbp(a.act[k])} <small class="muted">(estimate ${gbp(a.est[k])})</small>` : `<small class="muted">(estimate ${gbp(a.est[k])})</small>`}</div>` : '').join('')}
     <div><span>All-in as % of end value</span>${num(d.gdv) ? Math.round(a.allIn / num(d.gdv) * 100) + '%' : '—'}</div>
     <div><span>Gross yield on purchase price / end value</span>${price && num(d.rent) ? (a.rentY / price * 100).toFixed(1) + '%' : '—'} / ${num(d.gdv) && num(d.rent) ? (a.rentY / num(d.gdv) * 100).toFixed(1) + '%' : '—'}</div>`;
   const c = calc(), d = c.d, a = c.a;
+  const on = k => !!d[k] && d[k] !== 'false';
   const inp = (k, label, extra = '') => `<label>${label}<input data-d="${k}" inputmode="decimal" value="${esc(d[k])}" ${extra}></label>`;
   el.innerHTML = `
   ${price ? '' : `<a class="callout a block-link" href="#/p/${P.p.id}/edit">${ic('triangle-alert')}<span>Add the asking or purchase price in the property details first. Tap here to add it.</span></a>`}
@@ -3269,7 +3312,8 @@ async function tabDeal(P, el) {
     <div class="row2">${inp('stressRate', 'Lender stress rate % (blank = mortgage rate)', 'placeholder="e.g. 5.5"')}${inp('stressCover', 'Rent cover needed %')}</div>
     <div class="row3">${inp('insurance', 'Insurance £/yr')}${inp('licence', 'Licence £/yr')}${inp('target', 'Left-in target £')}</div>
     <div class="row2">${inp('minNet', 'Minimum net cash £/month for GO')}</div></div>
-    ${Rnon.length ? `<h3>Use what you've spent</h3><div class="formcard"><p class="hint">Swap an estimate for the receipts you've logged in Costs, group by group.</p>${['purchase', 'holding', 'finance'].map(k => `<label class="tick"><input type="checkbox" data-d="act_${k}" ${d['act_' + k] && d['act_' + k] !== 'false' ? 'checked' : ''} ${actualBy(k) ? '' : 'disabled'}> ${{ purchase: 'Purchase (SDLT, legal, fees)', holding: 'Holding (council tax, utilities, insurance)', finance: 'Finance (bridge interest and fees)' }[k]}: ${gbp(actualBy(k))} recorded</label>`).join('')}</div>` : ''}
+    ${Rnon.length ? `<h3>Use what you've spent</h3><div class="formcard"><p class="hint">Swap an estimate for the receipts you've logged in Costs, group by group. The higher of the two is used until you tick <b>All paid</b>.</p>${['purchase', 'holding', 'finance'].map(k => `<label class="tick"><input type="checkbox" data-d="act_${k}" ${on('act_' + k) ? 'checked' : ''} ${actualBy(k) ? '' : 'disabled'}> ${{ purchase: 'Purchase (SDLT, legal, fees)', holding: 'Holding (council tax, utilities, insurance)', finance: 'Finance (bridge interest and fees)' }[k]}: ${gbp(actualBy(k))} recorded</label>
+      <label class="tick sub" data-all="${k}" ${on('act_' + k) && actualBy(k) ? '' : 'hidden'}><input type="checkbox" data-d="act_${k}_all" ${on(`act_${k}_all`) ? 'checked' : ''}> All paid: nothing more to come</label>`).join('')}</div>` : ''}
     <p class="hint">Lending terms and targets come from <a href="#/settings">Settings</a>. Change one here and it applies to this property only; clear it to go back to your default.</p>
   </form>
   ${['bought', 'works', 'let'].includes(P.p.status) || P.p.refi ? refiDoneHtml(P) : offersHtml(P)}
@@ -3308,6 +3352,7 @@ async function tabDeal(P, el) {
     await queue;
     if (!ok || !document.getElementById('dealout')) return; // not saved, or the screen has changed meanwhile
     if (k === 'worksSource') return render();
+    { const sub = document.querySelector(`[data-all="${k.slice(4)}"]`); if (sub && k.startsWith('act_')) sub.hidden = !v; }
     const n = calc();
     document.getElementById('dealout').innerHTML = outHtml(n);
     document.getElementById('dealwork').innerHTML = workHtml(n);
@@ -3482,7 +3527,7 @@ function renderContractPrint(P, prefs) {
   <div><span>Contract sum</span><b>${gbp(sum)}</b><br><small>${gbp(base)} quote${vatTxt}${extrasAgreed(P) ? ` + ${gbp(extrasAgreed(P))} agreed extras` : ''}</small></div><div><span>Start / finish</span>${start || 'to be agreed'}${finish ? ' to ' + finish : weeks ? `, ${weeks} weeks` : ''}</div></div>
   <h2>1. Scope</h2><p>The works in the builder pack (schedule of works for pricing) for this address, ${P.works.length} line${P.works.length === 1 ? '' : 's'}, as priced in the builder's quote${b.notes ? `. Quote notes: ${esc(b.notes)}` : ''}. Anything not in the schedule is an extra and is only paid if agreed in writing before the work is done (section 4).</p>
   <h2>2. Stage payments</h2>
-  ${rows.length ? `<table class="wt"><thead><tr><th>#</th><th>Stage</th><th>Due when</th><th class="n">%</th><th class="n">Amount</th><th>Paid</th></tr></thead><tbody>${rows.map(({ st, last, amt, pd }, i) => `<tr><td>${i + 1}</td><td>${esc(st.name)}</td><td>${esc(st.trigger || '')}</td><td class="n">${num(st.pct)}</td><td class="n">${gbp(amt)}${last && ret ? `<br><small>after ${gbp(ret)} retention</small>` : ''}</td><td class="nw">${pd ? dmy(pd.date) : ''}</td></tr>`).join('')}</tbody></table>
+  ${rows.length ? `<table class="wt"><thead><tr><th>#</th><th>Stage</th><th>Due when</th><th class="n">%</th><th class="n">Amount</th><th>Paid</th></tr></thead><tbody>${rows.map(({ st, last, amt, pd, carry, due }, i) => `<tr><td>${i + 1}</td><td>${esc(st.name)}</td><td>${esc(st.trigger || '')}</td><td class="n">${num(st.pct)}</td><td class="n">${pd ? (pd.covered ? '—' : gbp(num(pd.amount))) : gbp(carry ? due : amt)}${last && ret && !pd ? `<br><small>after ${gbp(ret)} retention</small>` : ''}</td><td class="nw">${pd ? dmy(pd.date) : ''}</td></tr>`).join('')}</tbody></table>
   <p class="small">Each stage is paid within 7 days of the client seeing it finished. Stages are shares of the contract sum, so agreed extras are paid through the stages that follow.</p>` : '<p>Payment stages to be agreed.</p>'}
   <h2>3. Retention and defects</h2><p>${num(c.retentionPct)}% of the contract sum (${gbp(ret)}) is held back from the last stage. It is paid ${num(c.retentionMonths) || 3} months after practical completion${c.pcDate ? ` (${dmy(c.pcDate)}, so due ${dmy(addMonths(c.pcDate, num(c.retentionMonths) || 3))})` : ''}, once the snagging list is signed off. The builder puts right defects reported in that period at no extra cost. At handover the builder provides: ${HANDOVER_DOCS.map(([, l]) => l.toLowerCase()).join('; ')}.</p>
   <h2>4. Extras and variations</h2>
@@ -3793,7 +3838,7 @@ async function scansHtml(P, floor) {
   const scans = await db.byProp('scans', P.p.id);
   const names = s => [...new Set([...(s.links || []), s.roomId].filter(Boolean))].map(id => P.rooms.find(r => r.id === id)?.name).filter(Boolean);
   return `<h3>${RoomScan() ? '3D scans' : 'Polycam scans'}</h3>
-  <div class="callout i"><b>Rooms from a scan.</b> In Polycam, scan one room, or walk the whole floor in one go, in <b>Room</b> or <b>LiDAR</b> mode. Tap <b>Share</b>, <b>Export</b>, choose <b>GLB</b> (or glTF) and <b>Save to Files</b>. Then upload it here. Point Survey finds each room, matches it to your rooms on this floor, fills in the sizes and lays them out on the plan. Tap Undo if it gets one wrong.</div>
+  <div class="callout i"><b>Rooms from a scan.</b> In Polycam, scan one room, or walk the whole floor in one go, in <b>Room</b> or <b>LiDAR</b> mode. Tap <b>Share</b>, <b>Export</b>, choose <b>GLB</b> (or glTF) and <b>Save to Files</b>. Then upload it here. Point Survey finds each room, matches it to your rooms on this floor and shows its sizes next to yours. You pick which to use before anything is saved.</div>
   ${scans.map(s => { const n = names(s); return `<div class="card scan"><b>${esc(s.name)}</b> <span class="muted">${(s.blob.size / 1048576).toFixed(1)} MB · ${dmy(s.created)}${n.length ? ' · ' + esc(n.slice(0, 6).join(', ')) + (n.length > 6 ? '…' : '') : ''}</span>
     <div class="btnrow">${s.nativePath && RoomScan() ? `<button class="btn small primary" data-scprev="${s.id}">View in 3D</button>` : isUsdz(s) ? `<a class="btn small primary" rel="ar" href="${scanUrl(s)}"><img src="icon-192.png" alt="" style="width:1px;height:1px">View in AR</a>` : s.capture ? `<a class="btn small primary" href="#/p/${P.p.id}/scan/${s.id}">View in 3D</a>` : `<a class="btn small primary" href="#/p/${P.p.id}/scan/${s.id}">View in 3D</a><button class="btn small" data-sclink="${s.id}">${ic('refresh-cw')} Link again</button>${n.length <= 1 ? `<button class="btn small" data-scread="${s.id}">Change room</button>` : ''}`}<button class="btn small danger" data-scdel="${s.id}">Remove</button></div></div>`; }).join('')}
   ${RoomScan() ? `<button class="btn primary block" id="lidarhouse">${ic('box')} Scan the whole house with LiDAR</button>
@@ -3887,7 +3932,7 @@ function scanCost(room, sc) {
   // a room typed in by hand may be well off, so its type still counts
   return d.has ? Math.min(byType, Math.abs(Math.log(sc.area / d.floor)) + (d.lw ? .5 * Math.abs(Math.log(aspectOf(sc) / aspectOf(d))) : 0)) : byType;
 }
-// Read a scan, match its rooms to the property's rooms and apply the sizes straight away (with Undo).
+// Read a scan, match its rooms to the property's rooms, show what would change, then write the ticked sizes (with Undo).
 // From a room screen the scan goes into that room. From the Plan tab: a file named after a room goes in that room;
 // otherwise measured rooms are matched by size and shape, unmeasured ones by what that type of room is usually like,
 // and anything left over is added as a new room. A whole-floor scan also lays the rooms out on the plan.
@@ -3982,7 +4027,7 @@ async function lidarScan(P, roomId, floor) {
   const blob = d.usdzPath ? await fileBlob(d.usdzPath) : null;
   const s = { id: uid(), propertyId: P.p.id, roomId: roomId || null, floor: floor || null, name: `LiDAR scan ${dmy(new Date().toISOString())}.usdz`, blob: blob || new Blob([], { type: 'model/vnd.usdz+zip' }), nativePath: d.usdzPath, roomplan: { walls: d.walls, floor: d.floor, height: d.height, doors: d.doors, windows: d.windows, objects: d.objects, label: d.label }, created: new Date().toISOString() };
   try { await db.put('scans', s); } catch (e) { alert('Could not save the scan: ' + e.message); return; }
-  return applyScanResult(P, s, res, { roomId, floor });
+  return reviewAndApply(P, s, res, { roomId, floor, native: true });
 }
 // Photo-real 3D model: the phone's LiDAR mesh with its own photos laid on. Kept for viewing only;
 // it doesn't change any room sizes (the RoomPlan scans and Polycam Room mode do that).
@@ -4013,20 +4058,25 @@ async function lidarHouse(P, floor) {
   // the storey the walk-through started on is the floor picked on the Plan tab; lower storeys go below it, higher ones above
   const y0 = h.rooms?.[0]?.floorY ?? groups[0].y, si = groups.reduce((b, g, i) => Math.abs(g.y - y0) < Math.abs(groups[b].y - y0) ? i : b, 0);
   const k0 = Math.max(0, STOREYS.indexOf(floor || 'Ground'));
+  const flOf = gi => { const k = k0 + gi - si; return STOREYS[k] || (k < 0 ? `Lower floor ${-k}` : `Floor ${k}`); };
+  const mk = (fl, withBlob, n) => ({ id: uid(), propertyId: P.p.id, roomId: null, floor: fl, name: `LiDAR house scan ${dmy(new Date().toISOString())}${n > 1 ? ` (${fl.toLowerCase()} floor)` : ''}.usdz`, blob: (withBlob && blob) || new Blob([], { type: 'model/vnd.usdz+zip' }), nativePath: h.usdzPath, roomplan: { house: true, rooms: (h.rooms || []).length }, created: new Date().toISOString() });
+  const plans = groups.map((res, gi) => matchScan(P, { name: '' }, res, { floor: flOf(gi) }));
+  if (!(await reviewScan(plans, true))) { // not used: the scan itself is still kept, to look at in 3D
+    try { await db.put('scans', mk(flOf(0), true, 1)); toast('Scan saved. No sizes were changed.'); } catch (e) { alert('Could not save the scan: ' + e.message); }
+    render(); return; }
   const undos = [], sum = { updated: 0, added: 0 }, floors = [];
   const saved = [], rollback = async () => { for (const u of undos.reverse()) await u(); undos.length = 0; for (const id of saved) await db.del('scans', id).catch(() => {}); saved.length = 0; };
-  for (const [gi, res] of groups.entries()) {
-    const k = k0 + gi - si, fl = STOREYS[k] || (k < 0 ? `Lower floor ${-k}` : `Floor ${k}`);
-    const s = { id: uid(), propertyId: P.p.id, roomId: null, floor: fl, name: `LiDAR house scan ${dmy(new Date().toISOString())}${groups.length > 1 ? ` (${fl.toLowerCase()} floor)` : ''}.usdz`, blob: (!undos.length && blob) || new Blob([], { type: 'model/vnd.usdz+zip' }), nativePath: h.usdzPath, roomplan: { house: true, rooms: (h.rooms || []).length }, created: new Date().toISOString() };
+  for (const gi of groups.keys()) {
+    const fl = flOf(gi), s = mk(fl, !undos.length, groups.length);
     // if any storey can't be saved, put back the storeys already done so the house isn't half changed
     try { await db.put('scans', s); saved.push(s.id); } catch (e) { await rollback(); render(); alert('Could not save the scan: ' + e.message); return; }
-    const out = await applyScanResult(P, s, res, { floor: fl, silent: true });
+    const out = await applyScanResult(P, s, plans[gi], { silent: true });
     if (out) undos.push(out.undo);
     if (out?.failed) { await rollback(); render(); alert('Could not save the sizes: ' + (out.failed?.message || out.failed)); return; }
     if (out) { sum.updated += out.updated; sum.added += out.added; floors.push(fl); }
   }
   routeState.floor = floors[0]; render();
-  toast(`House scan: ${sum.updated} room${sum.updated === 1 ? '' : 's'} updated, ${sum.added} added${floors.length > 1 ? ` across ${floors.length} floors` : ''}`, { label: 'Undo', fn: async () => { await rollback(); render(); } });
+  toast(`House scan: ${sum.updated} room${sum.updated === 1 ? '' : 's'} updated, ${sum.added} added${floors.length > 1 ? ` across ${floors.length} floors` : ''}`, { label: 'Undo', ms: UNDO_MS, fn: async () => { await rollback(); render(); } });
 }
 
 async function linkScan(P, s, { roomId = null, floor = null } = {}) {
@@ -4037,14 +4087,15 @@ async function linkScan(P, s, { roomId = null, floor = null } = {}) {
   busy.close();
   if (!res) { modal(`<h3>Couldn't read sizes</h3><p>${err ? scanErr(err) : "No floor or walls were found in this scan. Scan in Polycam's Room or LiDAR mode and include the floor."}</p><p class="hint">The scan is still saved${err ? '' : ' and you can view it in 3D'}.</p>`); render(); return; }
   if (res.storeys && !roomId) return applyStoreys(P, s, res.storeys, floor);
-  return applyScanResult(P, s, res, { roomId, floor });
+  return reviewAndApply(P, s, res, { roomId, floor });
 }
 // Several storeys in one scan: the lowest goes on the floor picked (Ground if none), each one above on the next floor up.
 async function applyStoreys(P, s, storeys, floor) {
   const k0 = Math.max(0, STOREYS.indexOf(floor || s.floor || 'Ground')), undos = [], sum = { updated: 0, added: 0 }, floors = [], links = [];
-  for (const [i, res] of storeys.entries()) {
-    const fl = STOREYS[k0 + i] || `Floor ${k0 + i}`;
-    const out = await applyScanResult(P, s, res, { floor: fl, silent: true });
+  const plans = storeys.map((res, i) => matchScan(P, s, res, { floor: STOREYS[k0 + i] || `Floor ${k0 + i}` }));
+  if (!(await reviewScan(plans))) { render(); toast('Scan saved. No sizes were changed.'); return; }
+  for (const plan of plans) {
+    const fl = plan.floor, out = await applyScanResult(P, s, plan, { silent: true });
     if (out) undos.push(out.undo);
     // a storey that couldn't be saved: put back every storey done so far, so the house isn't left half changed
     if (out?.failed) { for (const u of undos.reverse()) await u(); render(); alert('Could not save the sizes: ' + (out.failed?.message || out.failed)); return; }
@@ -4052,16 +4103,16 @@ async function applyStoreys(P, s, storeys, floor) {
   }
   s.links = links; s.roomId = null; s.floor = floors[0] || s.floor; await db.put('scans', s).catch(() => {});
   routeState.floor = floors[0]; render();
-  toast(`Scan read: ${sum.updated} room${sum.updated === 1 ? '' : 's'} updated, ${sum.added} added across ${floors.length} floor${floors.length === 1 ? '' : 's'}${sum.skipped ? `, ${sum.skipped} small bit${sum.skipped === 1 ? '' : 's'} left out` : ''}`, { label: 'Undo', fn: async () => { for (const u of undos.reverse()) await u(); render(); } });
+  toast(`Scan read: ${sum.updated} room${sum.updated === 1 ? '' : 's'} updated, ${sum.added} added across ${floors.length} floor${floors.length === 1 ? '' : 's'}${sum.skipped ? `, ${sum.skipped} small bit${sum.skipped === 1 ? '' : 's'} left out` : ''}`, { label: 'Undo', ms: UNDO_MS, fn: async () => { for (const u of undos.reverse()) await u(); render(); } });
 }
-// Put a scan's rooms into the property: match, size, place on the plan, with one Undo.
-async function applyScanResult(P, s, res, { roomId = null, floor = null, silent = false } = {}) {
-  let failed = false;
+// Match a scan's rooms to the rooms on one floor. Nothing is written until the review sheet is confirmed.
+// Returns the pairs to offer (r0: the room it matched, or null for a new one), ticked unless the change needs a closer look.
+function matchScan(P, s, res, { roomId = null, floor = null } = {}) {
   const fixed = roomId ? P.rooms.find(r => r.id === roomId) : null;
   floor = fixed?.floor || floor || s.floor || FLOORS.find(f => P.rooms.some(r => r.floor === f)) || FLOORS[0];
   const pool = P.rooms.filter(r => r.floor === floor);
-  const pairs = []; let skipped = 0;
-  if (fixed) pairs.push([0, fixed]);
+  const pairs = [], left = Array(res.left || 0).fill(0); // left: pieces of floor left out, by area (0: too small to have been sized)
+  if (fixed) { pairs.push([0, fixed]); left.push(...res.rooms.slice(1).map(sc => sc.area)); }
   else {
     const used = new Set(), done = new Set();
     if (res.single && !res.house) {
@@ -4075,37 +4126,94 @@ async function applyScanResult(P, s, res, { roomId = null, floor = null, silent 
     for (const [, i, r] of cand) if (!done.has(i) && !used.has(r.id)) { pairs.push([i, r]); done.add(i); used.add(r.id); }
     // a raw LiDAR mesh leaves small bits of floor (a stairwell, a cupboard seen through a door): one that matches no
     // room is left out rather than added as a room
-    res.rooms.forEach((sc, i) => { if (done.has(i)) return; if (res.raw && sc.area < 2) { skipped++; return; } pairs.push([i, null]); });
+    res.rooms.forEach((sc, i) => { if (done.has(i)) return; if (res.raw && sc.area < 2) { left.push(sc.area); return; } pairs.push([i, null]); });
   }
+  let n = 0;
+  const rows = pairs.map(([i, r0]) => {
+    const sc = res.rooms[i], area = sc.irregular ? sc.area : sc.L * sc.W;
+    if (!r0) { n++; const ty = sc.type || (aspectOf(sc) > 2.2 && sc.W < 1.6 ? 'hall' : 'other'), tn = { bedroom: 'Bedroom', kitchen: 'Kitchen', living: 'Living room', bathroom: 'Bathroom', hall: 'Hall' }[ty];
+      return { sc, r0, area, type: ty, name: tn ? `${tn} (scanned)` : res.single ? 'Scanned room' : `Scanned room ${n}`, on: true }; }
+    // a size confirmed on site, or one the scan disagrees with by more than 15%, is only replaced by a yes
+    const d = dims(r0), off = (x, y) => Math.abs(x - y) / y, ok = d.has && !!r0.sizeOk;
+    const far = d.has && (off(area, d.floor) > .15 || (d.lw && (off(sc.L, Math.max(d.L, d.W)) > .15 || off(sc.W, Math.min(d.L, d.W)) > .15)));
+    return { sc, r0, area, d, name: r0.name, ok, far, on: !ok && !far };
+  });
+  const ord = x => x.r0 ? P.rooms.indexOf(x.r0) : Infinity; rows.sort((a, b) => ord(a) === ord(b) ? 0 : ord(a) - ord(b)); // in the order of the rooms list, new ones last
+  return { res, fixed, floor, pool, rows, left };
+}
+// "You have / Scan says", room by room, with a tick for each. Resolves true once confirmed (the ticks are left on the rows), false if closed.
+// native: an in-app scan, whose sizes can't be read again from the saved file, so leaving is confirmed first.
+function reviewScan(plans, native = false) {
+  const all = plans.flatMap(p => p.rows), left = plans.flatMap(p => p.left), sized = left.filter(Boolean), pct = (x, y) => Math.round(Math.abs(x - y) / y * 100);
+  const row = (x, i) => { const { sc, d } = x, p = d?.has ? pct(x.area, d.floor) : 0;
+    const why = [x.ok && 'You confirmed this size', x.far && (p > 15 ? `The scan is ${p}% ${x.area > d.floor ? 'bigger' : 'smaller'}` : 'The length or width is more than 15% different')].filter(Boolean).join('. ');
+    return `<label class="srow"><input type="checkbox" data-sr="${i}" ${x.on ? 'checked' : ''}><span class="srb"><b>${esc(x.name)}</b>${x.r0 ? '' : ' <span class="tag ok">New room</span>'}${sc.two ? ' <span class="tag warn">May be two rooms</span>' : ''}
+      <span class="srv"><span>You have</span><span>${d?.has ? sizeTxt(d) : x.r0 ? 'no size yet' : 'not in your list'}</span><span>Scan says</span><span><b>${f2(sc.L)} × ${f2(sc.W)} m · ${f1(x.area)} m²</b></span></span>
+      ${sc.two ? '<small class="warn">Over 20 m² or 6.5 m long. Check it isn\'t two rooms joined by an opening.</small>' : ''}${why ? `<small class="warn">${why}${x.on ? '' : ', so it\'s not ticked'}.</small>` : ''}</span></label>`; };
+  let i = 0;
+  const m = modal(`<h3>Check the scan sizes</h3><p class="hint">Nothing is saved yet. Ticked rooms take the scan's size. Rooms you leave unticked keep theirs.</p>
+    ${plans.some(p => p.res.low) ? '<div class="callout a">This scan shows little of the walls above the doors, so rooms joined by a wide opening may have been read as one. Next time, point the phone at the tops of the walls too.</div>' : ''}
+    ${all.length > 2 ? '<button type="button" class="btn small" id="srall"></button>' : ''}
+    ${plans.map(p => p.rows.length ? `${plans.length > 1 ? `<h4>${esc(p.floor)} floor</h4>` : ''}<div class="srows">${p.rows.map(x => row(x, i++)).join('')}</div>` : '').join('')}
+    ${left.length ? `<p class="hint">Left out: ${left.length} ${plans.some(p => p.fixed) ? 'other' : 'small'} piece${left.length === 1 ? '' : 's'} of floor${sized.length ? ` (${sized.map(v => f1(v) + ' m²').join(', ')})` : ''}.</p>` : ''}
+    ${plans.some(p => !p.res.single && !p.fixed) ? '<p class="hint">Rooms on the plan are moved to match the scan\'s layout, ticked or not.</p>' : ''}
+    ${plans.some(p => !p.fixed && p.rows.filter(x => x.r0 && !x.d.has).length > 1) ? '<p class="hint">Rooms with no size yet are matched by the usual size of that kind of room, so check that similar rooms aren\'t swapped.</p>' : ''}
+    <div class="aifoot"><button type="button" class="btn primary block" id="srok"></button><button type="button" class="btn ghost block" id="srno">Don't use these sizes</button></div>`);
+  const ok = m.querySelector('#srok'), tick = m.querySelector('#srall'), boxes = [...m.querySelectorAll('[data-sr]')];
+  const show = () => { const n = boxes.filter(b => b.checked).length; ok.disabled = !n; ok.textContent = n ? `Use ${n === 1 ? 'this size' : `these ${n} sizes`}` : 'Tick a room to use its size'; if (tick) tick.textContent = n === boxes.length ? 'Untick all' : 'Tick all'; };
+  boxes.forEach(b => b.onchange = show); show();
+  if (tick) tick.onclick = () => { const v = boxes.some(b => !b.checked); boxes.forEach(b => { b.checked = v; }); show(); };
+  return new Promise(res => {
+    let yes = false;
+    const leave = () => { if (!native || confirm("Leave without using these sizes? They can't be read from this scan again, so you would have to scan again.")) m.close(); };
+    ok.onclick = () => { boxes.forEach(b => { all[+b.dataset.sr].on = b.checked; }); yes = true; m.close(); };
+    m.querySelector('.mclose').onclick = m.querySelector('#srno').onclick = leave;
+    m.addEventListener('cancel', e => { e.preventDefault(); leave(); });
+    m.addEventListener('close', () => res(yes));
+  });
+}
+async function reviewAndApply(P, s, res, { roomId = null, floor = null, native = false } = {}) {
+  const plan = matchScan(P, s, res, { roomId, floor });
+  if (!(await reviewScan([plan], native))) { render(); toast('Scan saved. No sizes were changed.'); return; }
+  return applyScanResult(P, s, plan);
+}
+const UNDO_MS = 30000; // long enough to look at the rooms before deciding
+// Put the ticked rooms' sizes into the property and place them on the plan, with one Undo.
+async function applyScanResult(P, s, plan, { silent = false } = {}) {
+  let failed = false;
+  const { res, fixed, floor, pool } = plan, pairs = plan.rows.filter(x => x.on), skipped = plan.left.length;
+  if (!pairs.length) return null;
   const whole = !res.single && !fixed, before = [], created = [], strip = ({ updatedAt, uploaded, ...x }) => x;
-  let order = P.rooms.length, n = 0;
+  let order = P.rooms.length;
   try {
-    for (const [i, r0] of pairs) {
-      const sc = res.rooms[i];
+    for (const x of pairs) {
+      const { sc, r0 } = x;
       let r = r0 ? await db.get('rooms', r0.id) : null;
       if (r) before.push(strip({ ...r }));
       else {
-        n++; const ty = sc.type || (aspectOf(sc) > 2.2 && sc.W < 1.6 ? 'hall' : 'other'), tn = { bedroom: 'Bedroom', kitchen: 'Kitchen', living: 'Living room', bathroom: 'Bathroom', hall: 'Hall' }[ty];
-        r = { id: uid(), propertyId: P.p.id, name: tn ? `${tn} (scanned)` : res.single ? 'Scanned room' : `Scanned room ${n}`, type: ty, floor, height: 2.4, order: order++ }; created.push(r.id);
+        r = { id: uid(), propertyId: P.p.id, name: x.name, type: x.type, floor, height: 2.4, order: order++ }; created.push(r.id);
       }
       if (whole) { r.length = f2(sc.u); r.width = f2(sc.w); r.px = sc.px; r.py = sc.py; }
       else { const flip = dnum(r.length) && dnum(r.width) && dnum(r.length) < dnum(r.width); r.length = f2(flip ? sc.W : sc.L); r.width = f2(flip ? sc.L : sc.W); }
       if (sc.H > 1.8 && sc.H < 5) r.height = f2(sc.H);
-      r.areaOverride = sc.irregular ? sc.area.toFixed(1) : '';
+      r.areaOverride = sc.irregular ? sc.area.toFixed(1) : ''; r.areaSrc = sc.irregular ? 'scan' : ''; // so a size typed later can drop it
       const dw = sc.doors != null ? sc : res.single && res.named ? res : null; if (dw) { if (dw.doors != null && (dw.doors || !r.doors)) r.doors = String(dw.doors); if (dw.windows != null && (dw.windows || !r.windows)) r.windows = String(dw.windows); } // a 0 may be a missed door, so it only fills a blank
       const g = scanFor(r, sc); if (g) r.scan = g; else delete r.scan;
       r.sizeOk = true; r.sizeSrc = 'scan'; await db.put('rooms', r);
     }
     if (whole) {
-      // rooms on this floor that weren't in the scan move to the right of it so nothing overlaps
-      const linked = new Set(pairs.map(p => p[1]?.id).filter(Boolean)); let x = Math.max(...res.rooms.map(sc => sc.px + sc.u)) + .6;
+      // a room left unticked keeps its size but takes its place in the scan's layout; rooms on this floor that weren't in
+      // the scan move to the right of it so nothing overlaps
+      const linked = new Set(plan.rows.map(p => p.r0?.id).filter(Boolean));
+      for (const { r0, sc } of plan.rows.filter(x => x.r0 && !x.on)) { const r = await db.get('rooms', r0.id); if (!r) continue; before.push(strip({ ...r })); r.px = sc.px; r.py = sc.py; await db.put('rooms', r); }
+      let x = Math.max(...res.rooms.map(sc => sc.px + sc.u)) + .6;
       for (const r0 of pool) { if (linked.has(r0.id)) continue; const r = await db.get('rooms', r0.id); if (!r) continue; before.push(strip({ ...r })); r.px = Math.round(x * 100) / 100; r.py = 0; x += (dims(r).L || 3) + .3; await db.put('rooms', r); }
     }
   } catch (e) { failed = true; if (!silent) alert('Could not save the sizes: ' + (e?.message || e)); else failed = e; }
-  const ids = pairs.map(([, r]) => r?.id).filter(Boolean).concat(created);
+  const ids = pairs.map(x => x.r0?.id).filter(Boolean).concat(created);
   s.links = ids; s.roomId = res.single || fixed ? ids[0] : null; s.floor = floor;
   await db.put('scans', s).catch(() => {});
-  routeState.floor = floor; scheduleSync(9000); // hold the upload while Undo is on screen
+  routeState.floor = floor; scheduleSync(UNDO_MS + 3000); // hold the upload while Undo is on screen
   const undo = async () => {
     s.links = []; s.roomId = null; await db.put('scans', s).catch(() => {});
     for (const id of created) await db.del('rooms', id).catch(() => {});
@@ -4116,7 +4224,7 @@ async function applyScanResult(P, s, res, { roomId = null, floor = null, silent 
   if (failed) { await undo(); render(); return; }
   render();
   const one = res.single || fixed ? (await db.get('rooms', ids[0]).catch(() => null))?.name || 'the room' : '';
-  toast(one ? `Sizes added to ${one}` : `Scan linked: ${pairs.length - created.length} room${pairs.length - created.length === 1 ? '' : 's'} updated, ${created.length} added${skipped ? `, ${skipped} small bit${skipped === 1 ? '' : 's'} left out` : ''}`, { label: 'Undo', fn: async () => { await undo(); render(); } });
+  toast(one ? `Sizes added to ${one}` : `Scan linked: ${pairs.length - created.length} room${pairs.length - created.length === 1 ? '' : 's'} updated, ${created.length} added${skipped ? `, ${skipped} small bit${skipped === 1 ? '' : 's'} left out` : ''}`, { label: 'Undo', ms: UNDO_MS, fn: async () => { await undo(); render(); } });
 }
 
 // Work out room sizes from a scan. glTF is Y-up and in metres.
@@ -4171,35 +4279,68 @@ function analyseOne(T, root) {
   const ySpan = pct(ys, .99) - pct(ys, .01);
   if (ySpan >= 1500 && ySpan <= 8000) unit = 1000; else if (ySpan >= 150 && ySpan <= 800) unit = 100; else if (ySpan > 8) unit = span > 1500 ? 1000 : 100;
   const named = counts.wall >= 3;
+  const cell = .05 * unit;
   let yLo = pct(ys, named ? 0 : .01); const band = yLo + .15 * unit;
   const flat = t => { const ux = t[3] - t[0], uy = t[4] - t[1], uz = t[5] - t[2], vx = t[6] - t[0], vy = t[7] - t[1], vz = t[8] - t[2]; const nx = uy * vz - uz * vy, ny = uz * vx - ux * vz, nz = ux * vy - uy * vx; return Math.abs(ny) > .8 * Math.hypot(nx, ny, nz); };
   // A raw LiDAR mesh (Polycam's LiDAR or Space mode): read every triangle, since they're only a few cm across.
-  // The floor is the lowest level with a good spread of upward-facing surface (a ceiling seen from below faces down);
-  // walls are the upright surfaces between knee and head height, so doorways stay open and the rooms can be split at them.
-  let wallXZ = null;
+  // The floor is the lowest level with a good spread of upward-facing surface, plus any level a step or two below it.
+  // Rooms are cut apart by the wall surface above the door heads, where doorways and wide openings are closed. With too
+  // little mesh that high, walls between knee and head height are used instead, and only narrow doorways come apart.
+  let cutWalls = null, rawHigh = false;
   const rawFloor = () => {
-    const up = [], wl = []; let mnY = Infinity;
+    const up = [], dn = [], wl = [], bin = .05 * unit, hUp = new Map(), hDn = new Map(), add = (m, y, v) => { const h = Math.floor(y / bin); m.set(h, (m.get(h) || 0) + v); };
     for (const o of meshes) { const k = kindOf(o); if (k && k !== 'floor') continue;
       const pos = o.geometry.attributes.position, idx = o.geometry.index, n = idx ? idx.count : pos.count, get = j => idx ? idx.getX(j) : j;
       for (let j = 0; j + 2 < n; j += 3) {
         a.fromBufferAttribute(pos, get(j)).applyMatrix4(o.matrixWorld); b.fromBufferAttribute(pos, get(j + 1)).applyMatrix4(o.matrixWorld); c.fromBufferAttribute(pos, get(j + 2)).applyMatrix4(o.matrixWorld);
         const ux = b.x - a.x, uy = b.y - a.y, uz = b.z - a.z, vx = c.x - a.x, vy = c.y - a.y, vz = c.z - a.z;
         const nx = uy * vz - uz * vy, ny = uz * vx - ux * vz, nz = ux * vy - uy * vx, len = Math.hypot(nx, ny, nz); if (!len) continue;
-        if (ny > .8 * len) { up.push([a.x, a.y, a.z, b.x, b.y, b.z, c.x, c.y, c.z, k, len / 2]); if (a.y < mnY) mnY = a.y; }
-        else if (Math.abs(ny) < .3 * len) wl.push((a.x + b.x + c.x) / 3, (a.y + b.y + c.y) / 3, (a.z + b.z + c.z) / 3);
+        const to = Math.abs(ny) > .8 * len ? (ny > 0 ? up : dn) : Math.abs(ny) < .4 * len ? wl : null; if (!to) continue;
+        to.push(a.x, a.y, a.z, b.x, b.y, b.z, c.x, c.y, c.z);
+        if (to !== wl) add(to === up ? hUp : hDn, (a.y + b.y + c.y) / 3, len / 2);
       } }
     if (!up.length) return [];
-    // upward area in 5 cm steps; the floor is the lowest step with at least a quarter of the biggest step's area
-    const bin = .05 * unit, hist = new Map(); for (const t of up) { const h = Math.floor((t[1] + t[4] + t[7]) / 3 / bin); hist.set(h, (hist.get(h) || 0) + t[10]); }
-    const peak = Math.max(...hist.values()), lvl = Math.min(...[...hist].filter(([, v]) => v >= peak * .25).map(([h]) => h));
-    const lo = (lvl - 1) * bin, hi = (lvl + 1) * bin + .1 * unit; yLo = lvl * bin;
-    wallXZ = []; for (let i = 0; i < wl.length; i += 3) { const h = wl[i + 1] - yLo; if (h > .9 * unit && h < 1.7 * unit) wallXZ.push(wl[i], wl[i + 2]); }
-    return up.filter(t => t[1] >= lo && t[4] >= lo && t[7] >= lo && t[1] <= hi && t[4] <= hi && t[7] <= hi).map(t => t.slice(0, 10));
+    // upward area in 5 cm steps; the main floor is the lowest step with at least a quarter of the biggest step's area
+    const most = m => Math.max(...m.values()), at = h => hUp.get(h) || 0, m2 = unit * unit;
+    const peak = most(hUp), main = Math.min(...[...hUp].filter(([, v]) => v >= peak * .25).map(([h]) => h));
+    // a floor a step or two down (10 to 60 cm) counts from 1.2 m² of it, so a small lower room isn't lost; a big raised one is noted too
+    let base = main, top = main; for (let h = main - 2; h >= main - 13; h--) if (at(h) + at(h - 1) >= 1.2 * m2) base = h;
+    for (let h = main + 1; h <= base + 13; h++) if (at(h) >= peak * .25) top = h;
+    const y0 = yLo = base * bin, y1 = top * bin;
+    // the ceiling: the lowest big spread of downward-facing surface above head height
+    const tall = new Map([...hDn].filter(([h]) => h * bin - y0 > 1.9 * unit)), ceil = tall.size ? (Math.min(...[...tall].filter(([, v]) => v >= most(tall) * .25).map(([h]) => h)) * bin - y0) / unit : 9;
+    const hiBand = [Math.min(2.05, ceil - .25), Math.min(2.45, ceil - .05)];
+    // where the floor steps, heights are taken from the lowest floor within a metre
+    let near = null;
+    const floorAt = k => near ? near[k] : y0;
+    const steps = (nu, nw, ci) => { if (top - base < 2) return;
+      const N = nu * nw, R = 20, lv = new Float32Array(N).fill(Infinity), t = new Float32Array(N); near = new Float32Array(N);
+      for (let i = 0; i < up.length; i += 9) { const y = (up[i + 1] + up[i + 4] + up[i + 7]) / 3; if (y < y0 - bin || y > y1 + bin) continue; const k = ci((up[i] + up[i + 3] + up[i + 6]) / 3, (up[i + 2] + up[i + 5] + up[i + 8]) / 3); if (k >= 0 && k < N) lv[k] = Math.min(lv[k], Math.max(y0, y)); }
+      for (let j = 0; j < nw; j++) for (let i = 0; i < nu; i++) { let m = Infinity; for (let q = Math.max(0, i - R); q <= Math.min(nu - 1, i + R); q++) m = Math.min(m, lv[j * nu + q]); t[j * nu + i] = m; }
+      for (let j = 0; j < nw; j++) for (let i = 0; i < nu; i++) { let m = Infinity; for (let q = Math.max(0, j - R); q <= Math.min(nw - 1, j + R); q++) m = Math.min(m, t[q * nu + i]); near[j * nu + i] = m === Infinity ? y0 : m; } };
+    // wall lines on the grid: the walls sliced level every 8 cm through a height band, so big and small triangles both draw a whole line
+    const slice = (band, nu, nw, ci) => { const w = new Uint8Array(nu * nw), s0 = y0 + band[0] * unit, s1 = y1 + band[1] * unit, dy = .08 * unit; let count = 0;
+      for (let i = 0; i < wl.length; i += 9) {
+        const lo = Math.min(wl[i + 1], wl[i + 4], wl[i + 7]), hi = Math.max(wl[i + 1], wl[i + 4], wl[i + 7]); if (hi < s0 || lo > s1) continue;
+        for (let n = Math.max(0, Math.ceil((lo - s0) / dy)); s0 + n * dy <= Math.min(hi, s1); n++) { const y = s0 + n * dy, q = [];
+          for (const [p, r] of [[0, 3], [3, 6], [6, 0]]) { const ya = wl[i + p + 1], yb = wl[i + r + 1]; if ((ya < y) === (yb < y)) continue; const f = (y - ya) / (yb - ya); q.push(wl[i + p] + (wl[i + r] - wl[i + p]) * f, wl[i + p + 2] + (wl[i + r + 2] - wl[i + p + 2]) * f); }
+          if (q.length < 4) continue;
+          const m = Math.ceil(Math.hypot(q[2] - q[0], q[3] - q[1]) / (cell / 2)) + 1;
+          for (let z = 0; z <= m; z++) { const k = ci(q[0] + (q[2] - q[0]) * z / m, q[1] + (q[3] - q[1]) * z / m); if (k < 0 || k >= w.length || w[k] || y < floorAt(k) + band[0] * unit - 1e-9) continue; w[k] = 1; count++; } } }
+      return { w, count }; };
+    cutWalls = (nu, nw, ci) => { steps(nu, nw, ci); return rawHigh ? slice(hiBand, nu, nw, ci).w : slice([.9, 1.7], nu, nw, ci).w; };
+    // enough wall up there? compare the length of wall line at one height in each band
+    { let mnx = Infinity, mxx = -Infinity, mnz = Infinity, mxz = -Infinity; for (let i = 0; i < wl.length; i += 3) { mnx = Math.min(mnx, wl[i]); mxx = Math.max(mxx, wl[i]); mnz = Math.min(mnz, wl[i + 2]); mxz = Math.max(mxz, wl[i + 2]); }
+      const nu = Math.ceil((mxx - mnx) / cell) + 1, nw = Math.ceil((mxz - mnz) / cell) + 1, ci = (x, z) => Math.floor((z - mnz) / cell) * nu + Math.floor((x - mnx) / cell);
+      if (nu * nw < 6e6 && hiBand[1] > hiBand[0]) { const one = v => slice([v, v - (y1 - y0) / unit], nu, nw, ci).count, h = one((hiBand[0] + hiBand[1]) / 2), l = one(1.3); rawHigh = h > l * .4; } }
+    // what shows where a room is: the floor itself, or (cut above the door heads) also furniture tops and the ceiling over it
+    const out = [], lo = y0 - bin, hi = rawHigh ? y0 + 1.3 * unit : y1 + bin + .1 * unit, take = (l, ok) => { for (let i = 0; i < l.length; i += 9) if (ok(l[i + 1]) && ok(l[i + 4]) && ok(l[i + 7])) out.push(l.slice(i, i + 9)); };
+    take(up, y => y >= lo && y <= hi); if (rawHigh) take(dn, y => y >= y0 + hiBand[0] * unit);
+    return out;
   };
   let ft = counts.floor ? tris.filter(t => t[9] === 'floor') : named ? tris.filter(t => (!t[9] || t[9] === 'floor') && t[1] < band && t[4] < band && t[7] < band && flat(t)) : rawFloor();
   if (!ft.length && named) ft = null;
   // floor grid
-  const cell = .05 * unit;
   let region = null, regionN = 0, nu = 0, nw = 0, x0 = 0, z0 = 0;
   if (ft && ft.length) {
     let mnx = Infinity, mxx = -Infinity, mnz = Infinity, mxz = -Infinity;
@@ -4221,37 +4362,38 @@ function analyseOne(T, root) {
     for (let i = 0; i < nu; i++) st.push(i, (nw - 1) * nu + i); for (let j = 0; j < nw; j++) st.push(j * nu, j * nu + nu - 1);
     while (st.length) { const k = st.pop(); if (out[k] || g[k]) continue; out[k] = 1; const i = k % nu, j = (k - i) / nu; if (i > 0) st.push(k - 1); if (i < nu - 1) st.push(k + 1); if (j > 0) st.push(k - nu); if (j < nw - 1) st.push(k + nu); }
     const fill = new Uint8Array(N); for (let k = 0; k < N; k++) fill[k] = out[k] ? 0 : 1;
-    // walls cut the floor into rooms (doorways stay open: nothing stands there at knee to head height)
-    const floorAll = wallXZ ? fill.slice() : null;
-    if (wallXZ) for (let i = 0; i < wallXZ.length; i += 2) { const ii = Math.floor((wallXZ[i] - x0) / cell), jj = Math.floor((wallXZ[i + 1] - z0) / cell); if (ii >= 0 && jj >= 0 && ii < nu && jj < nw) fill[jj * nu + ii] = 0; }
+    // walls cut the floor into rooms
+    const floorAll = cutWalls ? fill.slice() : null;
+    if (cutWalls) { const w = cutWalls(nu, nw, ci); for (let k = 0; k < N; k++) if (w[k]) fill[k] = 0; }
     // chamfer distance (in cells) to the nearest non-floor cell, or to the nearest core cell
     const dist = (src, inside) => { const d = new Float32Array(N); for (let k = 0; k < N; k++) d[k] = inside ? (src[k] ? 1e9 : 0) : (src[k] ? 0 : 1e9);
       for (let j = 0; j < nw; j++) for (let i = 0; i < nu; i++) { const k = j * nu + i; if (!d[k]) continue; let m = d[k]; if (i > 0) m = Math.min(m, d[k - 1] + 1); if (j > 0) m = Math.min(m, d[k - nu] + 1); if (i > 0 && j > 0) m = Math.min(m, d[k - nu - 1] + 1.414); if (i < nu - 1 && j > 0) m = Math.min(m, d[k - nu + 1] + 1.414); d[k] = m; }
       for (let j = nw - 1; j >= 0; j--) for (let i = nu - 1; i >= 0; i--) { const k = j * nu + i; if (!d[k]) continue; let m = d[k]; if (i < nu - 1) m = Math.min(m, d[k + 1] + 1); if (j < nw - 1) m = Math.min(m, d[k + nu] + 1); if (i < nu - 1 && j < nw - 1) m = Math.min(m, d[k + nu + 1] + 1.414); if (i > 0 && j < nw - 1) m = Math.min(m, d[k + nu - 1] + 1.414); d[k] = m; }
       return d; };
     // split the floor into rooms. Named scans: each separate floor piece is a room. Raw meshes: shrink the floor by
-    // ~40 cm so doorways (up to ~80 cm) break apart, label each piece, then grow the pieces back over the floor.
+    // ~15 cm so small gaps in the wall lines close (~40 cm in the knee-to-head fallback, where doorways up to ~80 cm
+    // are still open), label each piece, then grow the pieces back over the floor.
     const lab = new Int32Array(N); let nl = 0;
     const flood = (mask, k0, id) => { const q = [k0]; lab[k0] = id; while (q.length) { const k = q.pop(), i = k % nu; for (const nk of [i > 0 ? k - 1 : -1, i < nu - 1 ? k + 1 : -1, k - nu, k + nu]) if (nk >= 0 && nk < N && mask[nk] && !lab[nk]) { lab[nk] = id; q.push(nk); } } };
     if (named) { for (let k = 0; k < N; k++) if (fill[k] && !lab[k]) flood(fill, k, ++nl); }
     else {
-      const R = 8.5, din = dist(fill, true), core = new Uint8Array(N); for (let k = 0; k < N; k++) core[k] = din[k] > R ? 1 : 0;
+      const R = rawHigh ? 2.5 : 8.5, din = dist(fill, true), core = new Uint8Array(N); for (let k = 0; k < N; k++) core[k] = din[k] > R ? 1 : 0;
       for (let k = 0; k < N; k++) if (core[k] && !lab[k]) flood(core, k, ++nl);
       let front = []; for (let k = 0; k < N; k++) if (lab[k]) front.push(k);
       for (let step = 0; step < R + 2 && front.length; step++) { const nx = []; for (const k of front) { const i = k % nu; for (const nk of [i > 0 ? k - 1 : -1, i < nu - 1 ? k + 1 : -1, k - nu, k + nu]) if (nk >= 0 && nk < N && fill[nk] && !lab[nk]) { lab[nk] = lab[k]; nx.push(nk); } } front = nx; }
       // and back over the strip of floor the walls were drawn on, so rooms reach their walls' faces
-      if (floorAll) for (let step = 0; step < 6; step++) { const nx = []; for (let k = 0; k < N; k++) if (floorAll[k] && !lab[k]) { const i = k % nu; for (const nk of [i > 0 ? k - 1 : -1, i < nu - 1 ? k + 1 : -1, k - nu, k + nu]) if (nk >= 0 && nk < N && lab[nk]) { nx.push([k, lab[nk]]); break; } } for (const [k, l] of nx) lab[k] = l; }
+      if (floorAll) for (let step = 0; step < (rawHigh ? 1 : 6); step++) { const nx = []; for (let k = 0; k < N; k++) if (floorAll[k] && !lab[k]) { const i = k % nu; for (const nk of [i > 0 ? k - 1 : -1, i < nu - 1 ? k + 1 : -1, k - nu, k + nu]) if (nk >= 0 && nk < N && lab[nk]) { nx.push([k, lab[nk]]); break; } } for (const [k, l] of nx) lab[k] = l; }
     }
     region = lab; regionN = nl;
   }
   const r2 = x => Math.round(x * 100) / 100, cellA = cell * cell / (unit * unit);
-  let comps = [];
+  let comps = [], left = 0; // left: pieces of floor too small to be offered as rooms
   if (region) {
     const cnt = new Array(regionN + 1).fill(0); for (let k = 0; k < region.length; k++) if (region[k]) cnt[region[k]]++;
     for (let id = 1; id <= regionN; id++) if (cnt[id] * cellA >= (named ? .8 : 1.2)) comps.push({ id, area: cnt[id] * cellA });
     comps.sort((p, q) => q.area - p.area);
     // one room plus scraps seen through doorways, or a whole floor of rooms
-    if (comps.length > 1 && (comps[1].area < 3 && comps[1].area < comps[0].area * .25)) comps = comps.slice(0, 1);
+    if (comps.length > 1 && (comps[1].area < 3 && comps[1].area < comps[0].area * .25)) { left = comps.length - 1; comps = comps.slice(0, 1); }
   }
   if (region && !comps.length) return null; // floor found, but no piece big enough to be a room
   // outline points: per room from the floor, or from the walls if there's no floor
@@ -4271,7 +4413,7 @@ function analyseOne(T, root) {
     const cs = Math.cos(ang), sn = Math.sin(ang), U = X.map((x, k) => x * cs + Z[k] * sn), Wv = X.map((x, k) => -x * sn + Z[k] * cs);
     const cut = V => { let lo = Infinity, hi = -Infinity; for (const v of V) { if (v < lo) lo = v; if (v > hi) hi = v; }
       const nb = Math.max(1, Math.ceil((hi - lo) / cell) + 1), h = new Array(nb).fill(0); for (const v of V) h[Math.floor((v - lo) / cell)]++;
-      const nz = h.filter(Boolean).sort((p, q) => p - q), med = nz[nz.length >> 1] || 0, lim = Math.ceil(.3 * unit / cell);
+      const nz = h.filter(Boolean).sort((p, q) => p - q), med = nz[nz.length >> 1] || 0, lim = Math.ceil((rawHigh ? .1 : .3) * unit / cell);
       let a = 0, b = nb - 1; for (let k = 0; k < lim && k < nb && h[k] < med * .5; k++) if (h[k + 1] >= med * .5) { a = k + 1; break; }
       for (let k = 0; k < lim && nb - 1 - k > 0 && h[nb - 1 - k] < med * .5; k++) if (h[nb - 2 - k] >= med * .5) { b = nb - 2 - k; break; }
       return [lo + a * cell, lo + (b + 1) * cell - 1e-9]; };
@@ -4288,17 +4430,16 @@ function analyseOne(T, root) {
   }).filter(r => r.L > 0 && r.W > 0);
   if (!rooms.length) return null;
   const mu = Math.min(...rooms.map(r => r.u0)), mw = Math.min(...rooms.map(r => r.w0));
-  for (const r of rooms) { r.px = r2(r.u0 - mu); r.py = r2(r.w0 - mw); r.irregular = !!region && r.rect - r.area > Math.max(r.rect * .06, .6); }
+  for (const r of rooms) { r.px = r2(r.u0 - mu); r.py = r2(r.w0 - mw); r.irregular = !!region && r.rect - r.area > (rawHigh ? Math.max(r.rect * .04, .15) : Math.max(r.rect * .06, .6)); } // cut above the door heads, the area is close enough to use for small differences too
   const single = rooms.length === 1;
   if (named && region) namedGeo(rooms, parts, ang, unit, yLo / unit);
   const raw = !named && !counts.floor;
-  if (raw && region) for (const r of rooms) rawGeo(r, region, nu, nw, x0, z0, cell, ang, unit);
+  if (raw && region) for (const r of rooms) { rawGeo(r, region, nu, nw, x0, z0, cell, ang, unit); r.two = r.area > 20 || r.L > 6.5; }
   for (const r of rooms) delete r.id;
-
-  return { rooms, single, floorFound: !!region, named, doors: named && single ? counts.door.size : null, windows: named && single ? counts.window.size : null, unit, raw, ...rooms[0], y: yLo / unit };
+  return { rooms, single, floorFound: !!region, named, doors: named && single ? counts.door.size : null, windows: named && single ? counts.window.size : null, unit, raw, low: raw && !rawHigh, left, ...rooms[0], y: yLo / unit };
 }
 // A raw scan's room outline: the edge of its floor cells, traced, straightened and turned into the room's own frame
-// (x along u from the room's corner). Wall area allows 15% for doors and windows, as for a room measured by tape.
+// (x along u from the room's corner). The room's wall area is worked out in dims(), from this outline.
 function rawGeo(r, lab, nu, nw, x0, z0, cell, ang, unit) {
   const id = r.id, inR = (i, j) => i >= 0 && j >= 0 && i < nu && j < nw && lab[j * nu + i] === id;
   // directed boundary edges around the room's cells, keyed by their start corner
@@ -4336,7 +4477,7 @@ function rawGeo(r, lab, nu, nw, x0, z0, cell, ang, unit) {
   const r3 = x => Math.round(x * 1000) / 1000; pts = pts.map(([u, w]) => [r3(Math.min(r.u, Math.max(0, u))), r3(Math.min(r.w, Math.max(0, w)))]);
   let perim = 0; for (let i = 0; i < pts.length; i++) { const a = pts[i], b = pts[(i + 1) % pts.length]; perim += Math.hypot(b[0] - a[0], b[1] - a[1]); }
   const H = r.H > 1.8 && r.H < 5 ? r.H : 2.4;
-  r.geo = { shape: pts, doors: [], windows: [], dsz: [], wsz: [], walls: Math.round(perim * H * .85 * 10) / 10, perim: Math.round(perim * 10) / 10, raw: true };
+  r.geo = { shape: pts, doors: [], windows: [], dsz: [], wsz: [], walls: Math.round(perim * H * .9 * 10) / 10, perim: Math.round(perim * 10) / 10, raw: true };
 }
 // Named parts (Polycam's Room mode, like Apple's RoomPlan) give each room its exact wall area less doors, windows and
 // openings, its skirting length, and where its doors and windows are. Each part is laid flat as a line along its
@@ -4401,9 +4542,10 @@ async function readScanSizes(P, s, roomId) {
   </div>
   ${big ? `<div class="callout a">This looks bigger than one room. For sizes, scan one room at a time in Polycam.</div>` : ''}
   ${res.unit !== 1 ? `<div class="callout a">The file wasn't in metres, so it was converted. Check the sizes look right.</div>` : ''}
-  <p class="hint">Scans are usually within a few centimetres. Check anything you'll order to size, such as a kitchen or windows.</p>
+  <p class="hint">${res.raw ? 'This is a plain 3D mesh, read in 5 cm steps.' : 'Scans are usually within a few centimetres.'} Check anything you'll order to size, such as a kitchen or windows, with a tape.</p>
   <form id="scform">
     <label>Put these sizes in<select name="room" id="scroom">${!sel && P.rooms.length ? '<option value="" selected disabled>Choose a room…</option>' : ''}${P.rooms.map(r => `<option value="${r.id}" ${r.id === sel ? 'selected' : ''}>${esc(r.name)} (${esc(r.floor || '')})</option>`).join('')}<option value="new" ${!sel && !P.rooms.length ? 'selected' : ''}>New room…</option></select></label>
+    <p class="hint" id="scnow"></p>
     <div id="scnew" hidden><label>Room name<input name="name" placeholder="e.g. Back bedroom"></label>
       <div class="row2"><label>Type<select name="type">${Object.entries(ROOM_TYPES).map(([k, v]) => `<option value="${k}">${v.label}</option>`).join('')}</select></label>
       <label>Floor<select name="floor">${FLOORS.map(f => `<option>${f}</option>`).join('')}</select></label></div></div>
@@ -4412,7 +4554,7 @@ async function readScanSizes(P, s, roomId) {
     <div class="btnrow"><button class="btn primary" type="submit">${ic('check')} Use these sizes</button><button class="btn" type="button" id="sccancel">Not now</button></div>
   </form>`;
   const f = m.querySelector('#scform'), rs = m.querySelector('#scroom'), nw = m.querySelector('#scnew');
-  const sync = () => { nw.hidden = rs.value !== 'new'; const ov = P.rooms.find(x => x.id === rs.value)?.areaOverride; const k = m.querySelector('#sckeep'); k.hidden = irregular || !dnum(ov); m.querySelector('#scold').textContent = ov || ''; }; rs.onchange = sync; sync();
+  const sync = () => { nw.hidden = rs.value !== 'new'; const cur = P.rooms.find(x => x.id === rs.value), cd = cur && dims(cur), ov = cur?.areaOverride; m.querySelector('#scnow').textContent = !cur ? '' : cd.has ? `You have ${sizeTxt(cd)}${cur.sizeOk ? ', which you confirmed' : ''}. The scan replaces it.` : 'This room has no size yet.'; const k = m.querySelector('#sckeep'); k.hidden = irregular || !dnum(ov); m.querySelector('#scold').textContent = ov || ''; }; rs.onchange = sync; sync();
   m.querySelector('.mclose').onclick = () => { m.close(); render(); };
   m.querySelector('#sccancel').onclick = () => { m.close(); render(); };
   let saving = false;
@@ -4426,13 +4568,14 @@ async function readScanSizes(P, s, roomId) {
       r = { id: uid(), propertyId: P.p.id, name: (fd.name || '').trim() || 'Scanned room', type: fd.type, floor: fd.floor, height: 2.4, order: P.rooms.length };
     } else r = P.rooms.find(x => x.id === fd.room);
     if (!r) { saving = false; f.querySelector('button[type=submit]').disabled = false; return; }
+    const was = fd.room === 'new' ? null : structuredClone(r), link = [s.roomId, s.links];
     r.length = res.L.toFixed(2); r.width = res.W.toFixed(2); if (res.H > 1.8 && res.H < 5) r.height = res.H.toFixed(2);
-    if (irregular && fd.useArea) r.areaOverride = res.area.toFixed(1); else if (irregular || fd.clearArea) r.areaOverride = '';
+    if (irregular && fd.useArea) { r.areaOverride = res.area.toFixed(1); r.areaSrc = 'scan'; } else if (irregular || fd.clearArea) { r.areaOverride = ''; r.areaSrc = ''; }
     if (res.named) { if (res.doors) r.doors = String(res.doors); if (res.windows) r.windows = String(res.windows); }
     r.sizeOk = true; r.sizeSrc = 'scan';
     try { await db.put('rooms', r); } catch (e) { alert('Could not save the sizes: ' + (e?.message || e)); saving = false; f.querySelector('button[type=submit]').disabled = false; return; }
     s.roomId = r.id; s.links = [r.id]; await db.put('scans', s).catch(() => {});
-    m.close(); toast(`Sizes added to ${r.name}`); render();
+    m.close(); toast(`Sizes added to ${r.name}`, { label: 'Undo', ms: UNDO_MS, fn: async () => { if (was) { const { updatedAt, uploaded, ...rest } = was; await db.put('rooms', rest); } else await db.del('rooms', r.id); [s.roomId, s.links] = link; await db.put('scans', s).catch(() => {}); render(); } }); render();
   };
 }
 
@@ -4666,10 +4809,10 @@ async function renderWalk(P, rid, step) {
     mountVoice(P, document.getElementById('wvoice'), r.id);
     bindCond(P, $app);
     const f = document.getElementById('wsz'), out = document.getElementById('wszout');
-    const show = () => { if (!f) return; const x = dims(Object.fromEntries(new FormData(f))); out.innerHTML = x.big ? '<span class="bad">Check the units: sizes are in metres (e.g. 3.65). This looks too big, so it is left out of totals.</span>' : x.has ? `<b>${f1(x.floor)} m²</b> · walls ${f1(x.walls)} m²${r.type === 'bedroom' && x.floor < ROOM_MIN.single ? ' · <span class="bad">below bedroom minimum</span>' : ''}` : ''; };
+    const show = () => { if (!f) return; const v = sizeEdited(r, Object.fromEntries(new FormData(f))), x = dims({ ...r, ...v }); out.innerHTML = ['length', 'width', 'height'].some(k => sizeUnread(v[k])) ? '<span class="bad">Can\'t read that size. Type it as 3.71, or in feet and inches like 12\'2".</span>' : x.big ? '<span class="bad">Check the units: sizes are in metres (e.g. 3.65). This looks too big, so it is left out of totals.</span>' : x.has ? `<b>${f1(x.floor)} m²</b> · walls ${f1(x.walls)} m²${r.type === 'bedroom' && x.floor < ROOM_MIN.single ? ' · <span class="bad">below bedroom minimum</span>' : ''}` : ''; };
     show(); if (f) f.oninput = show;
     const metric = () => { if (!f) return; let c = 0; for (const k of ['length', 'width', 'height']) { const el = f.querySelector(`[name=${k}]`); const m = el && imperialToM(el.value); if (m != null) { el.value = m.toFixed(2); c++; } } if (c) { show(); toast('Converted feet and inches to metres'); } };
-    const keep = async e => { metric(); const cur = (await db.get('rooms', r.id)) || r; if (f) Object.assign(cur, Object.fromEntries(new FormData(f))); if (e?.target?.form === f && ['length', 'width'].includes(e.target.name)) cur.sizeOk = true;
+    const keep = async e => { metric(); const cur = (await db.get('rooms', r.id)) || r; if (f) { const x = sizeEdited(cur, Object.fromEntries(new FormData(f))); if ('areaOverride' in x) x.areaSrc = ''; Object.assign(cur, x); } if (e?.target?.form === f && ['length', 'width'].includes(e.target.name)) cur.sizeOk = true;
       cur.notes = document.getElementById('wnote').value; Object.assign(r, cur); await db.put('rooms', cur); };
     if (f) f.onchange = keep; document.getElementById('wnote').onchange = keep; // saved as you go, so a voice note re-render loses nothing
     const ok = document.getElementById('wszok'); if (ok) ok.onclick = async () => { await keep(); r.sizeOk = true; await db.put('rooms', r); ok.remove(); document.querySelector('.walk .callout')?.remove(); toast('Sizes confirmed'); };
@@ -4850,8 +4993,8 @@ async function reviewPlan(P, out) {
       if (p.into) {
         const cur = await db.get('rooms', p.into); // fresh copy: the room may have changed while the plan was read
         if (!cur || !Object.keys(sizes).length) continue;
-        before.push({ id: cur.id, length: cur.length ?? '', width: cur.width ?? '', areaOverride: cur.areaOverride ?? '', sizeSrc: cur.sizeSrc ?? '', sizeOk: !!cur.sizeOk });
-        await db.put('rooms', { ...cur, ...sizes, sizeSrc: 'plan', sizeOk: false });
+        before.push({ id: cur.id, length: cur.length ?? '', width: cur.width ?? '', areaOverride: cur.areaOverride ?? '', sizeSrc: cur.sizeSrc ?? '', areaSrc: cur.areaSrc ?? '', sizeOk: !!cur.sizeOk });
+        await db.put('rooms', { ...cur, ...sizes, sizeSrc: 'plan', areaSrc: '', sizeOk: false });
       } else {
         const id = uid();
         await db.put('rooms', { id, propertyId: P.p.id, name: p.name, type: p.type, floor: p.floor, height: 2.4, order: order++, ...sizes, sizeSrc: 'plan' });
@@ -4862,7 +5005,7 @@ async function reviewPlan(P, out) {
     scheduleSync(9000); render(); // hold the upload while Undo is on screen
     toast(`${created.length} room${created.length === 1 ? '' : 's'} added, ${before.length} updated`, { label: 'Undo', fn: async () => {
       for (const id of created) await db.del('rooms', id);
-      for (const b of before) { const cur = await db.get('rooms', b.id); if (cur) await db.put('rooms', { ...cur, length: b.length, width: b.width, areaOverride: b.areaOverride, sizeSrc: b.sizeSrc, sizeOk: b.sizeOk }); }
+      for (const b of before) { const cur = await db.get('rooms', b.id); if (cur) await db.put('rooms', { ...cur, length: b.length, width: b.width, areaOverride: b.areaOverride, sizeSrc: b.sizeSrc, areaSrc: b.areaSrc, sizeOk: b.sizeOk }); }
       render();
     } });
   };

@@ -1064,3 +1064,16 @@ dialog.modal.noanim[open], dialog.modal.noanim::backdrop { animation: none; }
 .v3cut { display: flex; align-items: center; gap: 10px; margin-top: 8px; color: var(--muted); font-size: 15px; }
 .v3cut input { flex: 1; accent-color: var(--brand); min-height: 44px; }
 #v3st:empty { display: none; }
+
+/* v36: one floor to a page on the measured floor plan, the scan review sheet */
+@media print {
+  .plans.one { display: block; } .plans.one figure { break-inside: avoid; }
+  .plans.one svg.plan { width: 100%; height: 105mm; max-height: 105mm; }
+  .pfloor { break-inside: avoid; } .pfloor h2 { margin-top: 14px; } .pfloor h3 { margin-top: 12px; }
+}
+label.tick.sub { margin-left: 26px; }
+.srows { display: grid; gap: 8px; margin: 8px 0 12px; }
+.srow { display: flex; gap: 12px; align-items: flex-start; min-height: 44px; padding: 10px 12px; border-radius: 12px; background: var(--sunk); font-weight: 400; }
+.srow input { width: 22px; height: 22px; margin: 1px 0 0; flex: none; accent-color: var(--brand); }
+.srb { flex: 1; min-width: 0; overflow-wrap: anywhere; } .srb small { display: block; margin-top: 4px; font-size: .82rem; line-height: 1.4; }
+.srv { display: grid; grid-template-columns: auto 1fr; gap: 2px 12px; margin-top: 4px; font-size: .9rem; color: var(--text-2); font-variant-numeric: tabular-nums; }

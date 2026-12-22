@@ -33,6 +33,8 @@ function gltf() {
   return JSON.stringify({ asset: { version: '2.0' }, scene: 0, scenes: [{ nodes: nodes.map((_, i) => i) }], nodes, meshes, accessors: acc, bufferViews: views,
     buffers: [{ byteLength: buf.length, uri: 'data:application/octet-stream;base64,' + buf.toString('base64') }] });
 }
+// every scan goes through the review sheet: tick every room, then use the sizes
+const useSizes = async pg => { await pg.waitForSelector('#srok', { timeout: 30000 }); for (const c of await pg.locator('[data-sr]').all()) await c.check(); await pg.click('#srok'); };
 let b;
 (async () => {
   const file = path.join(fs.mkdtempSync(path.join(os.tmpdir(), 'ps-')), 'Front reception.gltf'); fs.writeFileSync(file, gltf());
@@ -43,7 +45,7 @@ let b;
   const pid = await pg.evaluate(() => location.hash.split('/')[2]);
   await pg.goto(`${U}#/p/${pid}/rooms`); await pg.waitForTimeout(700); await pg.locator('a[href*="/r/"]').first().click(); await pg.waitForTimeout(700);
   const [fc] = await Promise.all([pg.waitForEvent('filechooser'), pg.click('#polyroom')]);
-  await fc.setFiles(file); await pg.waitForSelector('.toast.act', { timeout: 20000 });
+  await fc.setFiles(file); await useSizes(pg); await pg.waitForSelector('.toast.act', { timeout: 20000 });
   const v = async n => pg.inputValue(`input[name=${n}]`);
   ok('room sized from the Polycam scan', (await v('length')) === '4.00' && (await v('width')) === '3.00', [await v('length'), await v('width')]);
   const dimTxt = await pg.locator('#dimout').innerText();
@@ -69,7 +71,7 @@ let b;
   const len0 = await v('length'), dlg = [];
   pg.removeAllListeners('dialog'); pg.on('dialog', d => { dlg.push(d.message()); d.dismiss(); });
   await pg.evaluate(() => { const put = IDBObjectStore.prototype.put; IDBObjectStore.prototype.put = function (...a) { if (this.name === 'rooms') throw new Error('disk full'); return put.apply(this, a); }; });
-  const [fc2] = await Promise.all([pg.waitForEvent('filechooser'), pg.click('#polyroom')]); await fc2.setFiles(file); await pg.waitForTimeout(3000);
+  const [fc2] = await Promise.all([pg.waitForEvent('filechooser'), pg.click('#polyroom')]); await fc2.setFiles(file); await useSizes(pg); await pg.waitForTimeout(3000);
   const t2 = await pg.locator('.toast').allInnerTexts();
   const links = await pg.evaluate(async () => { const db = await new Promise(r => { const q = indexedDB.open('point-survey'); q.onsuccess = () => r(q.result); }); return new Promise(r => { const q = db.transaction('scans').objectStore('scans').getAll(); q.onsuccess = () => r(q.result.map(x => (x.links || []).length)); }); });
   ok('failed save: told so, room unchanged, scan not linked, no success message', dlg.some(m => /Could not save/.test(m)) && (await v('length')) === len0 && !t2.some(x => /Sizes added|Scan linked/.test(x)) && links.filter(n => n).length === 1, { dlg, len0, now: await v('length'), t2, links });
