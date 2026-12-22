@@ -229,8 +229,11 @@ export function imperialToM(v) {
 }
 // metres: accept "3,65" as 3.65, "3.71 m" and feet/inches; anything unparseable counts as 0. Feet and inches that can't be
 // read are 0 too, never their first number: 12'2 and a slip of the thumb must not become 12 metres.
-const dnum = v => { const imp = imperialToM(v); if (imp != null) return imp; const t = sizeText(v); if (isImperial(t)) return 0; const n = parseFloat(t.replace(',', '.')); return isFinite(n) && n > 0 ? n : 0; };
-const sizeUnread = v => !!String(v ?? '').trim() && isImperial(sizeText(v)) && !dnum(v);
+// "3 65" and "3m 65" are 3.65; anything else left over after the number ("12-2", "3.65 x 3") can't be read either.
+const dnum = v => { const imp = imperialToM(v); if (imp != null) return imp; const t = sizeText(v); if (isImperial(t)) return 0;
+  const two = t.match(/^(\d{1,2})(?:\s*m\s*|\s+)(\d{2})(?:\s*c?m)?$/), one = t.match(/^(\d+(?:[.,]\d*)?|[.,]\d+)\s*(?:m|m²|m2|sq\.?\s*m|mtrs?|met(?:re|er)s?)?\.?$/);
+  const n = two ? +`${two[1]}.${two[2]}` : one ? parseFloat(one[1].replace(',', '.')) : 0; return isFinite(n) && n > 0 ? n : 0; };
+const sizeUnread = v => { const t = sizeText(v); return !!t && !dnum(v) && !/^[0.,]+$/.test(t); };
 // A room over 15 m a side (or 150 m² typed in) is a units slip: it's left out of totals and quantities until fixed.
 // a scan's figures count only while the room's length, width and height are still the ones it measured
 export const scanOf = r => { const S = r?.scan; return S && S.L === r.length && S.W === r.width && (S.H == null || String(S.H) === String(r.height ?? '')) && +S.walls > 0 && +S.perim > 0 ? S : null; };
@@ -612,22 +615,23 @@ async function portfolioHtml(props) {
   const shown = rows.filter(r => !grp[2] || grp[2].includes(r.p.status));
   const vOrd = { g: 0, a: 1, r: 2, '': 3 }, big = Number.MAX_SAFE_INTEGER;
   const isOwned = r => ['bought', 'works', 'let'].includes(r.p.status);
-  const by = { new: (a, b) => b.p.created.localeCompare(a.p.created), verdict: (a, b) => vOrd[a.c.rag] - vOrd[b.c.rag], leftin: (a, b) => (a.ready ? a.c.a.leftIn : big) - (b.ready ? b.c.a.leftIn : big), roi: (a, b) => (b.ready && b.c.hasRent ? b.c.a.roi : -big) - (a.ready && a.c.hasRent ? a.c.a.roi : -big), maxbid: (a, b) => (isOwned(b) ? -1 : b.c.maxOffer) - (isOwned(a) ? -1 : a.c.maxOffer), net: (a, b) => (b.ready && b.c.hasRent ? b.c.a.net : -big) - (a.ready && a.c.hasRent ? a.c.a.net : -big) }[sort] || (() => 0);
+  const netOk = r => r.c.hasRent && (r.ready || r.c.a.loanBy === 'actual'); // with no end value and no real loan the mortgage is unknown, so the net is too
+  const by = { new: (a, b) => b.p.created.localeCompare(a.p.created), verdict: (a, b) => vOrd[a.c.rag] - vOrd[b.c.rag], leftin: (a, b) => (a.ready ? a.c.a.leftIn : big) - (b.ready ? b.c.a.leftIn : big), roi: (a, b) => (b.ready && b.c.hasRent ? b.c.a.roi : -big) - (a.ready && a.c.hasRent ? a.c.a.roi : -big), maxbid: (a, b) => (isOwned(b) ? -1 : b.c.maxOffer) - (isOwned(a) ? -1 : a.c.maxOffer), net: (a, b) => (netOk(b) ? b.c.a.net : -big) - (netOk(a) ? a.c.a.net : -big) }[sort] || (() => 0);
   shown.sort(by);
   const owned = rows.filter(r => ['bought', 'works', 'let'].includes(r.p.status));
   const leftIn = owned.filter(r => r.ready).reduce((t, r) => t + r.c.a.leftIn, 0), noGdv = owned.filter(r => !r.ready).length;
   const lets = rows.filter(r => r.p.status === 'let');
-  const rentY = lets.reduce((t, r) => t + num(r.c.d.rent) * 12, 0), netM = lets.filter(r => r.c.hasRent).reduce((t, r) => t + r.c.a.net / 12, 0);
+  const rentY = lets.reduce((t, r) => t + num(r.c.d.rent) * 12, 0), netIn = lets.filter(netOk), netM = netIn.reduce((t, r) => t + r.c.a.net / 12, 0), noNet = lets.length - netIn.length;
   const owedAll = owned.reduce((t, r) => t + r.owed, 0);
   const roiTxt = r => !r.ready || !r.c.hasRent ? '—' : r.c.a.leftIn > 0 ? (r.c.a.roi * 100).toFixed(1) + '%' : r.c.a.net > 0 ? 'All out' : '—';
   return `<div class="stats">
     <div class="stat"><span>${gbp(leftIn)}</span>cash left in owned properties${noGdv ? `<br><small>${noGdv} without an end value</small>` : ''}</div>
-    <div class="stat"><span>${gbp(rentY)}</span>rent a year (let)${lets.length ? `<br><small>${gbp(netM)} net cash a month</small>` : ''}</div>
+    <div class="stat"><span>${gbp(rentY)}</span>rent a year (let)${lets.length ? `<br><small>${netIn.length ? gbp(netM) + ' net cash a month' : ''}${noNet ? `${netIn.length ? ', leaving out ' : 'Net cash needs an end value: '}${noNet}${netIn.length ? ' without an end value' : ' missing'}` : ''}</small>` : ''}</div>
     <div class="stat ${owedAll ? '' : 'good'}"><span>${gbp(owedAll)}</span>still to pay builders</div></div>
   <div class="chips">${PF_GROUPS.map(([k, l, ss]) => { const n = rows.filter(r => !ss || ss.includes(r.p.status)).length; return n || k === 'all' ? `<button data-pfst="${k}" class="${k === st ? 'on' : ''}">${l} <small>${n}</small></button>` : ''; }).join('')}</div>
   <label class="pfsort">Sort by<select id="pfsort">${[['new', 'Newest'], ['verdict', 'Verdict'], ['leftin', 'Least cash left in'], ['roi', 'Best return on cash'], ['net', 'Most net cash a month'], ['maxbid', 'Highest max bid']].map(([k, l]) => `<option value="${k}" ${k === sort ? 'selected' : ''}>${l}</option>`).join('')}</select></label>
   <div class="cards">${shown.map(r => `<a class="card pfrow" href="#/p/${r.p.id}/deal"><div class="prop-top"><b>${esc(r.p.address)}</b><span class="vb ${r.c.rag}">${r.c.rag ? { g: 'GO', a: 'MAYBE', r: 'NO' }[r.c.rag] : '—'}</span></div>
-    <div class="pfgrid"><div><span>${dealPrice(r.p) ? gbp(dealPrice(r.p)) : '—'}</span>${onAsking(r.p) ? 'asking price' : 'price'}</div><div><span>${gbp(r.c.works)}</span>works</div><div><span>${r.ready ? gbp(r.c.a.leftIn) : '—'}</span>left in</div><div><span>${roiTxt(r)}</span>return</div>${isOwned(r) ? `<div><span>${r.ready && r.c.hasRent ? gbp(r.c.a.net / 12) : '—'}</span>net a month</div>` : `<div><span>${r.c.maxOffer ? gbp(r.c.maxOffer) : '—'}</span>max bid${r.c.unsized && r.c.maxOffer ? ' (provisional)' : ''}</div>`}<div><span class="pill ${r.p.status}">${esc(statusLabel(r.p.status))}</span></div></div></a>`).join('') || '<p class="muted">No properties here.</p>'}</div>
+    <div class="pfgrid"><div><span>${dealPrice(r.p) ? gbp(dealPrice(r.p)) : '—'}</span>${onAsking(r.p) ? 'asking price' : 'price'}</div><div><span>${gbp(r.c.works)}</span>works</div><div><span>${r.ready ? gbp(r.c.a.leftIn) : '—'}</span>left in</div><div><span>${roiTxt(r)}</span>return</div>${isOwned(r) ? `<div><span>${netOk(r) ? gbp(r.c.a.net / 12) : '—'}</span>net a month</div>` : `<div><span>${r.c.maxOffer ? gbp(r.c.maxOffer) : '—'}</span>max bid${(r.c.unsized || r.c.gap) && r.c.maxOffer ? ' (provisional)' : ''}</div>`}<div><span class="pill ${r.p.status}">${esc(statusLabel(r.p.status))}</span></div></div></a>`).join('') || '<p class="muted">No properties here.</p>'}</div>
   <p class="hint">Figures come from each property's Deal tab. Return is net cash a year on cash left in after refinance. Let properties use the tenancy rent.</p>`;
 }
 const statusLabel = s => ({ viewing: 'Viewing', offer: 'Offer made', accepted: 'Offer accepted', bought: 'Bought', works: 'Works', let: 'Let', passed: 'Passed' }[s] || s);
@@ -1588,8 +1592,12 @@ async function tabChecks(P, el) {
     const row = e.target.closest('[data-k]');
     if (row && e.target.classList.contains('cnote')) { (checks[row.dataset.k] ||= {}).note = e.target.value; await saveProp(P, ['checks']); toast('Saved'); return; }
     const cr = e.target.closest('[data-c]');
-    if (cr) { const v = (comp[cr.dataset.c] ||= {}); v[e.target.dataset.f] = e.target.value; if (e.target.dataset.f === 'date' && e.target.value && !v.s) { v.s = 'done'; cr.querySelector('select').value = 'done'; }
-      await saveProp(P, ['compliance']); toast('Saved');
+    if (cr) { const v = (comp[cr.dataset.c] ||= {}); const wasOn = v.date, isDate = e.target.dataset.f === 'date'; v[e.target.dataset.f] = e.target.value;
+      // a newer certificate: the old one's expiry goes, or it would still set the due date
+      const mon = COMPLIANCE.find(x => x.key === cr.dataset.c)?.months, old = isDate && !!v.expiry && !!wasOn && e.target.value > wasOn && v.expiry <= addMonths(wasOn, mon || 0);
+      if (old) { v.expiry = ''; const xp = cr.querySelector('[data-f="expiry"]'); if (xp) xp.value = ''; }
+      if (isDate && e.target.value && !v.s) { v.s = 'done'; cr.querySelector('select').value = 'done'; }
+      await saveProp(P, ['compliance']); toast(old ? 'Saved. The old expiry date is cleared' : 'Saved');
       if (['rating', 'area'].includes(e.target.dataset.f)) return render();
       const c = COMPLIANCE.find(x => x.key === cr.dataset.c), dd = certDue(c, v), o = cr.querySelector('.cert-due'); cr.className = `chk comp ${v.s || ''}`;
       if (o) { o.textContent = certDueTxt(dd); o.className = `cert-due ${dd?.over ? 'bad' : dd?.soon ? 'warn' : ''}`; } }
@@ -2001,7 +2009,7 @@ async function renderPrint(P, mode) {
 // certificate due dates from the issue date: { due, over, soon }
 function certDue(c, v) {
   if (!c.months || !v?.date || v.s === 'na' || !/^\d{4}-\d{2}-\d{2}$/.test(v.date)) return null;
-  const due = /^\d{4}-\d{2}-\d{2}$/.test(v.expiry || '') ? v.expiry : addMonths(v.date, c.months), t = today(); // a shorter term on the certificate wins
+  const due = /^\d{4}-\d{2}-\d{2}$/.test(v.expiry || '') && v.expiry > v.date ? v.expiry : addMonths(v.date, c.months), t = today(); // a shorter term on the certificate wins; one that ran out before this was issued is an old certificate's
   return { due, over: due < t, soon: due >= t && due <= addMonths(t, 2) };
 }
 // EPC: below E can't be let; the government plans C for new tenancies from 2030
@@ -2036,7 +2044,7 @@ function calEvents(P, prefs) {
   add('epc', certDue(COMPLIANCE.find(x => x.key === 'epc'), c.epc)?.due, 'EPC expires', 60);
   add('licence', certDue(COMPLIANCE.find(x => x.key === 'licence'), c.licence)?.due, 'Selective licence expires: apply to renew', 90);
   const tn = p.tenancy || {};
-  if (num(tn.deposit) && tn.depReceived && !tn.depProtected) add('deposit', addDays(tn.depReceived, 30), 'Last day to protect the deposit and serve the prescribed information', 7);
+  if (num(tn.deposit) && tn.depReceived && !tn.depProtected) add('deposit', depositBy(tn.depReceived), 'Last day to protect the deposit and serve the prescribed information', 7);
   add('tstart', tn.start, `Tenancy starts${tn.tenants ? ': ' + tn.tenants : ''}. Readings, alarms test, keys, inventory signed`, 1);
   const ct = p.contract; if (ct?.pcDate) add('retention', addMonths(ct.pcDate, num(ct.retentionMonths) || 3), 'Defects period ends: walk round with the builder, then release the retention', 7);
   return ev.sort((a, b) => a.date.localeCompare(b.date)).map(e => ({ ...e, title: `${e.title} · ${p.address}` }));
@@ -2741,14 +2749,18 @@ async function tabInventory(P, el) {
 // ---------- tenancy: who's in, the deposit and the paperwork ----------
 const TEN_DOCS = [['statement', 'Written statement of tenancy terms given (on or before the start)'], ['gsc', 'Gas safety certificate given'], ['eicr', 'EICR given'], ['epc', 'EPC given'], ['h2r', 'How to Rent guide given (if still required for this tenancy)'], ['pi', 'Deposit prescribed information served'], ['inv', 'Inventory signed by the tenant'], ['alarms', 'Smoke and CO alarms tested on day one'], ['meters', 'Meter readings taken and suppliers told'], ['keys', 'Keys handed over and recorded']];
 const SCHEMES = ['DPS', 'TDS', 'mydeposits'];
+// Housing Act 2004 s.213: within 30 days beginning with the day it was received, so that day is day 1
+const depositBy = received => addDays(received, 29);
+// Tenant Fees Act caps, weeks of rent to the penny below (never rounded up past the cap)
+const rentWeeks = (rent, n) => Math.floor(rent * 12 * n * 100 / 52 + 1e-6) / 100;
 const pastTen = P => (P.p.pastTen || []).filter(x => x && x.id);
 function tenancyChecks(P) {
   const t = P.p.tenancy || {}, out = [];
   const old = pastTen(P).filter(x => x.deleteAfter && x.deleteAfter <= today()).length;
   if (old) out.push(['warn', `${old} past tenancy record${old > 1 ? 's are' : ' is'} over six years old. Delete ${old > 1 ? 'them' : 'it'} below.`]);
-  const rent = num(t.rent), cap = rent ? Math.floor(rent * 12 / 52 * 5) : 0;
-  if (cap && num(t.deposit) > cap) out.push(['bad', `Deposit ${gbp(num(t.deposit))} is over the 5-week cap of ${gbp(cap)} for this rent.`]);
-  if (num(t.deposit) && t.depReceived && !t.depProtected) { const due = addDays(t.depReceived, 30); out.push([due < today() ? 'bad' : 'warn', `Protect the deposit and serve the prescribed information by ${dmy(due)} (30 days from receipt).`]); }
+  const rent = num(t.rent), cap = rent ? rentWeeks(rent, 5) : 0;
+  if (cap && Math.round(num(t.deposit) * 100) > Math.round(cap * 100)) out.push(['bad', `Deposit ${rateTxt(t.deposit)} is over the 5-week cap of ${rateTxt(cap)} for this rent.`]);
+  if (num(t.deposit) && t.depReceived && !t.depProtected) { const due = depositBy(t.depReceived); out.push([due < today() ? 'bad' : 'warn', `Protect the deposit and serve the prescribed information by ${dmy(due)} (30 days, counting the day you received it).`]); }
   if (t.start && t.start <= today()) { const miss = TEN_DOCS.filter(([k]) => !t.docs?.[k] && k !== 'h2r'); if (miss.length) out.push(['warn', `${miss.length} item${miss.length > 1 ? 's' : ''} on the move-in list not ticked.`]); }
   return out;
 }
@@ -2769,7 +2781,7 @@ async function tabLet(P, el) {
     <div class="row2">${inp('deposit', 'Deposit £', 'inputmode="decimal"')}<label>Scheme<select data-t="scheme"><option value="">—</option>${SCHEMES.map(x => `<option ${t.scheme === x ? 'selected' : ''}>${x}</option>`).join('')}</select></label></div>
     <div class="row2">${inp('depReceived', 'Deposit received', 'type="date"')}${inp('depProtected', 'Deposit protected', 'type="date"')}</div>
     ${inp('depRef', 'Scheme reference')}
-    ${num(t.rent) ? `<p class="hint">5-week deposit cap at this rent: ${gbp(Math.floor(num(t.rent) * 12 / 52 * 5))}. Holding deposit cap: ${gbp(Math.floor(num(t.rent) * 12 / 52))}.</p>` : ''}</div>
+    ${num(t.rent) ? `<p class="hint">5-week deposit cap at this rent: ${rateTxt(rentWeeks(num(t.rent), 5))}. Holding deposit cap: ${rateTxt(rentWeeks(num(t.rent), 1))}.</p>` : ''}</div>
     <h3>Licence</h3><div class="formcard">${inp('licenceNo', 'Selective licence number (if in a licensing area)')}</div>
     <h3>Move-in paperwork</h3><div class="formcard tenchk">${TEN_DOCS.map(([k, l]) => `<label class="tick"><input type="checkbox" data-doc="${k}" ${t.docs?.[k] ? 'checked' : ''}> ${l}</label>`).join('')}</div>
     ${inp('notes', 'Notes')}
