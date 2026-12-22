@@ -4045,7 +4045,7 @@ async function scansHtml(P, floor) {
   return `<h3>${RoomScan() ? '3D scans' : 'Polycam scans'}</h3>
   <div class="callout i"><b>Rooms from a scan.</b> In Polycam, scan one room, or walk the whole floor in one go, in <b>Room</b> or <b>LiDAR</b> mode. Tap <b>Share</b>, <b>Export</b>, choose <b>GLB</b> (or glTF) and <b>Save to Files</b>. Then upload it here. Point Survey finds each room, matches it to your rooms on this floor and shows its sizes next to yours. You pick which to use before anything is saved.</div>
   ${scans.map(s => { const n = names(s); return `<div class="card scan"><b>${esc(s.name)}</b> <span class="muted">${(s.blob.size / 1048576).toFixed(1)} MB · ${dmy(s.created)}${n.length ? ' · ' + esc(n.slice(0, 6).join(', ')) + (n.length > 6 ? '…' : '') : ''}</span>
-    <div class="btnrow">${s.nativePath && RoomScan() ? `<button class="btn small primary" data-scprev="${s.id}">View in 3D</button>` : isUsdz(s) ? `<a class="btn small primary" rel="ar" href="${scanUrl(s)}"><img src="icon-192.png" alt="" style="width:1px;height:1px">View in AR</a>` : s.capture ? `<a class="btn small primary" href="#/p/${P.p.id}/scan/${s.id}">View in 3D</a>` : `<a class="btn small primary" href="#/p/${P.p.id}/scan/${s.id}">View in 3D</a><button class="btn small" data-sclink="${s.id}">${ic('refresh-cw')} Link again</button>${n.length <= 1 ? `<button class="btn small" data-scread="${s.id}">Change room</button>` : ''}`}<button class="btn small danger" data-scdel="${s.id}">Remove</button></div></div>`; }).join('')}
+    <div class="btnrow">${s.nativePath && RoomScan() ? `<button class="btn small primary" data-scprev="${s.id}">View in 3D</button>` : isUsdz(s) ? `<a class="btn small primary" rel="ar" href="${scanUrl(s)}"><img src="icon-192.png" alt="" style="width:1px;height:1px">View in AR</a>` : `<a class="btn small primary" href="#/p/${P.p.id}/scan/${s.id}">View in 3D</a><button class="btn small" data-sclink="${s.id}">${ic('refresh-cw')} ${s.capture && !n.length ? 'Read sizes from this model' : 'Link again'}</button>${n.length === 1 || (!n.length && !s.capture) ? `<button class="btn small" data-scread="${s.id}">Change room</button>` : ''}`}<button class="btn small danger" data-scdel="${s.id}">Remove</button></div></div>`; }).join('')}
   ${RoomScan() ? `<button class="btn primary block" id="lidarhouse">${ic('box')} Scan the whole house with LiDAR</button>
   <p class="hint">Walk room to room: tap Room done in each, then Next room. Every room lands on the plan in its real place, and upstairs goes on the next floor up.</p>
   <button class="btn block" id="lidarscan">${ic('box')} Scan one room with LiDAR${floor ? ` (${esc(floor)} floor)` : ''}</button>
@@ -4064,13 +4064,17 @@ function bindScans(P, floor) {
   const get = id => db.get('scans', id).catch(() => null);
   document.querySelectorAll('[data-scread]').forEach(x => x.onclick = async () => { const s = await get(x.dataset.scread); if (s?.blob) readScanSizes(P, s, s.roomId); });
   document.querySelectorAll('[data-sclink]').forEach(x => x.onclick = async () => { const s = await get(x.dataset.sclink); if (s?.blob) linkScan(P, s, { floor }); });
-  document.querySelectorAll('[data-scdel]').forEach(x => x.onclick = async () => { if (confirm('Remove this scan?')) { const u = scanUrls.get(x.dataset.scdel); if (u) { URL.revokeObjectURL(u); scanUrls.delete(x.dataset.scdel); } await db.del('scans', x.dataset.scdel); render(); } });
+  document.querySelectorAll('[data-scdel]').forEach(x => x.onclick = async () => { if (confirm("Remove this scan? The room sizes stay. The scan file can't be recovered.")) { const u = scanUrls.get(x.dataset.scdel); if (u) { URL.revokeObjectURL(u); scanUrls.delete(x.dataset.scdel); } await db.del('scans', x.dataset.scdel); render(); } });
 }
 
 // Scan files: GLB, Polycam's zipped glTF export, or a .gltf with its data built in
 const scanHead = async b => new Uint8Array(await b.slice(0, 4).arrayBuffer());
 const isGlb = h => h[0] === 0x67 && h[1] === 0x6c && h[2] === 0x54 && h[3] === 0x46, isZip = h => h[0] === 0x50 && h[1] === 0x4b, isJson = h => h[0] === 0x7b;
+// a scan from outside can be made to unpack to far more than a phone can hold, so only the parts of a model are unpacked, up to a limit
+const SCAN_PART = /\.(glb|gltf|bin|jpe?g|png|webp|ktx2?)$/i, UNZIP_MAX = 500e6, TRI_MAX = 6e6, WORK_MAX = 2e8;
+const tooBig = () => new Error('too big');
 async function unzipBlob(blob) {
+  let total = 0; const unpacked = n => { if ((total += n) > UNZIP_MAX) throw tooBig(); };
   const u8 = new Uint8Array(await blob.arrayBuffer()), dv = new DataView(u8.buffer), files = new Map();
   let eocd = -1; for (let i = u8.length - 22; i >= Math.max(0, u8.length - 65557); i--) if (dv.getUint32(i, true) === 0x06054b50) { eocd = i; break; }
   if (eocd < 0) throw new Error('not a zip');
@@ -4079,11 +4083,15 @@ async function unzipBlob(blob) {
     if (dv.getUint32(p, true) !== 0x02014b50) break;
     const method = dv.getUint16(p + 10, true), csize = dv.getUint32(p + 20, true), nlen = dv.getUint16(p + 28, true), xlen = dv.getUint16(p + 30, true), clen = dv.getUint16(p + 32, true), off = dv.getUint32(p + 42, true);
     const name = new TextDecoder().decode(u8.subarray(p + 46, p + 46 + nlen)); p += 46 + nlen + xlen + clen;
-    if (name.endsWith('/') || /(^|\/)(__MACOSX|\._)/.test(name)) continue;
+    if (!SCAN_PART.test(name) || /(^|\/)(__MACOSX|\._)/.test(name)) continue;
     const ds = off + 30 + dv.getUint16(off + 26, true) + dv.getUint16(off + 28, true), data = u8.subarray(ds, ds + csize);
     let out = null;
-    if (method === 0) out = new Blob([data]);
-    else if (method === 8) out = await new Response(new Blob([data]).stream().pipeThrough(new DecompressionStream('deflate-raw'))).blob();
+    if (method === 0) { unpacked(data.length); out = new Blob([data]); }
+    else if (method === 8) {
+      const rd = new Blob([data]).stream().pipeThrough(new DecompressionStream('deflate-raw')).getReader(), got = [];
+      try { for (let x; !(x = await rd.read()).done;) { unpacked(x.value.length); got.push(x.value); } } catch (e) { rd.cancel().catch(() => {}); throw e; }
+      out = new Blob(got);
+    }
     if (out) files.set(name.split('/').pop(), out);
   }
   return files;
@@ -4104,6 +4112,7 @@ async function loadScanGltf(T, s) {
   throw new Error(isUsdz(s) ? 'usdz' : 'format');
 }
 const scanErr = e => { const m = String(e?.message || e || '');
+  if (m === 'too big') return 'This scan is too big or too detailed for the phone to read. Export a lower-detail version and try again.';
   if (/draco|meshopt|basisu|KHR_|EXT_/i.test(m)) return 'This scan was exported compressed. In Polycam, export it again as GLB with compression turned off.';
   if (/usdz/.test(m)) return 'USDZ files can only be viewed in AR. Export the scan from Polycam as GLB (or glTF) to read its sizes.';
   if (/import|module|dynamically/i.test(m)) return "The 3D engine isn't saved on this phone yet. Open the app once with signal, then try again.";
@@ -4283,14 +4292,14 @@ async function lidarHouse(P, floor) {
   for (const gi of groups.keys()) {
     const fl = flOf(gi), s = mk(fl, !undos.length, groups.length);
     // if any storey can't be saved, put back the storeys already done so the house isn't half changed
-    try { await db.put('scans', s); saved.push(s.id); } catch (e) { await rollback(); render(); alert('Could not save the scan: ' + e.message); return; }
+    try { await db.put('scans', s); saved.push(s.id); } catch (e) { await rollback().catch(saveErr); render(); alert('Could not save the scan: ' + e.message); return; }
     const out = await applyScanResult(P, s, plans[gi], { silent: true });
     if (out) undos.push(out.undo);
-    if (out?.failed) { await rollback(); render(); alert('Could not save the sizes: ' + (out.failed?.message || out.failed)); return; }
+    if (out?.failed) { await rollback().catch(saveErr); render(); alert('Could not save the sizes: ' + (out.failed?.message || out.failed)); return; }
     if (out) { sum.updated += out.updated; sum.added += out.added; floors.push(fl); }
   }
   routeState.floor = floors[0]; render();
-  toast(`House scan: ${sum.updated} room${sum.updated === 1 ? '' : 's'} updated, ${sum.added} added${floors.length > 1 ? ` across ${floors.length} floors` : ''}`, { label: 'Undo', ms: UNDO_MS, fn: async () => { await rollback(); render(); } });
+  toast(`House scan: ${sum.updated} room${sum.updated === 1 ? '' : 's'} updated, ${sum.added} added${floors.length > 1 ? ` across ${floors.length} floors` : ''}`, { label: 'Undo', ms: UNDO_MS, within: P.p.id, fn: async () => { await rollback(); render(); } });
 }
 
 async function linkScan(P, s, { roomId = null, floor = null } = {}) {
@@ -4312,12 +4321,12 @@ async function applyStoreys(P, s, storeys, floor) {
     const fl = plan.floor, out = await applyScanResult(P, s, plan, { silent: true });
     if (out) undos.push(out.undo);
     // a storey that couldn't be saved: put back every storey done so far, so the house isn't left half changed
-    if (out?.failed) { for (const u of undos.reverse()) await u(); render(); alert('Could not save the sizes: ' + (out.failed?.message || out.failed)); return; }
+    if (out?.failed) { for (const u of undos.reverse()) await u().catch(saveErr); render(); alert('Could not save the sizes: ' + (out.failed?.message || out.failed)); return; }
     if (out) { sum.updated += out.updated; sum.added += out.added; sum.skipped = (sum.skipped || 0) + (out.skipped || 0); floors.push(fl); links.push(...(s.links || [])); }
   }
   s.links = links; s.roomId = null; s.floor = floors[0] || s.floor; await db.put('scans', s).catch(() => {});
   routeState.floor = floors[0]; render();
-  toast(`Scan read: ${sum.updated} room${sum.updated === 1 ? '' : 's'} updated, ${sum.added} added across ${floors.length} floor${floors.length === 1 ? '' : 's'}${sum.skipped ? `, ${sum.skipped} small bit${sum.skipped === 1 ? '' : 's'} left out` : ''}`, { label: 'Undo', ms: UNDO_MS, fn: async () => { for (const u of undos.reverse()) await u(); render(); } });
+  toast(`Scan read: ${sum.updated} room${sum.updated === 1 ? '' : 's'} updated, ${sum.added} added across ${floors.length} floor${floors.length === 1 ? '' : 's'}${sum.skipped ? `, ${sum.skipped} small bit${sum.skipped === 1 ? '' : 's'} left out` : ''}`, { label: 'Undo', ms: UNDO_MS, within: P.p.id, fn: async () => { for (const u of undos.reverse()) await u(); render(); } });
 }
 // Match a scan's rooms to the rooms on one floor. Nothing is written until the review sheet is confirmed.
 // Returns the pairs to offer (r0: the room it matched, or null for a new one), ticked unless the change needs a closer look.
@@ -4394,19 +4403,32 @@ async function reviewAndApply(P, s, res, { roomId = null, floor = null, native =
   return applyScanResult(P, s, plan);
 }
 const UNDO_MS = 30000; // long enough to look at the rooms before deciding
+// Undo a scan: only what the scan set goes back, and only where it still holds the scan's value. list: [the room as it was
+// (null if the scan added it), the room as the scan left it]. An added room goes, unless it has been changed or used since
+async function undoRooms(pid, list) {
+  const parts = (await Promise.all(['photos', 'works', 'voice', 'receipts', 'snags'].map(s => db.byProp(s, pid)))).flat(), prop = JSON.stringify(await db.get('properties', pid) || {});
+  const puts = [], dels = [], spot = ({ px, py, ...x }) => x; // the Plan tab gives a room a place by itself
+  for (const [was, now] of list) {
+    const cur = await db.get('rooms', now.id); if (!cur) continue;
+    if (!was && alike(spot(cur), spot(now)) && !parts.some(x => x.roomId === now.id) && !prop.includes(now.id)) { dels.push(['rooms', now.id]); continue; }
+    const { id, propertyId, name, type, floor, order } = now, old = was || { id, propertyId, name, type, floor, order, height: 2.4 };
+    puts.push(['rooms', now, c => c && mergeInto(c, now, old, false)]);
+  }
+  if (puts.length || dels.length) await db.batch(puts, dels);
+}
 // Put the ticked rooms' sizes into the property and place them on the plan, with one Undo.
 async function applyScanResult(P, s, plan, { silent = false } = {}) {
   let failed = false;
   const { res, fixed, floor, pool } = plan, pairs = plan.rows.filter(x => x.on), skipped = plan.left.length;
   if (!pairs.length) return null;
-  const whole = !res.single && !fixed, before = [], created = [], strip = ({ updatedAt, uploaded, ...x }) => x;
+  const whole = !res.single && !fixed, created = [], sets = []; // sets: [room before, room after], for Undo
   let order = P.rooms.length;
   try {
     for (const x of pairs) {
       const { sc, r0 } = x;
       let r = r0 ? await db.get('rooms', r0.id) : null;
-      if (r) before.push(strip({ ...r }));
-      else {
+      const was = r && plain(r);
+      if (!r) {
         r = { id: uid(), propertyId: P.p.id, name: x.name, type: x.type, floor, height: 2.4, order: order++ }; created.push(r.id);
       }
       if (whole) { r.length = f2(sc.u); r.width = f2(sc.w); r.px = sc.px; r.py = sc.py; }
@@ -4415,15 +4437,15 @@ async function applyScanResult(P, s, plan, { silent = false } = {}) {
       r.areaOverride = sc.irregular ? sc.area.toFixed(1) : ''; r.areaSrc = sc.irregular ? 'scan' : ''; // so a size typed later can drop it
       const dw = sc.doors != null ? sc : res.single && res.named ? res : null; if (dw) { if (dw.doors != null && (dw.doors || !r.doors)) r.doors = String(dw.doors); if (dw.windows != null && (dw.windows || !r.windows)) r.windows = String(dw.windows); } // a 0 may be a missed door, so it only fills a blank
       const g = scanFor(r, sc); if (g) r.scan = g; else delete r.scan;
-      r.sizeOk = true; r.sizeSrc = 'scan'; await db.put('rooms', r);
+      r.sizeOk = true; r.sizeSrc = 'scan'; await db.put('rooms', r); sets.push([was, plain(r)]);
     }
     if (whole) {
       // a room left unticked keeps its size but takes its place in the scan's layout; rooms on this floor that weren't in
       // the scan move to the right of it so nothing overlaps
       const linked = new Set(plan.rows.map(p => p.r0?.id).filter(Boolean));
-      for (const { r0, sc } of plan.rows.filter(x => x.r0 && !x.on)) { const r = await db.get('rooms', r0.id); if (!r) continue; before.push(strip({ ...r })); r.px = sc.px; r.py = sc.py; await db.put('rooms', r); }
+      for (const { r0, sc } of plan.rows.filter(x => x.r0 && !x.on)) { const r = await db.get('rooms', r0.id); if (!r) continue; const was = plain(r); r.px = sc.px; r.py = sc.py; await db.put('rooms', r); sets.push([was, plain(r)]); }
       let x = Math.max(...res.rooms.map(sc => sc.px + sc.u)) + .6;
-      for (const r0 of pool) { if (linked.has(r0.id)) continue; const r = await db.get('rooms', r0.id); if (!r) continue; before.push(strip({ ...r })); r.px = Math.round(x * 100) / 100; r.py = 0; x += (dims(r).L || 3) + .3; await db.put('rooms', r); }
+      for (const r0 of pool) { if (linked.has(r0.id)) continue; const r = await db.get('rooms', r0.id); if (!r) continue; const was = plain(r); r.px = Math.round(x * 100) / 100; r.py = 0; x += (dims(r).L || 3) + .3; await db.put('rooms', r); sets.push([was, plain(r)]); }
     }
   } catch (e) { failed = true; if (!silent) alert('Could not save the sizes: ' + (e?.message || e)); else failed = e; }
   const ids = pairs.map(x => x.r0?.id).filter(Boolean).concat(created);
@@ -4431,16 +4453,15 @@ async function applyScanResult(P, s, plan, { silent = false } = {}) {
   await db.put('scans', s).catch(() => {});
   routeState.floor = floor; scheduleSync(UNDO_MS + 3000); // hold the upload while Undo is on screen
   const undo = async () => {
-    s.links = []; s.roomId = null; await db.put('scans', s).catch(() => {});
-    for (const id of created) await db.del('rooms', id).catch(() => {});
-    for (const b of before) await db.put('rooms', b).catch(() => {});
+    await undoRooms(P.p.id, sets);
+    s.links = []; s.roomId = null; if (await db.get('scans', s.id)) await db.put('scans', s).catch(() => {}); // not if it was removed since
   };
   if (silent) return { undo, updated: pairs.length - created.length, added: created.length, failed, skipped };
   // a save that failed part-way is put back as it was: the scan isn't linked and nothing claims it worked
-  if (failed) { await undo(); render(); return; }
+  if (failed) { document.querySelectorAll('.toast.act').forEach(x => x.remove()); await undo().catch(saveErr); render(); return; } // nor does an earlier scan's message
   render();
   const one = res.single || fixed ? (await db.get('rooms', ids[0]).catch(() => null))?.name || 'the room' : '';
-  toast(one ? `Sizes added to ${one}` : `Scan linked: ${pairs.length - created.length} room${pairs.length - created.length === 1 ? '' : 's'} updated, ${created.length} added${skipped ? `, ${skipped} small bit${skipped === 1 ? '' : 's'} left out` : ''}`, { label: 'Undo', ms: UNDO_MS, fn: async () => { await undo(); render(); } });
+  toast(one ? `Sizes added to ${one}` : `Scan linked: ${pairs.length - created.length} room${pairs.length - created.length === 1 ? '' : 's'} updated, ${created.length} added${skipped ? `, ${skipped} small bit${skipped === 1 ? '' : 's'} left out` : ''}`, { label: 'Undo', ms: UNDO_MS, within: P.p.id, fn: async () => { await undo(); render(); } });
 }
 
 // Work out room sizes from a scan. glTF is Y-up and in metres.
@@ -4456,6 +4477,7 @@ const isStoreyNode = o => !o.isMesh && /^(story|storey|floor|level)[\s_-]*\d+$/i
 // more floor levels were seen but had no room that could be measured.
 function analyseScan(T, root) {
   root.updateMatrixWorld(true);
+  let tris = 0; root.traverse(o => { const g = o.isMesh && o.geometry; if (g?.attributes?.position) tris += (g.index || g.attributes.position).count / 3; }); if (tris > TRI_MAX) throw tooBig(); // a real house scan is under a million
   const st = []; root.traverse(o => { if (isStoreyNode(o)) st.push(o); });
   const top = st.filter(o => !st.some(p => p !== o && p.getObjectById(o.id)));
   if (top.length >= 2) {
@@ -4483,9 +4505,10 @@ function splitLevels(T, root) {
   if (hi - lo < 3.6 * unit) return []; // not tall enough for two storeys
   // which way a triangle faces (1 up, 0 upright, -1 anything else) and its area
   const face = i => { const ux = A[i + 3] - A[i], uy = A[i + 4] - A[i + 1], uz = A[i + 5] - A[i + 2], vx = A[i + 6] - A[i], vy = A[i + 7] - A[i + 1], vz = A[i + 8] - A[i + 2], nx = uy * vz - uz * vy, ny = uz * vx - ux * vz, nz = ux * vy - uy * vx, l = Math.hypot(nx, ny, nz); return [l && ny > .8 * l ? 1 : l && Math.abs(ny) < .4 * l ? 0 : -1, l / 2]; };
-  const nb = Math.ceil((hi - lo) / bin) + 1, up = new Float64Array(nb), wl = new Float64Array(nb), at = y => Math.min(nb - 1, Math.max(0, Math.floor((y - lo) / bin)));
+  if (hi - lo > 200 * unit) return [];
+  let work = 0; const nb = Math.ceil((hi - lo) / bin) + 1, up = new Float64Array(nb), wl = new Float64Array(nb), at = y => Math.min(nb - 1, Math.max(0, Math.floor((y - lo) / bin)));
   for (let i = 0; i < n; i += 9) { const [f, a] = face(i); if (f === 1) up[at((A[i + 1] + A[i + 4] + A[i + 7]) / 3)] += a;
-    else if (f === 0) { const b0 = at(Math.min(A[i + 1], A[i + 4], A[i + 7])), b1 = at(Math.max(A[i + 1], A[i + 4], A[i + 7])); for (let b = b0; b <= b1; b++) wl[b] += a / (b1 - b0 + 1); } }
+    else if (f === 0) { const b0 = at(Math.min(A[i + 1], A[i + 4], A[i + 7])), b1 = at(Math.max(A[i + 1], A[i + 4], A[i + 7])); if ((work += b1 - b0) > WORK_MAX) throw tooBig(); for (let b = b0; b <= b1; b++) wl[b] += a / (b1 - b0 + 1); } }
   const spread = b => up[b] + (up[b + 1] || 0), sum = (a, y0, y1) => { let t = 0; for (let b = y0; b < y1 && b < nb; b++) t += a[b]; return t; };
   const most = up.reduce((m, _, b) => Math.max(m, spread(b)), 0), min = Math.max(2 * m2, most * .1), lv = [];
   for (let b = 0; b < nb; b++) { if (spread(b) < min || (lv.length && b - lv.at(-1) < 36)) continue;
@@ -4519,6 +4542,7 @@ function splitLevels(T, root) {
   return out.map(a => { const g = new T.BufferGeometry(); g.setAttribute('position', new T.BufferAttribute(Float32Array.from(a), 3)); const o = new T.Mesh(g); o.updateMatrixWorld(true); return o; });
 }
 function analyseOne(T, root) {
+  let work = 0; const spend = n => { if ((work += n) > WORK_MAX) throw tooBig(); }; // grid squares looked at: a few huge triangles repeated can't tie up the phone
   const KINDS = [['door', /door/], ['window', /window/], ['opening', /opening/], ['wall', /wall/], ['floor', /floor/]];
   // a storey group ("Floor 1") names a level, not a floor surface, so it never makes its meshes floor
   const kindOf = o => { for (let n = o, d = 0; n && d < 4; n = n.parent, d++) { if (isStoreyNode(n)) break; const nm = (n.name || '').toLowerCase(); for (const [k, re] of KINDS) if (re.test(nm)) return k; } return null; };
@@ -4595,7 +4619,7 @@ function analyseOne(T, root) {
         for (let n = Math.max(0, Math.ceil((lo - s0) / dy)); s0 + n * dy <= Math.min(hi, s1); n++) { const y = s0 + n * dy, q = [];
           for (const [p, r] of [[0, 3], [3, 6], [6, 0]]) { const ya = wl[i + p + 1], yb = wl[i + r + 1]; if ((ya < y) === (yb < y)) continue; const f = (y - ya) / (yb - ya); q.push(wl[i + p] + (wl[i + r] - wl[i + p]) * f, wl[i + p + 2] + (wl[i + r + 2] - wl[i + p + 2]) * f); }
           if (q.length < 4) continue;
-          const m = Math.ceil(Math.hypot(q[2] - q[0], q[3] - q[1]) / (cell / 2)) + 1;
+          const m = Math.ceil(Math.hypot(q[2] - q[0], q[3] - q[1]) / (cell / 2)) + 1; spend(m);
           for (let z = 0; z <= m; z++) { const k = ci(q[0] + (q[2] - q[0]) * z / m, q[1] + (q[3] - q[1]) * z / m); if (k < 0 || k >= w.length || w[k] || y < floorAt(k) + band[0] * unit - 1e-9) continue; w[k] = 1; count++; } } }
       return { w, count }; };
     cutWalls = (nu, nw, ci) => { steps(nu, nw, ci); return rawHigh ? slice(hiBand, nu, nw, ci).w : slice([.9, 1.7], nu, nw, ci).w; };
@@ -4623,7 +4647,7 @@ function analyseOne(T, root) {
     for (const t of ft) {
       const ax = t[0], az = t[2], bx = t[3], bz = t[5], cx = t[6], cz = t[8], den = (bz - cz) * (ax - cx) + (cx - bx) * (az - cz);
       if (Math.abs(den) < 1e-12) continue;
-      const i0 = Math.floor((Math.min(ax, bx, cx) - x0) / cell), i1 = Math.floor((Math.max(ax, bx, cx) - x0) / cell), j0 = Math.floor((Math.min(az, bz, cz) - z0) / cell), j1 = Math.floor((Math.max(az, bz, cz) - z0) / cell);
+      const i0 = Math.floor((Math.min(ax, bx, cx) - x0) / cell), i1 = Math.floor((Math.max(ax, bx, cx) - x0) / cell), j0 = Math.floor((Math.min(az, bz, cz) - z0) / cell), j1 = Math.floor((Math.max(az, bz, cz) - z0) / cell); spend((i1 - i0 + 1) * (j1 - j0 + 1));
       for (let j = j0; j <= j1; j++) for (let i = i0; i <= i1; i++) { const x = x0 + (i + .5) * cell, z = z0 + (j + .5) * cell;
         const l1 = ((bz - cz) * (x - cx) + (cx - bx) * (z - cz)) / den, l2 = ((cz - az) * (x - cx) + (ax - cx) * (z - cz)) / den;
         if (l1 >= -1e-9 && l2 >= -1e-9 && l1 + l2 <= 1 + 1e-9) g[j * nu + i] = 1; }
@@ -4858,14 +4882,14 @@ async function readScanSizes(P, s, roomId) {
       r = { id: uid(), propertyId: P.p.id, name: (fd.name || '').trim() || 'Scanned room', type: fd.type, floor: fd.floor, height: 2.4, order: P.rooms.length };
     } else r = P.rooms.find(x => x.id === fd.room);
     if (!r) { saving = false; f.querySelector('button[type=submit]').disabled = false; return; }
-    const was = fd.room === 'new' ? null : structuredClone(r), link = [s.roomId, s.links];
+    const was = fd.room === 'new' ? null : plain(r), link = [s.roomId, s.links];
     r.length = res.L.toFixed(2); r.width = res.W.toFixed(2); if (res.H > 1.8 && res.H < 5) r.height = res.H.toFixed(2);
     if (irregular && fd.useArea) { r.areaOverride = res.area.toFixed(1); r.areaSrc = 'scan'; } else if (irregular || fd.clearArea) { r.areaOverride = ''; r.areaSrc = ''; }
     if (res.named) { if (res.doors) r.doors = String(res.doors); if (res.windows) r.windows = String(res.windows); }
     r.sizeOk = true; r.sizeSrc = 'scan';
     try { await saveRec('rooms', r); } catch (e) { alert('Could not save the sizes: ' + (e?.message || e)); saving = false; f.querySelector('button[type=submit]').disabled = false; return; }
-    s.roomId = r.id; s.links = [r.id]; await db.put('scans', s).catch(() => {});
-    m.close(); toast(`Sizes added to ${r.name}`, { label: 'Undo', ms: UNDO_MS, fn: async () => { if (was) { const { updatedAt, uploaded, ...rest } = was; await db.put('rooms', rest); } else await db.del('rooms', r.id); [s.roomId, s.links] = link; await db.put('scans', s).catch(() => {}); render(); } }); render();
+    s.roomId = r.id; s.links = [r.id]; await db.put('scans', s).catch(() => {}); const now = plain(r);
+    m.close(); toast(`Sizes added to ${r.name}`, { label: 'Undo', ms: UNDO_MS, within: P.p.id, fn: async () => { await undoRooms(P.p.id, [[was, now]]); [s.roomId, s.links] = link; if (await db.get('scans', s.id)) await db.put('scans', s).catch(() => {}); render(); } }); render();
   };
 }
 

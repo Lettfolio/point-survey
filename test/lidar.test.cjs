@@ -139,7 +139,8 @@ function captureGlb(room) {
   const cap = await pg.evaluate(async () => { const db = await new Promise(r => { const q = indexedDB.open('point-survey'); q.onsuccess = () => r(q.result); }); return new Promise(r => { const q = db.transaction('scans').objectStore('scans').getAll(); q.onsuccess = () => { const s = q.result.find(x => x.capture); r(s && { name: s.name, size: s.blob.size, roomId: s.roomId }); }; }); });
   ok('3D model kept with the property, not tied to a room', cap && /^3D model .*\.glb$/.test(cap.name) && cap.size > 1000 && !cap.roomId, cap);
   await pg.goto(`${U}#/p/${pid}/plan`); await pg.waitForSelector('#capmodel');
-  ok('3D model listed without the room-linking buttons', await pg.locator('.card.scan', { hasText: '3D model' }).locator('[data-sclink]').count() === 0 && await pg.locator('.card.scan', { hasText: '3D model' }).count() === 1);
+  const capCard = pg.locator('.card.scan', { hasText: '3D model' }), capBtns = await capCard.locator('[data-sclink], [data-scread]').allInnerTexts();
+  ok('3D model listed once, with a button to read its sizes later (v40) and no room to change yet', await capCard.count() === 1 && capBtns.length === 1 && /Read sizes from this model/.test(capBtns[0]), capBtns);
   // a capture that shows a whole room: its size is offered for review, and nothing changes until it is accepted
   await pg.route('**/capture-room.glb', r => r.fulfill({ body: captureGlb(true), contentType: 'model/gltf-binary' }));
   const roomList = () => pg.evaluate(async pid => { const db = await new Promise(r => { const q = indexedDB.open('point-survey'); q.onsuccess = () => r(q.result); }); return new Promise(r => { const q = db.transaction('rooms').objectStore('rooms').getAll(); q.onsuccess = () => r(q.result.filter(x => x.propertyId === pid).map(x => ({ name: x.name, length: x.length, width: x.width }))); }); }, pid);

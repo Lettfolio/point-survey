@@ -158,7 +158,9 @@ let b;
   ok('a 20 cm floor step keeps both rooms; one far bigger than yours is unticked', t2.join() === 'true,false' && /The scan is \d+% bigger, so it's not ticked/.test(st), [t2, st]);
   await pg.locator('[data-sr]').nth(1).check(); ok('the button counts the ticks', await text('#srok') === 'Use these 2 sizes', await text('#srok'));
   await pg.click('#srok'); await pg.waitForSelector('.toast.act'); s = await sizes(); ok('both rooms sized: 4.0 x 3.5 and 3.0 x 3.0', near(s.Lounge, 4, 3.5) && near(s.Kitchen, 3, 3), s);
-  await pg.goto(`${U}#/p/${pid}/rooms`); await pg.waitForTimeout(600); ok('Undo goes when you leave the screen', await pg.locator('.toast.act').count() === 0);
+  // v40: checking the rooms no longer loses Undo; leaving the property does
+  await pg.goto(`${U}#/p/${pid}/rooms`); await pg.waitForTimeout(600); const kept = await pg.locator('.toast.act').count(); await pg.goto(`${U}#/`); await pg.waitForTimeout(600);
+  ok('Undo stays while you check the rooms, and goes when you leave the property', kept === 1 && await pg.locator('.toast.act').count() === 0, kept);
   await scanRooms([{ id: 's1', name: 'Lounge', type: 'living', length: '4', width: '3' }]); await upload(glb('no.glb', { w: 1.2 }));
   await pg.click('#srno'); await pg.waitForTimeout(500); s = await sizes(); ok("Don't use these sizes: nothing changes", s.Lounge === '4x3' && Object.keys(s).length === 1, s);
   await upload(glb('open.glb', { w: 2.4, head: 2.6 })); ok('open right up to the ceiling: read as one, and flagged as maybe two rooms', /May be two rooms/.test(await text('dialog.modal')) && await pg.locator('[data-sr]').count() === 1, await text('dialog.modal')); await pg.click('#srno'); await pg.waitForTimeout(400);
