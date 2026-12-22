@@ -176,14 +176,14 @@ function captureGlb(room) {
   await pg.keyboard.press('Escape'); await pg.waitForTimeout(300);
   await pg.route('**/capture-many.glb', r => r.fulfill({ body: manyGlb(), contentType: 'model/gltf-binary' }));
   await pg.goto(`${U}#/p/${pid}/plan`); await pg.waitForSelector('#capmodel');
-  await pg.evaluate(() => { window.__roomCapture = false; window.__manyCapture = true; delete document.documentElement.dataset.scanTex; });
+  await pg.evaluate(() => { window.__roomCapture = false; window.__manyCapture = true; window.PS_SCAN_MB = 4; delete document.documentElement.dataset.scanTex; });
   await pg.click('#capmodel'); await pg.waitForFunction(() => /Check the scan sizes/.test(document.querySelector('dialog[open]')?.innerText || ''), null, { timeout: 20000 });
   ok('measuring a model does not load its pictures', await pg.evaluate(() => !document.documentElement.dataset.scanTex));
   const manyId = await pg.evaluate(async () => { const db = await new Promise(r => { const q = indexedDB.open('point-survey'); q.onsuccess = () => r(q.result); }); return new Promise(r => { const q = db.transaction('scans').objectStore('scans').getAll(); q.onsuccess = () => r(q.result.filter(x => x.capture).sort((a, b) => b.blob.size - a.blob.size)[0]?.id); }); });
   await pg.keyboard.press('Escape'); await pg.waitForTimeout(300);
-  await pg.goto(`${U}#/p/${pid}/scan/${manyId}`); await pg.waitForFunction(() => document.documentElement.dataset.scanTex, null, { timeout: 20000 }).catch(() => {}); await pg.waitForTimeout(1500);
+  await pg.goto(`${U}#/p/${pid}/scan/${manyId}`); await pg.evaluate(() => { window.PS_SCAN_MB = 4; }); await pg.waitForFunction(() => document.documentElement.dataset.scanTex, null, { timeout: 20000 }).catch(() => {}); await pg.waitForTimeout(1500);
   const tex = await pg.evaluate(() => document.documentElement.dataset.scanTex || '');
-  ok('a model with many photos opens with every picture, each kept to a size the phone can hold', /^14 pictures, \d+px at most$/.test(tex) && await pg.locator('canvas').count() === 1 && await pg.locator('#v3msg').isHidden(), [tex, await pg.locator('#v3msg').innerText().catch(() => '')]);
+  ok('a model with many photos opens with every picture, each made smaller to fit the memory allowed (512px pictures, 4 MB)', /^14 pictures, \d+px at most$/.test(tex) && +tex.match(/(\d+)px/)[1] > 100 && +tex.match(/(\d+)px/)[1] < 400 && await pg.locator('canvas').count() === 1 && await pg.locator('#v3msg').isHidden(), [tex, await pg.locator('#v3msg').innerText().catch(() => '')]);
   if (process.env.SHOTMANY) await pg.screenshot({ path: process.env.SHOTMANY });
   ok('no page errors', !errs.length, errs);
   await b.close(); process.exit(fails ? 1 : 0);
