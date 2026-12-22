@@ -671,7 +671,7 @@ async function backupDue() {
 }
 // ---------- home ----------
 async function renderHome() {
-  const props = (await db.all('properties')).sort((a, b) => (b.created || '').localeCompare(a.created || ''));
+  const props = (await db.all('properties')).filter(p => !p.deleted).sort((a, b) => (b.created || '').localeCompare(a.created || ''));
   const photos = await db.all('photos');
   const stale = (await backupDue()).due;
   setTimeout(() => { const d = document.getElementById('demo'); if (d) d.onclick = async () => { if (demoBusy) return; d.disabled = true; d.textContent = 'Building demo…'; try { const id = await loadDemo(); location.hash = `#/p/${id}`; } catch (e) { alert('Could not build the demo: ' + e.message); render(); } }; });

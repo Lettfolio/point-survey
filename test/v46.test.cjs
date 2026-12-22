@@ -192,6 +192,7 @@ const gbp = n => (n < 0 ? '−' : '') + '£' + Math.abs(Math.round(n)).toLocaleS
   });
   await part('fit', async () => {
     const A = await app(), pg = A.pg; await folio(A); await A.patch('properties', 'p1', { inv: inv() }); await A.put('rooms', room()); await pg.evaluate(() => localStorage.setItem('ps-homeview', 'numbers')); await pg.setViewportSize({ width: 320, height: 640 });
+    await A.put('properties', prop({ id: 'gone', address: '99 Gone Road', deleted: true })); await A.open('', '#pftot'); ok('a house marked deleted is not on Home or in its totals', !/99 Gone Road/.test(await A.text('#app')), await A.text('#app'));
     for (const [h, s] of [['', '#pftot'], ['own', '#ownf'], ['settings', '#pfcsv'], ['p/p1/deal', '#dealcsv'], ['p/p1/print/deal', '.dsum'], ['p/p1/let', '[data-t=keysN]']]) { await A.open(h, s); const o = await pg.evaluate(() => [document.documentElement.scrollWidth, [...document.querySelectorAll('input:not([type=checkbox]),select')].filter(e => parseFloat(getComputedStyle(e).fontSize) < 16).length]); ok(`320px: ${h || 'home'} fits, with 16px boxes`, o[0] <= 320 && !o[1], o); }
     await A.open('p/p1/inventory', '#invlock'); await pg.click('#invlock'); await pg.click('[data-sign=tenant]'); await pg.waitForSelector('#signf'); const b = await pg.locator('.signpad canvas').boundingBox(); ok('320px: the pad fits', b.x >= 0 && b.x + b.width <= 320 && b.width > 230, b); await A.ctx.close();
   });
