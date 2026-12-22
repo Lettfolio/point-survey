@@ -1,0 +1,70 @@
+// A pretend Supabase for the sync tests: sign-in, the ps_records table (owner-only rows, updated_at stamped by the server, filters,
+// conditional PATCH, insert that ignores duplicates) and the ps-photos bucket. Every request that isn't for localhost ends here:
+// calls to the project in config.js are answered from memory, anything else is refused and listed in cloud.stray. Nothing leaves this machine.
+const { chromium, devices } = require('playwright');
+const U = process.env.URL || 'http://localhost:8123/';
+const HOST = /^https:\/\/[a-z0-9]+\.supabase\.co\//, LOCAL = /^(https?:\/\/(localhost|127\.0\.0\.1)(:\d+)?\/|data:|blob:)/;
+const nap = ms => new Promise(r => setTimeout(r, ms));
+class Cloud {
+  constructor() { this.rows = new Map(); this.files = new Map(); this.log = []; this.stray = []; this.last = 0; this.before = null; this.badFile = null; } // before(kind, what, phone): runs ahead of a write or upload; badFile: { re, status }
+  now() { this.last = Math.max(Date.now() * 1000, this.last + 1); return new Date(Math.floor(this.last / 1000)).toISOString().slice(0, -1) + String(this.last % 1000).padStart(3, '0') + '+00:00'; } // microseconds, like Postgres
+  key(owner, store, id) { return [owner, store, id].join('|'); }
+  row(store, id, owner = 'u-dan') { return this.rows.get(this.key(owner, store, id)); }
+  write(owner, r) { const row = { property_id: null, ...r, owner, updated_at: this.now() }; this.rows.set(this.key(owner, r.store, r.id), row); return row; }
+  async answer(route, ph) {
+    const q = route.request(), u = new URL(q.url()), m = q.method(), p = u.pathname, eq = k => u.searchParams.get(k)?.replace(/^eq\./, '');
+    const H = { 'access-control-allow-origin': '*', 'access-control-allow-headers': '*', 'access-control-allow-methods': '*', 'content-type': 'application/json' };
+    const send = (status, b) => route.fulfill({ status, headers: H, body: JSON.stringify(b) });
+    if (m === 'OPTIONS') return route.fulfill({ status: 200, headers: H });
+    if (ph.offline) return route.abort('internetdisconnected');
+    if (p === '/auth/v1/token') { const b = q.postDataJSON(), id = b.email ? 'u-' + b.email.split('@')[0] : b.refresh_token.slice(2); return send(200, { access_token: id, refresh_token: 'r-' + id, expires_in: 3600, expires_at: Math.round(Date.now() / 1000) + 3600, user: { id, email: id.slice(2) + '@test.invalid' } }); }
+    if (p.startsWith('/auth/')) return send(200, {});
+    const me = (q.headers().authorization || '').replace('Bearer ', '');
+    if (p === '/rest/v1/ps_records') {
+      if (m === 'GET') {
+        const pick = [...this.rows.values()].filter(r => r.owner === me && (!eq('id') || r.id === eq('id')) && (!u.searchParams.get('property_id') || r.property_id === eq('property_id'))
+          && (!/^eq\./.test(u.searchParams.get('store') || '') || r.store === eq('store')) && (!/^neq\./.test(u.searchParams.get('store') || '') || r.store !== u.searchParams.get('store').slice(4))
+          && (!/^gt\./.test(u.searchParams.get('updated_at') || '') || stamp(r.updated_at) > stamp(u.searchParams.get('updated_at').slice(3))));
+        const by = r => /^updated_at/.test(u.searchParams.get('order') || '') ? stamp(r.updated_at) : r.store + '|' + r.id, from = +(u.searchParams.get('offset') || 0);
+        return send(200, pick.sort((a, b) => by(a) < by(b) ? -1 : 1).slice(from, from + +(u.searchParams.get('limit') || 1000)).map(({ store, id, data, deleted, updated_at }) => ({ store, id, data, deleted, updated_at })));
+      }
+      const b = q.postDataJSON(), id = b.id || eq('id'), store = b.store || eq('store'); await this.before?.('row', store + ':' + id, ph);
+      const cur = this.row(store, id, me); let how = m;
+      if (m === 'PATCH' ? !cur || eq('owner') !== me || stamp(cur.updated_at) !== stamp(eq('updated_at') || '') : cur && /ignore-duplicates/.test(q.headers().prefer || '')) { this.log.push([ph.name, m + ' missed', store, id]); return send(200, []); }
+      if (m === 'POST' && b.owner !== me) return send(403, { message: 'new row violates row-level security policy' });
+      this.log.push([ph.name, how, store, id]);
+      return send(m === 'POST' ? 201 : 200, [{ updated_at: this.write(me, m === 'PATCH' ? { ...cur, ...b } : b).updated_at }]);
+    }
+    if (p.startsWith('/storage/v1/object/')) {
+      const f = decodeURIComponent(p.replace(/^\/storage\/v1\/object(\/authenticated)?\/ps-photos\/?/, ''));
+      if (m === 'POST') { await this.before?.('file', f, ph); this.files.set(f, q.postDataBuffer() || Buffer.from('x')); return send(200, {}); }
+      if (m === 'DELETE') { for (const x of q.postDataJSON().prefixes) this.files.delete(x); return send(200, []); }
+      if (this.badFile?.re.test(f)) return send(this.badFile.status, { message: 'mock failure' });
+      return this.files.has(f) ? route.fulfill({ status: 200, headers: { ...H, 'content-type': 'image/jpeg' }, body: this.files.get(f) }) : send(400, { message: 'Object not found' });
+    }
+    return send(404, {});
+  }
+}
+const stamp = s => { const [a, f = ''] = s.replace(/Z$|\+00:00$/, '').split('.'); return a + '.' + f.padEnd(6, '0'); };
+let browser; const launch = async () => browser ||= await chromium.launch(), close = () => browser?.close();
+// One phone: its own browser context (so its own database), joined to a cloud. ph.run(fn, arg) runs in the page with { db, S (sync.js) }
+async function phone(cloud, name = 'A') {
+  const ctx = await (await launch()).newContext({ ...devices['iPhone 14'], serviceWorkers: 'block' }), ph = { name, ctx, offline: false, errs: [], dialogs: [], yes: true };
+  await ctx.route(url => !LOCAL.test(url.href), route => { if (HOST.test(route.request().url())) return cloud.answer(route, ph); cloud.stray.push(route.request().url()); return route.abort(); });
+  const pg = ph.pg = await ctx.newPage(); pg.on('pageerror', e => ph.errs.push(e.message)); pg.on('dialog', d => { ph.dialogs.push(d.message()); return ph.yes ? d.accept() : d.dismiss(); });
+  await pg.goto(U); await pg.waitForTimeout(400);
+  ph.run = (f, a) => pg.evaluate(`(async a => { const { db } = await import('/db.js'), S = await import('/sync.js'); return (${f})(a, { db, S }); })(${JSON.stringify(a ?? null)})`);
+  ph.get = (s, id) => ph.run(async ([s, id], { db }) => { const x = await db.get(s, id); return x ? JSON.parse(JSON.stringify(x)) : null; }, [s, id]);
+  ph.all = s => ph.run(async (s, { db }) => JSON.parse(JSON.stringify(await db.all(s))), s);
+  ph.put = (s, o) => ph.run(async ([s, o], { db }) => { await db.put(s, o); }, [s, o]);
+  ph.patch = (s, id, f) => ph.run(async ([s, id, f], { db }) => { await db.put(s, { ...await db.get(s, id), ...f }); }, [s, id, f]); // an edit on this phone
+  ph.photo = o => ph.run(async (o, { db }) => { const c = document.createElement('canvas'); c.width = c.height = 8; const blob = await new Promise(r => c.toBlob(r, 'image/jpeg')); await db.put('photos', { created: new Date().toISOString(), stage: 'before', prompt: '', ...o, blob, thumb: blob }); }, o);
+  const idle = ph.idle = () => ph.run(async (_, { S }) => { for (let i = 0; i < 400 && S.state.running; i++) await new Promise(r => setTimeout(r, 50)); return { error: S.state.error, pending: S.state.pending, missing: S.state.missing }; });
+  ph.sync = async all => { await idle(); await ph.run(async (all, { S }) => { await S.syncNow(all); }, !!all); return idle(); };
+  ph.signIn = async (who = 'dan') => { await ph.run(async (w, { S }) => { await S.signIn(w + '@test.invalid', 'password1'); }, who); return idle(); };
+  ph.go = async h => { await pg.goto(U + '#/' + h); await pg.waitForTimeout(600); };
+  return ph;
+}
+const prop = o => ({ id: 'p1', address: '1 Test Street', status: 'works', created: '2026-01-01T00:00:00.000Z', checks: {}, compliance: {}, ...o });
+const room = o => ({ id: 'r1', propertyId: 'p1', name: 'Front', type: 'living', floor: 'Ground', height: 2.4, order: 0, created: '2026-01-01T00:00:00.000Z', ...o });
+module.exports = { Cloud, phone, prop, room, nap, close };

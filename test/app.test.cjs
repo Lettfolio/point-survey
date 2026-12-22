@@ -35,7 +35,7 @@ let b;
 
   // a synced change made while a screen is open survives an edit on that screen
   await go('deal');
-  await pg.evaluate(async pid => { const { db } = await import('/db.js'); const p = await db.get('properties', pid); p.deal = { ...p.deal, legal: 1234 }; await db.put('properties', p, { sync: true }); }, pid);
+  await pg.evaluate(async pid => { const { db } = await import('/db.js'); const p = await db.get('properties', pid); p.deal = { ...p.deal, legal: 1234 }; await db.dropQueued('properties:' + pid); /* already uploaded: a cloud copy never replaces an edit still waiting to go up */ await db.put('properties', p, { sync: true }); }, pid);
   await setD('survey', 555);
   ok('stale screen keeps a synced change', (await prop()).deal?.legal === 1234 && (await prop()).deal?.survey === 555, (await prop()).deal);
 
