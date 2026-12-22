@@ -68,7 +68,7 @@ const ICONS = {
 const ic = (name, cls = '') => `<svg class="ic ${cls}" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${ICONS[name] || ''}</svg>`;
 
 const $app = document.getElementById('app');
-const APP_VERSION = '44'; // fallback only: the version shown comes from sw.js (VERSION), the one place to bump
+const APP_VERSION = '45'; // fallback only: the version shown comes from sw.js (VERSION), the one place to bump
 // Ask the running service worker for its VERSION ('ps-v19' -> '19'); falls back when there is none
 function swVersion() {
   const c = navigator.serviceWorker?.controller; if (!c) return Promise.resolve(APP_VERSION);
@@ -169,6 +169,7 @@ const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': 
 const num = v => { const t = String(v ?? '').trim().toLowerCase(); const n = parseFloat(t.replace(/[^0-9.\-]/g, '')); if (!isFinite(n)) return 0; return /\dk$/.test(t) ? n * 1e3 : /£.*\dm$/.test(t) ? n * 1e6 : n; };
 // "2,5" is a decimal comma, "1,200" is thousands
 const decNum = v => { const t = String(v ?? '').replace(/[^0-9.,\-]/g, ''); return /^-?\d+,\d{1,2}$/.test(t) ? parseFloat(t.replace(',', '.')) : num(t); };
+const pc1 = v => isFinite(v) ? Math.round(v * 1000) / 10 + '%' : 'All cash out';
 const gbp = n => { const r = Math.round(n) || 0; return (r < 0 ? '−£' : '£') + Math.abs(r).toLocaleString('en-GB'); };
 const f1 = n => (Math.round(n * 10) / 10).toLocaleString('en-GB');
 const f2 = n => (Math.round(n * 100) / 100).toFixed(2);
@@ -388,6 +389,7 @@ async function getPrefs() {
   // numbers are put straight into page HTML, so a tampered backup or cloud row can't smuggle markup through them
   for (const k of ['contingency', 'dayRate']) p[k] = num(p[k]);
   const dd = {}; for (const [k] of DEAL_SETTINGS) if (p.deal?.[k] !== undefined && p.deal[k] !== '') dd[k] = num(p.deal[k]); for (const [k] of DEAL_FLAGS) if (p.deal?.[k] !== undefined) dd[k] = p.deal[k] === true;
+  if (isFund(p.deal?.fund)) dd.fund = p.deal.fund;
   p.deal = dd;
   return p;
 }
@@ -742,11 +744,90 @@ async function portfolioHtml(props) {
   <div class="chips">${PF_GROUPS.map(([k, l, ss]) => { const n = rows.filter(r => !ss || ss.includes(r.p.status)).length; return n || k === 'all' ? `<button data-pfst="${k}" class="${k === st ? 'on' : ''}">${l} <small>${n}</small></button>` : ''; }).join('')}</div>
   <label class="pfsort">Sort by<select id="pfsort">${[['new', 'Newest'], ['verdict', 'Verdict'], ['leftin', 'Least cash left in'], ['roi', 'Best return on cash'], ['net', 'Most net cash a month'], ['maxbid', 'Highest max bid']].map(([k, l]) => `<option value="${k}" ${k === sort ? 'selected' : ''}>${l}</option>`).join('')}</select></label>
   <div class="cards">${shown.map(r => `<a class="card pfrow" href="#/p/${r.p.id}/deal"><div class="prop-top"><b>${esc(r.p.address)}</b><span class="vb ${r.c.rag}">${r.c.rag ? { g: 'GO', a: 'MAYBE', r: 'NO' }[r.c.rag] : '—'}</span></div>
-    <div class="pfgrid"><div><span>${dealPrice(r.p) ? gbp(dealPrice(r.p)) : '—'}</span>${onAsking(r.p) ? 'asking price' : 'price'}</div><div><span>${gbp(r.c.works)}</span>works</div><div><span>${r.ready ? gbp(r.c.a.leftIn) : '—'}</span>left in</div><div><span>${roiTxt(r)}</span>return</div>${isOwned(r) ? `<div><span>${netOk(r) ? gbp(r.c.a.net / 12) : '—'}</span>net a month</div>` : `<div><span>${r.c.maxOffer ? gbp(r.c.maxOffer) : '—'}</span>max bid${(r.c.unsized || r.c.gap) && r.c.maxOffer ? ' (provisional)' : ''}</div>`}<div><span class="pill ${r.p.status}">${esc(statusLabel(r.p.status))}</span></div></div></a>`).join('') || '<p class="muted">No properties here.</p>'}</div>
-  <p class="hint">Figures come from each property's Deal tab. Return is net cash a year on cash left in after refinance. Let properties use the tenancy rent.</p>`;
+    <div class="pfgrid"><div><span>${dealPrice(r.p) ? gbp(dealPrice(r.p)) : '—'}</span>${onAsking(r.p) ? 'asking price' : 'price'}</div><div><span>${gbp(r.c.works)}</span>works</div><div><span>${r.ready ? gbp(r.c.a.leftIn) : '—'}</span>${r.c.simple ? 'put in' : 'left in'}</div><div><span>${roiTxt(r)}</span>return</div>${isOwned(r) ? `<div><span>${netOk(r) ? gbp(r.c.a.net / 12) : '—'}</span>net a month</div>` : `<div><span>${r.c.maxOffer ? gbp(r.c.maxOffer) : '—'}</span>max bid${(r.c.unsized || r.c.gap) && r.c.maxOffer ? ' (provisional)' : ''}</div>`}<div><span class="pill ${r.p.status}">${esc(statusLabel(r.p.status))}</span></div></div></a>`).join('') || '<p class="muted">No properties here.</p>'}</div>
+  <p class="hint">Figures come from each property's Deal tab. Return is net cash a year on cash left in after refinance, or on the cash put in for a mortgage or cash purchase. Verdicts are judged on each property's targets: <a class="linkb" href="#/settings">see the defaults in Settings</a>. Let properties use the tenancy rent.</p>`;
 }
 const statusLabel = s => ({ viewing: 'Viewing', offer: 'Offer made', accepted: 'Offer accepted', bought: 'Bought', works: 'Works', let: 'Let', passed: 'Passed' }[s] || s);
 const isStandalone = () => window.Capacitor?.isNativePlatform?.() || matchMedia('(display-mode: standalone)').matches || navigator.standalone;
+
+// ---------- plain words: a "?" beside a term, or a list of them, opens a short explanation ----------
+// key: [title, explanation, words that find it in checklist, paperwork and works text]
+const GLOSS = {
+  verdict: ['Go, maybe or no', 'GO means the figures meet the targets shown under it. MAYBE means it is close, or something is still unknown. NO means it misses them. It only judges the money, not whether you should buy.'],
+  fund: ['How you pay for it', 'Bridge: a short-term loan buys the house, then a normal mortgage replaces it once the work is done. Buy-to-let mortgage: an ordinary landlord mortgage from the day you buy. Cash: no loan at all.'],
+  allin: ['All-in cost', 'Everything the house costs you: the price, stamp duty, fees, works, bills while it is empty and the cost of the loans.'],
+  peak: ['Cash needed before refinance', 'The most of your own money the deal ties up before the new mortgage pays some of it back. It leaves out bridge interest that is only paid at the end.'],
+  cashneeded: ['Cash you need', 'Your own money to buy the house and do it up: the deposit (or the whole price if you pay cash), stamp duty, legal and survey fees, and the works with contingency.'],
+  leftin: ['Money left in', 'Your own money still in the house after the new mortgage pays you back. Less left in means more to spend on the next one.'],
+  profit: ['Profit a month (net cash)', 'What is left from the rent after mortgage interest, management, empty weeks, repairs, insurance and the licence. It is before tax.'],
+  roi: ['Return on your cash (ROI)', "A year's profit as a share of your own money in the house. £3,000 a year on £50,000 put in is 6%. Compare it with what the money would earn in savings."],
+  yield: ['Yield', "A year's rent as a share of what the house cost you in total, before any running costs. It is a quick way to compare houses, not your profit."],
+  gdv: ['End value (GDV)', 'What the house should be worth once the work is done. Check what similar houses nearby have sold for: the bridge, refinance and money left in all hang on it.'],
+  ltv: ['LTV (loan to value)', 'The loan as a share of the price or value. A 75% LTV mortgage on a £100,000 house is £75,000, so the other £25,000 is yours.'],
+  bridge: ['Bridging loan', 'A short-term loan used to buy quickly, or to buy a house no ordinary lender will accept yet. Interest is charged by the month and it costs far more than a mortgage, so it is paid off as soon as the house can be refinanced or sold.'],
+  retained: ['Retained interest', 'The lender keeps the interest back from the loan on day one instead of billing you each month. You get less to start with, so you need more cash to buy.'],
+  refi: ['Refinance', 'Swapping one loan for another. Here, a normal mortgage based on the finished value pays off the bridge. Many lenders want you to have owned the house for six months first.'],
+  deposit: ['Deposit', 'The part of the price you pay yourself. Buy-to-let lenders usually want at least 20% to 25%.'],
+  io: ['Mortgage rate', 'The yearly interest rate. The app assumes interest-only: you pay the interest each month and still owe the whole loan at the end.'],
+  productfee: ['Product fee', "The lender's charge for the mortgage deal, here as a share of the loan. Paid up front, or added to the loan so you pay interest on it."],
+  stress: ['Stress rate', "The lender doesn't check the rent against your real rate but against a higher one, to see you could still pay if rates went up. That higher rate is the stress rate. If the rent fails, they lend less."],
+  cover: ['Rent cover', 'How far the rent must exceed the mortgage interest. 125% means £125 of rent for every £100 of interest. Lenders often want 125% to 145%.'],
+  running: ['Management and running costs', "What it costs to run the let, as a share of the rent: mostly a letting agent's fee."],
+  voids: ['Empty weeks and repairs (voids)', 'Money set aside for weeks with no tenant and for repairs, as a share of the rent.'],
+  holding: ['Bills while it is empty (holding costs)', 'Council tax, gas, electricity, water and insurance until a tenant moves in.'],
+  sdlt: ['Stamp duty (SDLT or LTT)', 'The tax on buying a house. In England it is Stamp Duty Land Tax (SDLT), in Wales Land Transaction Tax (LTT). The app uses the higher rates, which apply to companies and to anyone who will own another home. If this would be the only home you own, look up the rate on GOV.UK or GOV.WALES and type your own figure.'],
+  searches: ['Legal and searches', 'What your solicitor charges, plus searches: checks with the council and others on planning, drains, roads and flooding.', /searches/i],
+  reservation: ['Reservation fee', 'A fee some online auctions charge the buyer on top of the price. The app counts it as a cost but leaves it out of stamp duty. Ask your solicitor, as it can count as part of the price.'],
+  pack: ['Pack and other fees', "Anything else you pay to buy, such as the auction's legal pack or administration fee."],
+  comps: ['Comparables', 'Similar houses nearby that have sold recently. They are the best evidence of what yours will be worth.'],
+  contingency: ['Contingency', 'Extra on top of the works estimate for surprises, such as rot under a floor. 10% is common, more for an old or empty house.'],
+  eicr: ['EICR', 'Electrical Installation Condition Report: an electrician tests the wiring and says if it is safe. A rented home needs one at least every five years.', /\bEICR\b/],
+  rcd: ['Consumer unit and RCD', 'The consumer unit is the fuse box. An RCD is a trip switch in it that cuts the power in a split second if someone gets a shock. Old boxes with fuse wire have none.', /\bRCD\b|consumer unit/i],
+  epc: ['EPC', 'Energy Performance Certificate: rates the house from A to G and lasts ten years. In England and Wales you generally need E or better to let.', /\bEPC\b/],
+  gas: ['Gas safety certificate', 'A yearly check of the gas pipes, boiler and any fires by a Gas Safe registered engineer. The tenant must get a copy.', /gas safety/i],
+  damp: ['Rising damp and DPC', 'Rising damp is ground water coming up through a wall. The DPC (damp proof course) is the layer near the bottom of the wall that stops it. Stains can have other causes, so get an independent damp survey before paying for a new one.', /rising damp|\bDPC\b/i],
+  penetrating: ['Penetrating damp', 'Rain getting in through a roof, gutter, wall or window. Fix the way in first, then the plaster.', /penetrating damp/i],
+  airbrick: ['Airbricks', 'Bricks with holes, low on the outside walls, that let air under wooden floors. Blocked ones lead to rot.', /airbrick/i],
+  flashing: ['Flashing', 'Strips of lead that seal the gap where the roof meets a chimney or wall.', /flashing/i],
+  pointing: ['Pointing', 'The mortar between the bricks. When it crumbles, rain gets in.', /\bpointing|\brepoint/i],
+  lintel: ['Lintel', 'The beam over a window or door that holds the wall up. Cracks above an opening can mean it has failed.', /lintel/i],
+  asbestos: ['Asbestos and Artex', 'Artex is a textured ceiling coating. Until 2000 it, and some tiles and boards, could contain asbestos. It is usually safe if left alone, but have it tested before anyone drills, sands or strips it.', /asbestos|artex/i],
+  hhsrs: ['HHSRS', 'Housing Health and Safety Rating System: how councils judge dangers in a home, such as damp, cold and falls. A serious one can mean an order to fix it.', /HHSRS/],
+  legionella: ['Legionella risk assessment', 'A simple check that water does not sit warm and still in tanks or unused pipes, where harmful bacteria grow.', /legionella/i],
+  licence: ['Selective licence', 'In some areas the council makes every private landlord get a licence for each house. Look on the council website. In Wales all landlords must also register with Rent Smart Wales.', /selective licen/i],
+  rentcharge: ['Rentcharge and ground rent', 'Small yearly sums owed on the land to someone else. Ground rent is on a leasehold; a rentcharge can be on a freehold. Unpaid ones can cause real trouble, so ask your solicitor.', /rentcharge/i],
+  knotweed: ['Japanese knotweed', 'A fast-growing plant that is costly to remove and can put lenders off.', /knotweed/i],
+  mos: ['Memorandum of sale', "The agent's letter after an offer is accepted: it names the buyer, seller, price and both solicitors. Nobody is bound by it.", /memorandum/i],
+  enquiries: ['Enquiries', "Questions your solicitor sends the seller's solicitor about the house. Don't exchange until they are answered.", /enquiries/i],
+  exchange: ['Exchange and completion', 'At exchange the contracts become binding and you pay the deposit: pull out after that and you lose it. At completion you pay the rest and get the keys.', /^exchange|^completion/i],
+  fensa: ['Building Regs and FENSA', 'Building Regulations sign-off shows work was done to the legal standard. FENSA is the scheme that signs off replacement windows and doors.', /fensa|building regs/i],
+  article4: ['Article 4 direction', 'A council rule that means some changes, often turning a house into shared lets, need planning permission when they normally would not.', /article 4/i],
+  indemnity: ['Indemnity insurance', 'A one-off policy that pays out if missing paperwork causes a loss later. It does not make bad work safe.', /indemnity/i],
+  statement: ['Written statement of terms', 'The written details of the tenancy: rent, dates, who is responsible for what. The tenant needs it before or when the tenancy starts.', /written statement|written terms/i],
+  protection: ['Deposit protection', "In England and Wales a tenant's deposit must go into an approved scheme within 30 days, and the tenant must be given the details (the prescribed information). Miss it and you can owe up to three times the deposit.", /prescribed information|deposit protected/i],
+  rtr: ['Right to rent', 'In England you must check that every adult can legally rent here, before the tenancy starts. It does not apply in Wales.', /right to rent/i],
+  howtorent: ['How to Rent guide', 'The government booklet for tenants in England. Check GOV.UK for the version to give and whether your tenancy needs it.', /how to rent/i],
+  retention: ['Retention', "Part of the builder's price that you hold back at the end, often 5%, and pay a few months later once any faults are put right."],
+  ps: ['Provisional sum', "A guess in the quote for work the builder can't price yet. The real cost can be higher, so ask what it covers. Excluded means the quote leaves that work out."],
+  skim: ['Skim', 'A thin coat of new plaster, a few millimetres, that gives a smooth wall or ceiling to paint.', /\bskim/i],
+  hackoff: ['Hack off and replaster', 'Taking the old plaster back to the brick and starting again, usually because of damp or because it is loose.', /hack off/i],
+  mist: ['Mist coat', 'Watered-down paint used first on new plaster, so the top coats stick.', /mist coat/i],
+  lvt: ['LVT', 'Luxury vinyl tile: hard-wearing plastic flooring in planks or tiles that looks like wood or stone.', /\bLVT\b/],
+  trv: ['TRV', 'Thermostatic radiator valve: the numbered knob that sets how warm one radiator gets.', /\bTRV\b/],
+  architrave: ['Skirting and architrave', 'The wooden trim along the bottom of the walls (skirting) and around the doors (architrave).', /architrave/i],
+  firstfix: ['First fix and second fix', 'First fix is what goes in before plastering: pipes, cables, frames. Second fix is what goes on after: sockets, radiators, doors, kitchen and bathroom.'],
+  snag: ['Snags', 'Small faults to put right at the end of a job, such as a missed bit of paint or a sticking door.'],
+  sync: ['Cloud sync', 'Keeps a copy of your properties online, so another phone or tablet can show them and you do not lose them with this one. Without it, everything is only on this phone, so back up.'],
+};
+const gl = k => `<button type="button" class="glb" data-gl="${k}" aria-label="What's this? ${esc(GLOSS[k][0])}"></button>`;
+// beside a box it sits next to the label, not in it, or the label would belong to the button
+const glWrap = (html, k) => k ? `<div class="gl">${html}${gl(k)}</div>` : html;
+const glFind = text => Object.keys(GLOSS).filter(k => GLOSS[k][2]?.test(text)), glFor = text => glFind(text).slice(0, 1).map(gl).join('');
+const glWords = keys => keys.length ? `<details class="words"><summary>Words explained</summary><div class="chips wrap">${keys.map(k => `<button type="button" data-gl="${k}">${esc(GLOSS[k][0])}</button>`).join('')}</div></details>` : '';
+document.addEventListener('click', e => { const b = e.target.closest?.('[data-gl]'); if (!b) return; e.preventDefault();
+  const m = modal(`<h3>${esc(GLOSS[b.dataset.gl][0])}</h3><p>${esc(GLOSS[b.dataset.gl][1])}</p>`); m.classList.add('gloss');
+  m.addEventListener('click', x => { const r = m.getBoundingClientRect(); if (x.target === m && (x.clientY < r.top || x.clientY > r.bottom || x.clientX < r.left || x.clientX > r.right)) m.close(); }); // a tap outside it
+  m.addEventListener('close', () => b.isConnected && b.focus({ preventScroll: true })); });
 
 // ---------- property form ----------
 async function renderPropForm(p) {
@@ -781,7 +862,7 @@ async function renderPropForm(p) {
     delete fields.preset;
     for (const k of ['asking', 'price', 'budget']) if (fields[k] > 0 && fields[k] < 1000 && confirm(`${{ asking: 'Asking price', price: 'Price', budget: 'Budget' }[k]} ${gbp(fields[k])} looks low. Did you mean ${gbp(fields[k] * 1000)}?`)) fields[k] *= 1000;
     let rec;
-    if (isNew) { rec = { ...fields, id: uid(), created: new Date().toISOString(), checks: {}, compliance: {}, ...(fields.status === 'accepted' ? { purchase: { ...buyOf({}), ms: { accepted: { date: today(), done: true } } } } : {}) }; await db.put('properties', rec); }
+    if (isNew) { const { fund } = (await getPrefs()).deal; rec = { ...fields, id: uid(), created: new Date().toISOString(), checks: {}, compliance: {}, ...(fields.status === 'accepted' ? { purchase: { ...buyOf({}), ms: { accepted: { date: today(), done: true } } } } : {}), ...(fund && fund !== 'bridge' ? { deal: { fund } } : {}) }; await db.put('properties', rec); }
     else { rec = Object.assign(p, fields); const keys = Object.keys(fields);
       if (fields.status === 'accepted' && !p.purchase?.ms?.accepted?.date) { const b = buyOf(p); p.purchase = { ...b, ms: { ...b.ms, accepted: { date: today(), done: true } } }; keys.push('purchase'); } // the purchase clock starts today
       try { await saveRec('properties', p, keys); } catch (e) { drawn.set(pf, was); throw e; } } // not saved: the same fields still count as changed when Save is tapped again
@@ -838,6 +919,8 @@ const stageOf = p => ['bought', 'works'].includes(p.status) ? 'works' : p.status
 // property ids where the user tapped "More": kept on the phone so it survives a reload
 const showAllTabs = new Set((() => { try { return JSON.parse(localStorage.getItem('ps-alltabs')) || []; } catch { return []; } })());
 const saveAllTabs = () => localStorage.setItem('ps-alltabs', JSON.stringify([...showAllTabs]));
+// where a bottom button goes until a tab in its group has been opened: the stage's own tabs, whatever "More" has brought out
+const firstTab = (p, g) => g.tabs.find(k => stageOf(p) === 'let' ? k !== 'buy' : STAGE_TABS[stageOf(p)].includes(k)) || g.tabs[0];
 function tabShown(p, k) { const s = stageOf(p); return s === 'let' || showAllTabs.has(p.id) || STAGE_TABS[s].includes(k); }
 const lastTab = {};
 let viewPid = null;
@@ -848,11 +931,11 @@ async function renderProp(P, tab) {
   const isLet = P.p.status === 'let';
   const groups = GROUPS.map(g => g.k === 'report' && isLet ? { ...g, l: 'Let', i: 'key-round', tabs: ['let', 'inventory', 'report'] } : g);
   const grp = groups.find(g => g.tabs.includes(tab));
-  lastTab[P.p.id + grp.k] = tab;
+  if (tab !== 'buy' || stageOf(P.p) === 'accepted') lastTab[P.p.id + grp.k] = tab; // the Deal button means the deal, until the buying steps are what matters
   const label = k => TABS.find(t => t[0] === k)[1];
   const vis = grp.tabs.filter(k => k === tab || tabShown(P.p, k)), hidden = grp.tabs.length - vis.length;
   const sub = grp.tabs.length > 1 ? `<nav class="tabs">${vis.map(k => `<a href="#/p/${P.p.id}/${k}" class="${k === tab ? 'on' : ''}">${label(k)}</a>`).join('')}${hidden ? `<a href="#" id="moretabs" class="more">More (${hidden})</a>` : showAllTabs.has(P.p.id) && stageOf(P.p) !== 'let' ? `<a href="#" id="lesstabs" class="more">Fewer</a>` : ''}</nav>` : '';
-  const bottom = `<nav class="bnav">${groups.map(g => `<a href="#/p/${P.p.id}/${lastTab[P.p.id + g.k] || g.tabs.find(k => tabShown(P.p, k)) || g.tabs[0]}" class="${g === grp ? 'on' : ''}" ${g === grp ? 'aria-current="page"' : ''}>${ic(g.i)}${g.l}</a>`).join('')}</nav>`;
+  const bottom = `<nav class="bnav">${groups.map(g => `<a href="#/p/${P.p.id}/${lastTab[P.p.id + g.k] || firstTab(P.p, g)}" class="${g === grp ? 'on' : ''}" ${g === grp ? 'aria-current="page"' : ''}>${ic(g.i)}${g.l}</a>`).join('')}</nav>`;
   $app.innerHTML = topbar(P.p.address, '#/', `${syncBadge()}<a class="icon-btn" href="#/p/${P.p.id}/edit" aria-label="Edit property details">${ic('pencil')}</a>`, P.p.postcode || '') + sub + `<main class="pad has-bnav ${tab === 'works' ? 'has-wbar' : ''}" id="tab"></main>` + bottom;
   const el = document.getElementById('tab');
   const fn = { buy: tabBuy, costs: tabCosts, overview: tabOverview, rooms: tabRooms, plan: tabPlan, works: tabWorks, builders: tabBuilders, deal: tabDeal, snags: tabSnags, defects: tabDefects, inventory: tabInventory, let: tabLet, utilities: tabUtilities, checks: tabChecks, photos: tabPhotos, report: tabReport }[tab] || tabOverview;
@@ -872,6 +955,7 @@ async function tabOverview(P, el) {
   const planSized = P.rooms.filter(r => r.type !== 'external' && sizeFromPlan(r)).length;
   const utilDone = P.utils.filter(u => u.location).length;
   const issues = Object.values(P.p.checks || {}).filter(c => c.s === 'issue').length;
+  const defN = openDefects(P).length, flagged = issues + defN, urgentN = openDefects(P).filter(d => num(d.sev) === 3).length;
   const budget = num(P.p.budget);
   const next = [], go = (tab, n, text, tone = '', icon = 'circle') => next.push(`<a class="todo-row ${tone}" href="#/p/${P.p.id}/${tab}"><b>${n !== '' ? n : ic(icon)}</b><span>${text}</span>${ic('chevron-right')}</a>`);
   const allChecks = VIEWING_CHECKS.reduce((s, [, items]) => s + items.length, 0), answered = Object.values(P.p.checks || {}).filter(c => c.s).length;
@@ -894,7 +978,7 @@ async function tabOverview(P, el) {
     const sq = beforeSuggest(P).length + solSuggest(P).length; if (sq) go('buy', sq, `flagged item${sq > 1 ? 's' : ''} to check or ask the solicitor about`, 'bad');
   }
   if (!P.works.length) go('works', '', 'Build the schedule of works', '', 'hammer');
-  if (!dealPrice(P.p) || !P.p.deal?.gdv) go('deal', '', 'Run the deal numbers for a go / no-go', '', 'pound-sterling');
+  if (!dealPrice(P.p) || !(isSimple(dealOf(P, prefs)) ? dealFacts(P, prefs).rent : P.p.deal?.gdv)) go('deal', '', 'Run the deal numbers for a go / no-go', '', 'pound-sterling');
   if (after && P.works.length && !P.p.contractor) go('builders', '', 'Choose a builder (add quotes in Builders)', '', 'hard-hat');
   if (after && !P.p.worksStart) go('edit', '', 'Set the works start date for the programme', '', 'calendar-plus');
   const openSnags = after ? (await db.byProp('snags', P.p.id).catch(() => [])).filter(x => x.status === 'open').length : 0;
@@ -930,7 +1014,7 @@ async function tabOverview(P, el) {
   <div class="stats">
     <div class="stat ${budget ? (t.total > budget ? 'bad' : 'good') : ''}"><span>${gbp(t.total)}</span>works estimate${budget ? `<br><small>${gbp(Math.abs(t.total - budget))} ${t.total > budget ? 'over' : 'under'} the ${gbp(budget)} budget</small>` : ''}</div>
     <div class="stat"><span>${f1(gia)} m²</span>internal area<br><small>${Math.round(gia * 10.764)} ft² · sum of rooms</small></div>
-    <div class="stat ${issues ? 'bad' : ''}"><span>${issues}</span>issue${issues === 1 ? '' : 's'} flagged</div>
+    <div class="stat ${flagged ? 'bad' : ''}" id="flagged"><span>${flagged}</span>issue${flagged === 1 ? '' : 's'} flagged${defN ? `<br><small>${issues ? `${issues} on the checklist, ` : ''}${defN} defect${defN === 1 ? '' : 's'}${urgentN ? ` (${urgentN} urgent)` : ''}</small>` : ''}</div>
     <div class="stat ${!missing && !unsized ? 'good' : ''}"><span>${promptsTot ? Math.round((promptsTot - missing) / promptsTot * 100) : 0}%</span>${STAGE_WORD[pStage]} photos${tabShown(P.p, 'utilities') ? `<br><small>${utilDone}/${UTILITY_TYPES.length} utilities found</small>` : ''}</div>
   </div>
   ${up.length ? `<h3>Coming up</h3><div class="kv dates">${up.slice(0, 6).map(e => `<div><span>${dmy(e.date)}</span>${esc(e.title.split(' · ')[0])}</div>`).join('')}</div>
@@ -955,18 +1039,20 @@ async function tabOverview(P, el) {
 
 // ---------- rooms ----------
 async function tabRooms(P, el) {
-  const floors = [...new Set([...FLOORS.filter(f => P.rooms.some(r => r.floor === f)), ...P.rooms.map(r => r.floor)])];
+  const only = location.hash.endsWith('/rooms/todo'), list = only ? P.rooms.filter(r => !lookedAt(P, r)) : P.rooms, early = ['pre', 'accepted'].includes(stageOf(P.p)); // from the verdict: the rooms not looked at yet
+  const floors = [...new Set([...FLOORS.filter(f => list.some(r => r.floor === f)), ...list.map(r => r.floor)])];
   el.innerHTML = `
+  ${only ? `<div class="callout i" id="roomstodo"><b>${list.length ? `${list.length} room${list.length === 1 ? '' : 's'} not looked at yet.` : 'Every room has been looked at.'}</b> ${list.length ? "Open one and tap how each part looks. If it needs nothing, tap <b>Nothing to do here</b>." : ''}<br><a class="linkb" href="#/p/${P.p.id}/rooms">Show all rooms</a></div>` : ''}
   <a class="btn primary block big" href="#/p/${P.p.id}/walk">${ic('footprints')} Start the walkthrough</a>
   <p class="hint">Photos and sizes, one step at a time. Or tap a room to measure it, take its photos and add works.</p>
-  ${floors.map(f => `<h3 class="floorh">${esc(f)}</h3><div class="cards">${P.rooms.filter(r => r.floor === f).map(r => {
+  ${floors.map(f => `<h3 class="floorh">${esc(f)}</h3><div class="cards">${list.filter(r => r.floor === f).map(r => {
     const d = dims(r), miss = missingPrompts(r, P.photos, routeState.stage || defaultStage(P)), rp = P.photos.filter(p => p.roomId === r.id), pc = rp.length;
     const first = (ROOM_TYPES[r.type]?.prompts || [])[0];
     const cover = rp.find(p => p.prompt === first && p.stage === 'viewing') || rp.find(p => p.stage === 'viewing') || rp.slice(-1)[0];
     return `<a class="card room" href="#/p/${P.p.id}/r/${r.id}">
       ${cover ? `<img src="${photoUrl(cover)}" alt="">` : `<div class="ph">${ic('camera')}</div>`}
       <div><b>${esc(r.name)}</b><div class="muted">${d.has ? sizeTxt(d) : `${pc} photo${pc === 1 ? '' : 's'}`}</div>
-      <div class="tags">${r.type === 'external' ? '' : sizeFromPlan(r) ? `<span class="tag warn">${ic('ruler')}Confirm size</span>` : d.has ? `<span class="tag ok">${ic('ruler')}Measured</span>` : `<span class="tag warn">${ic('ruler')}Not measured</span>`}${Object.keys(r.cond || {}).length ? `<span class="tag ok">${ic('check')}Condition</span>` : ''}${miss.length ? `<span class="tag warn">${ic('camera')}${miss.length} to take</span>` : `<span class="tag ok">${ic('check')}${pc} photos</span>`}</div></div>${ic('chevron-right', 'chev')}</a>`;
+      <div class="tags">${r.type === 'external' ? '' : sizeFromPlan(r) ? `<span class="tag warn">${ic('ruler')}Confirm size</span>` : d.has ? `<span class="tag ok">${ic('ruler')}Measured</span>` : `<span class="tag warn">${ic('ruler')}Not measured</span>`}${Object.keys(r.cond || {}).length ? `<span class="tag ok">${ic('check')}Condition</span>` : early && !lookedAt(P, r) ? `<span class="tag warn">${ic('info')}Not looked at</span>` : ''}${miss.length ? `<span class="tag warn">${ic('camera')}${miss.length} to take</span>` : `<span class="tag ok">${ic('check')}${pc} photos</span>`}</div></div>${ic('chevron-right', 'chev')}</a>`;
   }).join('')}</div>`).join('')}
   <h3>Add a room</h3>
   <form id="addroom" class="form inline">
@@ -1052,6 +1138,9 @@ async function renderRoom(P, rid) {
       ${(r.damp || []).length ? `<table class="wt"><thead><tr><th>Wall</th><th class="n">Height</th><th class="n">Reading</th><th></th></tr></thead><tbody>${r.damp.map((x, i) => `<tr><td>${esc(x.wall)}</td><td class="n">${esc(x.h)} cm</td><td class="n ${num(x.v) >= 20 ? 'bad' : ''}">${esc(x.v)}</td><td><button type="button" class="icon-btn" data-ddel="${i}" aria-label="Delete reading">${ic('trash-2', 's')}</button></td></tr>`).join('')}</tbody></table>` : ''}
       <form id="dampf" class="qadd"><div class="row3"><select name="wall" aria-label="Wall">${['Front wall', 'Rear wall', 'Party wall (left)', 'Party wall (right)', 'Chimney breast', 'Internal wall', 'Floor'].map(w => `<option>${w}</option>`).join('')}</select><input name="h" inputmode="decimal" placeholder="cm up" aria-label="Height above floor in cm"><input name="v" inputmode="decimal" placeholder="Reading" aria-label="Meter reading" required></div>
       <button class="btn small">${ic('plus', 's')} Add reading</button><p class="hint">Take readings at 15, 50 and 100 cm. Pin meters are scaled for timber, so on plaster and brick a high reading can mean salts or condensation, not rising damp. The pattern tells you more: a tide mark up to about 1 m on ground floor walls suggests rising damp; patches by gutters, windows or the chimney breast suggest water getting in. Readings print in the reports.</p></form></details>`}
+      <h3>Problems in this room</h3>
+      ${(() => { const ds = openDefects(P).filter(x => x.roomId === r.id).sort((a, b) => num(b.sev) - num(a.sev)); return ds.length ? `<div class="todo-list" id="rdefects">${ds.map(x => `<a class="todo-row ${num(x.sev) === 3 ? 'bad' : ''}" href="#/p/${P.p.id}/defects"><b>${ic('triangle-alert')}</b><span>${esc(x.desc)}<br><small>${SEV[x.sev]?.[0] || 'Repair'} · ${esc(x.element)}</small></span>${ic('chevron-right')}</a>`).join('')}</div>` : '<p class="muted">None logged.</p>'; })()}
+      <button type="button" class="btn warnb block" id="rprob">${ic('triangle-alert', 's')} Problem here</button>
       <h3>Works in this room</h3>
       <div id="rworks">${worksList(rw, r, rates)}</div>
       <div class="btnrow"><select id="addwork" aria-label="Add a works item"><option value="">+ Add a works item…</option>${addWorkOptions(r, rates, rw)}</select>
@@ -1101,6 +1190,7 @@ async function renderRoom(P, rid) {
   document.getElementById('extra').onclick = () => shoot('');
   document.getElementById('lib').onclick = () => shoot('', false, true);
   document.getElementById('labelph')?.addEventListener('click', () => labelPhotos(P, r, stage, sp.filter(p => !prompts.includes(p.prompt))));
+  document.getElementById('rprob').onclick = () => problemHere(P, r, rp[rp.length - 1], render);
   bindPhotoDrag(P, r);
   bindViewer(P);
   bindWorks(P, rw, r, rates, () => document.getElementById('rworks'));
@@ -1233,11 +1323,13 @@ function bindWorks(P, ws, room, rates, container, roomOf) {
 const typedSize = key => ITEM[key]?.q === 'manual' && ['m²', 'm'].includes(ITEM[key].unit);
 let workSeq = 0;
 async function addWork(P, key, roomId, rates, extra = {}) {
-  const t = ITEM[key];
-  const auto = ['floor', 'walls', 'wc', 'perim'].includes(t.q);
-  const id = uid(); if (typedSize(key) && !extra.qty) openW.add(id); // no size to go on: left blank, and opened so it can be typed in
-  await db.put('works', { id, created: new Date().toISOString() + String(++workSeq).padStart(4, '0'), propertyId: P.p.id, roomId, key, desc: t.desc, unit: t.unit, qtyMode: auto ? 'auto' : 'manual', qty: typedSize(key) ? '' : 1, rate: rates[key], status: 'planned', trade: t.trade, ...extra });
-  return id;
+  const w = newWork(P, key, roomId, rates, extra); if (typedSize(key) && !extra.qty) openW.add(w.id); // no size to go on: left blank, and opened so it can be typed in
+  await db.put('works', w);
+  return w.id;
+}
+function newWork(P, key, roomId, rates, extra = {}) {
+  const t = ITEM[key], auto = ['floor', 'walls', 'wc', 'perim'].includes(t.q);
+  return { id: uid(), created: new Date().toISOString() + String(++workSeq).padStart(4, '0'), propertyId: P.p.id, roomId, key, desc: t.desc, unit: t.unit, qtyMode: auto ? 'auto' : 'manual', qty: typedSize(key) ? '' : 1, rate: rates[key], status: 'planned', trade: t.trade, ...extra };
 }
 // ---------- condition taps: OK / Tired / Replace per element, which build the room's works ----------
 // An item is a works key, [key, qty] or a custom line. '$floor' is LVT in wet rooms and halls, carpet elsewhere.
@@ -1311,7 +1403,8 @@ async function condWorks(P, r, el, rates) {
 }
 function condHtml(r) {
   return `<div class="cnd" data-room="${r.id}">${condEls(r).map(el => { const v = r.cond?.[el] || '';
-    return `<div class="cnd-row"><span>${COND_EL[el].l}</span><div class="tri3" role="group" aria-label="${COND_EL[el].l}">${[['ok', 'OK'], ['tired', 'Tired'], ['replace', 'Replace']].map(([k, l]) => `<button type="button" data-cel="${el}" data-cv="${k}" class="${v === k ? 'on ' + k : ''}" aria-pressed="${v === k}">${l}</button>`).join('')}</div></div>`; }).join('')}</div>`;
+    return `<div class="cnd-row"><span>${COND_EL[el].l}</span><div class="tri3" role="group" aria-label="${COND_EL[el].l}">${[['ok', 'OK'], ['tired', 'Tired'], ['replace', 'Replace']].map(([k, l]) => `<button type="button" data-cel="${el}" data-cv="${k}" class="${v === k ? 'on ' + k : ''}" aria-pressed="${v === k}">${l}</button>`).join('')}</div></div>`; }).join('')}
+    ${condEls(r).every(el => r.cond?.[el]) ? '' : `<button type="button" class="btn block" data-callok>${ic('check')} ${Object.values(r.cond || {}).some(v => v && v !== 'ok') ? 'The rest is OK' : 'Nothing to do here: it is all OK'}</button>`}</div>`;
 }
 function bindCond(P, root, after) {
   const paint = (box, el, v) => box.querySelectorAll(`[data-cel="${el}"]`).forEach(x => { const on = x.dataset.cv === v; x.className = on ? 'on ' + v : ''; x.setAttribute('aria-pressed', on); });
@@ -1325,6 +1418,14 @@ function bindCond(P, root, after) {
     P.works = await db.byProp('works', P.p.id);
     toast(res.added || res.removed ? [res.added && `${res.added} added to works`, res.removed && `${res.removed} taken off`].filter(Boolean).join(', ') : 'Saved');
     after?.();
+  });
+  // a room that needs nothing: every part not rated yet is marked OK, so it counts as looked at
+  root.querySelectorAll('[data-callok]').forEach(b => b.onclick = async () => {
+    const box = b.closest('[data-room]'), r = P.rooms.find(x => x.id === box.dataset.room); if (!r) return; b.disabled = true;
+    const run = condQ.then(async () => { const was = structuredClone(r); r.cond = { ...(r.cond || {}) }; for (const el of condEls(r)) r.cond[el] ||= 'ok'; await saveRec('rooms', r); return was; }); condQ = run.catch(() => {});
+    let was; try { was = await run; } catch (e) { b.disabled = false; throw e; }
+    const now = structuredClone(r); for (const el of condEls(r)) paint(box, el, r.cond[el]); b.remove();
+    toast('Marked OK', { label: 'Undo', fn: () => undoRec('rooms', was, now) }); after?.();
   });
 }
 // Sizes copied from the agent's plan (or read by AI) are estimates until confirmed on site
@@ -1362,15 +1463,26 @@ async function undoAdded(P, was, msg) {
   const ids = (await db.byProp('works', P.p.id)).filter(w => !was.has(w.id)).map(w => w.id);
   toast(msg, ids.length ? { label: 'Undo', ms: UNDO_MS, fn: async () => { for (const id of ids) await db.del('works', id); render(); } } : undefined);
 }
-async function addStandardPack(P, r, rates, added = []) {
-  const have = new Set(P.works.filter(w => w.roomId === r.id).map(w => w.key)), all = [...P.works, ...added];
-  let n = 0;
-  for (const it of STD[r.type] || []) {
-    const [k, q] = Array.isArray(it) ? it : [it, 1];
-    if (have.has(k) || coveredBy([...all, ...[...have].map(key => ({ key, roomId: r.id }))], { key: k, roomId: r.id })) continue;
-    await addWork(P, k, r.id, rates, k === 'tiling' ? { qty: 8 } : q > 1 ? { qty: q } : {}); n++;
-  }
-  return n;
+// the standard items a room doesn't have yet, as { key, roomId, extra }
+function stdItems(P, r, added = []) {
+  const have = new Set(P.works.filter(w => w.roomId === r.id).map(w => w.key)), all = [...P.works, ...added, ...[...have].map(key => ({ key, roomId: r.id }))];
+  return (STD[r.type] || []).map(it => Array.isArray(it) ? it : [it, 1]).filter(([k]) => !have.has(k) && !coveredBy(all, { key: k, roomId: r.id }))
+    .map(([k, q]) => ({ key: k, roomId: r.id, extra: k === 'tiling' ? { qty: 8 } : q > 1 ? { qty: q } : {} }));
+}
+async function addStandardPack(P, r, rates) { const list = stdItems(P, r); for (const x of list) await addWork(P, x.key, r.id, rates, x.extra); return list.length; }
+// What "Add standard items" would add and cost, to choose from before anything is added
+function previewStd(P, list, rates, prefs, add) {
+  const rb = Object.fromEntries(P.rooms.map(r => [r.id, r])), rows = list.map(x => { const w = newWork(P, x.key, x.roomId, rates, x.extra), q = workQty(w, rb[x.roomId]); return { x, w, q, cost: q * num(w.rate) }; }), now = worksTotals(P, prefs).total, f = 1 + num(prefs.contingency) / 100;
+  const m = modal(`<h3>Add standard items?</h3><p id="stdsum" role="status"></p><p class="hint">Untick what the house doesn't need. Nothing is added until you tap Add.</p>
+    <div id="stdlist">${[['', 'Whole house'], ...P.rooms.map(r => [r.id, r.name])].map(([id, name]) => { const rs = rows.map((r, i) => [r, i]).filter(([r]) => (r.x.roomId || '') === id); return !rs.length ? '' : `<details ${id ? '' : 'open'}><summary>${esc(name)}: ${rs.length} item${rs.length === 1 ? '' : 's'}, ${gbp(rs.reduce((t, [r]) => t + r.cost, 0))}</summary>${rs.map(([r, i]) => `<label class="tick"><input type="checkbox" data-i="${i}" checked> <span>${esc(r.w.desc)}</span><b class="wtot">${needsSize(r.w, r.q) ? 'No size yet' : gbp(r.cost)}</b></label>`).join('')}</details>`; }).join('')}</div>
+    <p class="hint warn" id="stddup"></p><button class="btn primary block" id="stdadd"></button><button class="btn block" id="stdno">Cancel</button>`);
+  const picked = () => [...m.querySelectorAll('[data-i]:checked')].map(i => rows[+i.dataset.i]);
+  const paint = () => { const p = picked(), sum = p.reduce((t, r) => t + r.cost, 0) * f, b = m.querySelector('#stdadd'), dup = P.works.filter(w => !coveredBy(P.works, w) && coveredBy(p.map(r => r.w), w));
+    m.querySelector('#stdsum').innerHTML = `<b>${p.length} item${p.length === 1 ? '' : 's'}, about ${gbp(sum)}</b> with contingency. The works total would go from ${gbp(now)} to <b>${gbp(now + sum)}</b>.`;
+    m.querySelector('#stddup').textContent = dup.length ? `You'd pay twice for ${dup.length} item${dup.length === 1 ? '' : 's'} already in your works: ${[...new Set(dup.map(w => `${w.desc} (part of ${COVERS[coveredBy(p.map(r => r.w), w)].what})`))].join(', ')}. You can remove ${dup.length === 1 ? 'it' : 'them'} on the next screen.` : '';
+    b.textContent = `Add ${p.length} item${p.length === 1 ? '' : 's'}`; b.disabled = !p.length; };
+  paint(); m.querySelector('#stdlist').onchange = paint; m.querySelector('#stdno').onclick = () => m.close();
+  m.querySelector('#stdadd').onclick = () => { const p = picked().map(r => r.x); m.close(); add(p); };
 }
 // Hick's law: a flat list of ~50 items is slow to scan, so the few items that suit this room type
 // (and aren't in the room yet) come first, then the rest grouped by trade.
@@ -1406,7 +1518,7 @@ async function tabWorks(P, el) {
   el.innerHTML = `
   <div class="stats">
     <div class="stat ${budget ? (t.total > budget ? 'bad' : 'good') : ''}"><span>${gbp(t.total)}</span>total estimate${budget ? `<br><small>${t.total > budget ? 'over' : 'under'} budget by ${gbp(Math.abs(budget - t.total))}</small>` : ''}</div>
-    <div class="stat"><span>${gbp(t.sub)}</span>${P.works.length} item${P.works.length === 1 ? '' : 's'}<br><small>+ ${gbp(t.cont)} contingency (${prefs.contingency}%)</small></div>
+    <div class="stat"><span>${gbp(t.sub)}</span>${P.works.length} item${P.works.length === 1 ? '' : 's'}<br><small>+ ${gbp(t.cont)} contingency (${prefs.contingency}%)</small>${gl('contingency')}</div>
     <div class="stat"><span>${gbp(t.done)}</span>marked done<br><small>${t.sub ? Math.round(t.done / t.sub * 100) : 0}% of the work</small></div>
     <div class="stat"><span>${P.works.filter(w => w.status === 'quoted').length}</span>items quoted</div>
   </div>
@@ -1418,6 +1530,7 @@ async function tabWorks(P, el) {
   ${P.works.length ? '' : `<div class="empty" style="margin-top:14px">${ic('hammer')}<b>No schedule yet</b><p>Generate one from the rooms you've measured, then delete what you don't need.</p></div>`}
   <button class="btn ${P.works.length ? 'tint' : 'primary big'} block" id="genall">${ic('sparkles')} ${P.works.length ? 'Add standard items to rooms missing them' : 'Generate a full schedule from the rooms'}</button>
   <p class="hint">Rates are rough Liverpool guide prices: replace them with your builders' prices, or change the defaults in Settings. Quantities marked <i>auto</i> come from the room sizes.</p>
+  ${glWords(P.works.length ? [...glFind(P.works.map(w => w.desc).join(' | ')), 'firstfix', 'snag'] : [])}
   ${P.works.length ? `<div class="wfilter"><div class="seg" id="wst">${[['all', 'All'], ['todo', 'To do'], ['quoted', 'Quoted'], ['done', 'Done']].map(([k, l]) => `<button data-v="${k}" class="${wf.st === k ? 'on' : ''}">${l}</button>`).join('')}</div>
     <select id="wpr" aria-label="Filter by priority"><option value="">Any priority</option>${PRIORITIES.map(([k, l]) => `<option value="${k}" ${wf.pr === k ? 'selected' : ''}>${l}</option>`).join('')}</select>
     <button class="btn small" id="wexp">${openRooms.size ? 'Fold all' : 'Open all'}</button></div>` : ''}
@@ -1448,12 +1561,12 @@ async function tabWorks(P, el) {
   };
   const g = document.getElementById('genall');
   if (g) g.onclick = async () => {
-    const haveH = new Set(P.works.filter(w => !w.roomId).map(w => w.key)), was = new Set(P.works.map(w => w.id));
-    let n = 0;
-    const added = [];
-    for (const k of HOUSE_STD) if (!haveH.has(k) && !coveredBy([...P.works, ...added], { key: k, roomId: null })) { await addWork(P, k, null, rates); added.push({ key: k, roomId: null }); n++; }
-    for (const r of P.rooms) n += await addStandardPack(P, r, rates, added);
-    render(); await undoAdded(P, was, `${n} items added. Delete what you don't need.`);
+    const haveH = new Set(P.works.filter(w => !w.roomId).map(w => w.key)), list = [];
+    for (const k of HOUSE_STD) if (!haveH.has(k) && !coveredBy([...P.works, ...list], { key: k, roomId: null })) list.push({ key: k, roomId: null, extra: {} });
+    const house = [...list]; for (const r of P.rooms) list.push(...stdItems(P, r, house));
+    const add = async items => { const was = new Set(P.works.map(w => w.id)); for (const x of items) await addWork(P, x.key, x.roomId, rates, { ...x.extra, bulk: true }); render(); await undoAdded(P, was, `${items.length} item${items.length === 1 ? '' : 's'} added. Delete what you don't need.`); };
+    if (!P.works.length) return add(list);
+    if (list.length) previewStd(P, list, rates, prefs, add); else toast('Nothing to add: the standard items are already in');
   };
   if (P.works.length) {
     if (!el.isConnected) return; // a newer render replaced this page
@@ -1511,6 +1624,21 @@ function planSvg(rooms, { interactive = false, sel = null } = {}) {
     <g class="scale" transform="translate(0 ${maxY + pad * 0.6})"><line x1="0" y1="0" x2="1" y2="0"/><text x="1.1" y="0.1" font-size="0.25">1 m</text></g>
   </svg>`;
 }
+// On the phone the plan's writing is never under 11px: a room too narrow for it has it turned on its side, then goes without its size, then has its
+// name cut short. The PDFs draw the same plan at full width and don't use this.
+function fitPlanText(svg) {
+  const k = svg.getScreenCTM()?.a; if (!k) return; const min = 11.2 / k, sc = svg.querySelector('.scale text'); if (sc) sc.setAttribute('font-size', Math.max(.25, min));
+  for (const g of svg.querySelectorAll('.proom')) {
+    const [name, dim] = g.querySelectorAll('text'), full = name.dataset.full ||= name.textContent, w = name.getAttribute('x') * 2, base = +(name.dataset.fs ||= name.getAttribute('font-size')), h = +(g.dataset.h ||= (+name.getAttribute('y') + base * .4) * 2);
+    const fs = Math.max(base, min), ds = Math.max(base * .8, min); name.textContent = full; dim.style.display = ''; name.setAttribute('font-size', fs); dim.setAttribute('font-size', ds);
+    const nw = name.getComputedTextLength(), dw = dim.getComputedTextLength(), fits = (a, b, two) => (two ? Math.max(nw, dw) : nw) <= a * .94 && (two ? fs + ds * 1.15 : fs) <= b * .94;
+    const [side, two] = [[0, 1], [1, 1], [0, 0], [1, 0]].find(([t, n]) => t ? fits(h, w, n) : fits(w, h, n)) || [h > w ? 1 : 0, 0], room = side ? h : w;
+    dim.style.display = two ? '' : 'none';
+    if (nw > room * .94) name.textContent = full.slice(0, Math.max(1, Math.floor(full.length * room * .94 / nw) - 1)) + '…';
+    name.setAttribute('y', h / 2 + (two ? -ds * .3 : fs * .35)); dim.setAttribute('y', h / 2 + ds * .95);
+    for (const t of [name, dim]) if (side) t.setAttribute('transform', `rotate(-90 ${w / 2} ${h / 2})`); else t.removeAttribute('transform');
+  }
+}
 async function tabPlan(P, el) {
   const floorsUsed = FLOORS.filter(f => f !== 'External' && P.rooms.some(r => r.floor === f));
   const floor = routeState.floor && floorsUsed.includes(routeState.floor) ? routeState.floor : floorsUsed[0];
@@ -1531,7 +1659,7 @@ async function tabPlan(P, el) {
   <div class="seg">${floorsUsed.map(f => `<button data-floor="${f}" class="${f === floor ? 'on' : ''}">${f} <small>${f1(P.rooms.filter(r => r.floor === f).reduce((s, r) => s + dims(r).floor, 0))} m²</small></button>`).join('')}</div>
   ${rooms.length ? `<div class="planwrap" id="pw">${planSvg(rooms, { interactive: true, sel })}</div>
   <p class="hint">Drag rooms to arrange them. Tap a room to select it, then rotate or open it. Sizes come from the room measurements.</p>
-  ${sel && rooms.find(r => r.id === sel) ? `<div class="btnrow"><button class="btn small" id="rot">${ic('rotate-cw')} Rotate</button><a class="btn small" href="#/p/${P.p.id}/r/${sel}">Open room${ic('chevron-right', 's')}</a></div>` : ''}` : `<div class="empty">${ic('map')}<b>No rooms on this floor</b><p>${RoomScan() ? 'Scan the house below, or add rooms in the Rooms tab.' : 'Add rooms in the Rooms tab first.'}</p></div>`}
+  ${sel && rooms.find(r => r.id === sel) ? `<p class="muted" id="selroom"><b>${esc(rooms.find(r => r.id === sel).name)}</b>: ${dims(rooms.find(r => r.id === sel)).has ? sizeTxt(dims(rooms.find(r => r.id === sel))) : 'not measured'}</p><div class="btnrow"><button class="btn small" id="rot">${ic('rotate-cw')} Rotate</button><a class="btn small" href="#/p/${P.p.id}/r/${sel}">Open room${ic('chevron-right', 's')}</a></div>` : ''}` : `<div class="empty">${ic('map')}<b>No rooms on this floor</b><p>${RoomScan() ? 'Scan the house below, or add rooms in the Rooms tab.' : 'Add rooms in the Rooms tab first.'}</p></div>`}
   ${RoomScan() ? scans : ''}
   <h3>Analysis</h3>
   <div class="kv">
@@ -1556,6 +1684,7 @@ async function tabPlan(P, el) {
   const rot = document.getElementById('rot');
   if (rot) rot.onclick = async () => { const r = rooms.find(x => x.id === sel); const S = scanOf(r); [r.length, r.width] = [r.width, r.length]; if (S) r.scan = turnScan(S, dims(r).L); await saveRec('rooms', r); render(); };
   const svg = el.querySelector('svg.plan'); if (!svg) return;
+  fitPlanText(svg); if (window.ResizeObserver) new ResizeObserver(() => fitPlanText(svg)).observe(svg);
   let drag = null;
   const pt = e => { const p = svg.createSVGPoint(); p.x = e.clientX; p.y = e.clientY; return p.matrixTransform(svg.getScreenCTM().inverse()); };
   svg.addEventListener('pointerdown', e => {
@@ -1658,11 +1787,11 @@ async function tabChecks(P, el) {
   ${autoIssues(P) ? `<button class="btn primary block" id="cwall">${ic('plus', 's')} Add works for ${autoIssues(P)} flagged issue${autoIssues(P) > 1 ? 's' : ''} not priced</button>` : ''}
   <div class="seg" id="chkf">${[['all', 'All'], ['todo', `Not answered (${tot - done})`], ['issues', `Issues (${nIss})`]].map(([k, l]) => `<button data-v="${k}" class="${(routeState.chk || 'all') === k ? 'on' : ''}">${l}</button>`).join('')}</div>
   ${VIEWING_CHECKS.map(([grp, items]) => { const its = items.filter(it => show(grp + '|' + it, checks[grp + '|' + it] || {})); return its.length ? `<h4>${grp}</h4>${its.map(it => { const k = grp + '|' + it, c = checks[k] || {};
-    return `<div class="chk ${c.s || ''}" data-k="${esc(k)}"><span>${esc(it)}</span><div class="tri" role="group" aria-label="${esc(it)}">${[['ok', ic('check'), 'Fine'], ['issue', ic('triangle-alert'), 'Issue'], ['na', '<b>N/A</b>', 'Not applicable']].map(([s, l, a]) => `<button data-s="${s}" class="${c.s === s ? 'on' : ''}" aria-label="${a}" aria-pressed="${c.s === s}">${l}</button>`).join('')}</div>
+    return `<div class="chk ${c.s || ''}" data-k="${esc(k)}"><span>${esc(it)}${glFor(it)}</span><div class="tri" role="group" aria-label="${esc(it)}">${[['ok', ic('check'), 'Fine'], ['issue', ic('triangle-alert'), 'Issue'], ['na', '<b>N/A</b>', 'Not applicable']].map(([s, l, a]) => `<button data-s="${s}" class="${c.s === s ? 'on' : ''}" aria-label="${a}" aria-pressed="${c.s === s}">${l}</button>`).join('')}</div>
     ${c.s === 'issue' || c.note ? `<input class="cnote" placeholder="What did you see?" aria-label="Note: ${esc(it)}" value="${esc(c.note || '')}">` : ''}
     ${c.s === 'issue' && CHECK_WORKS[k] ? cwHtml(P, k, rates) : ''}</div>`; }).join('')}` : ''; }).join('')}
   <h3 id="certs">${P.p.status === 'let' ? 'Certificates and compliance' : 'Compliance (after purchase)'}</h3>
-  ${COMPLIANCE.map(c => { const v = comp[c.key] || {}; const dd = certDue(c, v); return `<div class="chk comp ${v.s || ''}" data-c="${c.key}"><span>${esc(c.label)}</span>
+  ${COMPLIANCE.map(c => { const v = comp[c.key] || {}; const dd = certDue(c, v); return `<div class="chk comp ${v.s || ''}" data-c="${c.key}"><span>${esc(c.label)}${glFor(c.label)}</span>
     <div class="row2"><select data-f="s" aria-label="Status">${[['', 'To do'], ['done', 'Done'], ['na', 'N/A']].map(([s, l]) => `<option value="${s}" ${(v.s || '') === s ? 'selected' : ''}>${l}</option>`).join('')}</select>
     <label class="cdate"><small>${c.months ? 'Issue date (on the certificate)' : 'Date done'}</small><input type="date" data-f="date" value="${esc(v.date || '')}"></label></div>
     ${c.months ? `<div class="row2"><label class="cdate"><small>Reference number</small><input data-f="ref" value="${esc(v.ref || '')}"></label><label class="cdate"><small>Expires (only if sooner than ${c.months / 12} yr${c.months > 12 ? 's' : ''})</small><input type="date" data-f="expiry" value="${esc(v.expiry || '')}"></label></div>` : ''}
@@ -2535,7 +2664,7 @@ async function renderSettings() {
   const persisted = await navigator.storage?.persisted?.().catch(() => false);
   swVersion().then(v => { const el = document.querySelector('.appver'); if (el) el.textContent = v; });
   $app.innerHTML = topbar('Settings', '#/') + `<main class="pad">
-  <h3>${ic('cloud', 's')} Cloud sync</h3>
+  <h3>${ic('cloud', 's')} Cloud sync${gl('sync')}</h3>
   <div id="syncbox"></div>
   <h3 id="bkhead">${ic('download', 's')} Backup${bk.due ? ' <span class="dot" aria-hidden="true"></span>' : ''}</h3>
   ${bk.due ? `<div class="callout a" id="bkdue">${ic('triangle-alert')}<span><b>Back up this phone.</b> ${bk.last ? 'Last backup ' + dmy(bk.last) : 'No backup yet'}. Everything lives only on this phone until you back up or sign in to sync.</span></div>` : ''}
@@ -2551,13 +2680,14 @@ async function renderSettings() {
     <label>Contact<input name="contact" value="${esc(prefs.contact)}" placeholder="Phone or email"></label></div></div>
     <h3>${ic('hammer', 's')} Estimating</h3>
     <div class="formcard">
-    <div class="row2"><label>Contingency %<input name="contingency" inputmode="decimal" value="${esc(prefs.contingency)}"></label>
+    <div class="row2">${glWrap(`<label>Contingency %<input name="contingency" inputmode="decimal" value="${esc(prefs.contingency)}"></label>`, 'contingency')}
     <label>Labour £ per trade-day<input name="dayRate" inputmode="decimal" value="${esc(prefs.dayRate)}"></label></div>
     <p class="hint">The day rate sets how long the programme takes.</p></div>
     <h3>${ic('pound-sterling', 's')} Lending and targets</h3>
-    <div class="formcard"><p class="hint">Used by every property's Deal tab unless you change it there.</p>
-    ${(() => { const dv = { ...DEAL_DEFAULTS, ...prefs.deal }; const f = ([k, l]) => `<label>${l}<input name="d_${k}" inputmode="decimal" value="${esc(dv[k])}"></label>`; const rows = []; for (let i = 0; i < DEAL_SETTINGS.length; i += 2) rows.push(`<div class="row2">${DEAL_SETTINGS.slice(i, i + 2).map(f).join('')}</div>`); return rows.join(''); })()}
-    ${DEAL_FLAGS.map(([k, l]) => `<label class="tick"><input type="checkbox" name="d_${k}" ${prefs.deal[k] ?? DEAL_DEFAULTS[k] ? 'checked' : ''}> ${l}</label>`).join('')}</div>
+    <div class="formcard">${glWrap(`<label>New properties are paid for with<select name="d_fund">${FUNDS.map(([k, l]) => `<option value="${k}" ${(prefs.deal.fund || 'bridge') === k ? 'selected' : ''}>${l}</option>`).join('')}</select></label>`, 'fund')}<p class="hint">Properties you already have keep their own choice: change it at the top of their Deal tab.</p>
+    <p class="hint">The figures below are used by every property's Deal tab unless you change them there.</p>
+    ${(() => { const dv = { ...DEAL_DEFAULTS, ...prefs.deal }; const f = ([k, l, g]) => glWrap(`<label>${l}<input name="d_${k}" inputmode="decimal" value="${esc(dv[k])}"></label>`, g); const rows = []; for (let i = 0; i < DEAL_SETTINGS.length; i += 2) rows.push(`<div class="row2">${DEAL_SETTINGS.slice(i, i + 2).map(f).join('')}</div>`); return rows.join(''); })()}
+    ${DEAL_FLAGS.map(([k, l, g]) => glWrap(`<label class="tick"><input type="checkbox" name="d_${k}" ${prefs.deal[k] ?? DEAL_DEFAULTS[k] ? 'checked' : ''}> ${l}</label>`, g)).join('')}</div>
     <details class="card"><summary><b>Default rates</b> <span class="muted">${WORK_ITEMS.length - 1} items, £</span></summary>
     ${WORK_ITEMS.filter(w => w.key !== 'custom').map(w => `<label class="rate"><span>${esc(w.desc)} <small>/${w.unit}</small></span><input name="r_${w.key}" inputmode="decimal" value="${esc(rates[w.key])}"></label>`).join('')}
     <p class="hint">New rates apply to items you add from now on. Existing items keep their own rate.</p></details>
@@ -2576,7 +2706,8 @@ async function renderSettings() {
         const values = { ...cur?.values }, deal = values.deal = { ...values.deal };
         for (const k of ch) {
           if (k.startsWith('r_')) continue;
-          if (flag.has(k)) deal[k.slice(2)] = fd[k] === 'on';
+          if (k === 'd_fund') deal.fund = fd[k];
+          else if (flag.has(k)) deal[k.slice(2)] = fd[k] === 'on';
           else if (k.startsWith('d_')) { if (fd[k] === '') delete deal[k.slice(2)]; else deal[k.slice(2)] = num(fd[k]); }
           else values[k] = k === 'contingency' ? num(fd[k]) : k === 'dayRate' ? num(fd[k]) || 220 : fd[k].trim();
         }
@@ -3161,15 +3292,15 @@ async function tabLet(P, el) {
     <h3>Tenant</h3><div class="formcard">
     ${inp('tenants', 'Tenant name(s)')}
     <div class="row2">${inp('phone', 'Phone', 'type="tel"')}${inp('email', 'Email', 'type="email"')}</div>
-    <div class="row2">${inp('start', 'Tenancy start', 'type="date"')}${inp('rtr', 'Right to rent checked', 'type="date"')}</div></div>
+    <div class="row2">${inp('start', 'Tenancy start', 'type="date"')}${glWrap(inp('rtr', 'Right to rent checked', 'type="date"'), 'rtr')}</div></div>
     <h3>Rent and deposit</h3><div class="formcard">
     <div class="row2">${inp('rent', 'Rent £/month', `inputmode="decimal" placeholder="${rentDefault || ''}"`)}${inp('rentDay', 'Rent due day', 'inputmode="numeric" placeholder="e.g. 1"')}</div>
     <div class="row2">${inp('deposit', 'Deposit £', 'inputmode="decimal"')}<label>Scheme<select data-t="scheme"><option value="">—</option>${SCHEMES.map(x => `<option ${t.scheme === x ? 'selected' : ''}>${x}</option>`).join('')}</select></label></div>
-    <div class="row2">${inp('depReceived', 'Deposit received', 'type="date"')}${inp('depProtected', 'Deposit protected', 'type="date"')}</div>
+    <div class="row2">${inp('depReceived', 'Deposit received', 'type="date"')}${glWrap(inp('depProtected', 'Deposit protected', 'type="date"'), 'protection')}</div>
     ${inp('depRef', 'Scheme reference')}
     ${num(t.rent) ? `<p class="hint">5-week deposit cap at this rent: ${rateTxt(rentWeeks(num(t.rent), 5))}. Holding deposit cap: ${rateTxt(rentWeeks(num(t.rent), 1))}.</p>` : ''}</div>
-    <h3>Licence</h3><div class="formcard">${inp('licenceNo', 'Selective licence number (if in a licensing area)')}</div>
-    <h3>Move-in paperwork</h3><div class="formcard tenchk">${TEN_DOCS.map(([k, l]) => `<label class="tick"><input type="checkbox" data-doc="${k}" ${t.docs?.[k] ? 'checked' : ''}> ${l}</label>`).join('')}</div>
+    <h3>Licence</h3><div class="formcard">${glWrap(inp('licenceNo', 'Selective licence number (if in a licensing area)'), 'licence')}</div>
+    <h3>Move-in paperwork</h3><div class="formcard tenchk">${TEN_DOCS.map(([k, l]) => glWrap(`<label class="tick"><input type="checkbox" data-doc="${k}" ${t.docs?.[k] ? 'checked' : ''}> ${l}</label>`, glFind(l)[0])).join('')}</div>
     ${inp('notes', 'Notes')}
   </form>
   ${t.tenants || t.start || lockAt(P.p.inv) ? `<h3>End this tenancy</h3><div class="card form" id="endten"><p class="hint">When the tenant has moved out and the deposit is settled: the tenancy, inventory and check-out report are kept as a past record you can open and print (for disputes and your accounts), and these fields are cleared for the next tenant. Personal details should go after six years; the app reminds you.</p>
@@ -3232,7 +3363,7 @@ async function saveDefect(P, d) {
   return true;
 }
 // "Problem here" from the walkthrough: room filled in, the last photo offered, typed or dictated
-function problemHere(P, r, lastPhoto) {
+function problemHere(P, r, lastPhoto, after) {
   const els = r.type === 'external' ? ['Roof', 'Chimney', 'Gutters and downpipes', 'External walls and pointing', 'Yard, walls and paths', 'Windows and doors', 'Other'] : ELEMENTS;
   const pre = routeState.lastElRoom === r.id ? routeState.lastEl : { kitchen: 'Kitchen', bathroom: 'Bathroom' }[r.type]; // what this room had last, else its own part, else choose
   const m = modal(`<h3>Problem in ${esc(r.name)}</h3>
@@ -3250,7 +3381,7 @@ function problemHere(P, r, lastPhoto) {
     m.close();
     if (act === 'photo') { const files = await pickPhotos(); if (files.length) { const pid = uid(); if (await savePhotoFiles(files.slice(0, 1), { id: pid, propertyId: P.p.id, roomId: r.id, stage: defaultStage(P), prompt: 'Defect: ' + d.element, caption: d.desc, defectId: d.id })) d.photoId = pid; } }
     else if (fd.usePh && lastPhoto) d.photoId = lastPhoto.id;
-    await saveDefect(P, d);
+    if (await saveDefect(P, d)) after?.();
   };
 }
 function defectToast(P, d, ids, t) {
@@ -3436,7 +3567,7 @@ async function tabBuilders(P, el) {
   ${quoted.length ? `<h3>Comparison</h3><div class="tablewrap"><table class="wt cmpq"><thead><tr><th>Section</th><th class="n">Our estimate</th>${B.map(b => `<th class="n">${esc(b.name || 'Builder')}</th>`).join('')}</tr></thead><tbody>
     ${sections.map(s => `<tr><td>${esc(s.name)}</td><td class="n">${gbp(est[s.id])}</td>${B.map(b => { const v = secVal(b, s.id); return `<td class="n ${v && v === lows[s.id] && B.length > 1 ? 'low' : ''} ${v && est[s.id] && v > est[s.id] * 1.3 ? 'hi' : ''}">${v ? gbp(v) : '—'}</td>`; }).join('')}</tr>`).join('')}
     <tr class="tot"><th>Total</th><th class="n">${gbp(wt.sub)}</th>${B.map(b => `<th class="n">${qTotal(b) ? gbp(qTotal(b)) : '—'}${num(b.lump) ? '<br><small>lump sum</small>' : byTradeMode(b) ? `<br><small>by trade${complete(b) ? '' : ', partial'}</small>` : qTotal(b) && !complete(b) ? '<br><small>partial</small>' : ''}</th>`).join('')}</tr>
-    ${anyLines ? `<tr><td>Provisional sums in that total</td><td class="n"></td>${B.map(b => `<td class="n">${gaps[b.id].ps ? gbp(gaps[b.id].ps) : '—'}</td>`).join('')}</tr>
+    ${anyLines ? `<tr><td>Provisional sums in that total${gl('ps')}</td><td class="n"></td>${B.map(b => `<td class="n">${gaps[b.id].ps ? gbp(gaps[b.id].ps) : '—'}</td>`).join('')}</tr>
     <tr><td>Left out, at our estimate</td><td class="n"></td>${B.map(b => { const g = gaps[b.id], v = qTotal(b) ? g.exc + g.gap : 0; return `<td class="n ${v ? 'hi' : ''}">${v ? gbp(v) + `<br><small>${g.nExc + g.nGap} line${g.nExc + g.nGap > 1 ? 's' : ''}</small>` : '—'}</td>`; }).join('')}</tr>
     <tr class="tot"><th>Like for like</th><th class="n">${gbp(wt.sub)}</th>${B.map(b => { const g = gaps[b.id]; return `<th class="n">${qTotal(b) ? gbp(qTotal(b) + g.exc + g.gap) : '—'}</th>`; }).join('')}</tr>` : ''}
     <tr><td>Weeks</td><td class="n">${programme(P, prefs).weeks || '—'}</td>${B.map(b => `<td class="n">${esc(b.weeks || '—')}</td>`).join('')}</tr>
@@ -3568,7 +3699,7 @@ function contractHtml(P, chosen) {
   <div class="stats">
     <div class="stat"><span>${gbp(sum)}</span>contract sum<br><small>${gbp(base)} quote${extrasAgreed(P) ? ` + ${gbp(extrasAgreed(P))} extras` : ''}</small></div>
     <div class="stat ${next || owed >= 1 ? '' : 'good'}"><span>${next ? gbp(nx.due) : owed >= 1 ? gbp(owed) : '—'}</span>${!next && owed >= 1 ? 'still to pay<br><small>agreed after the last stage was paid: use Record a payment</small>' : next ? `next payment<br><small>when: ${esc(next.trigger || next.name)}</small>` : c.stages.length ? 'all stages paid' : 'no stages set'}</div>
-    <div class="stat"><span>${gbp(ret)}</span>retention ${num(c.retentionPct)}%<br><small>${retPaid ? 'released ' + dmy(retPaid.date) : retDue ? 'release ' + dmy(retDue) : 'held after completion'}</small></div>
+    <div class="stat"><span>${gbp(ret)}</span>retention ${num(c.retentionPct)}%${gl('retention')}<br><small>${retPaid ? 'released ' + dmy(retPaid.date) : retDue ? 'release ' + dmy(retDue) : 'held after completion'}</small></div>
   </div>
   <div class="card form" id="ctr">
     <b>Stage payments</b>
@@ -3693,10 +3824,14 @@ function contractGap(P, open = false) {
 }
 // ---------- deal appraisal ----------
 // lending terms and targets that are the same for every deal: set once in Settings, overridden per property on the Deal tab
-const DEAL_SETTINGS = [['legal', 'Legal and searches £'], ['survey', 'Survey £'], ['holdMonth', 'Holding cost £/month'], ['months', 'Months to refinance'], ['bridgeLtv', 'Bridge LTV %'], ['bridgeRate', 'Bridge rate %/month'], ['bridgeFee', 'Bridge fee %'], ['bridgeCosts', 'Bridge valuation, legal, admin £'], ['refiLtv', 'Refinance LTV %'], ['refiRate', 'Mortgage rate %'], ['productFee', 'Mortgage product fee %'], ['refiCosts', 'Refinance costs £'], ['running', 'Running costs % of rent'], ['voids', 'Voids and repairs % of rent'], ['stressRate', 'Lender stress rate % (blank = mortgage rate)'], ['stressCover', 'Rent cover needed %'], ['insurance', 'Insurance £/yr'], ['licence', 'Licence £/yr'], ['target', 'Left-in target £'], ['minNet', 'Minimum net cash £/month for GO']];
-const DEAL_FLAGS = [['productFeeAdd', 'Add the product fee to the loan'], ['bridgeRetained', 'Bridge interest is retained (taken from the loan at the start)']];
-const dealOf = (P, prefs) => ({ ...DEAL_DEFAULTS, ...(prefs?.deal || {}), ...(P.p.deal || {}) });
-const DEAL_DEFAULTS = { reservation: 0, pack: 0, sdltOverride: '', legal: 2000, survey: 700, holdMonth: 290, months: 6, bridgeLtv: 70, bridgeRate: 0.69, bridgeFee: 2, bridgeCosts: 1300, gdv: '', refiLtv: 75, refiRate: 6.44, refiCosts: 1000, rent: '', running: 8, insurance: 350, licence: 199, stressRate: '', stressCover: 125, target: 25000, minNet: 100, voids: 5, productFee: 0, productFeeAdd: false, bridgeRetained: false, worksSource: 'estimate', worksManual: '' };
+// [field, label, glossary entry]
+const DEAL_SETTINGS = [['legal', 'Legal and searches £', 'searches'], ['survey', 'Survey £'], ['deposit', 'Buy-to-let deposit % of price', 'deposit'], ['refiRate', 'Mortgage rate % a year', 'io'], ['productFee', 'Mortgage product fee %', 'productfee'], ['refiLtv', 'Refinance loan, % of end value (LTV)', 'ltv'], ['refiCosts', 'Refinance costs £', 'refi'], ['months', 'Months to refinance', 'refi'], ['bridgeLtv', 'Bridge loan, % of price (LTV)', 'ltv'], ['bridgeRate', 'Bridge interest % a month', 'bridge'], ['bridgeFee', 'Bridge fee %', 'bridge'], ['bridgeCosts', 'Bridge valuation, legal, admin £', 'bridge'], ['holdMonth', "Monthly bills while it's empty £", 'holding'], ['running', 'Management and running costs, % of rent', 'running'], ['voids', 'Empty weeks and repairs, % of rent', 'voids'], ['stressRate', 'Lender stress rate % (blank = mortgage rate)', 'stress'], ['stressCover', 'Rent cover needed %', 'cover'], ['insurance', 'Insurance £ a year'], ['licence', 'Licence £ a year', 'licence'], ['target', 'Target: most money left in £', 'leftin'], ['minNet', 'Target: least profit £ a month', 'profit'], ['minRoi', 'Target: least return % a year (mortgage or cash)', 'roi']];
+const DEAL_FLAGS = [['productFeeAdd', 'Add the product fee to the loan'], ['bridgeRetained', 'Bridge interest is retained (taken from the loan at the start)', 'retained']];
+// How the purchase is paid for. Stored per property (deal.fund); a property without one is a bridge, as every deal was before v45.
+// The default in Settings is copied onto new properties when they're made, so changing it never moves an existing property's figures.
+const FUNDS = [['bridge', 'Bridge, then refinance'], ['btl', 'Buy-to-let mortgage'], ['cash', 'Cash']], isFund = v => FUNDS.some(([k]) => k === v), isSimple = d => d.fund === 'btl' || d.fund === 'cash';
+const dealOf = (P, prefs) => ({ ...DEAL_DEFAULTS, ...(prefs?.deal || {}), ...(P.p.deal || {}), fund: isFund(P.p.deal?.fund) ? P.p.deal.fund : 'bridge' });
+const DEAL_DEFAULTS = { reservation: 0, pack: 0, sdltOverride: '', legal: 2000, survey: 700, holdMonth: 290, months: 6, bridgeLtv: 70, bridgeRate: 0.69, bridgeFee: 2, bridgeCosts: 1300, gdv: '', refiLtv: 75, refiRate: 6.44, refiCosts: 1000, rent: '', running: 8, insurance: 350, licence: 199, stressRate: '', stressCover: 125, target: 25000, minNet: 100, minRoi: 5, deposit: 25, voids: 5, productFee: 0, productFeeAdd: false, bridgeRetained: false, worksSource: 'estimate', worksManual: '' };
 // SDLT for a company buying residential property (higher rates: standard bands + 5% surcharge), England from April 2025.
 function sdltCompany(price) {
   if (price < 40000) return 0;
@@ -3725,26 +3860,27 @@ function appraise(d, price, works) {
   const v = k => num(d[k]);
   const sdltBase = price; // SDLT on the purchase price only (reservation fee excluded, Daniel 15 Dec 2026)
   const sdlt = d.sdltOverride !== '' && d.sdltOverride != null ? v('sdltOverride') : taxAuto(d, sdltBase);
-  const bridgeLoan = price * v('bridgeLtv') / 100;
+  const simple = isSimple(d); // a mortgage or cash from day one: no bridge, no refinance
+  const bridgeLoan = simple ? 0 : price * v('bridgeLtv') / 100;
   const bridgeInterest = bridgeLoan * v('bridgeRate') / 100 * v('months');
   const bridgeFee = bridgeLoan * v('bridgeFee') / 100;
-  const holding = v('holdMonth') * v('months');
+  const holding = simple ? 0 : v('holdMonth') * v('months'), refiCosts = simple ? 0 : v('refiCosts');
   // the lender lends the lower of LTV and what the rent covers at the stress rate
-  const ltvLoan = v('gdv') * v('refiLtv') / 100, sAt = stressAt(d), cover = (v('stressCover') > 0 ? v('stressCover') : 125) / 100;
+  const ltvLoan = d.fund === 'btl' ? price * Math.max(0, 100 - v('deposit')) / 100 : simple ? 0 : v('gdv') * v('refiLtv') / 100, sAt = stressAt(d), cover = (v('stressCover') > 0 ? v('stressCover') : 125) / 100;
   const rentLoan = v('rent') > 0 && sAt > 0 ? v('rent') * 12 / (cover * sAt / 100) : Infinity;
   const actualLoan = num(d._loan) > 0; // refinance done: the loan you got, not a forecast
   const refiLoan = actualLoan ? num(d._loan) : Math.min(ltvLoan, rentLoan), loanBy = actualLoan ? 'actual' : rentLoan < ltvLoan ? 'rent' : 'ltv';
   // product fee: paid in cash, or added to the loan (no cash now, but interest on it for ever)
-  const productFee = refiLoan * Math.max(0, v('productFee')) / 100, feeAdded = !!d.productFeeAdd && d.productFeeAdd !== 'false';
+  const productFee = refiLoan * Math.max(0, v('productFee')) / 100, feeAdded = !!d.productFeeAdd && d.productFeeAdd !== 'false', feeCash = feeAdded ? 0 : productFee;
   // costs you've recorded can replace the estimates, group by group (purchase, holding, finance). Until a group is marked
   // all paid the higher of the two is used, so bills still to come don't drop out of a part-paid deal
-  const act = d._act || {}, est = { purchase: v('reservation') + v('pack') + sdlt + v('legal') + v('survey'), holding, finance: bridgeFee + v('bridgeCosts') + bridgeInterest };
+  const act = d._act || {}, est = { purchase: v('reservation') + v('pack') + sdlt + v('legal') + v('survey'), holding, finance: simple ? feeCash : bridgeFee + v('bridgeCosts') + bridgeInterest };
   const useAct = k => act[k] > 0 && (!!d._paid?.[k] || act[k] >= est[k]), used = k => useAct(k) ? act[k] : est[k];
-  const allIn = price + used('purchase') + works + used('holding') + used('finance') + v('refiCosts') + (feeAdded ? 0 : productFee);
+  const allIn = price + used('purchase') + works + used('holding') + used('finance') + refiCosts + (simple ? 0 : feeCash);
   // retained interest is held back from the bridge advance on day one, so more cash is needed up front
   const retained = !!d.bridgeRetained && d.bridgeRetained !== 'false';
-  const peak = allIn - (retained || useAct('finance') ? 0 : bridgeInterest) - v('refiCosts') - (feeAdded ? 0 : productFee) - bridgeLoan;
   const leftIn = allIn - refiLoan;
+  const peak = simple ? leftIn : allIn - (retained || useAct('finance') ? 0 : bridgeInterest) - refiCosts - feeCash - bridgeLoan;
   const rentY = v('rent') * 12, interest = (refiLoan + (feeAdded ? productFee : 0)) * v('refiRate') / 100;
   const net = rentY - interest - rentY * (v('running') + Math.max(0, v('voids'))) / 100 - v('insurance') - v('licence');
   return { sdlt, sdltBase, bridgeLoan, bridgeInterest, bridgeFee, holding, allIn, refiLoan, peak, leftIn, rentY, interest, net, roi: leftIn > 0 ? net / leftIn : Infinity, gross: allIn ? rentY / allIn : 0, stressAt: sAt, stress: refiLoan * sAt / 100 * cover / 12, ltvLoan, loanBy, productFee, feeAdded, retained, est, act, useAct };
@@ -3766,6 +3902,20 @@ function dealFacts(P, prefs) {
   if (num(rf.loan) > 0) { d._loan = num(rf.loan); if (num(rf.valuation) > 0) d.gdv = num(rf.valuation); if (num(rf.rate) > 0) d.refiRate = num(rf.rate); }
   return d;
 }
+// Rooms somebody has looked at: a condition tap, works chosen for that room or a problem logged there. The standard items added to the
+// whole house in one go (bulk) don't count until they're quoted or done: nobody looked at the room to add them.
+const COVER_MIN = .75; // under this share of the rooms, a GO is held at MAYBE until you've bought
+const lookedAt = (P, r) => Object.values(r.cond || {}).some(Boolean) || P.works.some(w => w.roomId === r.id && (!w.bulk || ['quoted', 'done'].includes(w.status))) || (P.p.defects || []).some(x => x.roomId === r.id);
+function coverage(P) {
+  const of = P.rooms.length, n = P.rooms.filter(r => lookedAt(P, r)).length, checks = VIEWING_CHECKS.reduce((s, [, i]) => s + i.length, 0), ch = P.p.checks || {};
+  return { n, of, low: !['bought', 'works', 'let'].includes(P.p.status) && (!of || n / of < COVER_MIN), checks, answered: VIEWING_CHECKS.reduce((s, [g, i]) => s + i.filter(x => ch[g + '|' + x]?.s).length, 0) };
+}
+// Go, maybe or no, before unknown costs are allowed for. Bridge: money left in, then the monthly profit. Mortgage or cash: the monthly profit and the return
+function ragOf(d, a) {
+  const minY = num(d.minNet) * 12, tgt = num(d.target), min = num(d.minRoi) / 100;
+  if (isSimple(d)) return a.net > 0 && a.net >= minY && a.roi >= min ? 'g' : a.net > 0 && a.roi * 1.5 >= min ? 'a' : 'r';
+  return a.leftIn <= tgt && a.net > 0 && a.net >= minY ? 'g' : a.leftIn <= tgt * 1.5 && a.net > 0 ? 'a' : 'r';
+}
 function dealCalc(P, prefs, spentW = 0, actuals = null) {
   const contract = contractSum(P), t = worksTotals(P, prefs), price = dealPrice(P.p);
   const d = dealFacts(P, prefs);
@@ -3778,123 +3928,161 @@ function dealCalc(P, prefs, spentW = 0, actuals = null) {
   const onBudget = !(works > 0) && d.worksSource !== 'manual' && num(P.p.budget) > 0; // nothing priced yet: the budget stands in
   if (onBudget) works = num(P.p.budget);
   const a = appraise(d, price, works);
-  // highest price that keeps cash left in at or under target
-  let maxOffer = 0;
-  if (num(d.gdv)) { let lo = 0, hi = num(d.gdv) * 1.5; for (let i = 0; i < 40; i++) { const mid = (lo + hi) / 2; if (appraise(d, mid, works).leftIn <= num(d.target)) lo = mid; else hi = mid; } maxOffer = Math.floor(lo / 500) * 500; }
-  const hasGdv = !!num(d.gdv), hasRent = !!num(d.rent);
+  // highest price that keeps cash left in at or under target (bridge), or still meets the profit and return targets (mortgage or cash)
+  const simple = isSimple(d), fits = p => { const x = appraise(d, p, works); return simple ? ragOf(d, x) === 'g' : x.leftIn <= num(d.target); };
+  let maxOffer = 0; const noCap = simple && num(d.rent) > 0 && fits(1e7); // targets low enough that any price meets them
+  if (simple ? num(d.rent) && !noCap : num(d.gdv)) { let lo = 0, hi = simple ? 1e7 : num(d.gdv) * 1.5; for (let i = 0; i < 40; i++) { const mid = (lo + hi) / 2; if (fits(mid)) lo = mid; else hi = mid; } maxOffer = Math.floor(lo / 500) * 500; }
+  const hasGdv = simple || !!num(d.gdv), hasRent = !!num(d.rent);
   const noWorks = !(works > 0) && d.worksSource !== 'manual'; // an empty schedule isn't a £0 refurb
   const minNetY = num(d.minNet) * 12, cashOk = a.net > 0 && a.net >= minNetY;
-  let rag = !hasGdv || !price || !hasRent || noWorks ? '' : a.leftIn <= num(d.target) && cashOk ? 'g' : a.leftIn <= num(d.target) * 1.5 && a.net > 0 ? 'a' : 'r';
+  let rag = !hasGdv || !price || !hasRent || noWorks ? '' : ragOf(d, a);
   // unknown costs: hold a GO at MAYBE until they're priced
   const zeroLines = P.works.filter(w => !(num(w.rate) > 0)).length;
   const unsized = unsizedWorks(P).length;
   const urgent = openDefects(P).filter(x => num(x.sev) === 3 && !num(x.cost) && !defectWorks(P, x).some(w => num(w.rate) > 0)).length;
-  const held = [gap >= 1 && `${gbp(gap)} of work isn't priced by your builder`, unsized && `${unsized} works line${unsized === 1 ? ' has' : 's have'} no size yet`, zeroLines && `${zeroLines} works line${zeroLines === 1 ? ' has' : 's have'} no price`, urgent && `${urgent} urgent defect${urgent === 1 ? ' is' : 's are'} not priced`].filter(Boolean), capped = rag === 'g' ? held : [];
+  const cov = coverage(P);
+  const held = [cov.low && (cov.of ? cov.n ? `only ${cov.n} of ${cov.of} rooms ${cov.n === 1 ? 'has' : 'have'} been looked at` : 'no rooms have been looked at yet' : 'no rooms have been added yet'), gap >= 1 && `${gbp(gap)} of work isn't priced by your builder`, unsized && `${unsized} works line${unsized === 1 ? ' has' : 's have'} no size yet`, zeroLines && `${zeroLines} works line${zeroLines === 1 ? ' has' : 's have'} no price`, urgent && `${urgent} urgent defect${urgent === 1 ? ' is' : 's are'} not priced`].filter(Boolean), capped = rag === 'g' ? held : [];
   if (capped.length) rag = 'a';
-  return { d, works, gap: gap >= 1 ? gap : 0, a, maxOffer, hasGdv, hasRent, rag, noWorks, held, capped, unsized, cashOk, minNetY, onBudget };
+  return { d, works, gap: gap >= 1 ? gap : 0, a, maxOffer, hasGdv, hasRent, rag, noWorks, held, capped, unsized, cashOk, minNetY, onBudget, cov, simple, noCap };
 }
 // receipts that aren't works costs, added up by group: the Deal tab and the portfolio both use it, so they agree
 const actualsOf = R => Object.fromEntries(['purchase', 'holding', 'finance'].map(k => [k, R.filter(x => x.cat === k).reduce((t, x) => t + num(x.amount), 0)]));
 // the three things that usually go wrong, one line each
 const monthsWarn = d => num(d.months) > 0 && num(d.months) < 6 ? '<p class="hint warn">Under 6 months: many lenders want six months of ownership before they lend on the new value. Some now go sooner, so check with your broker.</p>' : '';
 function whatIfs(d, price, works, held = []) { // held: unknown costs keep these at MAYBE too
-  const minY = num(d.minNet) * 12, tgt = num(d.target);
-  return [['Valuation comes in 10% low', { ...d, gdv: num(d.gdv) * 0.9 }, works], ['Works run 20% over', d, works * 1.2], ['Takes three months longer', { ...d, months: num(d.months) + 3 }, works]].map(([l, dd, w]) => {
-    const a = appraise(dd, price, w), rag = a.leftIn <= tgt && a.net > 0 && a.net >= minY ? (held.length ? 'a' : 'g') : a.leftIn <= tgt * 1.5 && a.net > 0 ? 'a' : 'r';
-    return { l, a, rag };
-  });
+  const rows = isSimple(d) ? [['Rent comes in 10% low', { ...d, rent: num(d.rent) * .9 }, works], ['Works run 20% over', d, works * 1.2], ...(d.fund === 'btl' ? [['Mortgage rate is 1% higher', { ...d, refiRate: num(d.refiRate) + 1 }, works]] : [])]
+    : [['Valuation comes in 10% low', { ...d, gdv: num(d.gdv) * 0.9 }, works], ['Works run 20% over', d, works * 1.2], ['Takes three months longer', { ...d, months: num(d.months) + 3 }, works]];
+  return rows.map(([l, dd, w]) => { const a = appraise(dd, price, w), r = ragOf(dd, a); return { l, a, rag: r === 'g' && held.length ? 'a' : r }; });
 }
 function whatIfHtml(d, price, works, a0, held) {
-  return `<h3>What if</h3><div class="kv whatif">${whatIfs(d, price, works, held).map(({ l, a, rag }) => `<div><p><span>${l}</span><b class="vb ${rag}">${{ g: 'GO', a: 'MAYBE', r: 'NO' }[rag]}</b></p><p>${a.leftIn < 0 ? gbp(-a.leftIn) + ' cash out' : gbp(a.leftIn) + ' left in'}${Math.round(a.leftIn - a0.leftIn) ? ` <small>(${a.leftIn > a0.leftIn ? '+' : '−'}${gbp(Math.abs(a.leftIn - a0.leftIn))})</small>` : ''} · <b class="nw">${gbp(a.net)} a year</b></p></div>`).join('')}</div>`;
+  const s = isSimple(d);
+  return `<h3>What if</h3><div class="kv whatif">${whatIfs(d, price, works, held).map(({ l, a, rag }) => `<div><p><span>${l}</span><b class="vb ${rag}">${{ g: 'GO', a: 'MAYBE', r: 'NO' }[rag]}</b></p><p>${a.leftIn < 0 ? gbp(-a.leftIn) + ' cash out' : gbp(a.leftIn) + (s ? ' put in' : ' left in')}${Math.round(a.leftIn - a0.leftIn) ? ` <small>(${a.leftIn > a0.leftIn ? '+' : '−'}${gbp(Math.abs(a.leftIn - a0.leftIn))})</small>` : ''} · <b class="nw">${s ? `${gbp(a.net / 12)} a month` : `${gbp(a.net)} a year`}</b></p></div>`).join('')}</div>`;
 }
 async function tabDeal(P, el) {
   const prefs = await getPrefs();
   const B = P.p.builders || []; const chosen = B.find(b => b.id === P.p.contractor);
   const contract = chosen ? contractSum(P) : 0;
   const t = worksTotals(P, prefs);
-  const price = dealPrice(P.p), asking = onAsking(P.p);
+  let price, asking; const readPrice = () => { price = dealPrice(P.p); asking = onAsking(P.p); }; readPrice(); // the price can be changed on this screen
   const spentW = await worksSpent(P);
   const Rnon = (await db.byProp('receipts', P.p.id).catch(() => [])).filter(x => !isWorksCost(x));
   const actualBy = k => Rnon.filter(x => x.cat === k).reduce((s, x) => s + num(x.amount), 0);
   const calc = () => dealCalc(P, prefs, spentW, actualsOf(Rnon));
-  const outHtml = ({ d, a, gap, maxOffer, hasGdv, hasRent, rag, noWorks, held, capped, unsized, cashOk, minNetY, onBudget, works }) => {
+  // what the verdict is judged against, and whether anyone chose it
+  const targetHtml = d => { const own = [isSimple(d) ? 'minRoi' : 'target', 'minNet'].filter(k => (P.p.deal?.[k] ?? prefs.deal[k]) !== undefined).length;
+    return `<p id="vtarget">${own ? 'Your targets' : "The app's starting targets, until you set your own"}: <b>${isSimple(d) ? `${pc1(num(d.minRoi) / 100)} or more return` : `${gbp(num(d.target))} or less left in`}</b> and <b>${gbp(num(d.minNet))} or more a month</b>. <button type="button" class="linkb" data-goto="${isSimple(d) ? 'minRoi' : 'target'}">Change targets</button></p>`; };
+  const covHtml = c => { const left = c.of - c.n; return `<p id="vcover">${c.of ? `Based on ${c.n} of ${c.of} rooms and ${c.answered} of ${c.checks} viewing checks.${left ? ` <a class="linkb" href="#/p/${P.p.id}/rooms/todo">See the ${left} room${left === 1 ? '' : 's'} not looked at yet</a>` : ''}` : `Based on no rooms. <a class="linkb" href="#/p/${P.p.id}/rooms">Add the rooms</a>`}</p>`; };
+  const prov = ({ cov, unsized, gap }) => unsized ? `<br><small>provisional: ${unsized} works line${unsized === 1 ? ' has' : 's have'} no size yet</small>` : gap ? `<br><small>provisional: ${gbp(gap)} of work is our estimate</small>` : cov.low ? `<br><small>provisional: ${cov.of ? `${cov.n} of ${cov.of} rooms looked at` : 'no rooms added yet'}</small>` : '';
+  const moneySum = (L, total, id, label, shown = true) => { const odd = Math.round(total) - L.reduce((t, [, v]) => t + Math.round(v), 0); if (odd) L.push(['Rounding to whole pounds', odd]);
+    return L.map(([l, v, note]) => `<div data-cost="${Math.round(v)}"><span>${l}</span>${gbp(v)}${note ? ` <small class="muted">${note}</small>` : ''}</div>`).join('') + `<div id="${id}"><span><b>${label}</b></span><b>${shown ? gbp(total) : '—'}</b></div>`; };
+  // mortgage or cash: what goes in, what comes out each month, and what that makes
+  const simpleHtml = c => { const { d, a, maxOffer, hasRent, rag, works } = c, dash = '—', m = v => v / 12, bad = price && maxOffer < price;
+    return `<div class="stats">
+    <div class="stat"><span>${price ? gbp(a.leftIn) : dash}</span>cash you need${gl('cashneeded')}</div>
+    <div class="stat ${hasRent && price ? (a.net < c.minNetY || a.net <= 0 ? 'bad' : 'good') : ''}"><span>${hasRent && price ? gbp(m(a.net)) : dash}</span>profit a month${gl('profit')}</div>
+    <div class="stat ${hasRent && price ? (a.roi * 100 < num(d.minRoi) ? 'bad' : 'good') : ''}"><span>${hasRent && price ? pc1(a.roi) : dash}</span>return on your cash${gl('roi')}</div>
+    <div class="stat"><span>${hasRent && price ? pc1(a.gross) : dash}</span>yield on cost${gl('yield')}</div>
+    ${hasRent && works ? `<div class="stat ${price ? bad ? 'bad' : 'good' : ''}" id="maxoffer"><span>${maxOffer ? gbp(maxOffer) : dash}</span>${maxOffer ? 'offer up to' : c.noCap ? 'no limit from these targets' : 'no price meets your targets'}${maxOffer ? prov(c) + (bad ? `<br><small>${gbp(price - maxOffer)} under ${asking ? 'the asking' : 'your'} price</small>` : '') : ''}</div>` : ''}</div>
+  ${a.loanBy === 'actual' ? doneHtml(a, 'Mortgage in place') : d.fund !== 'btl' || !hasRent || !price ? '' : a.loanBy === 'rent' ? `<div class="callout r" id="stress"><b>The rent doesn't cover this mortgage.</b>${gl('stress')} At ${a.stressAt}% (${num(d.stressRate) ? 'the stress rate' : 'the pay rate'}) and ${num(d.stressCover) || 125}% rent cover, ${gbp(num(d.rent))} a month supports a ${gbp(a.refiLoan)} loan, not ${gbp(a.ltvLoan)}. So these figures use a ${gbp(price - a.refiLoan)} deposit (${pc1(1 - a.refiLoan / price)}), not ${num(d.deposit)}%.</div>` : `<div class="callout i" id="stress"><b>The rent covers the mortgage.</b>${gl('stress')} The lender needs at least ${gbp(a.stress)} a month (${num(d.stressCover) || 125}% of the interest at ${a.stressAt}%${num(d.stressRate) ? ', the stress rate' : ', the pay rate'}).</div>`}
+  ${price ? `<h3>Cash you need</h3><div class="kv" id="cashin">${costLines(c)}</div><p class="hint">Bills and lost rent while the works are done aren't included.</p>` : ''}
+  ${hasRent && price ? `<h3>Each month</h3><div class="kv" id="monthly">${moneySum([['Rent', m(a.rentY)], ...(a.refiLoan ? [['Mortgage interest', -m(a.interest)]] : []), [`Management and running costs (${num(d.running)}% of rent)`, -m(a.rentY * num(d.running) / 100)], [`Empty weeks and repairs (${num(d.voids)}% of rent)`, -m(a.rentY * Math.max(0, num(d.voids)) / 100)], ['Insurance', -m(num(d.insurance))], ['Licence', -m(num(d.licence))]].filter(([, v]) => Math.round(v)), m(a.net), 'mprofit', 'Profit a month')}</div>` : ''}`; };
+  const doneHtml = (a, what) => `<div class="callout i"><b>${what}${P.p.refi?.lender ? ' with ' + esc(P.p.refi.lender) : ''}${P.p.refi?.date ? ' on ' + dmy(P.p.refi.date) : ''}.</b> These figures use the actual loan of ${gbp(a.refiLoan)}${num(P.p.refi?.rate) ? ` at ${num(P.p.refi.rate)}%` : ''}${num(P.p.refi?.valuation) ? ` and the ${gbp(num(P.p.refi.valuation))} valuation` : ''}.</div>`;
+  const VB = { g: 'GO', a: 'MAYBE', r: 'NO' };
+  const stickHtml = ({ rag, a, simple, hasRent }) => `<b class="vb ${rag}">${VB[rag] || '—'}</b><span>${!rag ? 'No verdict yet' : simple ? `${gbp(a.net / 12)} a month · ${pc1(a.roi)} return` : `${a.leftIn < 0 ? gbp(-a.leftIn) + ' cash out' : gbp(a.leftIn) + ' left in'} · ${gbp(a.net)} a year`}</span>`;
+  const outHtml = c => { const { d, a, gap, maxOffer, hasGdv, hasRent, rag, noWorks, held, capped, unsized, cashOk, minNetY, onBudget, works, cov, simple } = c;
     const missing = [!price && 'the price', !hasGdv && 'the end value', !hasRent && 'the rent', noWorks && 'a works cost'].filter(Boolean);
     const dash = '—', est = d.worksSource === 'estimate' && !onBudget, un = rag && unsized ? unsizedWorks(P) : [], r0 = P.rooms.find(r => un.some(w => w.roomId === r.id));
-    const others = rag && !capped.length ? held.filter(x => !/priced by your builder/.test(x)) : [], more = others.join(', ').replace(/, ([^,]*)$/, ' and $1');
+    const others = rag && !capped.length ? held.filter(x => !/priced by your builder|^only \d+ of|^no rooms/.test(x)) : [], more = others.join(', ').replace(/, ([^,]*)$/, ' and $1');
     const unknown = more ? ` ${more[0].toUpperCase() + more.slice(1)}, so ${est ? 'the real cost is higher' : 'check the works figure covers it'}.` : '';
-    return `<div class="verdict ${rag}"><span class="vbadge">${rag ? { g: 'GO', a: 'MAYBE', r: 'NO' }[rag] : dash}</span><div>
-    <b>${!rag ? `Add ${missing.join(', ').replace(/, ([^,]*)$/, ' and $1')} to get a verdict` : rag === 'g' ? 'Works against your target' : rag === 'a' ? (capped.length ? unsized ? 'Could work, once everything is measured and priced' : 'Could work, once everything is priced' : 'Close: check the numbers') : 'Misses your target'}</b>
-    <p>${rag ? `${a.leftIn < 0 ? gbp(-a.leftIn) + ' cash out' : gbp(a.leftIn) + ' left in'} after refinance against a ${gbp(num(d.target))} target, ${gbp(a.net)} net cash a year${!cashOk && a.net > 0 ? ` (under your ${gbp(minNetY)} minimum)` : ''}.${capped.length ? ` Held at MAYBE: ${capped.join(', ').replace(/, ([^,]*)$/, ' and $1')}.` : ''}${onBudget ? ` Works use your ${gbp(works)} budget until the schedule is priced.` : ''}${unknown}${r0 ? ` <a href="#/p/${P.p.id}/r/${r0.id}">Measure rooms</a>` : ''}` : noWorks ? 'Nothing is priced yet, so a £0 refurb would make any deal look good. Add works, set a works budget on the property, or type your own figure below.' : 'The verdict compares cash left in after refinance with your target, and needs the rent to check the cash flow.'}</p></div></div>
+    const made = `At ${gbp(price)} this ${a.net < 0 ? `loses about ${gbp(-a.net / 12)}` : `makes about ${gbp(a.net / 12)}`} a month after costs${a.leftIn > 0 ? `, ${/^-?(8|11\.|18\.)/.test(pc1(a.roi)) ? 'an' : 'a'} ${pc1(a.roi)} return on the ${gbp(a.leftIn)} you put in` : ''}.${maxOffer ? ` Offer up to ${gbp(maxOffer)} to meet your targets.` : ''}`;
+    return `<div class="verdict ${rag}"><span class="vbadge">${VB[rag] || dash}</span><div>
+    <b>${!rag ? `Add ${missing.join(', ').replace(/, ([^,]*)$/, ' and $1')} to get a verdict` : rag === 'g' ? simple ? 'Meets your targets' : 'Works against your target' : rag === 'a' ? (capped.length ? cov.low ? 'Could work, once the rest of the house is looked at' : unsized ? 'Could work, once everything is measured and priced' : 'Could work, once everything is priced' : 'Close: check the numbers') : simple ? 'Misses your targets' : 'Misses your target'}${gl('verdict')}</b>
+    <p>${rag ? `${simple ? made : `${a.leftIn < 0 ? gbp(-a.leftIn) + ' cash out' : gbp(a.leftIn) + ' left in'} after refinance against a ${gbp(num(d.target))} target, ${gbp(a.net)} net cash a year${!cashOk && a.net > 0 ? ` (under your ${gbp(minNetY)} minimum)` : ''}.`}${capped.length ? ` Held at MAYBE: ${capped.join(', ').replace(/, ([^,]*)$/, ' and $1')}.` : ''}${onBudget ? ` Works use your ${gbp(works)} budget until the schedule is priced.` : ''}${unknown}${r0 ? ` <a href="#/p/${P.p.id}/r/${r0.id}">Measure rooms</a>` : ''}` : noWorks ? 'Nothing is priced yet, so a £0 refurb would make any deal look good. Add works, set a works budget on the property, or type your own figure below.' : simple ? 'The verdict compares the monthly profit and the return on your cash with your targets.' : 'The verdict compares cash left in after refinance with your target, and needs the rent to check the cash flow.'}</p></div><div class="vfoot">${rag ? covHtml(cov) : ''}${targetHtml(d)}</div></div>
+  ${simple ? simpleHtml(c) + (rag ? whatIfHtml(d, price, works, a, held) : '') : `
   <div class="stats">
-    <div class="stat"><span>${price ? gbp(a.allIn) : dash}</span>all-in cost</div>
-    <div class="stat"><span>${price ? gbp(a.peak) : dash}</span>cash needed before refinance</div>
-    <div class="stat ${hasGdv ? (a.leftIn > num(d.target) ? 'bad' : 'good') : ''}"><span>${hasGdv && price ? gbp(Math.abs(a.leftIn)) : dash}</span>${hasGdv && price && a.leftIn < 0 ? 'cash out at refinance' : 'left in after refinance'}${rag && unsized && est ? '<br><small>provisional: some works have no size yet</small>' : ''}</div>
-    <div class="stat ${hasRent && a.net < 0 ? 'bad' : ''}"><span>${hasRent && hasGdv ? gbp(a.net) : dash}</span>net cash a year</div>
-    <div class="stat"><span>${!hasRent || !hasGdv || !price ? dash : a.leftIn > 0 ? (a.roi * 100).toFixed(1) + '%' : a.net > 0 ? 'All cash out' : dash}</span>return on cash left in</div>
-    ${maxOffer ? `<div class="stat ${price && maxOffer < price ? 'bad' : 'good'}"><span>${gbp(maxOffer)}</span>max price for target${unsized ? `<br><small>provisional: ${unsized} works line${unsized === 1 ? ' has' : 's have'} no size yet</small>` : gap ? `<br><small>provisional: ${gbp(gap)} of work is our estimate</small>` : ''}${price && maxOffer < price ? `<br><small>${gbp(price - maxOffer)} under ${asking ? 'the asking' : 'your'} price</small>` : ''}</div>` : ''}
-    <div class="stat"><span>${hasRent && price ? (a.gross * 100).toFixed(1) + '%' : dash}</span>gross yield on all-in</div>
+    <div class="stat"><span>${price ? gbp(a.allIn) : dash}</span>all-in cost${gl('allin')}</div>
+    <div class="stat"><span>${price ? gbp(a.peak) : dash}</span>cash needed before refinance${gl('peak')}</div>
+    <div class="stat ${hasGdv ? (a.leftIn > num(d.target) ? 'bad' : 'good') : ''}"><span>${hasGdv && price ? gbp(Math.abs(a.leftIn)) : dash}</span>${hasGdv && price && a.leftIn < 0 ? 'cash out at refinance' : 'left in after refinance'}${gl('leftin')}${rag && unsized && est ? '<br><small>provisional: some works have no size yet</small>' : ''}</div>
+    <div class="stat ${hasRent && a.net < 0 ? 'bad' : ''}"><span>${hasRent && hasGdv ? gbp(a.net) : dash}</span>net cash a year${gl('profit')}</div>
+    <div class="stat"><span>${!hasRent || !hasGdv || !price ? dash : a.leftIn > 0 ? (a.roi * 100).toFixed(1) + '%' : a.net > 0 ? 'All cash out' : dash}</span>return on cash left in${gl('roi')}</div>
+    ${maxOffer ? `<div class="stat ${price && maxOffer < price ? 'bad' : 'good'}"><span>${gbp(maxOffer)}</span>max price for target${prov(c)}${price && maxOffer < price ? `<br><small>${gbp(price - maxOffer)} under ${asking ? 'the asking' : 'your'} price</small>` : ''}</div>` : ''}
+    <div class="stat"><span>${hasRent && price ? (a.gross * 100).toFixed(1) + '%' : dash}</span>gross yield on all-in${gl('yield')}</div>
   </div>
-  ${a.loanBy === 'actual' ? `<div class="callout i"><b>Refinanced${P.p.refi?.lender ? ' with ' + esc(P.p.refi.lender) : ''}${P.p.refi?.date ? ' on ' + dmy(P.p.refi.date) : ''}.</b> These figures use the actual loan of ${gbp(a.refiLoan)}${num(P.p.refi?.rate) ? ` at ${num(P.p.refi.rate)}%` : ''}${num(P.p.refi?.valuation) ? ` and the ${gbp(num(P.p.refi.valuation))} valuation` : ''}.</div>` : hasRent && hasGdv ? (a.loanBy === 'rent' ? `<div class="callout r"><b>The rent limits the mortgage.</b> At ${a.stressAt}% (${num(d.stressRate) ? 'the stress rate' : 'the pay rate'}) and ${num(d.stressCover) || 125}% rent cover, ${gbp(num(d.rent))} a month supports a ${gbp(a.refiLoan)} loan, not the ${gbp(a.ltvLoan)} that ${num(d.refiLtv)}% LTV would give. These figures use the lower loan.</div>` : `<div class="callout i"><b>Lender stress test passes.</b> Rent needs to be at least ${gbp(a.stress)} a month (${num(d.stressCover) || 125}% of interest at ${a.stressAt}%${num(d.stressRate) ? ' stress rate' : ', the pay rate'}).</div>`) : ''}
-  ${rag ? whatIfHtml(d, price, works, a, held) : ''}`;
+  ${a.loanBy === 'actual' ? doneHtml(a, 'Refinanced') : hasRent && hasGdv ? (a.loanBy === 'rent' ? `<div class="callout r"><b>The rent limits the mortgage.</b>${gl('stress')} At ${a.stressAt}% (${num(d.stressRate) ? 'the stress rate' : 'the pay rate'}) and ${num(d.stressCover) || 125}% rent cover, ${gbp(num(d.rent))} a month supports a ${gbp(a.refiLoan)} loan, not the ${gbp(a.ltvLoan)} that ${num(d.refiLtv)}% LTV would give. These figures use the lower loan.</div>` : `<div class="callout i"><b>Lender stress test passes.</b>${gl('stress')} Rent needs to be at least ${gbp(a.stress)} a month (${num(d.stressCover) || 125}% of interest at ${a.stressAt}%${num(d.stressRate) ? ' stress rate' : ', the pay rate'}).</div>`) : ''}
+  ${rag ? whatIfHtml(d, price, works, a, held) : ''}`}`;
   };
   // every cost in the all-in figure, so the lines add up to the total under them
-  const costLines = ({ works, gap, a, d }) => {
+  const costLines = ({ works, gap, a, d, simple }) => {
     const rec = k => [`${k[0].toUpperCase() + k.slice(1)} costs: using what you've recorded`, a.act[k], `(estimate ${gbp(a.est[k])})`];
-    const L = [[asking ? 'Asking price' : 'Price', price, '', 1],
-      ...(a.useAct('purchase') ? [rec('purchase')] : [[`${isWales(d) ? 'LTT (higher rates' : 'SDLT (company rates'} on ${gbp(a.sdltBase)})`, a.sdlt, '', 1], ['Reservation fee', num(d.reservation)], ['Pack / other fees', num(d.pack)], ['Legal and searches', num(d.legal)], ['Survey', num(d.survey)]]),
+    const L = [simple && a.refiLoan ? ['Deposit', price - a.refiLoan, `(price less the ${gbp(a.refiLoan)} mortgage)`, 1] : [asking ? 'Asking price' : 'Price', price, '', 1],
+      ...(a.useAct('purchase') ? [rec('purchase')] : [[`Stamp duty, ${isWales(d) ? 'LTT' : 'SDLT'} (higher rates on ${gbp(a.sdltBase)})`, a.sdlt, '', 1], ['Reservation fee', num(d.reservation)], ['Pack / other fees', num(d.pack)], ['Legal and searches', num(d.legal)], ['Survey', num(d.survey)]]),
       ['Works', works, gap ? `(includes ${gbp(gap)} your builder hasn't priced)` : '', 1],
       a.useAct('holding') ? rec('holding') : ['Holding', a.holding],
-      ...(a.useAct('finance') ? [rec('finance')] : [['Bridge fee', a.bridgeFee], ['Bridge interest', a.bridgeInterest], ['Bridge valuation, legal, admin', num(d.bridgeCosts)]]),
-      ['Refinance costs', num(d.refiCosts)], ['Mortgage product fee', a.feeAdded ? 0 : a.productFee]].filter(([, v, , keep]) => keep || Math.round(v));
-    const odd = Math.round(a.allIn) - L.reduce((t, [, v]) => t + Math.round(v), 0); if (odd) L.push(['Rounding to whole pounds', odd]);
-    return L.map(([l, v, note]) => `<div data-cost="${Math.round(v)}"><span>${l}</span>${gbp(v)}${note ? ` <small class="muted">${note}</small>` : ''}</div>`).join('') + `<div id="allin"><span><b>All-in cost</b></span><b>${price ? gbp(a.allIn) : '—'}</b></div>`;
+      ...(a.useAct('finance') ? [rec('finance')] : simple ? [['Mortgage product fee', a.est.finance]] : [['Bridge fee', a.bridgeFee], ['Bridge interest', a.bridgeInterest], ['Bridge valuation, legal, admin', num(d.bridgeCosts)]]),
+      ...(simple ? [] : [['Refinance costs', num(d.refiCosts)], ['Mortgage product fee', a.feeAdded ? 0 : a.productFee]])].filter(([, v, , keep]) => keep || Math.round(v));
+    return simple ? moneySum(L, a.leftIn, 'allin', 'Cash you need', !!price) : moneySum(L, a.allIn, 'allin', 'All-in cost', !!price);
   };
-  const workHtml = ({ works, gap, a, d }) => `
-    ${costLines({ works, gap, a, d })}
+  const workHtml = c => { const { a, d, simple } = c; return `
+    ${simple ? `<div><span>Price, costs and works</span>${price ? gbp(a.allIn) : '—'}</div>${a.refiLoan ? `<div><span>Mortgage</span>${gbp(a.refiLoan)}</div>` : ''}` : `${costLines(c)}
     <div><span>Bridge loan</span>${gbp(a.bridgeLoan)}</div>
-    <div><span>Refinance loan</span>${gbp(a.refiLoan)}</div>
+    <div><span>Refinance loan</span>${gbp(a.refiLoan)}</div>`}
     ${a.productFee && a.feeAdded ? `<div><span>Product fee</span>${gbp(a.productFee)} (added to the loan)</div>` : ''}
     <div><span>Rent / interest a year</span>${gbp(a.rentY)} / ${gbp(a.interest)}</div>
     ${spentW || Rnon.length ? `<div><span>Actual so far: works / purchase / holding / finance</span>${gbp(spentW)} / ${gbp(actualBy('purchase'))} / ${gbp(actualBy('holding'))} / ${gbp(actualBy('finance'))}</div>` : ''}
     ${['purchase', 'holding', 'finance'].map(k => a.act?.[k] > 0 && !a.useAct(k) ? `<div><span>${k[0].toUpperCase() + k.slice(1)} costs: using the estimate until it's all paid (${gbp(a.act[k])} recorded so far)</span><small class="muted">(estimate ${gbp(a.est[k])})</small></div>` : '').join('')}
-    <div><span>All-in as % of end value</span>${num(d.gdv) ? Math.round(a.allIn / num(d.gdv) * 100) + '%' : '—'}</div>
-    <div><span>Gross yield on purchase price / end value</span>${price && num(d.rent) ? (a.rentY / price * 100).toFixed(1) + '%' : '—'} / ${num(d.gdv) && num(d.rent) ? (a.rentY / num(d.gdv) * 100).toFixed(1) + '%' : '—'}</div>`;
-  const c = calc(), d = c.d, a = c.a;
+    ${simple ? '' : `<div><span>All-in as % of end value</span>${num(d.gdv) ? Math.round(a.allIn / num(d.gdv) * 100) + '%' : '—'}</div>`}
+    <div><span>Gross yield on purchase price${simple ? '' : ' / end value'}</span>${price && num(d.rent) ? (a.rentY / price * 100).toFixed(1) + '%' : '—'}${simple ? '' : ` / ${num(d.gdv) && num(d.rent) ? (a.rentY / num(d.gdv) * 100).toFixed(1) + '%' : '—'}`}</div>`; };
+  const c = calc(), d = c.d, a = c.a, simple = c.simple;
   const on = k => !!d[k] && d[k] !== 'false';
-  const inp = (k, label, extra = '') => `<label>${label}<input data-d="${k}" inputmode="decimal" value="${esc(d[k])}" ${extra}></label>`;
+  const inp = (k, label, extra = '', g = '') => glWrap(`<label>${label}<input data-d="${k}" inputmode="decimal" value="${esc(d[k])}" ${extra}></label>`, g);
+  const S = Object.fromEntries(DEAL_SETTINGS.map(x => [x[0], x])), std = (k, extra) => inp(k, S[k][1], extra, S[k][2]); // same label and explanation as in Settings
+  const tick = ([k, l, g]) => glWrap(`<label class="tick"><input type="checkbox" data-d="${k}" ${on(k) ? 'checked' : ''}> ${l}</label>`, g);
+  const askHtml = () => asking ? `<button type="button" class="callout i block-link" id="onasking" data-goto="price">${ic('info')}<span><b>Using the asking price, ${gbp(price)}.</b> Tap to type the price you'd offer or have agreed.</span></button>` : price ? '' : `<button type="button" class="callout a block-link" data-goto="price">${ic('triangle-alert')}<span>There's no price yet. Tap to type what you'd pay.</span></button>`;
+  const feeBits = `${inp('reservation', 'Reservation fee £ (auction)', '', 'reservation')}${inp('pack', 'Pack / other fees £', '', 'pack')}`;
   el.innerHTML = `
-  ${asking ? `<a class="callout i block-link" id="onasking" href="#/p/${P.p.id}/edit">${ic('info')}<span><b>Using the asking price, ${gbp(price)}.</b> Tap to add the price you offered or agreed.</span></a>` : price ? '' : `<a class="callout a block-link" href="#/p/${P.p.id}/edit">${ic('triangle-alert')}<span>Add the asking or purchase price in the property details first. Tap here to add it.</span></a>`}
+  <div id="vstick" class="vstick" role="status" hidden></div>
+  <div class="form fund">${glWrap(`<label>How are you paying for it?<select id="fund" data-d="fund">${FUNDS.map(([k, l]) => `<option value="${k}" ${d.fund === k ? 'selected' : ''}>${l}</option>`).join('')}</select></label>`, 'fund')}</div>
+  <div id="askout">${askHtml()}</div>
   <div id="dealout">${outHtml(c)}</div>
   <form id="dealf" class="form">
     <h3>Purchase</h3><div class="formcard">
-    <div class="row2"><label>${asking ? 'Asking price £' : 'Price £'}<input value="${price ? price.toLocaleString('en-GB') : ''}" disabled></label>${inp('reservation', 'Reservation fee £ (auction)')}</div>
-    <div class="row2">${inp('pack', 'Pack / other fees £')}${inp('sdltOverride', `<span id="taxname">${isWales(d) ? 'LTT' : 'SDLT'}</span> £ (blank = auto <span id="sdltauto">${gbp(taxAuto(d, a.sdltBase))}</span>)`)}</div>
+    <label>${simple ? 'Price you would pay £' : 'Price £'}<input data-d="price" inputmode="decimal" value="${price ? price.toLocaleString('en-GB') : ''}"></label>
+    ${inp('sdltOverride', `Stamp duty, <span id="taxname">${isWales(d) ? 'LTT' : 'SDLT'}</span> £ (blank = auto <span id="sdltauto">${gbp(taxAuto(d, a.sdltBase))}</span>)`, '', 'sdlt')}
     <label class="tick"><input type="checkbox" data-d="wales" ${isWales(d) ? 'checked' : ''}> In Wales: Land Transaction Tax, not SDLT</label>
-    <div class="row2">${inp('legal', 'Legal and searches £')}${inp('survey', 'Survey £')}</div></div>
+    <div class="row2">${std('legal')}${std('survey')}</div>
+    ${simple ? `<details ${num(d.reservation) || num(d.pack) ? 'open' : ''}><summary>Buying at auction, or other fees</summary><div class="row2">${feeBits}</div></details>` : `<div class="row2">${feeBits}</div>`}</div>
     <h3>Works</h3><div class="formcard">
     <label>Works figure<select data-d="worksSource"><option value="estimate" ${d.worksSource === 'estimate' ? 'selected' : ''}>Schedule estimate incl. contingency (${gbp(t.total)})</option>${contract ? `<option value="contract" ${d.worksSource === 'contract' ? 'selected' : ''}>Chosen builder + contingency (${gbp((contract + contractGap(P)) * (1 + num(prefs.contingency) / 100))})</option>` : ''}${spentW ? `<option value="actual" ${d.worksSource === 'actual' ? 'selected' : ''}>Actual spend plus what's left on the contract (${gbp(worksActual(P, spentW) + contractGap(P, true))})</option>` : ''}<option value="manual" ${d.worksSource === 'manual' ? 'selected' : ''}>Type my own</option></select></label>
     ${d.worksSource === 'manual' ? inp('worksManual', 'Works £') : ''}
     <div id="wnote">${worksNote(P, d, c.works, t, c.gap)}</div>
-    <div class="row2">${inp('months', 'Months to refinance')}${inp('holdMonth', 'Holding cost £/month')}</div>
-    <div id="mwarn">${monthsWarn(d)}</div></div>
-    <h3>Bridge</h3><div class="formcard">
-    <div class="row3">${inp('bridgeLtv', 'LTV %')}${inp('bridgeRate', 'Rate %/month')}${inp('bridgeFee', 'Fee %')}</div>
-    ${inp('bridgeCosts', 'Bridge valuation, legal, admin £')}
-    <label class="tick"><input type="checkbox" data-d="bridgeRetained" ${d.bridgeRetained && d.bridgeRetained !== 'false' ? 'checked' : ''}> Interest is retained (taken from the loan at the start)</label></div>
+    ${simple ? '' : `<div class="row2">${std('months')}${std('holdMonth')}</div>
+    <div id="mwarn">${monthsWarn(d)}</div>`}</div>
+    ${simple ? `${d.fund === 'btl' ? `<h3>Mortgage</h3><div class="formcard">
+    <div class="row2">${std('deposit')}${std('refiRate')}</div>
+    ${std('productFee')}${tick(DEAL_FLAGS[0])}
+    <div class="row2">${std('stressRate', 'placeholder="e.g. 5.5"')}${std('stressCover')}</div>
+    <p class="hint">Worked out as interest-only, as most buy-to-let mortgages are: the payments don't pay the loan off.</p></div>` : ''}
+    <h3>Rent and running costs</h3><div class="formcard">
+    ${inp('rent', 'Rent £ a month')}` : `<h3>Bridge</h3><div class="formcard">
+    <div class="row2">${std('bridgeLtv')}${std('bridgeRate')}</div>
+    <div class="row2">${std('bridgeFee')}${std('bridgeCosts')}</div>
+    ${tick(['bridgeRetained', 'Interest is retained (taken from the loan at the start)', 'retained'])}</div>
     <h3>Refinance and let</h3><div class="formcard">
-    <div class="row2">${inp('gdv', 'End value £')}${inp('refiLtv', 'Refinance LTV %')}</div>
-    <div class="row2">${inp('refiRate', 'Mortgage rate %')}${inp('refiCosts', 'Refinance costs £')}</div>
-    <div class="row2">${inp('productFee', 'Product fee %')}<label class="tick"><input type="checkbox" data-d="productFeeAdd" ${d.productFeeAdd && d.productFeeAdd !== 'false' ? 'checked' : ''}> Add fee to the loan</label></div>
-    <div class="row3">${inp('rent', 'Rent £/month')}${inp('running', 'Running % of rent')}${inp('voids', 'Voids and repairs %')}</div>
-    <div class="row2">${inp('stressRate', 'Lender stress rate % (blank = mortgage rate)', 'placeholder="e.g. 5.5"')}${inp('stressCover', 'Rent cover needed %')}</div>
-    <div class="row3">${inp('insurance', 'Insurance £/yr')}${inp('licence', 'Licence £/yr')}${inp('target', 'Left-in target £')}</div>
-    <div class="row2">${inp('minNet', 'Minimum net cash £/month for GO')}</div></div>
-    ${Rnon.length ? `<h3>Use what you've spent</h3><div class="formcard"><p class="hint">Swap an estimate for the receipts you've logged in Costs, group by group. The higher of the two is used until you tick <b>All paid</b>.</p>${['purchase', 'holding', 'finance'].map(k => `<label class="tick"><input type="checkbox" data-d="act_${k}" ${on('act_' + k) ? 'checked' : ''} ${actualBy(k) ? '' : 'disabled'}> ${{ purchase: 'Purchase (SDLT, legal, fees)', holding: 'Holding (council tax, utilities, insurance)', finance: 'Finance (bridge interest and fees)' }[k]}: ${gbp(actualBy(k))} recorded</label>
+    <div class="row2">${inp('gdv', 'End value £', '', 'gdv')}${std('refiLtv')}</div>
+    <div class="row2">${std('refiRate')}${std('refiCosts')}</div>
+    ${std('productFee')}${tick(DEAL_FLAGS[0])}
+    <div class="row2">${std('stressRate', 'placeholder="e.g. 5.5"')}${std('stressCover')}</div>
+    ${inp('rent', 'Rent £ a month')}`}
+    <div class="row2">${std('running')}${std('voids')}</div>
+    <div class="row2">${std('insurance')}${std('licence')}</div></div>
+    <h3>Your targets</h3><div class="formcard"><p class="hint">The verdict is judged on these.</p>
+    <div class="row2">${std(simple ? 'minRoi' : 'target')}${std('minNet')}</div></div>
+    ${Rnon.length ? `<h3>Use what you've spent</h3><div class="formcard"><p class="hint">Swap an estimate for the receipts you've logged in Costs, group by group. The higher of the two is used until you tick <b>All paid</b>.</p>${['purchase', 'holding', 'finance'].map(k => `<label class="tick"><input type="checkbox" data-d="act_${k}" ${on('act_' + k) ? 'checked' : ''} ${actualBy(k) ? '' : 'disabled'}> ${{ purchase: 'Purchase (SDLT, legal, fees)', holding: 'Holding (council tax, utilities, insurance)', finance: simple ? 'Finance (mortgage fees)' : 'Finance (bridge interest and fees)' }[k]}: ${gbp(actualBy(k))} recorded</label>
       <label class="tick sub" data-all="${k}" ${on('act_' + k) && actualBy(k) ? '' : 'hidden'}><input type="checkbox" data-d="act_${k}_all" ${on(`act_${k}_all`) ? 'checked' : ''}> All paid: nothing more to come</label>`).join('')}</div>` : ''}
     <p class="hint">Lending terms and targets come from <a href="#/settings">Settings</a>. Change one here and it applies to this property only; clear it to go back to your default.</p>
   </form>
-  ${['bought', 'works', 'let'].includes(P.p.status) || P.p.refi ? refiDoneHtml(P) : offersHtml(P)}
-  <h3>Comparables and valuation evidence</h3>
+  ${['bought', 'works', 'let'].includes(P.p.status) || P.p.refi ? refiDoneHtml(P, simple) : offersHtml(P)}
+  <h3>Comparables and valuation evidence${gl('comps')}</h3>
   <div class="card form" id="compsf">
     <div class="row2"><label>Tenure<select data-pf="tenure"><option value="">—</option>${['Freehold', 'Leasehold', 'Long leasehold'].map(x => `<option ${P.p.tenure === x ? 'selected' : ''}>${x}</option>`).join('')}</select></label><label>Title number<input data-pf="title" value="${esc(P.p.title || '')}"></label></div>
     <label>Rent evidence<input data-pf="rentEvidence" value="${esc(P.p.rentEvidence || '')}" placeholder="e.g. 3 similar lets on Rightmove at £825 to £875"></label>
@@ -3907,7 +4095,7 @@ async function tabDeal(P, el) {
   </div>
   <h3>Workings</h3>
   <div class="kv" id="dealwork">${workHtml(c)}</div>
-  <p class="hint">SDLT uses company higher rates (standard bands plus 5%) and ignores the 17% flat rate above £500k. In Wales, LTT uses the higher residential rates from December 2024. Net cash is before tax, with an interest-only mortgage. Check with your solicitor. A planning tool, not advice.</p>`;
+  <p class="hint">SDLT uses the higher rates for companies and extra homes (standard bands plus 5%) and ignores the 17% flat rate above £500k. In Wales, LTT uses the higher residential rates from December 2024. Net cash is before tax, with an interest-only mortgage. Check with your solicitor. A planning tool, not advice.</p>`;
   bindOffers(P);
   const rff = document.getElementById('refif');
   if (rff) rff.onchange = async e => { const k = e.target.name; if (!k) return; const v = ['valuation', 'loan', 'rate'].includes(k) ? (e.target.value === '' ? '' : num(e.target.value)) : e.target.value;
@@ -3918,25 +4106,32 @@ async function tabDeal(P, el) {
   cf.querySelectorAll('[data-cdel]').forEach(b => b.onclick = async () => { P.p.comps = P.p.comps.map(c => c.id ? c : { ...c, id: uid() }); const was = structuredClone(P.p);
     P.p.comps = P.p.comps.filter((_, i) => i !== +b.dataset.cdel); await saveProp(P, ['comps']); const now = structuredClone(P.p); scheduleSync(9000); render();
     toast('Comparable deleted', { label: 'Undo', fn: () => undoProp(was, now) }); });
+  // the verdict in one line under the tabs, while the card itself is off the screen
+  const stick = document.getElementById('vstick'), card = document.getElementById('dealout'); stick.innerHTML = stickHtml(c);
+  if (window.IntersectionObserver) { const io = new IntersectionObserver(([x]) => { if (!stick.isConnected) return io.disconnect(); const bar = document.querySelector('.tabs') || document.querySelector('.top');
+    stick.style.top = bar.offsetHeight + parseFloat(getComputedStyle(bar).top || 0) + 'px'; stick.hidden = x.isIntersecting || x.boundingClientRect.top > innerHeight / 2; }, { rootMargin: '-120px 0px 0px' }); io.observe(card.querySelector('.verdict')); el._io = io; }
+  el.addEventListener('click', e => { const g = e.target.closest('[data-goto]'), i = g && el.querySelector(`[data-d="${g.dataset.goto}"]`); if (i) { i.scrollIntoView({ block: 'center' }); i.focus({ preventScroll: true }); i.select?.(); } });
   // Update the results in place so the keyboard stays open while moving between fields
   let queue = Promise.resolve();
-  document.getElementById('dealf').onchange = async e => {
+  document.getElementById('dealf').onchange = document.getElementById('fund').onchange = async e => {
     const k = e.target.dataset.d; if (!k) return;
-    let v = e.target.type === 'checkbox' ? e.target.checked : k === 'worksSource' ? e.target.value : (e.target.value === '' ? '' : num(e.target.value));
+    let v = e.target.type === 'checkbox' ? e.target.checked : ['worksSource', 'fund'].includes(k) ? e.target.value : (e.target.value === '' ? '' : num(e.target.value));
     const useDefault = v === '' && k in DEAL_DEFAULTS && !['gdv', 'rent', 'worksManual', 'reservation', 'pack'].includes(k); // blank = back to your Settings default
-    if (['bridgeLtv', 'refiLtv', 'bridgeFee', 'running', 'bridgeRate', 'refiRate', 'stressRate', 'productFee', 'voids'].includes(k) && v !== '' && (v < 0 || v > 100)) { v = Math.min(100, Math.max(0, v)); e.target.value = v; toast('Percentages run from 0 to 100'); }
+    if (['bridgeLtv', 'refiLtv', 'bridgeFee', 'running', 'bridgeRate', 'refiRate', 'stressRate', 'productFee', 'voids', 'deposit', 'minRoi'].includes(k) && v !== '' && (v < 0 || v > 100)) { v = Math.min(100, Math.max(0, v)); e.target.value = v; toast('Percentages run from 0 to 100'); }
+    if (k === 'price') { if (v > 0 && v < 1000 && confirm(`Price ${gbp(v)} looks low. Did you mean ${gbp(v * 1000)}?`)) v *= 1000; v = v || ''; }
     // saves run one after another, each on the latest record, so quick edits across fields can't overwrite each other
     let ok = true;
-    queue = queue.then(async () => { const nd = { ...(P.p.deal || {}), [k]: v }; if (useDefault) delete nd[k]; P.p.deal = nd; await saveProp(P, ['deal']); }).catch(err => { ok = false; saveErr(err); }); // one failure mustn't block later saves
+    queue = queue.then(async () => { if (k === 'price') { P.p.price = v; return saveProp(P, ['price']); } const nd = { ...(P.p.deal || {}), [k]: v }; if (useDefault) delete nd[k]; P.p.deal = nd; await saveProp(P, ['deal']); }).catch(err => { ok = false; saveErr(err); }); // one failure mustn't block later saves
     await queue;
     if (!ok || !document.getElementById('dealout')) return; // not saved, or the screen has changed meanwhile
-    if (k === 'worksSource') return render();
+    if (k === 'worksSource' || k === 'fund') return render();
+    if (k === 'price') { readPrice(); e.target.value = price ? price.toLocaleString('en-GB') : ''; document.getElementById('askout').innerHTML = askHtml(); const h = document.getElementById('pricehere'); if (h) h.innerHTML = priceHere(P); }
     { const sub = document.querySelector(`[data-all="${k.slice(4)}"]`); if (sub && k.startsWith('act_')) sub.hidden = !v; }
     const n = calc();
-    document.getElementById('dealout').innerHTML = outHtml(n);
+    card.innerHTML = outHtml(n); stick.innerHTML = stickHtml(n); { const vc = card.querySelector('.verdict'); if (el._io && vc) { el._io.disconnect(); el._io.observe(vc); } }
     document.getElementById('dealwork').innerHTML = workHtml(n);
     document.getElementById('wnote').innerHTML = worksNote(P, n.d, n.works, t, n.gap);
-    document.getElementById('mwarn').innerHTML = monthsWarn(n.d);
+    { const mw = document.getElementById('mwarn'); if (mw) mw.innerHTML = monthsWarn(n.d); }
     if (useDefault) e.target.value = n.d[k]; // show the default it went back to
     const sa = document.getElementById('sdltauto'); if (sa) sa.textContent = gbp(taxAuto(n.d, n.a.sdltBase));
     const tn = document.getElementById('taxname'); if (tn) tn.textContent = isWales(n.d) ? 'LTT' : 'SDLT';
@@ -3987,18 +4182,19 @@ function renegText(P) {
 }
 const OFFER_ST = [['made', 'Made'], ['rejected', 'Rejected'], ['accepted', 'Accepted'], ['withdrawn', 'Withdrawn']];
 // once the refinance completes, the real loan replaces the forecast here and in Portfolio numbers
-function refiDoneHtml(P) {
+function refiDoneHtml(P, simple) {
   const r = P.p.refi || {};
-  return `<h3>Refinance done</h3><form id="refif" class="formcard form"><p class="hint">Fill this in when the mortgage completes. The verdict, cash left in and Portfolio numbers then use the real loan.</p>
+  return `<h3>${simple ? 'Mortgage completed' : 'Refinance done'}</h3><form id="refif" class="formcard form"><p class="hint">Fill this in when the mortgage completes. The verdict, ${simple ? 'cash you put in' : 'cash left in'} and Portfolio numbers then use the real loan.</p>
     <div class="row2"><label>Date<input type="date" name="date" value="${esc(r.date || '')}"></label><label>Lender<input name="lender" value="${esc(r.lender || '')}"></label></div>
     <div class="row3"><label>Valuation £<input name="valuation" inputmode="decimal" value="${esc(r.valuation ?? '')}"></label><label>Loan £<input name="loan" inputmode="decimal" value="${esc(r.loan ?? '')}"></label><label>Rate %<input name="rate" inputmode="decimal" value="${esc(r.rate ?? '')}"></label></div>
     <label>Fixed rate ends<input type="date" name="productEnd" value="${esc(r.productEnd || '')}"></label>
     ${r.productEnd ? `<p class="hint">A reminder goes in your calendar four months before, on ${dmy(addMonths(r.productEnd, -4))}, to line up the next deal.</p>` : ''}</form>`;
 }
+const priceHere = P => `<span>Price used here</span>${num(P.p.price) ? gbp(num(P.p.price)) + (num(P.p.asking) ? ` <small class="muted">(${Math.round((1 - num(P.p.price) / num(P.p.asking)) * 100)}% under asking)</small>` : '') : '—'}`;
 function offersHtml(P) {
   const O = P.p.offers || [];
   return `<h3>Asking and offers</h3><div class="card" id="offers">
-    <div class="kv"><div><span>Asking</span>${num(P.p.asking) ? gbp(num(P.p.asking)) : '<a href="#/p/' + P.p.id + '/edit">Add it</a>'}</div><div><span>Price used here</span>${num(P.p.price) ? gbp(num(P.p.price)) + (num(P.p.asking) ? ` <small class="muted">(${Math.round((1 - num(P.p.price) / num(P.p.asking)) * 100)}% under asking)</small>` : '') : '—'}</div></div>
+    <div class="kv"><div><span>Asking</span>${num(P.p.asking) ? gbp(num(P.p.asking)) : '<a href="#/p/' + P.p.id + '/edit">Add it</a>'}</div><div id="pricehere">${priceHere(P)}</div></div>
     ${O.length ? `<div class="tablewrap"><table class="wt"><thead><tr><th>Date</th><th class="n">Offer</th><th>Status</th><th></th></tr></thead><tbody>${O.map(o => `<tr data-id="${o.id}"><td>${dmy(o.date)}${o.note ? `<br><small class="muted">${esc(o.note)}</small>` : ''}</td><td class="n">${gbp(num(o.amount))}</td><td><select data-of="status" aria-label="Status">${OFFER_ST.map(([k, l]) => `<option value="${k}" ${o.status === k ? 'selected' : ''}>${l}</option>`).join('')}</select></td><td><button type="button" class="icon-btn" data-odel aria-label="Delete offer">${ic('trash-2', 's')}</button></td></tr>`).join('')}</tbody></table></div>` : ''}
     <form id="offf" class="form"><div class="row2"><input name="amount" inputmode="decimal" placeholder="Offer £" aria-label="Offer amount" required><input name="date" type="date" value="${today()}" aria-label="Date"></div>
     <input name="note" placeholder="Note, e.g. subject to survey, cash buyer" aria-label="Note"><button class="btn small">${ic('plus', 's')} Add offer</button></form>
@@ -4044,7 +4240,7 @@ async function tabBuy(P, el) {
   <h3>Steps to completion</h3>
   <p class="hint">Tick each step when it happens. Give a date to the ones still to come: they show on the Overview and go in your calendar.</p>
   <div class="card list" id="bms">${MILESTONES.map(([k, l]) => { const d = msDate(P.p, k), done = msDone(P.p, k), over = !done && d && d < now;
-    return `<div class="ms ${done ? 'done' : ''} ${over ? 'bad' : ''}" data-k="${k}"><label class="tick"><input type="checkbox" data-f="done" ${done ? 'checked' : ''}> ${esc(l)}</label><input type="date" data-f="date" value="${esc(d)}" aria-label="${esc(l)} date"></div>`; }).join('')}</div>
+    return `<div class="ms ${done ? 'done' : ''} ${over ? 'bad' : ''}" data-k="${k}"><label class="tick"><input type="checkbox" data-f="done" ${done ? 'checked' : ''}> ${esc(l)}</label>${glFor(l)}<input type="date" data-f="date" value="${esc(d)}" aria-label="${esc(l)} date"></div>`; }).join('')}</div>
   <h3>Contacts</h3>
   <div class="card list" id="bcon">${B.contacts.length ? B.contacts.map(c => `<div class="contact" data-id="${c.id}"><div><b>${esc(c.name || c.role)}</b><small class="muted">${esc(c.role)}${c.firm ? ' · ' + esc(c.firm) : ''}</small></div>
     <div class="btnrow">${c.phone ? `<a class="btn small" href="tel:${esc(c.phone.replace(/[^0-9+]/g, ''))}">${ic('phone', 's')} Call</a>` : ''}${c.email ? `<a class="btn small" href="mailto:${esc(c.email)}">${ic('mail', 's')} Email</a>` : ''}<button class="x" data-del="contacts" aria-label="Delete contact">${ic('x')}</button></div></div>`).join('') : '<p class="muted">Add your solicitor, the agent and your broker, so they are one tap away.</p>'}
@@ -4054,6 +4250,7 @@ async function tabBuy(P, el) {
     <button class="btn small">${ic('plus', 's')} Add contact</button></form></details></div>
   <h3>Before exchange</h3>
   <p class="hint">Things to check or test while you can still walk away or renegotiate. Fees are rough guides.</p>
+  ${glWords([...glFind(BEFORE_X.map(([t]) => t).join(' | ')), 'exchange', 'mos'].filter((k, i, a) => a.indexOf(k) === i))}
   <div class="card list" id="bbx">${B.before.map(x => `<div class="bx ${x.done ? 'done' : ''}" data-id="${x.id}"><label class="tick"><input type="checkbox" data-f="done" ${x.done ? 'checked' : ''}> ${esc(x.text)}</label>
     <div class="row2"><input data-f="fee" inputmode="decimal" placeholder="Fee £" value="${esc(x.fee ?? '')}" aria-label="Fee"><input data-f="note" placeholder="Result or booking" value="${esc(x.note || '')}" aria-label="Result"></div><button class="x" data-del="before" aria-label="Delete">${ic('x')}</button></div>`).join('')}
     ${sugB.length ? `<p class="hint">From your checks and urgent defects:</p><div class="chips wrap">${sugB.map((s, i) => `<button data-sb="${i}">${ic('plus', 's')} ${esc(s.text)}</button>`).join('')}</div>` : ''}
@@ -4061,6 +4258,7 @@ async function tabBuy(P, el) {
     <form id="bbxf" class="form inline"><div class="row2"><input name="text" placeholder="Something else to check" aria-label="Something else to check" required><input name="fee" inputmode="decimal" placeholder="Fee £" aria-label="Fee"></div><button class="btn small">${ic('plus', 's')} Add</button></form></div>
   ${(() => { const rn = renegText(P); return rn.n ? `<h3>Renegotiate after the survey</h3><div class="card"><p>${rn.n} repair or urgent defect${rn.n === 1 ? '' : 's'} logged${rn.tot ? `, about <b>${gbp(rn.tot)}</b> to put right` : ''}. Send the agent a summary to ask for a reduction.</p><button class="btn primary block" id="reneg">${ic('share', 's')} Share the summary</button></div>` : ''; })()}
   <h3>Questions for my solicitor</h3>
+  ${glWords(glFind(SOL_Q.join(' | ')))}
   <div class="card list" id="bq">${B.qs.map(q => `<div class="bx ${q.done ? 'done' : ''}" data-id="${q.id}"><label class="tick"><input type="checkbox" data-f="done" ${q.done ? 'checked' : ''}> ${esc(q.text)}</label>
     <input data-f="ans" placeholder="Answer" value="${esc(q.ans || '')}" aria-label="Answer"><button class="x" data-del="qs" aria-label="Delete">${ic('x')}</button></div>`).join('')}
     ${sugQ.length ? `<p class="hint">Flagged on your checklist:</p><div class="chips wrap">${sugQ.map((s, i) => `<button data-sq="${i}">${ic('plus', 's')} ${esc(s.text)}</button>`).join('')}</div>` : ''}
@@ -5886,7 +6084,7 @@ function renderSyncBox() {
     <form id="authf" class="form"><label>Email<input name="email" type="email" autocomplete="username" required></label>
     <label>Password<input name="password" type="password" autocomplete="current-password" minlength="8" required></label>
     <button class="btn primary block" name="act" value="in">Sign in</button></form>
-    <p class="hint">Use your Lettfolio login. Sync is limited to approved accounts.</p>
+    <p class="hint">Use the email and password you were given (your Lettfolio login). Sync is limited to approved accounts.</p>
     <p id="autherr" class="bad"></p></div>${eraseHtml()}`;
     bindErase();
     const f = document.getElementById('authf');
