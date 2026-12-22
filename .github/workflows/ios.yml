@@ -23,7 +23,8 @@ concurrency:
 
 jobs:
   build:
-    runs-on: macos-latest
+    # GitHub's Xcode 27 image: from April 2027 Apple only accepts uploads built with the iOS 27 SDK (ITMS-90725)
+    runs-on: xcode-27
     timeout-minutes: 45
     env:
       HAVE_KEYS: ${{ secrets.ASC_KEY_P8 != '' && secrets.APPLE_TEAM_ID != '' }}
