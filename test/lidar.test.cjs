@@ -3,6 +3,8 @@
 const { chromium, devices } = require('playwright');
 const U = process.env.URL || 'http://localhost:8123/';
 let fails = 0; const ok = (name, cond, got) => { console.log(`${cond ? 'PASS' : 'FAIL'}  ${name}${cond ? '' : '  got: ' + JSON.stringify(got)}`); if (!cond) fails++; };
+// every scan goes through the review sheet: tick every room, then use the sizes
+const useSizes = async pg => { await pg.waitForSelector('#srok', { timeout: 30000 }); for (const c of await pg.locator('[data-sr]').all()) await c.check(); await pg.click('#srok'); };
 let b;
 // a binary glTF like the iPhone app's 3D capture: one textured square, KHR_materials_unlit, the photo embedded as the texture
 function captureGlb() {
@@ -67,7 +69,7 @@ function captureGlb() {
   await pg.goto(`${U}#/p/${pid}/rooms`); await pg.waitForTimeout(700); await pg.locator('a[href*="/r/"]').first().click(); await pg.waitForTimeout(700);
   ok('room screen shows Scan with LiDAR', await pg.locator('#lidarroom').count() === 1);
   const before = await pg.inputValue('input[name=length]');
-  await pg.click('#lidarroom'); await pg.waitForSelector('.toast.act', { timeout: 10000 });
+  await pg.click('#lidarroom'); await useSizes(pg); await pg.waitForSelector('.toast.act', { timeout: 10000 });
   ok('scan goes straight into the room', /Sizes added to/.test(await pg.locator('.toast').innerText()), await pg.locator('.toast').innerText());
   const v = async n => pg.inputValue(`input[name=${n}]`);
   ok('length and width from the scan', (await v('length')) === '4.20' && (await v('width')) === '3.10', [await v('length'), await v('width')]);
@@ -95,7 +97,7 @@ function captureGlb() {
   ok('Plan tab offers a whole-house LiDAR scan', /whole house/.test(await pg.locator('#lidarhouse').innerText().catch(() => '')));
   const roomsNow = () => pg.evaluate(() => new Promise(res => { const q = indexedDB.open('point-survey'); q.onsuccess = () => { const g = q.result.transaction('rooms').objectStore('rooms').getAll(); g.onsuccess = () => res(g.result); }; }).then(a => a.map(r => ({ id: r.id, name: r.name, type: r.type, floor: r.floor, length: r.length, width: r.width, px: r.px, py: r.py, doors: r.doors, windows: r.windows }))));
   const n0 = (await roomsNow()).length;
-  await pg.click('#lidarhouse'); await pg.waitForSelector('.toast.act', { timeout: 10000 });
+  await pg.click('#lidarhouse'); await useSizes(pg); await pg.waitForSelector('.toast.act', { timeout: 10000 });
   const t = await pg.locator('.toast').innerText();
   ok('house scan reports rooms across 2 floors', /House scan:.*across 2 floors/.test(t), t);
   const all = await roomsNow(), up = all.filter(r => r.floor === 'First');
@@ -111,7 +113,7 @@ function captureGlb() {
   ok('one Undo reverses the whole house', (await roomsNow()).length === n0, [(await roomsNow()).length, n0]);
   // started on the ground floor, then went down to the cellar: the cellar goes on Basement, not Ground
   await pg.goto(`${U}#/p/${pid}/plan`); await pg.waitForTimeout(1000); await pg.evaluate(() => { window.__basement = true; });
-  await pg.click('#lidarhouse'); await pg.waitForSelector('.toast.act', { timeout: 10000 }); await pg.waitForTimeout(300);
+  await pg.click('#lidarhouse'); await useSizes(pg); await pg.waitForSelector('.toast.act', { timeout: 10000 }); await pg.waitForTimeout(300);
   const after = await roomsNow();
   ok('a storey below the starting floor goes on Basement', after.some(r => r.floor === 'Basement' && [r.length, r.width].sort().join() === '2.60,4.40') && after.some(r => r.floor === 'Ground' && [r.length, r.width].sort().join() === '3.20,3.80'), after.filter(r => r.floor === 'Basement' || /scanned/.test(r.name)));
   await pg.goto(`${U}#/p/${pid}/3d`); await pg.waitForTimeout(2500);

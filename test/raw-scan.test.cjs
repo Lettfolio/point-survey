@@ -43,6 +43,8 @@ function rawGlb() {
   const c = (len, type) => { const x = Buffer.alloc(8); x.writeUInt32LE(len, 0); x.writeUInt32LE(type, 4); return x; };
   return Buffer.concat([h, c(jb.length, 0x4E4F534A), jb, c(bin.length, 0x004E4942), bin]);
 }
+// every scan goes through the review sheet: tick every room, then use the sizes
+const useSizes = async pg => { await pg.waitForSelector('#srok', { timeout: 30000 }); for (const c of await pg.locator('[data-sr]').all()) await c.check(); await pg.click('#srok'); };
 let b;
 (async () => {
   const file = path.join(fs.mkdtempSync(path.join(os.tmpdir(), 'ps-')), 'house.glb'); fs.writeFileSync(file, rawGlb());
@@ -60,7 +62,7 @@ let b;
   if (!gone) throw new Error('setup: no upstairs rooms to clear');
   await pg.goto(`${U}#/p/${pid}/plan`); await pg.reload(); await pg.waitForSelector('#addscan');
   const [fc] = await Promise.all([pg.waitForEvent('filechooser'), pg.click('#addscan')]); await fc.setFiles(file);
-  await pg.waitForSelector('.toast.act', { timeout: 30000 });
+  await useSizes(pg); await pg.waitForSelector('.toast.act', { timeout: 30000 });
   const t = await pg.locator('.toast').innerText();
   ok('raw two-storey scan read on two floors', /across 2 floors/.test(t), t);
   ok('a small bit of floor is left out, not added as a room', /1 small bit left out/.test(t), t);

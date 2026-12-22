@@ -3838,7 +3838,7 @@ async function scansHtml(P, floor) {
   const scans = await db.byProp('scans', P.p.id);
   const names = s => [...new Set([...(s.links || []), s.roomId].filter(Boolean))].map(id => P.rooms.find(r => r.id === id)?.name).filter(Boolean);
   return `<h3>${RoomScan() ? '3D scans' : 'Polycam scans'}</h3>
-  <div class="callout i"><b>Rooms from a scan.</b> In Polycam, scan one room, or walk the whole floor in one go, in <b>Room</b> or <b>LiDAR</b> mode. Tap <b>Share</b>, <b>Export</b>, choose <b>GLB</b> (or glTF) and <b>Save to Files</b>. Then upload it here. Point Survey finds each room, matches it to your rooms on this floor, fills in the sizes and lays them out on the plan. Tap Undo if it gets one wrong.</div>
+  <div class="callout i"><b>Rooms from a scan.</b> In Polycam, scan one room, or walk the whole floor in one go, in <b>Room</b> or <b>LiDAR</b> mode. Tap <b>Share</b>, <b>Export</b>, choose <b>GLB</b> (or glTF) and <b>Save to Files</b>. Then upload it here. Point Survey finds each room, matches it to your rooms on this floor and shows its sizes next to yours. You pick which to use before anything is saved.</div>
   ${scans.map(s => { const n = names(s); return `<div class="card scan"><b>${esc(s.name)}</b> <span class="muted">${(s.blob.size / 1048576).toFixed(1)} MB · ${dmy(s.created)}${n.length ? ' · ' + esc(n.slice(0, 6).join(', ')) + (n.length > 6 ? '…' : '') : ''}</span>
     <div class="btnrow">${s.nativePath && RoomScan() ? `<button class="btn small primary" data-scprev="${s.id}">View in 3D</button>` : isUsdz(s) ? `<a class="btn small primary" rel="ar" href="${scanUrl(s)}"><img src="icon-192.png" alt="" style="width:1px;height:1px">View in AR</a>` : s.capture ? `<a class="btn small primary" href="#/p/${P.p.id}/scan/${s.id}">View in 3D</a>` : `<a class="btn small primary" href="#/p/${P.p.id}/scan/${s.id}">View in 3D</a><button class="btn small" data-sclink="${s.id}">${ic('refresh-cw')} Link again</button>${n.length <= 1 ? `<button class="btn small" data-scread="${s.id}">Change room</button>` : ''}`}<button class="btn small danger" data-scdel="${s.id}">Remove</button></div></div>`; }).join('')}
   ${RoomScan() ? `<button class="btn primary block" id="lidarhouse">${ic('box')} Scan the whole house with LiDAR</button>
@@ -3932,7 +3932,7 @@ function scanCost(room, sc) {
   // a room typed in by hand may be well off, so its type still counts
   return d.has ? Math.min(byType, Math.abs(Math.log(sc.area / d.floor)) + (d.lw ? .5 * Math.abs(Math.log(aspectOf(sc) / aspectOf(d))) : 0)) : byType;
 }
-// Read a scan, match its rooms to the property's rooms and apply the sizes straight away (with Undo).
+// Read a scan, match its rooms to the property's rooms, show what would change, then write the ticked sizes (with Undo).
 // From a room screen the scan goes into that room. From the Plan tab: a file named after a room goes in that room;
 // otherwise measured rooms are matched by size and shape, unmeasured ones by what that type of room is usually like,
 // and anything left over is added as a new room. A whole-floor scan also lays the rooms out on the plan.
@@ -4027,7 +4027,7 @@ async function lidarScan(P, roomId, floor) {
   const blob = d.usdzPath ? await fileBlob(d.usdzPath) : null;
   const s = { id: uid(), propertyId: P.p.id, roomId: roomId || null, floor: floor || null, name: `LiDAR scan ${dmy(new Date().toISOString())}.usdz`, blob: blob || new Blob([], { type: 'model/vnd.usdz+zip' }), nativePath: d.usdzPath, roomplan: { walls: d.walls, floor: d.floor, height: d.height, doors: d.doors, windows: d.windows, objects: d.objects, label: d.label }, created: new Date().toISOString() };
   try { await db.put('scans', s); } catch (e) { alert('Could not save the scan: ' + e.message); return; }
-  return applyScanResult(P, s, res, { roomId, floor });
+  return reviewAndApply(P, s, res, { roomId, floor, native: true });
 }
 // Photo-real 3D model: the phone's LiDAR mesh with its own photos laid on. Kept for viewing only;
 // it doesn't change any room sizes (the RoomPlan scans and Polycam Room mode do that).
@@ -4058,20 +4058,25 @@ async function lidarHouse(P, floor) {
   // the storey the walk-through started on is the floor picked on the Plan tab; lower storeys go below it, higher ones above
   const y0 = h.rooms?.[0]?.floorY ?? groups[0].y, si = groups.reduce((b, g, i) => Math.abs(g.y - y0) < Math.abs(groups[b].y - y0) ? i : b, 0);
   const k0 = Math.max(0, STOREYS.indexOf(floor || 'Ground'));
+  const flOf = gi => { const k = k0 + gi - si; return STOREYS[k] || (k < 0 ? `Lower floor ${-k}` : `Floor ${k}`); };
+  const mk = (fl, withBlob, n) => ({ id: uid(), propertyId: P.p.id, roomId: null, floor: fl, name: `LiDAR house scan ${dmy(new Date().toISOString())}${n > 1 ? ` (${fl.toLowerCase()} floor)` : ''}.usdz`, blob: (withBlob && blob) || new Blob([], { type: 'model/vnd.usdz+zip' }), nativePath: h.usdzPath, roomplan: { house: true, rooms: (h.rooms || []).length }, created: new Date().toISOString() });
+  const plans = groups.map((res, gi) => matchScan(P, { name: '' }, res, { floor: flOf(gi) }));
+  if (!(await reviewScan(plans, true))) { // not used: the scan itself is still kept, to look at in 3D
+    try { await db.put('scans', mk(flOf(0), true, 1)); toast('Scan saved. No sizes were changed.'); } catch (e) { alert('Could not save the scan: ' + e.message); }
+    render(); return; }
   const undos = [], sum = { updated: 0, added: 0 }, floors = [];
   const saved = [], rollback = async () => { for (const u of undos.reverse()) await u(); undos.length = 0; for (const id of saved) await db.del('scans', id).catch(() => {}); saved.length = 0; };
-  for (const [gi, res] of groups.entries()) {
-    const k = k0 + gi - si, fl = STOREYS[k] || (k < 0 ? `Lower floor ${-k}` : `Floor ${k}`);
-    const s = { id: uid(), propertyId: P.p.id, roomId: null, floor: fl, name: `LiDAR house scan ${dmy(new Date().toISOString())}${groups.length > 1 ? ` (${fl.toLowerCase()} floor)` : ''}.usdz`, blob: (!undos.length && blob) || new Blob([], { type: 'model/vnd.usdz+zip' }), nativePath: h.usdzPath, roomplan: { house: true, rooms: (h.rooms || []).length }, created: new Date().toISOString() };
+  for (const gi of groups.keys()) {
+    const fl = flOf(gi), s = mk(fl, !undos.length, groups.length);
     // if any storey can't be saved, put back the storeys already done so the house isn't half changed
     try { await db.put('scans', s); saved.push(s.id); } catch (e) { await rollback(); render(); alert('Could not save the scan: ' + e.message); return; }
-    const out = await applyScanResult(P, s, res, { floor: fl, silent: true });
+    const out = await applyScanResult(P, s, plans[gi], { silent: true });
     if (out) undos.push(out.undo);
     if (out?.failed) { await rollback(); render(); alert('Could not save the sizes: ' + (out.failed?.message || out.failed)); return; }
     if (out) { sum.updated += out.updated; sum.added += out.added; floors.push(fl); }
   }
   routeState.floor = floors[0]; render();
-  toast(`House scan: ${sum.updated} room${sum.updated === 1 ? '' : 's'} updated, ${sum.added} added${floors.length > 1 ? ` across ${floors.length} floors` : ''}`, { label: 'Undo', fn: async () => { await rollback(); render(); } });
+  toast(`House scan: ${sum.updated} room${sum.updated === 1 ? '' : 's'} updated, ${sum.added} added${floors.length > 1 ? ` across ${floors.length} floors` : ''}`, { label: 'Undo', ms: UNDO_MS, fn: async () => { await rollback(); render(); } });
 }
 
 async function linkScan(P, s, { roomId = null, floor = null } = {}) {
@@ -4082,14 +4087,15 @@ async function linkScan(P, s, { roomId = null, floor = null } = {}) {
   busy.close();
   if (!res) { modal(`<h3>Couldn't read sizes</h3><p>${err ? scanErr(err) : "No floor or walls were found in this scan. Scan in Polycam's Room or LiDAR mode and include the floor."}</p><p class="hint">The scan is still saved${err ? '' : ' and you can view it in 3D'}.</p>`); render(); return; }
   if (res.storeys && !roomId) return applyStoreys(P, s, res.storeys, floor);
-  return applyScanResult(P, s, res, { roomId, floor });
+  return reviewAndApply(P, s, res, { roomId, floor });
 }
 // Several storeys in one scan: the lowest goes on the floor picked (Ground if none), each one above on the next floor up.
 async function applyStoreys(P, s, storeys, floor) {
   const k0 = Math.max(0, STOREYS.indexOf(floor || s.floor || 'Ground')), undos = [], sum = { updated: 0, added: 0 }, floors = [], links = [];
-  for (const [i, res] of storeys.entries()) {
-    const fl = STOREYS[k0 + i] || `Floor ${k0 + i}`;
-    const out = await applyScanResult(P, s, res, { floor: fl, silent: true });
+  const plans = storeys.map((res, i) => matchScan(P, s, res, { floor: STOREYS[k0 + i] || `Floor ${k0 + i}` }));
+  if (!(await reviewScan(plans))) { render(); toast('Scan saved. No sizes were changed.'); return; }
+  for (const plan of plans) {
+    const fl = plan.floor, out = await applyScanResult(P, s, plan, { silent: true });
     if (out) undos.push(out.undo);
     // a storey that couldn't be saved: put back every storey done so far, so the house isn't left half changed
     if (out?.failed) { for (const u of undos.reverse()) await u(); render(); alert('Could not save the sizes: ' + (out.failed?.message || out.failed)); return; }
@@ -4097,16 +4103,16 @@ async function applyStoreys(P, s, storeys, floor) {
   }
   s.links = links; s.roomId = null; s.floor = floors[0] || s.floor; await db.put('scans', s).catch(() => {});
   routeState.floor = floors[0]; render();
-  toast(`Scan read: ${sum.updated} room${sum.updated === 1 ? '' : 's'} updated, ${sum.added} added across ${floors.length} floor${floors.length === 1 ? '' : 's'}${sum.skipped ? `, ${sum.skipped} small bit${sum.skipped === 1 ? '' : 's'} left out` : ''}`, { label: 'Undo', fn: async () => { for (const u of undos.reverse()) await u(); render(); } });
+  toast(`Scan read: ${sum.updated} room${sum.updated === 1 ? '' : 's'} updated, ${sum.added} added across ${floors.length} floor${floors.length === 1 ? '' : 's'}${sum.skipped ? `, ${sum.skipped} small bit${sum.skipped === 1 ? '' : 's'} left out` : ''}`, { label: 'Undo', ms: UNDO_MS, fn: async () => { for (const u of undos.reverse()) await u(); render(); } });
 }
-// Put a scan's rooms into the property: match, size, place on the plan, with one Undo.
-async function applyScanResult(P, s, res, { roomId = null, floor = null, silent = false } = {}) {
-  let failed = false;
+// Match a scan's rooms to the rooms on one floor. Nothing is written until the review sheet is confirmed.
+// Returns the pairs to offer (r0: the room it matched, or null for a new one), ticked unless the change needs a closer look.
+function matchScan(P, s, res, { roomId = null, floor = null } = {}) {
   const fixed = roomId ? P.rooms.find(r => r.id === roomId) : null;
   floor = fixed?.floor || floor || s.floor || FLOORS.find(f => P.rooms.some(r => r.floor === f)) || FLOORS[0];
   const pool = P.rooms.filter(r => r.floor === floor);
-  const pairs = []; let skipped = 0;
-  if (fixed) pairs.push([0, fixed]);
+  const pairs = [], left = Array(res.left || 0).fill(0); // left: pieces of floor left out, by area (0: too small to have been sized)
+  if (fixed) { pairs.push([0, fixed]); left.push(...res.rooms.slice(1).map(sc => sc.area)); }
   else {
     const used = new Set(), done = new Set();
     if (res.single && !res.house) {
@@ -4120,37 +4126,94 @@ async function applyScanResult(P, s, res, { roomId = null, floor = null, silent 
     for (const [, i, r] of cand) if (!done.has(i) && !used.has(r.id)) { pairs.push([i, r]); done.add(i); used.add(r.id); }
     // a raw LiDAR mesh leaves small bits of floor (a stairwell, a cupboard seen through a door): one that matches no
     // room is left out rather than added as a room
-    res.rooms.forEach((sc, i) => { if (done.has(i)) return; if (res.raw && sc.area < 2) { skipped++; return; } pairs.push([i, null]); });
+    res.rooms.forEach((sc, i) => { if (done.has(i)) return; if (res.raw && sc.area < 2) { left.push(sc.area); return; } pairs.push([i, null]); });
   }
+  let n = 0;
+  const rows = pairs.map(([i, r0]) => {
+    const sc = res.rooms[i], area = sc.irregular ? sc.area : sc.L * sc.W;
+    if (!r0) { n++; const ty = sc.type || (aspectOf(sc) > 2.2 && sc.W < 1.6 ? 'hall' : 'other'), tn = { bedroom: 'Bedroom', kitchen: 'Kitchen', living: 'Living room', bathroom: 'Bathroom', hall: 'Hall' }[ty];
+      return { sc, r0, area, type: ty, name: tn ? `${tn} (scanned)` : res.single ? 'Scanned room' : `Scanned room ${n}`, on: true }; }
+    // a size confirmed on site, or one the scan disagrees with by more than 15%, is only replaced by a yes
+    const d = dims(r0), off = (x, y) => Math.abs(x - y) / y, ok = d.has && !!r0.sizeOk;
+    const far = d.has && (off(area, d.floor) > .15 || (d.lw && (off(sc.L, Math.max(d.L, d.W)) > .15 || off(sc.W, Math.min(d.L, d.W)) > .15)));
+    return { sc, r0, area, d, name: r0.name, ok, far, on: !ok && !far };
+  });
+  const ord = x => x.r0 ? P.rooms.indexOf(x.r0) : Infinity; rows.sort((a, b) => ord(a) === ord(b) ? 0 : ord(a) - ord(b)); // in the order of the rooms list, new ones last
+  return { res, fixed, floor, pool, rows, left };
+}
+// "You have / Scan says", room by room, with a tick for each. Resolves true once confirmed (the ticks are left on the rows), false if closed.
+// native: an in-app scan, whose sizes can't be read again from the saved file, so leaving is confirmed first.
+function reviewScan(plans, native = false) {
+  const all = plans.flatMap(p => p.rows), left = plans.flatMap(p => p.left), sized = left.filter(Boolean), pct = (x, y) => Math.round(Math.abs(x - y) / y * 100);
+  const row = (x, i) => { const { sc, d } = x, p = d?.has ? pct(x.area, d.floor) : 0;
+    const why = [x.ok && 'You confirmed this size', x.far && (p > 15 ? `The scan is ${p}% ${x.area > d.floor ? 'bigger' : 'smaller'}` : 'The length or width is more than 15% different')].filter(Boolean).join('. ');
+    return `<label class="srow"><input type="checkbox" data-sr="${i}" ${x.on ? 'checked' : ''}><span class="srb"><b>${esc(x.name)}</b>${x.r0 ? '' : ' <span class="tag ok">New room</span>'}${sc.two ? ' <span class="tag warn">May be two rooms</span>' : ''}
+      <span class="srv"><span>You have</span><span>${d?.has ? sizeTxt(d) : x.r0 ? 'no size yet' : 'not in your list'}</span><span>Scan says</span><span><b>${f2(sc.L)} × ${f2(sc.W)} m · ${f1(x.area)} m²</b></span></span>
+      ${sc.two ? '<small class="warn">Over 20 m² or 6.5 m long. Check it isn\'t two rooms joined by an opening.</small>' : ''}${why ? `<small class="warn">${why}${x.on ? '' : ', so it\'s not ticked'}.</small>` : ''}</span></label>`; };
+  let i = 0;
+  const m = modal(`<h3>Check the scan sizes</h3><p class="hint">Nothing is saved yet. Ticked rooms take the scan's size. Rooms you leave unticked keep theirs.</p>
+    ${plans.some(p => p.res.low) ? '<div class="callout a">This scan shows little of the walls above the doors, so rooms joined by a wide opening may have been read as one. Next time, point the phone at the tops of the walls too.</div>' : ''}
+    ${all.length > 2 ? '<button type="button" class="btn small" id="srall"></button>' : ''}
+    ${plans.map(p => p.rows.length ? `${plans.length > 1 ? `<h4>${esc(p.floor)} floor</h4>` : ''}<div class="srows">${p.rows.map(x => row(x, i++)).join('')}</div>` : '').join('')}
+    ${left.length ? `<p class="hint">Left out: ${left.length} ${plans.some(p => p.fixed) ? 'other' : 'small'} piece${left.length === 1 ? '' : 's'} of floor${sized.length ? ` (${sized.map(v => f1(v) + ' m²').join(', ')})` : ''}.</p>` : ''}
+    ${plans.some(p => !p.res.single && !p.fixed) ? '<p class="hint">Rooms on the plan are moved to match the scan\'s layout, ticked or not.</p>' : ''}
+    ${plans.some(p => !p.fixed && p.rows.filter(x => x.r0 && !x.d.has).length > 1) ? '<p class="hint">Rooms with no size yet are matched by the usual size of that kind of room, so check that similar rooms aren\'t swapped.</p>' : ''}
+    <div class="aifoot"><button type="button" class="btn primary block" id="srok"></button><button type="button" class="btn ghost block" id="srno">Don't use these sizes</button></div>`);
+  const ok = m.querySelector('#srok'), tick = m.querySelector('#srall'), boxes = [...m.querySelectorAll('[data-sr]')];
+  const show = () => { const n = boxes.filter(b => b.checked).length; ok.disabled = !n; ok.textContent = n ? `Use ${n === 1 ? 'this size' : `these ${n} sizes`}` : 'Tick a room to use its size'; if (tick) tick.textContent = n === boxes.length ? 'Untick all' : 'Tick all'; };
+  boxes.forEach(b => b.onchange = show); show();
+  if (tick) tick.onclick = () => { const v = boxes.some(b => !b.checked); boxes.forEach(b => { b.checked = v; }); show(); };
+  return new Promise(res => {
+    let yes = false;
+    const leave = () => { if (!native || confirm("Leave without using these sizes? They can't be read from this scan again, so you would have to scan again.")) m.close(); };
+    ok.onclick = () => { boxes.forEach(b => { all[+b.dataset.sr].on = b.checked; }); yes = true; m.close(); };
+    m.querySelector('.mclose').onclick = m.querySelector('#srno').onclick = leave;
+    m.addEventListener('cancel', e => { e.preventDefault(); leave(); });
+    m.addEventListener('close', () => res(yes));
+  });
+}
+async function reviewAndApply(P, s, res, { roomId = null, floor = null, native = false } = {}) {
+  const plan = matchScan(P, s, res, { roomId, floor });
+  if (!(await reviewScan([plan], native))) { render(); toast('Scan saved. No sizes were changed.'); return; }
+  return applyScanResult(P, s, plan);
+}
+const UNDO_MS = 30000; // long enough to look at the rooms before deciding
+// Put the ticked rooms' sizes into the property and place them on the plan, with one Undo.
+async function applyScanResult(P, s, plan, { silent = false } = {}) {
+  let failed = false;
+  const { res, fixed, floor, pool } = plan, pairs = plan.rows.filter(x => x.on), skipped = plan.left.length;
+  if (!pairs.length) return null;
   const whole = !res.single && !fixed, before = [], created = [], strip = ({ updatedAt, uploaded, ...x }) => x;
-  let order = P.rooms.length, n = 0;
+  let order = P.rooms.length;
   try {
-    for (const [i, r0] of pairs) {
-      const sc = res.rooms[i];
+    for (const x of pairs) {
+      const { sc, r0 } = x;
       let r = r0 ? await db.get('rooms', r0.id) : null;
       if (r) before.push(strip({ ...r }));
       else {
-        n++; const ty = sc.type || (aspectOf(sc) > 2.2 && sc.W < 1.6 ? 'hall' : 'other'), tn = { bedroom: 'Bedroom', kitchen: 'Kitchen', living: 'Living room', bathroom: 'Bathroom', hall: 'Hall' }[ty];
-        r = { id: uid(), propertyId: P.p.id, name: tn ? `${tn} (scanned)` : res.single ? 'Scanned room' : `Scanned room ${n}`, type: ty, floor, height: 2.4, order: order++ }; created.push(r.id);
+        r = { id: uid(), propertyId: P.p.id, name: x.name, type: x.type, floor, height: 2.4, order: order++ }; created.push(r.id);
       }
       if (whole) { r.length = f2(sc.u); r.width = f2(sc.w); r.px = sc.px; r.py = sc.py; }
       else { const flip = dnum(r.length) && dnum(r.width) && dnum(r.length) < dnum(r.width); r.length = f2(flip ? sc.W : sc.L); r.width = f2(flip ? sc.L : sc.W); }
       if (sc.H > 1.8 && sc.H < 5) r.height = f2(sc.H);
-      r.areaOverride = sc.irregular ? sc.area.toFixed(1) : '';
+      r.areaOverride = sc.irregular ? sc.area.toFixed(1) : ''; r.areaSrc = sc.irregular ? 'scan' : ''; // so a size typed later can drop it
       const dw = sc.doors != null ? sc : res.single && res.named ? res : null; if (dw) { if (dw.doors != null && (dw.doors || !r.doors)) r.doors = String(dw.doors); if (dw.windows != null && (dw.windows || !r.windows)) r.windows = String(dw.windows); } // a 0 may be a missed door, so it only fills a blank
       const g = scanFor(r, sc); if (g) r.scan = g; else delete r.scan;
       r.sizeOk = true; r.sizeSrc = 'scan'; await db.put('rooms', r);
     }
     if (whole) {
-      // rooms on this floor that weren't in the scan move to the right of it so nothing overlaps
-      const linked = new Set(pairs.map(p => p[1]?.id).filter(Boolean)); let x = Math.max(...res.rooms.map(sc => sc.px + sc.u)) + .6;
+      // a room left unticked keeps its size but takes its place in the scan's layout; rooms on this floor that weren't in
+      // the scan move to the right of it so nothing overlaps
+      const linked = new Set(plan.rows.map(p => p.r0?.id).filter(Boolean));
+      for (const { r0, sc } of plan.rows.filter(x => x.r0 && !x.on)) { const r = await db.get('rooms', r0.id); if (!r) continue; before.push(strip({ ...r })); r.px = sc.px; r.py = sc.py; await db.put('rooms', r); }
+      let x = Math.max(...res.rooms.map(sc => sc.px + sc.u)) + .6;
       for (const r0 of pool) { if (linked.has(r0.id)) continue; const r = await db.get('rooms', r0.id); if (!r) continue; before.push(strip({ ...r })); r.px = Math.round(x * 100) / 100; r.py = 0; x += (dims(r).L || 3) + .3; await db.put('rooms', r); }
     }
   } catch (e) { failed = true; if (!silent) alert('Could not save the sizes: ' + (e?.message || e)); else failed = e; }
-  const ids = pairs.map(([, r]) => r?.id).filter(Boolean).concat(created);
+  const ids = pairs.map(x => x.r0?.id).filter(Boolean).concat(created);
   s.links = ids; s.roomId = res.single || fixed ? ids[0] : null; s.floor = floor;
   await db.put('scans', s).catch(() => {});
-  routeState.floor = floor; scheduleSync(9000); // hold the upload while Undo is on screen
+  routeState.floor = floor; scheduleSync(UNDO_MS + 3000); // hold the upload while Undo is on screen
   const undo = async () => {
     s.links = []; s.roomId = null; await db.put('scans', s).catch(() => {});
     for (const id of created) await db.del('rooms', id).catch(() => {});
@@ -4161,7 +4224,7 @@ async function applyScanResult(P, s, res, { roomId = null, floor = null, silent 
   if (failed) { await undo(); render(); return; }
   render();
   const one = res.single || fixed ? (await db.get('rooms', ids[0]).catch(() => null))?.name || 'the room' : '';
-  toast(one ? `Sizes added to ${one}` : `Scan linked: ${pairs.length - created.length} room${pairs.length - created.length === 1 ? '' : 's'} updated, ${created.length} added${skipped ? `, ${skipped} small bit${skipped === 1 ? '' : 's'} left out` : ''}`, { label: 'Undo', fn: async () => { await undo(); render(); } });
+  toast(one ? `Sizes added to ${one}` : `Scan linked: ${pairs.length - created.length} room${pairs.length - created.length === 1 ? '' : 's'} updated, ${created.length} added${skipped ? `, ${skipped} small bit${skipped === 1 ? '' : 's'} left out` : ''}`, { label: 'Undo', ms: UNDO_MS, fn: async () => { await undo(); render(); } });
 }
 
 // Work out room sizes from a scan. glTF is Y-up and in metres.
@@ -4240,9 +4303,9 @@ function analyseOne(T, root) {
     // upward area in 5 cm steps; the main floor is the lowest step with at least a quarter of the biggest step's area
     const most = m => Math.max(...m.values()), at = h => hUp.get(h) || 0, m2 = unit * unit;
     const peak = most(hUp), main = Math.min(...[...hUp].filter(([, v]) => v >= peak * .25).map(([h]) => h));
-    // a floor a step down (10 to 60 cm) counts from 1.2 m² of it, so a small lower room isn't lost; a big raised one is noted too
-    let base = main, top = main; for (let h = main - 2; h >= main - 12; h--) if (at(h) + at(h - 1) >= 1.2 * m2) base = h;
-    for (let h = main + 1; h <= base + 12; h++) if (at(h) >= peak * .25) top = h;
+    // a floor a step or two down (10 to 60 cm) counts from 1.2 m² of it, so a small lower room isn't lost; a big raised one is noted too
+    let base = main, top = main; for (let h = main - 2; h >= main - 13; h--) if (at(h) + at(h - 1) >= 1.2 * m2) base = h;
+    for (let h = main + 1; h <= base + 13; h++) if (at(h) >= peak * .25) top = h;
     const y0 = yLo = base * bin, y1 = top * bin;
     // the ceiling: the lowest big spread of downward-facing surface above head height
     const tall = new Map([...hDn].filter(([h]) => h * bin - y0 > 1.9 * unit)), ceil = tall.size ? (Math.min(...[...tall].filter(([, v]) => v >= most(tall) * .25).map(([h]) => h)) * bin - y0) / unit : 9;
@@ -4479,9 +4542,10 @@ async function readScanSizes(P, s, roomId) {
   </div>
   ${big ? `<div class="callout a">This looks bigger than one room. For sizes, scan one room at a time in Polycam.</div>` : ''}
   ${res.unit !== 1 ? `<div class="callout a">The file wasn't in metres, so it was converted. Check the sizes look right.</div>` : ''}
-  <p class="hint">Scans are usually within a few centimetres. Check anything you'll order to size, such as a kitchen or windows.</p>
+  <p class="hint">${res.raw ? 'This is a plain 3D mesh, read in 5 cm steps.' : 'Scans are usually within a few centimetres.'} Check anything you'll order to size, such as a kitchen or windows, with a tape.</p>
   <form id="scform">
     <label>Put these sizes in<select name="room" id="scroom">${!sel && P.rooms.length ? '<option value="" selected disabled>Choose a room…</option>' : ''}${P.rooms.map(r => `<option value="${r.id}" ${r.id === sel ? 'selected' : ''}>${esc(r.name)} (${esc(r.floor || '')})</option>`).join('')}<option value="new" ${!sel && !P.rooms.length ? 'selected' : ''}>New room…</option></select></label>
+    <p class="hint" id="scnow"></p>
     <div id="scnew" hidden><label>Room name<input name="name" placeholder="e.g. Back bedroom"></label>
       <div class="row2"><label>Type<select name="type">${Object.entries(ROOM_TYPES).map(([k, v]) => `<option value="${k}">${v.label}</option>`).join('')}</select></label>
       <label>Floor<select name="floor">${FLOORS.map(f => `<option>${f}</option>`).join('')}</select></label></div></div>
@@ -4490,7 +4554,7 @@ async function readScanSizes(P, s, roomId) {
     <div class="btnrow"><button class="btn primary" type="submit">${ic('check')} Use these sizes</button><button class="btn" type="button" id="sccancel">Not now</button></div>
   </form>`;
   const f = m.querySelector('#scform'), rs = m.querySelector('#scroom'), nw = m.querySelector('#scnew');
-  const sync = () => { nw.hidden = rs.value !== 'new'; const ov = P.rooms.find(x => x.id === rs.value)?.areaOverride; const k = m.querySelector('#sckeep'); k.hidden = irregular || !dnum(ov); m.querySelector('#scold').textContent = ov || ''; }; rs.onchange = sync; sync();
+  const sync = () => { nw.hidden = rs.value !== 'new'; const cur = P.rooms.find(x => x.id === rs.value), cd = cur && dims(cur), ov = cur?.areaOverride; m.querySelector('#scnow').textContent = !cur ? '' : cd.has ? `You have ${sizeTxt(cd)}${cur.sizeOk ? ', which you confirmed' : ''}. The scan replaces it.` : 'This room has no size yet.'; const k = m.querySelector('#sckeep'); k.hidden = irregular || !dnum(ov); m.querySelector('#scold').textContent = ov || ''; }; rs.onchange = sync; sync();
   m.querySelector('.mclose').onclick = () => { m.close(); render(); };
   m.querySelector('#sccancel').onclick = () => { m.close(); render(); };
   let saving = false;
@@ -4504,13 +4568,14 @@ async function readScanSizes(P, s, roomId) {
       r = { id: uid(), propertyId: P.p.id, name: (fd.name || '').trim() || 'Scanned room', type: fd.type, floor: fd.floor, height: 2.4, order: P.rooms.length };
     } else r = P.rooms.find(x => x.id === fd.room);
     if (!r) { saving = false; f.querySelector('button[type=submit]').disabled = false; return; }
+    const was = fd.room === 'new' ? null : structuredClone(r), link = [s.roomId, s.links];
     r.length = res.L.toFixed(2); r.width = res.W.toFixed(2); if (res.H > 1.8 && res.H < 5) r.height = res.H.toFixed(2);
-    if (irregular && fd.useArea) r.areaOverride = res.area.toFixed(1); else if (irregular || fd.clearArea) r.areaOverride = '';
+    if (irregular && fd.useArea) { r.areaOverride = res.area.toFixed(1); r.areaSrc = 'scan'; } else if (irregular || fd.clearArea) { r.areaOverride = ''; r.areaSrc = ''; }
     if (res.named) { if (res.doors) r.doors = String(res.doors); if (res.windows) r.windows = String(res.windows); }
     r.sizeOk = true; r.sizeSrc = 'scan';
     try { await db.put('rooms', r); } catch (e) { alert('Could not save the sizes: ' + (e?.message || e)); saving = false; f.querySelector('button[type=submit]').disabled = false; return; }
     s.roomId = r.id; s.links = [r.id]; await db.put('scans', s).catch(() => {});
-    m.close(); toast(`Sizes added to ${r.name}`); render();
+    m.close(); toast(`Sizes added to ${r.name}`, { label: 'Undo', ms: UNDO_MS, fn: async () => { if (was) { const { updatedAt, uploaded, ...rest } = was; await db.put('rooms', rest); } else await db.del('rooms', r.id); [s.roomId, s.links] = link; await db.put('scans', s).catch(() => {}); render(); } }); render();
   };
 }
 
