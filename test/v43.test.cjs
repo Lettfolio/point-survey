@@ -151,7 +151,7 @@ let b;
     await A.pg.click('#shareb'); await A.pg.waitForTimeout(500);
     ok('9 afterwards it says so, and stays', /Backed up\. 1 property/.test(await A.text('#bkok')) && await A.pg.locator('#bkdue').count() === 0);
     ok('9 with the date', /Last backed up .*20\d\d/.test(await A.text('#bklast')), await A.text('#bklast'));
-    await A.go('settings'); ok('9 the date is there next time', /Last backed up .*20\d\d/.test(await A.text('#bklast')) && await A.pg.evaluate(() => scrollY) === 0);
+    await A.go('settings'); await A.pg.waitForSelector('#bklast'); ok('9 the date is there next time', /Last backed up .*20\d\d/.test(await A.text('#bklast')) && await A.pg.evaluate(() => scrollY) === 0);
     // 10. the wrong file to restore, and deleted properties
     for (const [n, buf] of [['photo.jpg', PX], ['other.json', Buffer.from('{"a":1}')], ['null.json', Buffer.from('null')]]) { A.dlg.length = 0; const fc = A.pg.waitForEvent('filechooser'); await A.pg.click('#imp'); await (await fc).setFiles({ name: n, mimeType: 'application/json', buffer: buf }); await A.pg.waitForTimeout(400);
       ok(`10 restoring ${n}: told plainly it isn't a backup`, A.dlg.length === 1 && /isn't a Point Survey backup, so nothing has been changed/.test(A.dlg[0]) && !/JSON|token/.test(A.dlg[0]), A.dlg); }
