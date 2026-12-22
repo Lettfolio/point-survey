@@ -8,7 +8,7 @@ const SYNCED_SETTINGS = new Set(['rates', 'prefs']);
 let dbp;
 function open() {
   if (dbp) return dbp;
-  dbp = new Promise((res, rej) => {
+  const mine = dbp = new Promise((res, rej) => {
     const r = indexedDB.open(DB_NAME, DB_VER);
     r.onupgradeneeded = () => {
       const db = r.result;
@@ -24,8 +24,10 @@ function open() {
     };
     r.onsuccess = () => {
       const db = r.result;
+      const drop = () => { if (dbp === mine) dbp = null; }; // the next read or write opens a fresh connection
       // another tab/app version wants to upgrade: let it
-      db.onversionchange = () => { db.close(); dbp = null; };
+      db.onversionchange = () => { db.close(); drop(); };
+      db.onclose = drop; // the phone dropped the connection (iOS can, while the app is in the background)
       res(db);
     };
     r.onerror = () => { dbp = null; rej(r.error); };
@@ -33,18 +35,31 @@ function open() {
   });
   return dbp;
 }
-function tx(stores, mode, fn) {
-  return open().then(db => new Promise((res, rej) => {
+// A connection the phone has dropped. Nothing in that transaction was saved, so it can safely run again.
+const connLost = e => e?.name === 'InvalidStateError' || /connection.*(lost|clos)/i.test(e?.message || '');
+async function tx(stores, mode, fn, retried) {
+  const conn = open();
+  try { return await run(await conn, stores, mode, fn); }
+  catch (e) {
+    if (dbp === conn && (connLost(e) || e?.name === 'VersionError')) { dbp = null; conn.then(d => d.close(), () => {}); }
+    if (!retried && connLost(e)) return tx(stores, mode, fn, true);
+    // a failed write is tagged so the app can say "Not saved" instead of failing silently
+    const err = e || new Error('The save was cancelled');
+    if (mode === 'readwrite') try { err.psSave = true; } catch { /* frozen error */ }
+    throw err;
+  }
+}
+function run(db, stores, mode, fn) {
+  return new Promise((res, rej) => {
     const t = db.transaction(stores, mode);
     let out, failed;
-    // a failed write is tagged so the app can say "Not saved" instead of failing silently
-    const fail = e => { if (failed) return; failed = true; e = e || new Error('The save was cancelled'); if (mode === 'readwrite') try { e.psSave = true; } catch { /* frozen error */ } rej(e); };
+    const fail = e => { if (failed) return; failed = true; rej(e); };
     const stop = e => { try { t.abort(); } catch { /* already finished */ } fail(e); };
     try { Promise.resolve(fn(t)).then(v => { out = v; }, stop); } catch (e) { stop(e); }
     t.oncomplete = () => { if (!failed) res(out); };
     t.onerror = e => fail(e?.target?.error || t.error); // the failing request's error: t.error is only set once the transaction aborts
     t.onabort = () => fail(t.error);
-  }));
+  });
 }
 const req = r => new Promise((res, rej) => { r.onsuccess = () => res(r.result); r.onerror = () => rej(r.error); });
 const queued = (s, id) => SYNCED.has(s) || (s === 'settings' && SYNCED_SETTINGS.has(id));
@@ -72,32 +87,69 @@ function clean(o, k) {
   if (o && typeof o === 'object' && !(o instanceof Blob)) { for (const kk of Object.keys(o)) o[kk] = clean(o[kk], kk); }
   return o;
 }
+// A record from a backup or the cloud: tidy it, or refuse it if its id isn't safe
+function tidy(s, obj) {
+  badId = false; clean(obj); if (badId) { console.warn('Skipped a record with an invalid id', s); return false; }
+  if (s !== 'settings' && typeof obj.created !== 'string') obj.created = typeof obj.updatedAt === 'string' && !Number.isNaN(Date.parse(obj.updatedAt)) ? obj.updatedAt : nowIso(); // lists sort by it
+  return true;
+}
+// Inside a transaction: save or delete one record and put it in the upload queue
+const putIn = (t, s, obj, at) => { t.objectStore(s).put(obj); if (at) t.objectStore('outbox').put({ key: s + ':' + obj.id, store: s, id: obj.id, deleted: false, at }); };
+async function delIn(t, s, id, q, at, more) {
+  // the last copy goes up with the delete, so anything deleted by mistake can still be recovered from the cloud
+  const cur = q ? await req(t.objectStore(s).get(id)) : null;
+  t.objectStore(s).delete(id);
+  if (q) { const { blob, thumb, uploaded, ...last } = cur || {}; t.objectStore('outbox').put({ key: s + ':' + id, store: s, id, deleted: true, at, last: cur ? last : null, ...more }); }
+}
 export const db = {
   get: (s, id) => tx([s], 'readonly', t => req(t.objectStore(s).get(id))),
   all: (s) => tx([s], 'readonly', t => req(t.objectStore(s).getAll())),
   byProp: (s, pid) => tx([s], 'readonly', t => req(t.objectStore(s).index('propertyId').getAll(pid))),
   count: (s, pid) => tx([s], 'readonly', t => req(pid ? t.objectStore(s).index('propertyId').count(pid) : t.objectStore(s).count())),
-  // opts.sync = true when the change came from the cloud (don't queue it again)
+  // opts.sync = true when the change came from the cloud (don't queue it again); keepStamp = it keeps its own edit time;
+  // restore = from a backup that replaces what's here, so it counts as an edit made now
   put: async (s, obj, opts = {}) => {
-    if (opts.sync || opts.keepStamp) { badId = false; clean(obj); if (badId) { console.warn('Skipped a record with an invalid id', s); return; } }
-    if ((opts.sync || opts.keepStamp) && s !== 'settings' && typeof obj.created !== 'string') obj.created = typeof obj.updatedAt === 'string' && !Number.isNaN(Date.parse(obj.updatedAt)) ? obj.updatedAt : nowIso(); // lists sort by it
-    const q = !opts.sync && queued(s, obj.id);
-    if (q && !(opts.keepStamp && obj.updatedAt)) obj.updatedAt = nowIso();
-    await tx(q ? [s, 'outbox'] : [s], 'readwrite', t => {
-      t.objectStore(s).put(obj);
-      if (q) t.objectStore('outbox').put({ key: s + ':' + obj.id, store: s, id: obj.id, deleted: false, at: obj.updatedAt });
+    if ((opts.sync || opts.keepStamp || opts.restore) && !tidy(s, obj)) return;
+    const mine = queued(s, obj.id), q = !opts.sync && mine, now = nowIso();
+    if (q && !(opts.keepStamp && obj.updatedAt)) obj.updatedAt = now;
+    const done = await tx(mine ? [s, 'outbox'] : [s], 'readwrite', async t => {
+      if (mine && opts.sync && await req(t.objectStore('outbox').get(s + ':' + obj.id))) return false; // edited here a moment ago: never write over that
+      putIn(t, s, obj, q && now); return true; // queued with the time it was put back, so an older delete can't win over it
     });
     if (q) onChange();
+    return done;
+  },
+  // read, change and save in one step, so nothing can land in between. fn gets the stored copy and returns the new one
+  // (nothing = leave it alone). opts.outside = it holds data from the cloud
+  update: async (s, id, fn, opts = {}) => {
+    const q = queued(s, id), now = nowIso();
+    const out = await tx(q ? [s, 'outbox'] : [s], 'readwrite', async t => { const obj = fn(await req(t.objectStore(s).get(id))); if (!obj || opts.outside && !tidy(s, obj)) return; if (q) obj.updatedAt = now; putIn(t, s, obj, q && now); return obj; });
+    if (q) onChange();
+    return out;
   },
   del: async (s, id, opts = {}) => {
     const q = !opts.sync && queued(s, id);
-    await tx(q ? [s, 'outbox'] : [s], 'readwrite', async t => {
-      // the last copy goes up with the delete, so anything deleted by mistake can still be recovered from the cloud
-      const cur = q ? await req(t.objectStore(s).get(id)) : null;
-      t.objectStore(s).delete(id);
-      if (q) { const { blob, thumb, uploaded, ...last } = cur || {}; t.objectStore('outbox').put({ key: s + ':' + id, store: s, id, deleted: true, at: nowIso(), last: cur ? last : null }); }
-    });
+    await tx(q ? [s, 'outbox'] : [s], 'readwrite', t => delIn(t, s, id, q, nowIso(), opts.with ? { with: opts.with } : {}));
     if (q) onChange();
+  },
+  // several saves and deletes that belong together: either all of them happen or none do. Lists of [store, record] and
+  // [store, id]; [store, record, fn] changes the stored copy of that record instead (fn returning nothing leaves it alone)
+  batch: async (puts, dels = []) => {
+    const now = nowIso();
+    await tx([...new Set([...puts, ...dels].map(x => x[0])), 'outbox'], 'readwrite', async t => {
+      for (const [s, rec, fn] of puts) { const obj = fn ? fn(await req(t.objectStore(s).get(rec.id))) : rec; if (!obj) continue; const q = queued(s, obj.id); if (q) obj.updatedAt = now; putIn(t, s, obj, q && now); }
+      for (const [s, id] of dels) await delIn(t, s, id, queued(s, id), now);
+    });
+    onChange();
+  },
+  // a property and everything in it. The parts are marked as going with it, so if it comes back they do too
+  delProp: async pid => {
+    const parts = STORES.filter(s => s !== 'properties' && s !== 'settings'), now = nowIso();
+    await tx([...parts, 'properties', 'outbox'], 'readwrite', async t => {
+      for (const s of parts) for (const id of await req(t.objectStore(s).index('propertyId').getAllKeys(pid))) await delIn(t, s, id, queued(s, id), now, { with: pid });
+      await delIn(t, 'properties', pid, true, now);
+    });
+    onChange();
   },
   // change a few fields without stamping or queueing (re-reads inside the transaction so concurrent edits survive)
   patch: (s, id, fields) => tx([s], 'readwrite', async t => { const os = t.objectStore(s); const cur = await req(os.get(id)); if (cur) os.put({ ...cur, ...fields }); }),
@@ -109,9 +161,22 @@ export const db = {
     const os = t.objectStore('outbox'); const cur = await req(os.get(key));
     if (cur && cur.at === at) os.delete(key); // only if not changed again meanwhile
   }),
-  base: (key) => tx(['syncbase'], 'readonly', t => req(t.objectStore('syncbase').get(key))).then(x => x?.data),
-  setBase: (key, data) => tx(['syncbase'], 'readwrite', t => req(t.objectStore('syncbase').put({ key, data: JSON.parse(JSON.stringify(data)) }))),
+  // { data, at }: the last copy agreed with the cloud and the cloud's own time for it (its version). data is null once deleted there
+  base: (key) => tx(['syncbase'], 'readonly', t => req(t.objectStore('syncbase').get(key))),
+  setBase: (key, data, at) => tx(['syncbase'], 'readwrite', t => req(t.objectStore('syncbase').put({ key, at, data: data ? JSON.parse(JSON.stringify(data)) : null }))),
   dropBase: (key) => tx(['syncbase'], 'readwrite', t => req(t.objectStore('syncbase').delete(key))),
   queue: (s, id) => tx(['outbox'], 'readwrite', t => req(t.objectStore('outbox').put({ key: s + ':' + id, store: s, id, deleted: false, at: nowIso() }))),
+  // Forget the last account's cloud but keep the data: as far as the next account goes, nothing here has been uploaded
+  unlink: () => tx(['settings', 'photos', 'voice', 'outbox', 'syncbase'], 'readwrite', async t => {
+    for (const s of ['outbox', 'syncbase']) t.objectStore(s).clear();
+    for (const id of await req(t.objectStore('settings').getAllKeys())) if (/^(seeded|syncCursor):|^(fileTrash|fileRetry|lastSync)$/.test(id)) t.objectStore('settings').delete(id);
+    for (const s of ['photos', 'voice']) { const os = t.objectStore(s); for (const id of await req(os.getAllKeys())) { const { uploaded, ...x } = await req(os.get(id)); if (uploaded) os.put(x); } }
+  }),
+  // empty this phone (someone else is signing in). Only markers about the app itself stay
+  wipe: () => tx([...STORES, 'outbox', 'syncbase'], 'readwrite', async t => {
+    const keep = (await req(t.objectStore('settings').getAll())).filter(x => /^resync:|^clockSkew$/.test(x.id));
+    for (const s of [...STORES, 'outbox', 'syncbase']) t.objectStore(s).clear();
+    for (const x of keep) t.objectStore('settings').put(x);
+  }),
 };
 export const uid = () => Date.now().toString(36) + Math.random().toString(36).slice(2, 8);

@@ -68,7 +68,7 @@ const ICONS = {
 const ic = (name, cls = '') => `<svg class="ic ${cls}" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${ICONS[name] || ''}</svg>`;
 
 const $app = document.getElementById('app');
-const APP_VERSION = '36'; // fallback only: the version shown comes from sw.js (VERSION), the one place to bump
+const APP_VERSION = '37'; // fallback only: the version shown comes from sw.js (VERSION), the one place to bump
 // Ask the running service worker for its VERSION ('ps-v19' -> '19'); falls back when there is none
 function swVersion() {
   const c = navigator.serviceWorker?.controller; if (!c) return Promise.resolve(APP_VERSION);
@@ -186,13 +186,16 @@ function toast(msg, action) {
 }
 // A save that fails (phone storage full, database error) gets a red bar that stays until closed,
 // so typed figures never vanish without a word. Toasts hide themselves, so they aren't used for this.
+let saveFailed = false; // a change didn't save, and the bar saying so hasn't been closed
 function saveErr(e) {
-  console.error(e);
-  const why = e?.name === 'QuotaExceededError' ? 'the phone is out of storage. Back up, then delete an old property or some photos' : (e?.message || e?.name || 'unknown error');
+  console.error(e); saveFailed = true;
+  const old = e?.name === 'VersionError'; // a newer copy of the app has updated the database under this one
+  const why = old ? 'the app has updated in another window. Reload to finish the update' : e?.name === 'QuotaExceededError' ? 'the phone is out of storage. Back up, then delete an old property or some photos' : (e?.message || e?.name || 'unknown error');
   let bar = document.getElementById('saveerr');
   if (!bar) { bar = document.createElement('div'); bar.id = 'saveerr'; bar.className = 'saveerr'; bar.setAttribute('role', 'alert'); document.body.appendChild(bar); }
-  bar.innerHTML = `<span><b>Not saved:</b> ${esc(why)}. Your last change may be missing, so check it.</span><button aria-label="Close">${ic('x')}</button>`;
-  bar.querySelector('button').onclick = () => bar.remove();
+  bar.innerHTML = `<span><b>Not saved:</b> ${esc(why)}. Your last change may be missing, so check it.</span>${old ? '<button class="sereload">Reload</button>' : ''}<button aria-label="Close">${ic('x')}</button>`;
+  bar.querySelector('button:last-child').onclick = () => { saveFailed = false; bar.remove(); };
+  const rl = bar.querySelector('.sereload'); if (rl) rl.onclick = () => location.reload();
 }
 addEventListener('unhandledrejection', e => { if (e.reason?.psSave) { e.preventDefault(); saveErr(e.reason); } });
 // delete with an Undo button instead of a confirm box
@@ -338,7 +341,8 @@ async function loadProp(pid) {
   rooms.sort((a, b) => (a.order ?? 0) - (b.order ?? 0));
   photos.sort((a, b) => (a.created || '').localeCompare(b.created || ''));
   works.sort((a, b) => (a.created || a.id).localeCompare(b.created || b.id));
-  return { p, rooms, photos, utils, works, base: structuredClone(p) }; // base: the copy this screen started from
+  track(p, ...rooms, ...photos, ...utils, ...works);
+  return { p, rooms, photos, utils, works };
 }
 function workQty(w, room) {
   if (w.qtyMode !== 'auto' || !room) return num(w.qty);
@@ -365,18 +369,53 @@ function missingPrompts(room, photos, stage = 'viewing') {
   return (ROOM_TYPES[room.type]?.prompts || []).filter(pr => !have.has(pr));
 }
 
-// Save only some fields of a property, re-reading it first so changes from another tab or device aren't overwritten.
-// Save some fields of the property. The screen's copy can be stale (a sync or a server-side fix may have
-// landed since it opened), so each field is merged against the copy the screen started from: only what was
-// edited here is written, and changes that arrived meanwhile are kept.
-async function saveProp(P, keys) {
-  const cur = (await db.get('properties', P.p.id)) || P.p;
-  for (const k of keys) {
-    const b = P.base && k in P.base ? { v: P.base[k] } : P.base ? {} : null;
-    const m = merge3(b, P.p[k] === undefined ? {} : { v: P.p[k] }, cur[k] === undefined ? {} : { v: cur[k] }, true);
-    if ('v' in m) cur[k] = m.v; else delete cur[k];
-  }
-  await db.put('properties', cur); P.p = cur; P.base = structuredClone(cur);
+// Saving a record from a screen. The screen's copy can be stale (a sync may have landed since it opened), so what goes in is
+// the stored record with only the changes made here merged into it. started: each on-screen record's copy as last saved.
+const started = new WeakMap(), FILE_KEYS = ['blob', 'thumb', 'uploaded', 'updatedAt'];
+const plain = x => { const { blob, thumb, uploaded, updatedAt, ...rest } = x; return structuredClone(rest); };
+const track = (...recs) => recs.forEach(x => x && started.set(x, plain(x)));
+// bring an object in step with a newer copy but keep the same objects inside it, as the screen's buttons and fields hold on to them
+function adopt(o, v) {
+  const both = (a, b) => a && b && typeof a === 'object' && typeof b === 'object' && Array.isArray(a) === Array.isArray(b);
+  if (Array.isArray(o)) { const old = new Map(o.map(x => [x?.id, x])); o.splice(0, o.length, ...v.map(x => x?.id != null && both(old.get(x.id), x) ? adopt(old.get(x.id), x) : x)); return o; }
+  for (const k of Object.keys(o)) if (!(k in v) && !FILE_KEYS.includes(k)) delete o[k];
+  for (const k of Object.keys(v)) o[k] = both(o[k], v[k]) ? adopt(o[k], v[k]) : v[k];
+  return o;
+}
+// keys: save only these fields (the property's, where a screen may hold others it hasn't meant to save)
+async function saveRec(store, rec, keys) {
+  const base = started.get(rec), mine = plain(rec);
+  let edited = mine;
+  if (keys && base) { edited = structuredClone(base); for (const k of keys) if (mine[k] === undefined) delete edited[k]; else edited[k] = mine[k]; }
+  started.set(rec, structuredClone(edited)); // so a second save started before this one ends counts only its own changes
+  let kept;
+  try {
+    kept = await db.update(store, rec.id, cur => {
+      if (!cur) return { ...rec, ...edited }; // new, or deleted elsewhere while this screen was open
+      return mergeInto(cur, base, edited);
+    });
+  } catch (e) { started.set(rec, base ? merge3(edited, started.get(rec), base, true) : undefined); throw e; } // still to be saved: the next save tries again
+  const now = plain(kept);
+  adopt(rec, structuredClone(merge3(edited, plain(rec), now, true))); // what arrived meanwhile, without touching anything typed since
+  started.set(rec, structuredClone(merge3(edited, started.get(rec), now, true)));
+}
+const saveProp = (P, keys) => saveRec('properties', P.p, keys);
+// the stored record with the changes from base to mine made to it; its files and flags are left as they are
+function mergeInto(cur, base, mine) { const out = merge3(base, mine, cur, true); for (const k of FILE_KEYS) if (k in cur) out[k] = cur[k]; else delete out[k]; return out; }
+// Undo a change to the property (was -> now), keeping anything else that has changed since
+const undoProp = async (was, now) => { await db.update('properties', was.id, cur => cur && mergeInto(cur, now, was)); render(); };
+// A form's fields that were changed since it was drawn or last saved. The others may be out of date, so they aren't written.
+const drawn = new WeakMap(), formVals = f => Object.fromEntries(new FormData(f));
+function typedIn(form, vals) {
+  const was = drawn.get(form) || {}, out = {};
+  for (const k of Object.keys(vals)) if (vals[k] !== was[k]) out[k] = vals[k];
+  drawn.set(form, formVals(form));
+  return out;
+}
+// after a save: show what arrived from another device in the fields that aren't being typed in
+function showSaved(form, rec) {
+  const was = drawn.get(form), now = formVals(form);
+  for (const el of form.elements) { const k = el.name, v = String(rec[k] ?? ''); if (!k || el === document.activeElement || now[k] !== was?.[k] || !(k in rec) || el.value === v) continue; el.value = v; was[k] = el.value; }
 }
 
 // ---------- motion (v27): pulse to confirm, expand in place, instant tap feedback ----------
@@ -502,7 +541,7 @@ async function route() {
       return await renderProp(P, parts[2] || 'overview');
     }
     renderHome();
-  } catch (e) { console.error(e); $app.innerHTML = `<div class="pad"><h2>This screen couldn't open</h2><p class="muted">Your data is safe. Go back and try again; if it keeps happening, send Claude a screenshot of the details.</p><a class="btn primary" href="#/">Home</a><details style="margin-top:16px"><summary>Details</summary><pre>${esc(e.stack || e)}</pre></details></div>`; }
+  } catch (e) { console.error(e); $app.innerHTML = `<div class="pad"><h2>This screen couldn't open</h2><p class="muted">${e?.name === 'VersionError' ? 'The app has updated in another window. Close this one and open the app again to finish the update.' : saveFailed ? 'Your last change was not saved, so make it again once the app opens. Everything saved before it is still on this phone.' : 'Your data is safe.'} Go back and try again; if it keeps happening, send Claude a screenshot of the details.</p><a class="btn primary" href="#/">Home</a><details style="margin-top:16px"><summary>Details</summary><pre>${esc(e.stack || e)}</pre></details></div>`; }
 }
 
 function topbar(title, back, right = '', sub = '') {
@@ -615,17 +654,18 @@ async function renderPropForm(p) {
     <button class="btn primary block big">${isNew ? 'Create property' : 'Save changes'}</button>
     ${isNew ? '' : `<button type="button" class="btn danger block" id="delp">${ic('trash-2')} Delete property and all its photos</button>`}
   </form></main>`;
-  document.getElementById('pf').onsubmit = async e => {
+  const pf = document.getElementById('pf'); if (!isNew) drawn.set(pf, formVals(pf));
+  pf.onsubmit = async e => {
     e.preventDefault();
-    const fd = Object.fromEntries(new FormData(e.target));
-    const fields = { ...fd, price: num(fd.price) || '', budget: num(fd.budget) || '', asking: num(fd.asking) || '' };
+    const was = drawn.get(pf), fd = formVals(pf), fields = isNew ? { ...fd } : typedIn(pf, fd); // editing: only what was changed here
+    for (const k of ['asking', 'price', 'budget']) if (k in fields) fields[k] = num(fields[k]) || '';
     delete fields.preset;
     for (const k of ['asking', 'price', 'budget']) if (fields[k] > 0 && fields[k] < 1000 && confirm(`${{ asking: 'Asking price', price: 'Price', budget: 'Budget' }[k]} ${gbp(fields[k])} looks low. Did you mean ${gbp(fields[k] * 1000)}?`)) fields[k] *= 1000;
     let rec;
     if (isNew) { rec = { ...fields, id: uid(), created: new Date().toISOString(), checks: {}, compliance: {}, ...(fields.status === 'accepted' ? { purchase: { ...buyOf({}), ms: { accepted: { date: today(), done: true } } } } : {}) }; await db.put('properties', rec); }
-    else { const cur = (await db.get('properties', p.id)) || p; rec = Object.assign(cur, fields);
-      if (fields.status === 'accepted' && !cur.purchase?.ms?.accepted?.date) { const b = buyOf(cur); rec.purchase = { ...b, ms: { ...b.ms, accepted: { date: today(), done: true } } }; } // the purchase clock starts today
-      await db.put('properties', rec); } // re-read so a sync mid-edit isn't overwritten
+    else { rec = Object.assign(p, fields); const keys = Object.keys(fields);
+      if (fields.status === 'accepted' && !p.purchase?.ms?.accepted?.date) { const b = buyOf(p); p.purchase = { ...b, ms: { ...b.ms, accepted: { date: today(), done: true } } }; keys.push('purchase'); } // the purchase clock starts today
+      try { await saveRec('properties', p, keys); } catch (e) { drawn.set(pf, was); throw e; } } // not saved: the same fields still count as changed when Save is tapped again
     if (isNew && fd.preset) {
       let i = 0;
       for (const [name, type, floor] of TERRACE_PRESET) await db.put('rooms', { id: uid(), propertyId: rec.id, name, type, floor, height: 2.4, order: i++ });
@@ -639,8 +679,7 @@ async function renderPropForm(p) {
     if (typed == null) return;
     if (typed.trim().toLowerCase() !== word.toLowerCase()) return toast('Not deleted: the word didn\'t match');
     clearCal();
-    for (const s of ['rooms', 'photos', 'utilities', 'works', 'snags', 'voice', 'receipts', 'scans']) { let xs = []; try { xs = await db.byProp(s, p.id); } catch {} for (const x of xs) await db.del(s, x.id); }
-    await db.del('properties', p.id); location.hash = '#/';
+    await db.delProp(p.id); location.hash = '#/';
   };
 }
 
@@ -893,26 +932,22 @@ async function renderRoom(P, rid) {
     document.getElementById('dimout').innerHTML = dd.has ? `<b>${f1(dd.floor)} m²</b> (${Math.round(dd.floor * 10.764)} ft²) · walls ${f1(dd.walls)} m² · ${dd.scanned && !dd.rawScan ? 'skirting' : 'perimeter'} ${f1(dd.perim)} m${dd.scanned ? ` <span class="tag ok">${ic('box')}${dd.rawScan ? 'Scanned shape' : 'Scanned: less doors and windows'}</span>` : ''} ${warn ? '<br>' + warn : ''}` : '<span class="muted">Enter length and width in metres (e.g. 3.65)</span>';
   };
   showDims();
-  form.oninput = showDims;
+  form.oninput = showDims; drawn.set(form, formVals(form));
   form.onchange = async e => {
     if (['length', 'width', 'areaOverride'].includes(e?.target?.name)) r.sizeOk = true; // floor size typed on site (height alone doesn't confirm the plan's length and width)
     const conv = [];
     for (const k of ['length', 'width', 'height']) { const el = form.querySelector(`[name=${k}]`); const m = el && imperialToM(el.value); if (m != null) { conv.push(`${el.value.trim()} = ${m.toFixed(2)} m`); el.value = m.toFixed(2); } }
     if (conv.length) showDims();
-    const ov = form.querySelector('[name=areaOverride]'), x = sizeEdited(r, Object.fromEntries(new FormData(form)));
-    if (ov.value !== x.areaOverride) { ov.value = x.areaOverride; showDims(); }
-    if (x.areaOverride !== String(r.areaOverride ?? '')) r.areaSrc = '';
-    Object.assign(r, x); await db.put('rooms', r);
+    const ov = form.querySelector('[name=areaOverride]'), x = sizeEdited(r, { ...r, ...typedIn(form, formVals(form)) });
+    const area = String(x.areaOverride ?? '');
+    if (ov.value !== area) { ov.value = area; drawn.set(form, formVals(form)); showDims(); }
+    if (area !== String(r.areaOverride ?? '')) x.areaSrc = '';
+    Object.assign(r, x); await saveRec('rooms', r); showSaved(form, r); if (form.isConnected) showDims();
     { const h = document.querySelector('.top h1'); if (h?.firstChild) h.firstChild.nodeValue = r.name; }
     const rwEl = document.getElementById('rworks'); if (rwEl) rwEl.innerHTML = worksList(rw, r, rates);
     toast(conv.length ? `Converted ${conv.join(', ')}` : 'Saved');
   };
-  document.getElementById('delroom').onclick = async () => {
-    if (!confirm(`Delete ${r.name}, its photos and works?`)) return;
-    for (const p of rp) await db.del('photos', p.id);
-    for (const w of rw) await db.del('works', w.id);
-    await db.del('rooms', r.id); location.hash = `#/p/${P.p.id}/rooms`;
-  };
+  document.getElementById('delroom').onclick = () => deleteRoom(P, r);
   document.querySelectorAll('.seg button').forEach(b => b.onclick = () => { routeState.stage = b.dataset.stage; render(); });
   mountVoice(P, document.getElementById('rvoice'), r.id);
   bindCond(P, $app, async () => { const y = scrollY; await render(); scrollTo(0, y); });
@@ -930,7 +965,7 @@ async function renderRoom(P, rid) {
     // photos from the library have no shot yet: offer to put them on the missing ones
     if (!prompt && !camera && missingPrompts(r, await db.byProp('photos', P.p.id), stage).length) {
       const fresh = (await db.byProp('photos', P.p.id)).filter(p => p.roomId === r.id && p.stage === stage && !p.prompt && p.created >= t0);
-      if (fresh.length) labelPhotos(P, r, stage, fresh);
+      if (fresh.length) { track(...fresh); labelPhotos(P, r, stage, fresh); }
     }
   };
   document.querySelectorAll('[data-prompt]').forEach(b => b.onclick = () => shoot(b.dataset.prompt, true, false, b.classList.contains('shoot') ? b : null));
@@ -942,8 +977,8 @@ async function renderRoom(P, rid) {
   bindWorks(P, rw, r, rates, () => document.getElementById('rworks'));
   const dampf = document.getElementById('dampf');
   if (dampf) {
-    dampf.onsubmit = async e => { e.preventDefault(); const fd = Object.fromEntries(new FormData(dampf)); r.damp = (r.damp || []).map(x => x.id ? x : { ...x, id: uid() }); r.damp.push({ id: uid(), wall: fd.wall, h: fd.h || '', v: fd.v, at: today() }); await db.put('rooms', r); render(); };
-    dampf.closest('details').querySelectorAll('[data-ddel]').forEach(b => b.onclick = async () => { r.damp.splice(+b.dataset.ddel, 1); await db.put('rooms', r); render(); });
+    dampf.onsubmit = async e => { e.preventDefault(); const fd = Object.fromEntries(new FormData(dampf)); r.damp = (r.damp || []).map(x => x.id ? x : { ...x, id: uid() }); r.damp.push({ id: uid(), wall: fd.wall, h: fd.h || '', v: fd.v, at: today() }); await saveRec('rooms', r); render(); };
+    dampf.closest('details').querySelectorAll('[data-ddel]').forEach(b => { const x = r.damp[+b.dataset.ddel]; b.onclick = async () => { r.damp = r.damp.filter(y => y !== x); await saveRec('rooms', r); render(); }; });
   }
   document.getElementById('qadd').onsubmit = async e => {
     e.preventDefault(); const fd = Object.fromEntries(new FormData(e.target));
@@ -964,6 +999,52 @@ async function renderRoom(P, rid) {
     <p><b>iPhone with LiDAR (Pro models):</b> open Apple's <b>Measure</b> app, point at one wall and drag to the other. It's accurate to a few cm in a clear room. Type the result in here.</p>
     <p><b>Polycam scan (iPhone Pro):</b> scan the room in Polycam's <b>Room</b> or <b>LiDAR</b> mode, export it as <b>GLB</b>, then tap <b>Sizes from Polycam</b> here. Length, width and height fill in for you.</p>
     <p><b>From a photo:</b> use <b>Measure from a photo</b> and tap the edges of a door (a standard UK internal door is 762 × 1981 mm). It's a rough check, ±10%, best for things on the same wall as the door.</p>`);
+}
+
+// Delete a room with its own photos and planned works. What also belongs to something else is kept under Whole house: photos of
+// receipts, snags, defects and utilities, voice notes, and works that are quoted, done, priced by a builder or tied to a receipt or defect.
+async function deleteRoom(P, r) {
+  const pid = P.p.id, here = x => x.roomId === r.id, many = (n, w) => `${n} ${w}${n === 1 ? '' : 's'}`;
+  const [p, photos, works, receipts, snags, voice] = await Promise.all([db.get('properties', pid), ...['photos', 'works', 'receipts', 'snags', 'voice'].map(s => db.byProp(s, pid))]);
+  const defects = p.defects || [], builders = p.builders || [], linked = new Set([...receipts, ...snags, ...defects].map(x => x.photoId).filter(Boolean));
+  const keepPh = x => x.stage === 'receipt' || x.snagId || x.defectId || x.utilityId || linked.has(x.id);
+  const keepW = w => ['quoted', 'done'].includes(w.status) || builders.some(b => lineUsed(b.lines?.[w.id]) || num(b.quote?.[r.id]) > 0) || receipts.some(x => x.workId === w.id) || defects.some(d => d.id === w.defectId || d.workId === w.id || (d.workIds || []).includes(w.id));
+  const ph = photos.filter(here), ws = works.filter(here), gonePh = ph.filter(x => !keepPh(x)), goneW = ws.filter(w => !keepW(w)), keptW = ws.filter(keepW), keptPh = ph.filter(keepPh), notes = voice.filter(here);
+  const goes = [gonePh.length && many(gonePh.length, 'photo'), goneW.length && many(goneW.length, 'planned works item')].filter(Boolean).join(' and ');
+  const stays = [keptW.length && `${many(keptW.length, 'works item')} (quoted, done, priced, or for a receipt or defect)`, keptPh.length && `${many(keptPh.length, 'photo')} of receipts, snags, defects or utilities`, notes.length && many(notes.length, 'voice note')].filter(Boolean);
+  if (!confirm(`Delete ${r.name}${goes ? ` with its ${goes}` : ''}?${stays.length ? `\n\nKept under Whole house: ${stays.join('; ')}.` : ''}`)) return;
+  // Safari can lose a Blob read from IndexedDB once its record is deleted: copy the files into memory first
+  for (const x of gonePh) for (const k of ['blob', 'thumb']) if (x[k] instanceof Blob) { try { x[k] = new Blob([await x[k].arrayBuffer()], { type: x[k].type }); } catch {} }
+  const moved = [...[['photos', keptPh], ['receipts', receipts.filter(here)], ['snags', snags.filter(here)], ['voice', notes]].flatMap(([s, l]) => l.map(x => [s, x, { ...x, roomId: null }])),
+    ...keptW.map(w => ['works', w, { ...w, roomId: null, desc: `${w.desc} (${r.name})`, ...(w.qtyMode === 'auto' ? { qty: Math.round(workQty(w, r) * 100) / 100, qtyMode: 'manual' } : {}) }])]; // no room to measure it from now
+  const p2 = structuredClone(p);
+  for (const d of p2.defects || []) if (here(d)) d.roomId = null;
+  for (const b of p2.builders || []) roomPriceToHouse({ ...P, p, works }, b, r, keptW);
+  moved.push(['properties', p, p2]);
+  const { updatedAt, uploaded, ...room } = await db.get('rooms', r.id) || r;
+  await db.batch(moved.map(([s, was, now]) => [s, was, cur => cur && mergeInto(cur, was, now)]), [['rooms', r.id], ...gonePh.map(x => ['photos', x.id]), ...goneW.map(x => ['works', x.id])]);
+  scheduleSync(UNDO_MS + 3000); // hold the upload while Undo is on screen
+  addEventListener('hashchange', () => setTimeout(() => toast(`${r.name} deleted`, { label: 'Undo', ms: UNDO_MS, fn: async () => {
+    await db.batch([['rooms', room], ...gonePh.map(({ updatedAt, uploaded, ...x }) => ['photos', x]), ...goneW.map(x => ['works', { ...x }]), ...moved.map(([s, was, now]) => [s, was, cur => cur && mergeInto(cur, now, was)])]);
+    render();
+  } })), { once: true });
+  location.hash = `#/p/${pid}/rooms`;
+}
+// A builder's price for a room that is going, moved to Whole house so their total (and the contract sum) doesn't change.
+// b is changed in place; P holds the property as it was, kept the room's works that are moving.
+function roomPriceToHouse(P, b, r, kept) {
+  if (num(b.lump) || byTradeMode(b) || !kept.length) return;
+  const ls = lineSecs(P, b), house = num(b.quote?.house), room = builderSection(P, b, r.id, ls) / vatF(b);
+  if (!room) return;
+  if (ls.has(r.id)) { // priced line by line: the lines move with the works, unless Whole house has one price, which they then add to
+    if (ls.has('house') || !house) return;
+    for (const w of kept) delete b.lines[w.id];
+    b.quote.house = Math.round((house + room) * 100) / 100;
+  } else if (ls.has('house') && kept.length) { // one price for the room, but Whole house is line by line: share it out by our estimate
+    const est = kept.map(w => workQty(w, r) * num(w.rate)), all = est.reduce((t, x) => t + x, 0); let left = room;
+    kept.forEach((w, i) => { const v = i === kept.length - 1 ? left : Math.round((all ? room * est[i] / all : room / kept.length) * 100) / 100; left = Math.round((left - v) * 100) / 100; (b.lines ||= {})[w.id] = { p: v, s: 'inc' }; });
+  } else b.quote.house = house + room;
+  if (b.quote) delete b.quote[r.id];
 }
 
 // ---------- works ----------
@@ -998,12 +1079,12 @@ function bindWorks(P, ws, room, rates, container, roomOf) {
     if (f === 'qty') { w.qty = decNum(e.target.value); w.qtyMode = 'manual'; }
     else if (f === 'rate') w.rate = decNum(e.target.value);
     else w[f] = e.target.value;
-    await db.put('works', w);
+    await saveRec('works', w);
     if (f === 'desc' || f === 'spec' || f === 'trade') { toast('Saved'); pulse(row.querySelector('summary')); } else { pulseAfter(`[data-wid="${w.id}"] > summary`); render(); }
   };
   root.onclick = async e => {
     const sp = e.target.closest('[data-spec]');
-    if (sp) { const w = ws.find(x => x.id === sp.dataset.spec); if (w) { w.spec = SPEC_TEMPLATES[w.key]; await db.put('works', w); openW.add(w.id); toast('Standard spec added: edit it to suit'); render(); } return; }
+    if (sp) { const w = ws.find(x => x.id === sp.dataset.spec); if (w) { w.spec = SPEC_TEMPLATES[w.key]; await saveRec('works', w); openW.add(w.id); toast('Standard spec added: edit it to suit'); render(); } return; }
     const id = e.target.closest('[data-del]')?.dataset.del; if (!id) return;
     const w = ws.find(x => x.id === id); openW.delete(id);
     if (w) await delUndo('works', w, 'Item');
@@ -1089,7 +1170,7 @@ async function condWorks(P, r, el, rates) {
     }
     await addWork(P, x.key, r.id, rates, { condKey: el, ...(x.key === 'custom' ? { desc: x.desc, rate: x.rate, trade: x.trade, unit: 'item' } : {}), ...(x.qty ? { qty: x.qty } : {}) }); added++;
   }
-  await db.put('rooms', r);
+  await saveRec('rooms', r);
   return { added, removed };
 }
 function condHtml(r) {
@@ -1243,7 +1324,7 @@ function autoPlace(rooms) {
     if (r.px == null || r.py == null) {
       if (x + w > 9) { x = 0; y += rowH + 0.3; rowH = 0; }
       r.px = x; r.py = y; x += w + 0.3; rowH = Math.max(rowH, h);
-      db.put('rooms', r);
+      saveRec('rooms', r);
     } else { x = Math.max(x, r.px + w + 0.3); }
   }
 }
@@ -1317,7 +1398,7 @@ async function tabPlan(P, el) {
   bindViewer(P);
   scansHtml(P, floor).then(h => { const el = document.getElementById('scans'); if (el && el.isConnected) { el.innerHTML = h; bindScans(P, floor); } }).catch(() => {});
   const rot = document.getElementById('rot');
-  if (rot) rot.onclick = async () => { const r = rooms.find(x => x.id === sel); [r.length, r.width] = [r.width, r.length]; await db.put('rooms', r); render(); };
+  if (rot) rot.onclick = async () => { const r = rooms.find(x => x.id === sel); [r.length, r.width] = [r.width, r.length]; await saveRec('rooms', r); render(); };
   const svg = el.querySelector('svg.plan'); if (!svg) return;
   let drag = null;
   const pt = e => { const p = svg.createSVGPoint(); p.x = e.clientX; p.y = e.clientY; return p.matrixTransform(svg.getScreenCTM().inverse()); };
@@ -1335,7 +1416,7 @@ async function tabPlan(P, el) {
   });
   svg.addEventListener('pointerup', async () => {
     if (!drag) return; const d = drag; drag = null;
-    if (d.moved) { await db.put('rooms', d.r); }
+    if (d.moved) { await saveRec('rooms', d.r); }
     else { routeState.selRoom = routeState.selRoom === d.r.id ? null : d.r.id; render(); }
   });
 }
@@ -1369,7 +1450,7 @@ async function tabUtilities(P, el) {
     const u = byType[key] || (byType[key] = { id: P.p.id + ':' + key, propertyId: P.p.id, type: key });
     u[e.target.dataset.f] = e.target.value;
     if (e.target.dataset.f === 'reading' && !u.readingDate) { u.readingDate = today(); card.querySelector('[data-f="readingDate"]').value = u.readingDate; }
-    await db.put('utilities', u); card.classList.toggle('done', !!u.location); toast('Saved');
+    await saveRec('utilities', u); card.classList.toggle('done', !!u.location); toast('Saved');
   };
   el.querySelectorAll('[data-madd]').forEach(b => b.onclick = async () => {
     const key = b.dataset.madd, card = b.closest('[data-ut]'), v = card.querySelector('.mval').value.trim(); if (!v) { toast('Enter the reading'); return; }
@@ -1377,13 +1458,13 @@ async function tabUtilities(P, el) {
     const x = { label: card.querySelector('.mlabel').value, reading: v, date: card.querySelector('.mdate').value || today() };
     u.readings = (u.readings || []).map(y => y.id ? y : { ...y, id: uid() }); u.readings.push({ id: uid(), ...x }); u.readings.sort((a, b) => a.date.localeCompare(b.date));
     const last = u.readings[u.readings.length - 1]; u.reading = last.reading; u.readingDate = last.date; // the latest reading is the one reports show
-    openU.add(key); await db.put('utilities', u); render();
+    openU.add(key); await saveRec('utilities', u); render();
   });
-  el.querySelectorAll('[data-mdel]').forEach(b => b.onclick = async () => {
-    const key = b.closest('[data-ut]').dataset.ut, u = byType[key]; u.readings.splice(+b.dataset.mdel, 1); openU.add(key);
+  el.querySelectorAll('[data-mdel]').forEach(b => { const key = b.closest('[data-ut]').dataset.ut, u = byType[key], x = u.readings[+b.dataset.mdel]; b.onclick = async () => {
+    u.readings = u.readings.filter(y => y !== x); openU.add(key);
     const last = u.readings[u.readings.length - 1]; u.reading = last ? last.reading : ''; u.readingDate = last ? last.date : ''; // reports show the latest one left
-    await db.put('utilities', u); render();
-  });
+    await saveRec('utilities', u); render();
+  }; });
   el.querySelectorAll('[data-shoot]').forEach(b => b.onclick = async () => {
     const f = await pickPhotos(); if (!f.length) return;
     const key = b.dataset.shoot, u = byType[key];
@@ -1444,7 +1525,7 @@ async function tabChecks(P, el) {
     }
     const b = e.target.closest('.tri button'); if (!b) return;
     chkKeep.add(b.closest('[data-k]')?.dataset.k); // keep the row on screen while filtered, so a note can be added
-    const checks = P.p.checks || (P.p.checks = {}); // P.p is replaced on each save, so look the objects up afresh
+    const checks = P.p.checks || (P.p.checks = {}); // (an Undo or a sync can replace it)
     const k = b.closest('[data-k]').dataset.k; const c = checks[k] || (checks[k] = {});
     const was = c.s; c.s = c.s === b.dataset.s ? '' : b.dataset.s; await saveProp(P, ['checks']);
     // an issue puts its usual fix straight into the works (and the estimate); clearing it takes off what it added and nobody has quoted or done
@@ -1527,7 +1608,7 @@ function labelPhotos(P, r, stage, photos) {
   m.querySelector('#labskip').onclick = () => m.close();
   m.querySelector('#labsave').onclick = async () => {
     let n = 0;
-    for (const x of sels) { if (!x.value) continue; const p = photos.find(q => q.id === x.dataset.lp); p.prompt = x.value; await db.put('photos', p); pulseAfter(`img[data-view="${p.id}"]`); n++; }
+    for (const x of sels) { if (!x.value) continue; const p = photos.find(q => q.id === x.dataset.lp); p.prompt = x.value; await saveRec('photos', p); pulseAfter(`img[data-view="${p.id}"]`); n++; }
     m.close(); if (n) { toast(`${n} photo${n > 1 ? 's' : ''} labelled`); render(); }
   };
   return m;
@@ -1565,7 +1646,7 @@ function bindPhotoDrag(P, r) {
       img.dataset.dragged = '1'; setTimeout(() => delete img.dataset.dragged, 400); // the release isn't a tap that opens the viewer
       if (!target) return;
       const p = P.photos.find(x => x.id === img.dataset.drag); if (!p) return;
-      p.prompt = target; await db.put('photos', p); pulseAfter(`img[data-view="${p.id}"]`); toast(`Labelled: ${target}`); render();
+      p.prompt = target; await saveRec('photos', p); pulseAfter(`img[data-view="${p.id}"]`); toast(`Labelled: ${target}`); render();
     });
     img.addEventListener('pointercancel', clear);
     img.addEventListener('touchmove', e => { if (ghost) e.preventDefault(); }, { passive: false }); // once dragging, the page mustn't scroll instead
@@ -1602,9 +1683,9 @@ function openViewer(P, p, fromEl, dir = 0) {
       if (out) await reviewPlan(P, out);
     };
     let changed = false;
-    m.querySelector('#cap').onchange = async e => { p.caption = e.target.value; await db.put('photos', p); };
-    m.querySelector('#stg').onchange = async e => { p.stage = e.target.value; changed = true; await db.put('photos', p); };
-    const sh = m.querySelector('#shotp'); if (sh) sh.onchange = async e => { p.prompt = e.target.value; changed = true; await db.put('photos', p); pulseAfter(`img[data-view="${p.id}"]`); toast(p.prompt ? `Labelled: ${p.prompt}` : 'Now an extra photo'); };
+    m.querySelector('#cap').onchange = async e => { p.caption = e.target.value; await saveRec('photos', p); };
+    m.querySelector('#stg').onchange = async e => { p.stage = e.target.value; changed = true; await saveRec('photos', p); };
+    const sh = m.querySelector('#shotp'); if (sh) sh.onchange = async e => { p.prompt = e.target.value; changed = true; await saveRec('photos', p); pulseAfter(`img[data-view="${p.id}"]`); toast(p.prompt ? `Labelled: ${p.prompt}` : 'Now an extra photo'); };
     m.querySelector('#pdel').onclick = async () => { m.remove(); await delUndo('photos', p, 'Photo'); };
     m.querySelector('#share').onclick = async () => {
       const file = new File([p.blob], `photo-${p.id}.jpg`, { type: 'image/jpeg' });
@@ -2015,7 +2096,7 @@ async function renderRefi(P, prefs) {
   ${pairs || '<p class="small">No After photos yet.</p>'}
   ${missingAfter.length ? `<p class="small noprint bad">No After photo yet for: ${esc(missingAfter.map(r => r.name).join(', '))}. Take them before the valuation.</p>` : ''}
   ${R.length || pays.length ? `<h2 class="pbb">Appendix: payments and receipts</h2><table class="wt"><thead><tr><th>Date</th><th>Paid to</th><th>For</th><th class="n">£</th></tr></thead><tbody>
-    ${[...pays.map(x => ({ ...x, who: B.find(b => b.id === x.builderId)?.name || 'Builder' })), ...works.map(x => ({ ...x, who: x.supplier }))].sort((a, b) => (a.date || '').localeCompare(b.date || '')).map(x => `<tr><td>${dmy(x.date)}</td><td>${esc(x.who || '')}</td><td>${esc(x.desc || '')}</td><td class="n">${gbp(num(x.amount))}</td></tr>`).join('')}</tbody></table>
+    ${[...pays.map(x => ({ ...x, who: paidTo(B, x) || 'Builder' })), ...works.map(x => ({ ...x, who: x.supplier }))].sort((a, b) => (a.date || '').localeCompare(b.date || '')).map(x => `<tr><td>${dmy(x.date)}</td><td>${esc(x.who || '')}</td><td>${esc(x.desc || '')}</td><td class="n">${gbp(num(x.amount))}</td></tr>`).join('')}</tbody></table>
     <div class="pgrid">${works.filter(x => x.photoId).map(x => P.photos.find(p => p.id === x.photoId)).filter(Boolean).map(photoFig).join('')}</div>` : ''}`;
   $app.innerHTML = `<div class="noprint printbar"><a class="btn small" href="#/p/${P.p.id}/report">${ic('chevron-left', 's')} Back</a><button class="btn primary small" id="doprint">${ic('download', 's')} Save PDF</button></div>
   <article class="print">
@@ -2186,15 +2267,15 @@ async function renderSettings() {
         const mode = await new Promise(res => {
           const m = modal(`<h3>Restore from backup</h3><p>Backup from ${esc(dmy(data.exported) || 'an earlier date')}.</p>
             <button class="btn primary block" id="rsmiss">Add only what's missing</button><p class="hint">Brings back deleted rooms, photos, works and so on. Nothing on this phone is changed.</p>
-            <button class="btn block" id="rsall">Replace with the backup</button><p class="hint">Every item in the backup overwrites the same item on this phone${syncState.user ? ' and in the cloud' : ''}, undoing later edits to it.</p>`);
-          m.querySelector('#rsmiss').onclick = () => { res('missing'); m.close(); }; m.querySelector('#rsall').onclick = () => { res(confirm('Replace items with the backup copies? Later edits to them are lost.') ? 'all' : null); m.close(); };
+            <button class="btn block" id="rsall">Replace with the backup</button><p class="hint">Every item in the backup overwrites the same item on this phone, undoing later edits to it. ${syncState.user ? 'It counts as the newest version, so your other devices change to it too when they next sync.' : ''}</p>`);
+          m.querySelector('#rsmiss').onclick = () => { res('missing'); m.close(); }; m.querySelector('#rsall').onclick = () => { res(confirm(`Replace items with the backup copies? Later edits to them are lost${syncState.user ? ', here and on your other devices' : ''}.`) ? 'all' : null); m.close(); };
           m.addEventListener('close', () => res(null));
         });
         if (!mode) return;
-        let n = 0; const want = async (s, x) => mode === 'all' || !(await db.get(s, x.id));
-        for (const s of ['properties', 'rooms', 'utilities', 'works', 'snags', 'receipts', 'settings']) for (const x of data[s] || []) if ((s !== 'settings' || ['rates', 'prefs'].includes(x.id)) && await want(s, x)) { await db.put(s, x, { keepStamp: true }); n++; }
-        for (const p of data.photos || []) if (p.blob && await want('photos', p)) { const { uploaded, ...rest } = p; await db.put('photos', { ...rest, blob: unb64(p.blob), thumb: p.thumb ? unb64(p.thumb) : null }, { keepStamp: true }); n++; }
-        for (const v of data.voice || []) if (v.blob && await want('voice', v)) { const { uploaded, ...rest } = v; await db.put('voice', { ...rest, blob: unb64(v.blob) }, { keepStamp: true }); n++; }
+        let n = 0; const how = mode === 'all' ? { restore: true } : { keepStamp: true }, want = async (s, x) => mode === 'all' || !(await db.get(s, x.id));
+        for (const s of ['properties', 'rooms', 'utilities', 'works', 'snags', 'receipts', 'settings']) for (const x of data[s] || []) if ((s !== 'settings' || ['rates', 'prefs'].includes(x.id)) && await want(s, x)) { await db.put(s, x, how); n++; }
+        for (const p of data.photos || []) if (p.blob && await want('photos', p)) { const { uploaded, ...rest } = p; await db.put('photos', { ...rest, blob: unb64(p.blob), thumb: p.thumb ? unb64(p.thumb) : null }, how); n++; }
+        for (const v of data.voice || []) if (v.blob && await want('voice', v)) { const { uploaded, ...rest } = v; await db.put('voice', { ...rest, blob: unb64(v.blob) }, how); n++; }
         toast(n ? `Restored ${n} item${n === 1 ? '' : 's'}` : 'Nothing was missing'); location.hash = '#/';
       } catch (e) { alert('Restore failed: ' + e.message); }
     };
@@ -2424,14 +2505,18 @@ async function renderSow(P, rates, prefs) {
 }
 
 // Save notes while typing (not only on blur), and flush when the app is hidden or the phone locks.
-const AUTOSAVE = '#rf input, #rf textarea, #qn, .util input:not([type=date]), .cnote';
+const AUTOSAVE = '#rf input, #rf textarea, #qn, .util input:not([type=date]), .cnote, #wnote, .witem [data-f=spec]';
 let saveTimer;
 document.addEventListener('input', e => {
   if (!e.target.matches?.(AUTOSAVE)) return;
   clearTimeout(saveTimer);
   const t = e.target; saveTimer = setTimeout(() => { if (t.isConnected) t.dispatchEvent(new Event('change', { bubbles: true })); }, 800);
 });
-const flush = () => { const a = document.activeElement; if (a?.matches?.(AUTOSAVE)) { clearTimeout(saveTimer); a.dispatchEvent(new Event('change', { bubbles: true })); } };
+// Every other field saves when you leave it, so on hiding, whatever is part-typed is saved as if you had
+let typing = null;
+document.addEventListener('input', e => { if (e.target.matches?.('input:not([type=checkbox]):not([type=radio]):not([type=range]):not([type=file]), textarea')) typing = e.target; }, true);
+document.addEventListener('change', e => { if (e.target === typing) typing = null; }, true);
+const flush = () => { const t = typing; if (t?.isConnected) { clearTimeout(saveTimer); t.dispatchEvent(new Event('change', { bubbles: true })); } };
 document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'hidden') flush(); });
 window.addEventListener('pagehide', flush);
 
@@ -2511,7 +2596,7 @@ function materialsHtml(P) {
 
 // ---------- snagging ----------
 async function tabSnags(P, el) {
-  const snags = (await db.byProp('snags', P.p.id)).sort((a, b) => a.created.localeCompare(b.created));
+  const snags = (await db.byProp('snags', P.p.id)).sort((a, b) => a.created.localeCompare(b.created)); track(...snags);
   const room = id => P.rooms.find(r => r.id === id)?.name || 'General';
   const group = st => snags.filter(s => (s.status || 'open') === st);
   const card = s => { const ph = P.photos.find(p => p.id === s.photoId);
@@ -2546,7 +2631,7 @@ async function tabSnags(P, el) {
     if (a === 'fixed') { s.status = 'fixed'; s.fixedAt = new Date().toISOString(); }
     if (a === 'sign') { s.status = 'signed'; s.signedAt = new Date().toISOString(); }
     if (a === 'reopen') { s.status = 'open'; }
-    await db.put('snags', s); render();
+    await saveRec('snags', s); render();
   });
   bindViewer(P);
 }
@@ -2853,6 +2938,8 @@ async function tabDefects(P, el) {
 }
 
 // ---------- builders: quotes and payments ----------
+// who a payment went to: a builder taken off the list keeps their name on what they were paid
+const paidTo = (B, x) => B.find(b => b.id === x.builderId)?.name || (x.builderName ? `${x.builderName} (removed)` : '');
 async function tabBuilders(P, el) {
   const prefs = await getPrefs();
   const roomById = Object.fromEntries(P.rooms.map(r => [r.id, r]));
@@ -2918,7 +3005,7 @@ async function tabBuilders(P, el) {
     <div class="stat"><span>${gbp(paid)}</span>paid (${Math.round(paidPct * 100)}%)</div>
     <div class="stat"><span>${gbp(contract - paid)}</span>remaining</div>
     <div class="stat ${paidPct > donePct + 0.1 ? 'bad' : 'good'}"><span>${Math.round(donePct * 100)}%</span>works marked done${paidPct > donePct + 0.1 ? '<br><small>paid ahead of work</small>' : ''}</div></div>${paidOther ? `<p class="hint">Also paid to other builders: ${gbp(paidOther)}. That isn't counted against ${esc(chosen.name)}'s contract.</p>` : ''}` : '<p class="muted">Choose a builder above to track payments against their price.</p>'}
-  ${pays.length ? `<div class="tablewrap"><table class="wt"><thead><tr><th>Date</th><th>For</th><th class="n">Amount</th><th></th></tr></thead><tbody>${pays.slice().sort((a, b) => a.date.localeCompare(b.date)).map(x => `<tr><td>${dmy(x.date)}</td><td>${esc(x.desc)}<br><small class="muted">${esc(B.find(b => b.id === x.builderId)?.name || '')}</small></td><td class="n">${gbp(x.amount)}</td><td><button class="x" data-pdel="${x.id}" aria-label="Delete payment">${ic('trash-2')}</button></td></tr>`).join('')}</tbody></table></div>` : ''}
+  ${pays.length ? `<div class="tablewrap"><table class="wt"><thead><tr><th>Date</th><th>For</th><th class="n">Amount</th><th></th></tr></thead><tbody>${pays.slice().sort((a, b) => a.date.localeCompare(b.date)).map(x => `<tr><td>${dmy(x.date)}</td><td>${esc(x.desc)}<br><small class="muted">${esc(paidTo(B, x))}</small></td><td class="n">${gbp(x.amount)}</td><td><button class="x" data-pdel="${x.id}" aria-label="Delete payment">${ic('trash-2')}</button></td></tr>`).join('')}</tbody></table></div>` : ''}
   <form id="payf" class="form inline"><b>Record a payment</b><div class="row2"><input type="date" name="date" value="${today()}" required><input name="amount" inputmode="decimal" placeholder="Amount £" required></div>
     <input name="desc" placeholder="What for, e.g. first fix stage, materials deposit" required>
     ${B.length ? `<select name="builderId">${B.map(b => `<option value="${b.id}" ${b.id === P.p.contractor ? 'selected' : ''}>${esc(b.name || 'Builder')}</option>`).join('')}</select>` : ''}
@@ -2948,9 +3035,13 @@ async function tabBuilders(P, el) {
       routeState.openB = b.id; await save(); render();
     };
     d.querySelectorAll('[data-bact]').forEach(btn => btn.onclick = async () => {
-      if (btn.dataset.bact === 'choose') P.p.contractor = b.id;
-      else { if (!confirm(`Remove ${b.name}?`)) return; P.p.builders = B.filter(x => x !== b); if (P.p.contractor === b.id) P.p.contractor = null; }
-      await save(); render();
+      if (btn.dataset.bact === 'choose') { P.p.contractor = b.id; await save(); return render(); }
+      const name = b.name || 'Builder', was = structuredClone(P.p), theirs = pays.filter(x => x.builderId === b.id), sum = theirs.reduce((t, x) => t + num(x.amount), 0);
+      if (theirs.length && !confirm(`Remove ${name}? Their prices go. The ${gbp(sum)} you paid them stays in Payments and Costs under their name.`)) return;
+      for (const x of theirs) x.builderName = name;
+      P.p.builders = B.filter(x => x !== b); if (P.p.contractor === b.id) P.p.contractor = null;
+      await save(); const now = structuredClone(P.p); scheduleSync(9000); render(); // hold the upload while Undo is on screen
+      toast(`${name} removed${sum ? `. ${gbp(sum)} paid is kept` : ''}`, { label: 'Undo', fn: () => undoProp(was, now) });
     });
   });
   if (chosen) bindContract(P, chosen, save);
@@ -3459,10 +3550,10 @@ async function tabBuy(P, el) {
   <h3>Contacts</h3>
   <div class="card list" id="bcon">${B.contacts.length ? B.contacts.map(c => `<div class="contact" data-id="${c.id}"><div><b>${esc(c.name || c.role)}</b><small class="muted">${esc(c.role)}${c.firm ? ' · ' + esc(c.firm) : ''}</small></div>
     <div class="btnrow">${c.phone ? `<a class="btn small" href="tel:${esc(c.phone.replace(/[^0-9+]/g, ''))}">${ic('phone', 's')} Call</a>` : ''}${c.email ? `<a class="btn small" href="mailto:${esc(c.email)}">${ic('mail', 's')} Email</a>` : ''}<button class="x" data-del="contacts" aria-label="Delete contact">${ic('x')}</button></div></div>`).join('') : '<p class="muted">Add your solicitor, the agent and your broker, so they are one tap away.</p>'}
-    <form id="bconf" class="form"><div class="row2"><select name="role" aria-label="Role">${CONTACT_ROLES.map(r => `<option>${r}</option>`).join('')}</select><input name="name" placeholder="Name" aria-label="Name"></div>
+    <details class="addcon"><summary>${ic('plus', 's')} Add contact</summary><form id="bconf" class="form"><div class="row2"><select name="role" aria-label="Role">${CONTACT_ROLES.map(r => `<option>${r}</option>`).join('')}</select><input name="name" placeholder="Name" aria-label="Name"></div>
     <input name="firm" placeholder="Firm (optional)" aria-label="Firm">
     <div class="row2"><input name="phone" type="tel" placeholder="Phone" aria-label="Phone"><input name="email" type="email" placeholder="Email" aria-label="Email"></div>
-    <button class="btn small">${ic('plus', 's')} Add contact</button></form></div>
+    <button class="btn small">${ic('plus', 's')} Add contact</button></form></details></div>
   <h3>Steps to completion</h3>
   <p class="hint">Tick each step when it happens. Give a date to the ones still to come: they show on the Overview and go in your calendar.</p>
   <div class="card list" id="bms">${MILESTONES.map(([k, l]) => { const d = msDate(P.p, k), done = msDone(P.p, k), over = !done && d && d < now;
@@ -3482,7 +3573,6 @@ async function tabBuy(P, el) {
     ${presetsQ.length ? `<div class="chips wrap">${presetsQ.map(t => `<button data-pq="${esc(t)}">${ic('plus', 's')} ${esc(t)}</button>`).join('')}</div>` : ''}
     <form id="bqf" class="form inline"><input name="text" placeholder="Your own question" aria-label="Your own question" required><button class="btn small">${ic('plus', 's')} Add</button></form>
     ${qOpen.length ? `<div class="btnrow grow">${sol ? `<a class="btn primary" href="mailto:${esc(sol.email)}?subject=${encodeURIComponent('Questions: ' + P.p.address)}&body=${encodeURIComponent(solText(P))}">${ic('mail', 's')} Email ${qOpen.length} to ${esc(sol.name || 'solicitor')}</a>` : ''}<button class="btn ${sol ? '' : 'primary'}" id="bqshare">${ic('share', 's')} Share ${qOpen.length} question${qOpen.length === 1 ? '' : 's'}</button></div>` : ''}</div>`;
-  // P.p is replaced on every save: read the purchase afresh each time
   const save = async (fn, rerender = true) => { const b = buyOf(P.p); fn(b); P.p.purchase = b; await saveProp(P, ['purchase']); if (rerender) render(); };
   const add = (list, item) => save(b => { b[list] = [...b[list], { id: uid(), ...item }]; });
   document.getElementById('bconf').onsubmit = e => { e.preventDefault(); const f = Object.fromEntries(new FormData(e.target)); if (!f.name.trim() && !f.phone.trim() && !f.email.trim()) { toast('Add a name, phone or email'); return; } add('contacts', { role: f.role, name: f.name.trim(), firm: f.firm.trim(), phone: f.phone.trim(), email: f.email.trim() }); };
@@ -3492,7 +3582,9 @@ async function tabBuy(P, el) {
   el.querySelectorAll('[data-sb]').forEach(b => b.onclick = () => add('before', { ...sugB[+b.dataset.sb], fee: '' }));
   el.querySelectorAll('[data-pq]').forEach(b => b.onclick = () => add('qs', { text: b.dataset.pq }));
   el.querySelectorAll('[data-sq]').forEach(b => b.onclick = () => add('qs', sugQ[+b.dataset.sq]));
-  el.querySelectorAll('[data-del]').forEach(b => b.onclick = () => { const list = b.dataset.del, id = b.closest('[data-id]').dataset.id; save(x => { x[list] = x[list].filter(i => i.id !== id); }); });
+  el.querySelectorAll('[data-del]').forEach(b => b.onclick = async () => { const list = b.dataset.del, id = b.closest('[data-id]').dataset.id, was = structuredClone(P.p);
+    await save(x => { x[list] = x[list].filter(i => i.id !== id); }, false); const now = structuredClone(P.p); scheduleSync(9000); render(); // hold the upload while Undo is on screen
+    toast(`${{ contacts: 'Contact', before: 'Check', qs: 'Question' }[list]} deleted`, { label: 'Undo', fn: () => undoProp(was, now) }); });
   document.getElementById('bqshare')?.addEventListener('click', () => shareText(`Questions: ${P.p.address}`, solText(P)));
   document.getElementById('reneg')?.addEventListener('click', () => shareText(`Survey findings: ${P.p.address}`, renegText(P).text));
   document.getElementById('bms').onchange = async e => {
@@ -4573,7 +4665,7 @@ async function readScanSizes(P, s, roomId) {
     if (irregular && fd.useArea) { r.areaOverride = res.area.toFixed(1); r.areaSrc = 'scan'; } else if (irregular || fd.clearArea) { r.areaOverride = ''; r.areaSrc = ''; }
     if (res.named) { if (res.doors) r.doors = String(res.doors); if (res.windows) r.windows = String(res.windows); }
     r.sizeOk = true; r.sizeSrc = 'scan';
-    try { await db.put('rooms', r); } catch (e) { alert('Could not save the sizes: ' + (e?.message || e)); saving = false; f.querySelector('button[type=submit]').disabled = false; return; }
+    try { await saveRec('rooms', r); } catch (e) { alert('Could not save the sizes: ' + (e?.message || e)); saving = false; f.querySelector('button[type=submit]').disabled = false; return; }
     s.roomId = r.id; s.links = [r.id]; await db.put('scans', s).catch(() => {});
     m.close(); toast(`Sizes added to ${r.name}`, { label: 'Undo', ms: UNDO_MS, fn: async () => { if (was) { const { updatedAt, uploaded, ...rest } = was; await db.put('rooms', rest); } else await db.del('rooms', r.id); [s.roomId, s.links] = link; await db.put('scans', s).catch(() => {}); render(); } }); render();
   };
@@ -4603,7 +4695,7 @@ async function tabCosts(P, el) {
   const estBy = {}; for (const w of P.works) { const k = w.roomId || 'house'; estBy[k] = (estBy[k] || 0) + workQty(w, roomById[w.roomId]) * num(w.rate); }
   const byCat = {}; for (const x of Rall) byCat[x.cat || 'other'] = (byCat[x.cat || 'other'] || 0) + num(x.amount);
   if (paid) byCat.builder = paid;
-  const list = [...Rall.map(x => ({ ...x, kind: 'r' })), ...pays.map(x => ({ ...x, kind: 'p', supplier: B.find(b => b.id === x.builderId)?.name || 'Builder', cat: 'builder' }))].sort((a, b) => (b.date || '').localeCompare(a.date || ''));
+  const list = [...Rall.map(x => ({ ...x, kind: 'r' })), ...pays.map(x => ({ ...x, kind: 'p', supplier: paidTo(B, x) || 'Builder', cat: 'builder' }))].sort((a, b) => (b.date || '').localeCompare(a.date || ''));
   const ph = id => P.photos.find(p => p.id === id);
   const catLabel = k => k === 'builder' ? 'Builder payments' : (COST_CATS.find(c => c[0] === k)?.[1] || 'Other');
   el.innerHTML = `
@@ -4766,7 +4858,7 @@ async function renderWalk(P, rid, step) {
   const bindProb = () => { const b = document.getElementById('wprob'); if (b) b.onclick = () => problemHere(P, r, P.photos.filter(p => p.roomId === r.id).sort((a, b) => (a.created || '').localeCompare(b.created || '')).pop()); };
   const foot = `<div class="wfoot"><a class="btn" href="${href(prevSt)}">${ic('chevron-left', 's')} Back</a>${probBtn}<a class="btn" href="${href(nextSt)}">Skip${ic('chevron-right', 's')}</a></div>`;
   if (r === SVC) {
-    const t = UTILITY_TYPES.find(x => x.key === st.i), u = P.utils.find(x => x.type === st.i) || {}, ph = P.photos.filter(p => p.utilityId === st.i);
+    const t = UTILITY_TYPES.find(x => x.key === st.i), u = P.utils.find(x => x.type === st.i) || { id: P.p.id + ':' + st.i, propertyId: P.p.id, type: st.i }, ph = P.photos.filter(p => p.utilityId === st.i);
     $app.innerHTML = `<div class="walkfs">${head}<main class="pad walk"><p class="wstage">Services</p><h2>${esc(t.label)}</h2>
       <p class="hint">${esc({ boiler: 'Photo the data plate if you can: make, model and age.', cu: 'Photo it with the cover open. Note any old rewireable fuses or no RCD.', gasmeter: 'Photo the dial so the reading and serial number show.', elecmeter: 'Photo the display and the serial number.', water: 'Often in the pavement outside, or under the kitchen sink.', stopcock: 'Usually under the kitchen sink or by the front door.' }[t.key] || '')}</p>
       ${ph.length ? `<div class="wshot"><img src="${photoUrl(ph[ph.length - 1])}" data-view="${ph[ph.length - 1].id}" alt=""><span class="okc">${ic('check')}Taken</span></div>` : ''}
@@ -4778,12 +4870,12 @@ async function renderWalk(P, rid, step) {
       ${t.key === 'boiler' ? `<div class="row2"><label>Make / model<input name="model" value="${esc(u.model || '')}"></label><label>Age / year<input name="age" value="${esc(u.age || '')}"></label></div>` : ''}</form>
       <button class="btn primary block big" id="wnext">${nextSt ? 'Save and next' : 'Save and finish'}${ic('chevron-right')}</button>
       </main>${foot}</div>`;
-    const f = document.getElementById('wsv');
+    const f = document.getElementById('wsv'); drawn.set(f, formVals(f));
     const save = async () => {
-      const fd = Object.fromEntries(new FormData(f)); const cur = (await db.get('utilities', P.p.id + ':' + st.i)) || { id: P.p.id + ':' + st.i, propertyId: P.p.id, type: st.i };
-      if (!fd.location && fd.roomId) fd.location = P.rooms.find(x => x.id === fd.roomId)?.name || ''; // a room is enough to count as found
-      Object.assign(cur, fd); if (fd.reading && fd.reading !== u.reading) cur.readingDate = today();
-      await db.put('utilities', cur);
+      const fd = typedIn(f, formVals(f)); Object.assign(u, fd);
+      if (!u.location && u.roomId) u.location = P.rooms.find(x => x.id === u.roomId)?.name || ''; // a room is enough to count as found
+      if (fd.reading) u.readingDate = today();
+      await saveRec('utilities', u);
     };
     f.onchange = save;
     f.querySelectorAll('[data-uloc]').forEach(b => b.onclick = async () => { f.location.value = b.dataset.uloc; await save(); location.hash = href(nextSt); });
@@ -4812,10 +4904,12 @@ async function renderWalk(P, rid, step) {
     const show = () => { if (!f) return; const v = sizeEdited(r, Object.fromEntries(new FormData(f))), x = dims({ ...r, ...v }); out.innerHTML = ['length', 'width', 'height'].some(k => sizeUnread(v[k])) ? '<span class="bad">Can\'t read that size. Type it as 3.71, or in feet and inches like 12\'2".</span>' : x.big ? '<span class="bad">Check the units: sizes are in metres (e.g. 3.65). This looks too big, so it is left out of totals.</span>' : x.has ? `<b>${f1(x.floor)} m²</b> · walls ${f1(x.walls)} m²${r.type === 'bedroom' && x.floor < ROOM_MIN.single ? ' · <span class="bad">below bedroom minimum</span>' : ''}` : ''; };
     show(); if (f) f.oninput = show;
     const metric = () => { if (!f) return; let c = 0; for (const k of ['length', 'width', 'height']) { const el = f.querySelector(`[name=${k}]`); const m = el && imperialToM(el.value); if (m != null) { el.value = m.toFixed(2); c++; } } if (c) { show(); toast('Converted feet and inches to metres'); } };
-    const keep = async e => { metric(); const cur = (await db.get('rooms', r.id)) || r; if (f) { const x = sizeEdited(cur, Object.fromEntries(new FormData(f))); if ('areaOverride' in x) x.areaSrc = ''; Object.assign(cur, x); } if (e?.target?.form === f && ['length', 'width'].includes(e.target.name)) cur.sizeOk = true;
-      cur.notes = document.getElementById('wnote').value; Object.assign(r, cur); await db.put('rooms', cur); };
-    if (f) f.onchange = keep; document.getElementById('wnote').onchange = keep; // saved as you go, so a voice note re-render loses nothing
-    const ok = document.getElementById('wszok'); if (ok) ok.onclick = async () => { await keep(); r.sizeOk = true; await db.put('rooms', r); ok.remove(); document.querySelector('.walk .callout')?.remove(); toast('Sizes confirmed'); };
+    const note = document.getElementById('wnote'); let noted = note.value; if (f) drawn.set(f, formVals(f));
+    const keep = async e => { metric(); if (f) { const x = sizeEdited(r, { ...r, ...typedIn(f, formVals(f)) }); if (String(x.areaOverride ?? '') !== String(r.areaOverride ?? '')) x.areaSrc = ''; Object.assign(r, x); } if (e?.target?.form === f && ['length', 'width'].includes(e.target.name)) r.sizeOk = true;
+      if (note.value !== noted) r.notes = noted = note.value;
+      await saveRec('rooms', r); if (f) { showSaved(f, r); show(); } if (note !== document.activeElement && note.value === noted) noted = note.value = r.notes || ''; };
+    if (f) f.onchange = keep; note.onchange = keep; // saved as you go, so a voice note re-render loses nothing
+    const ok = document.getElementById('wszok'); if (ok) ok.onclick = async () => { await keep(); r.sizeOk = true; await saveRec('rooms', r); ok.remove(); document.querySelector('.walk .callout')?.remove(); toast('Sizes confirmed'); };
     document.getElementById('wnext').onclick = async () => { await keep(); location.hash = href(nextSt); };
     bindProb();
     return;
@@ -5070,6 +5164,20 @@ function syncBadge() {
   const icon = s.running ? ic('refresh-cw', 'spin') : s.error ? ic('cloud-alert') : s.pending ? ic('cloud') + s.pending : ic('cloud-check');
   return `<a class="icon-btn sync ${s.error ? 'err' : ''}" href="#/settings" aria-label="${s.running ? 'Syncing' : s.error ? 'Sync problem' : s.pending ? s.pending + ' changes waiting to sync' : 'Synced'}">${icon}</a>`;
 }
+// The phone holds data from another sign-in. Nothing is uploaded unless they choose to: closing this leaves them signed out.
+function askAccount({ email, pending }, now) {
+  return new Promise(res => {
+    const old = email ? `<b>${esc(email)}</b>` : 'another account';
+    const m = modal(`<h3>Different account</h3><p>This phone holds data from ${old}. Keep it separate, or add it to ${esc(now)}?</p>
+      <button class="btn primary block" id="acsep">Keep it separate: erase this phone's copy</button><p class="hint">Removes every property, photo and scan from this phone, then loads this account's. What was synced stays in the other account's cloud.${pending ? ` <b>${pending} change${pending === 1 ? " hasn't" : "s haven't"} uploaded and would be lost.</b> To keep ${pending === 1 ? 'it' : 'them'}, cancel and sign in to that account first.` : ''}</p>
+      <button class="btn block" id="acadd">Add it to this account</button><p class="hint">Uploads everything on this phone, tenant details included, to ${esc(now)}.</p>
+      <button class="btn ghost block" id="accan">Cancel</button>`);
+    m.querySelector('#acsep').onclick = () => { if (confirm(`Erase every property and photo on this phone?${pending ? ` ${pending} change${pending === 1 ? '' : 's'} not uploaded yet will be lost.` : ''}`)) { res('erase'); m.close(); } };
+    m.querySelector('#acadd').onclick = () => { res('add'); m.close(); };
+    m.querySelector('#accan').onclick = () => m.close();
+    m.addEventListener('close', () => res(null));
+  });
+}
 function renderSyncBox() {
   const box = document.getElementById('syncbox'); if (!box) return;
   if (!syncConfigured()) { box.innerHTML = `<p class="hint">Cloud sync isn't switched on in this version yet.</p>`; return; }
@@ -5087,8 +5195,9 @@ function renderSyncBox() {
       const fd = Object.fromEntries(new FormData(f));
       const err = document.getElementById('autherr'); err.textContent = '';
       try {
-        await signIn(fd.email.trim(), fd.password);
-        renderSyncBox();
+        const how = await signIn(fd.email.trim(), fd.password, x => askAccount(x, fd.email.trim()));
+        if (how === 'cancelled') { err.textContent = 'Not signed in. Nothing was uploaded.'; return; }
+        render();
       } catch (x) { err.className = 'bad'; err.textContent = x.message; }
     };
     return;
@@ -5096,14 +5205,15 @@ function renderSyncBox() {
   box.innerHTML = `<div class="kv">
     <div><span>Signed in</span>${esc(s.user)}</div>
     <div><span>Status</span>${s.running ? 'Syncing…' : s.error ? `<span class="bad">${esc(s.error)}</span>` : s.pending ? `${s.pending} change(s) waiting to upload` : '<span class="okc">Up to date</span>'}</div>
-    <div><span>Last sync</span>${s.lastSync ? new Date(s.lastSync).toLocaleString('en-GB', { dateStyle: 'medium', timeStyle: 'short' }) : 'Never'}</div></div>
+    <div><span>Last sync</span>${s.lastSync ? new Date(s.lastSync).toLocaleString('en-GB', { dateStyle: 'medium', timeStyle: 'short' }) : 'Never'}</div>
+    ${s.missing ? `<div><span>Not downloaded</span><span class="warn">${s.missing} photo${s.missing === 1 ? '' : 's'} or voice note${s.missing === 1 ? '' : 's'}. Tries again on later syncs, or tap Sync now.</span></div>` : ''}</div>
     <div class="btnrow grow"><button class="btn primary" id="syncnow">${ic('refresh-cw', 's')} Sync now</button><button class="btn" id="signout">${ic('log-out', 's')} Sign out</button></div>
     <details class="lost"><summary>Lost a phone, or handing this one on?</summary>
     <p class="hint"><b>Lost phone:</b> on this phone, tap Sign out everywhere. The lost phone can't sync any more, though what's already on it stays there.</p>
     <button class="btn block" id="signoutall">${ic('log-out', 's')} Sign out everywhere</button>
     <p class="hint"><b>Selling or passing on this phone:</b> erase removes every property, photo and setting from this phone. Your synced copy in the cloud is kept.</p>
     <button class="btn danger block" id="erase">${ic('trash-2', 's')} Sign out and erase this phone</button></details>`;
-  document.getElementById('syncnow').onclick = () => syncNow();
+  document.getElementById('syncnow').onclick = () => syncNow(true);
   document.getElementById('signout').onclick = async () => { if (confirm('Sign out? Data stays on this phone; new changes upload when you sign in again.')) { await signOut(); clearCal(); renderSyncBox(); } };
   document.getElementById('signoutall').onclick = async () => { if (confirm('Sign out on every phone and computer signed in to this account? You will need to sign in again here too.')) { await signOut('global'); clearCal(); renderSyncBox(); toast('Signed out everywhere'); } };
   document.getElementById('erase').onclick = async () => {

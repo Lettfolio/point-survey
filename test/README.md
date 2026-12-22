@@ -14,6 +14,8 @@ node test/lidar.test.cjs           # in-app LiDAR scanner with the iPhone plugin
 node test/polycam.test.cjs         # v32: Polycam Room-mode named walls/doors/windows, measured floor plan PDF, door and window schedule, 3D openings
 node test/raw-scan.test.cjs         # v34: raw LiDAR mesh (Polycam LiDAR/Space mode): floor from upward surfaces, walls split rooms, one floor per storey; scan viewer storeys, cut-away, measure
 node test/v36.test.cjs              # v36: unsized works lines hold the verdict, sizes in feet and fractions, late extras, portfolio = Deal, double counts, scan review sheet, floor plan PDF pages, 2028-29 bank holidays
+node test/sync.test.cjs             # v37: two phones and two accounts on a pretend Supabase: stale screens, merges, pushes that cross, photos that won't download, delete against edit, Replace with the backup, signing in as someone else
+node test/v37.test.cjs              # v37: dropped or outdated database connection, text part-typed when the app is hidden, Undo for rooms, builders and Purchase items, what is kept when they go
 ```
 
-Each prints PASS or FAIL per check and exits non-zero if anything fails. Nothing here talks to Supabase.
+Each prints PASS or FAIL per check and exits non-zero if anything fails. Nothing here talks to Supabase: `mock-supabase.cjs` stands in for it, answers its requests from memory and blocks every other request that isn't for localhost.
