@@ -68,7 +68,7 @@ const ICONS = {
 const ic = (name, cls = '') => `<svg class="ic ${cls}" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${ICONS[name] || ''}</svg>`;
 
 const $app = document.getElementById('app');
-const APP_VERSION = '38'; // fallback only: the version shown comes from sw.js (VERSION), the one place to bump
+const APP_VERSION = '38.1'; // fallback only: the version shown comes from sw.js (VERSION), the one place to bump
 // Ask the running service worker for its VERSION ('ps-v19' -> '19'); falls back when there is none
 function swVersion() {
   const c = navigator.serviceWorker?.controller; if (!c) return Promise.resolve(APP_VERSION);
@@ -4171,8 +4171,17 @@ async function captureModel(P, floor) {
   if (!blob?.size) { alert("The 3D model couldn't be saved. Try again."); return; }
   const s = { id: uid(), propertyId: P.p.id, roomId: null, floor: floor || null, capture: true, name: `3D model ${dmy(new Date().toISOString())}${floor ? ` (${floor.toLowerCase()} floor)` : ''}.glb`, blob: new Blob([blob], { type: 'model/gltf-binary' }), created: new Date().toISOString(), meta: { triangles: +d.triangles || 0, photos: +d.photos || 0 } };
   try { await db.put('scans', s); } catch (e) { alert('Could not save the 3D model: ' + e.message); return; }
-  location.hash = `#/p/${P.p.id}/scan/${s.id}`;
-  toast(`3D model saved: ${(s.blob.size / 1048576).toFixed(0)} MB, ${s.meta.photos} photo${s.meta.photos === 1 ? '' : 's'}`);
+  const saved = `3D model saved: ${(s.blob.size / 1048576).toFixed(0)} MB, ${s.meta.photos} photo${s.meta.photos === 1 ? '' : 's'}`;
+  // The model is the same kind of mesh as a Polycam file, so read the rooms and sizes it shows and offer them for review.
+  // If it shows no whole room (one wall, a detail), just open it in 3D as before.
+  const busy = modal(`<h3>Measuring the rooms…</h3><p class="hint">This takes a few seconds for a big model.</p>`);
+  let res = null;
+  try { const T = await import('./vendor/three-bundle.js'); res = analyseScan(T, (await loadScanGltf(T, s)).scene); } catch (e) { res = null; }
+  if (busy.open) busy.close();
+  if (!res) { location.hash = `#/p/${P.p.id}/scan/${s.id}`; toast(saved); return; }
+  toast(saved);
+  if (res.storeys) return applyStoreys(P, s, res.storeys, floor);
+  return reviewAndApply(P, s, res, { floor });
 }
 // Walk the whole house room after room; each storey lands on its own floor of the plan, starting at `floor`.
 const STOREYS = ['Basement', 'Ground', 'First', 'Second'];

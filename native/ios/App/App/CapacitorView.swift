@@ -228,7 +228,34 @@ enum RoomScanError: Error { case cancelled }
 /// Full-screen scanner: Apple's guided capture view with Cancel and Done buttons.
 /// In house mode (iOS 17+) one AR session keeps running from room to room, so every room
 /// lands in the same coordinate space and the rooms sit together on the plan.
+/// A light tap in the hand each time the scan picks up something new, so the person can tell it is still adding
+/// without watching the screen. Never more than about six taps a second.
+final class ScanHaptics {
+    private let soft = UIImpactFeedbackGenerator(style: .soft)
+    private let firm = UIImpactFeedbackGenerator(style: .rigid)
+    private var last: TimeInterval = 0
+    func prepare() { soft.prepare(); firm.prepare() }
+    /// the scan grew a little
+    func tick() {
+        let now = ProcessInfo.processInfo.systemUptime
+        guard now - last > 0.16 else { return }
+        last = now
+        soft.impactOccurred(intensity: 0.7)
+        soft.prepare()
+    }
+    /// something whole was added: a wall, a door, a photo
+    func found() {
+        let now = ProcessInfo.processInfo.systemUptime
+        guard now - last > 0.16 else { return }
+        last = now
+        firm.impactOccurred(intensity: 0.9)
+        firm.prepare()
+    }
+}
+
 class RoomScanViewController: UIViewController, RoomCaptureViewDelegate, RoomCaptureSessionDelegate {
+    private let haptics = ScanHaptics()
+    private var seen = 0
     var multi = false
     var onFinish: ((Result<[CapturedRoom], Error>) -> Void)?
     private var captureView: RoomCaptureView!
@@ -316,6 +343,8 @@ class RoomScanViewController: UIViewController, RoomCaptureViewDelegate, RoomCap
     private func start() {
         lastRoom = nil
         scanning = true
+        seen = 0
+        haptics.prepare()
         captureView.captureSession.run(configuration: RoomCaptureSession.Configuration())
     }
 
@@ -355,6 +384,19 @@ class RoomScanViewController: UIViewController, RoomCaptureViewDelegate, RoomCap
         doneButton.setTitle("Room done", for: .normal)
         setHint()
         start()
+    }
+
+    // RoomCaptureSessionDelegate: a tap, and a running count, each time RoomPlan finds another wall, door, window or fitting
+    func captureSession(_ session: RoomCaptureSession, didUpdate room: CapturedRoom) {
+        let walls = room.walls.count, gaps = room.doors.count + room.windows.count + room.openings.count
+        let n = walls + gaps + room.objects.count
+        DispatchQueue.main.async {
+            guard self.scanning, n != self.seen else { return }
+            if n > self.seen { self.haptics.found() }
+            self.seen = n
+            let w = "\(walls) wall\(walls == 1 ? "" : "s")", g = gaps == 1 ? "1 door or window" : "\(gaps) doors and windows"
+            self.hint.text = "Found \(w)\(gaps > 0 ? ", \(g)" : ""). Keep going until every wall has a white outline, then tap \(self.multi ? "Room done" : "Done")."
+        }
     }
 
     // RoomCaptureViewDelegate
@@ -422,6 +464,9 @@ class MeshCaptureViewController: UIViewController, ARSessionDelegate {
     private var finished = false
     private var started = false
     private var taken = 0
+    private let haptics = ScanHaptics()
+    private var faces: [UUID: Int] = [:]   // triangles in each piece of the mesh
+    private var facesFelt = 0
     private let queue = DispatchQueue(label: "uk.lettfolio.pointsurvey.capture")
     private let ci = CIContext()
     private let dir = FileManager.default.temporaryDirectory.appendingPathComponent("capture-\(UUID().uuidString)", isDirectory: true)
@@ -482,14 +527,29 @@ class MeshCaptureViewController: UIViewController, ARSessionDelegate {
         config.sceneReconstruction = .mesh
         if ARWorldTrackingConfiguration.supportsFrameSemantics(.sceneDepth) { config.frameSemantics.insert(.sceneDepth) }
         arView.session.delegate = self
+        haptics.prepare()
         arView.session.run(config)
+    }
+
+    // The triangles drawn over the camera are the scan so far. A tap each time about 150 more of them are added.
+    func session(_ session: ARSession, didAdd anchors: [ARAnchor]) { grew(anchors) }
+    func session(_ session: ARSession, didUpdate anchors: [ARAnchor]) { grew(anchors) }
+    func session(_ session: ARSession, didRemove anchors: [ARAnchor]) { for a in anchors { faces[a.identifier] = nil } }
+    private func grew(_ anchors: [ARAnchor]) {
+        guard !stopping else { return }
+        var changed = false
+        for case let m as ARMeshAnchor in anchors { faces[m.identifier] = m.geometry.faces.count; changed = true }
+        guard changed else { return }
+        let total = faces.values.reduce(0, +)
+        if total < facesFelt { facesFelt = total }   // the mesh is tidied as it settles: don't wait for it to catch up
+        if total - facesFelt >= 150 { facesFelt = total; haptics.tick() }
     }
 
     private func updateHint() {
         if frames.count >= Self.maxFrames { hint.text = "That's plenty of photos. Tap Done to build the 3D model."; return }
         hint.text = frames.isEmpty
-            ? "Walk slowly round the room, about a metre from the walls. Point at every wall, the floor and the ceiling."
-            : "\(frames.count) photos. Keep walking slowly and hold the phone steady. Tap Done when every surface is covered."
+            ? "Walk slowly round the room, about a metre from the walls. Paint every wall, the floor and the ceiling with triangles. You'll feel a tap as the scan grows."
+            : "\(frames.count) photos. Anywhere without triangles hasn't been scanned yet. Tap Done when every surface is covered."
     }
 
     private static func moved(_ a: simd_float4x4, _ b: simd_float4x4) -> Float {
@@ -546,6 +606,7 @@ class MeshCaptureViewController: UIViewController, ARSessionDelegate {
                 // a photo still being saved when Done is tapped is kept: Done waits for it (only Cancel drops it)
                 guard ok, !self.finished else { return }
                 self.frames.append(CaptureFrame(file: url, transform: t, intrinsics: k, res: res, depth: depth, dw: dw, dh: dh))
+                self.haptics.found()
                 self.updateHint()
             }
         }
