@@ -7,7 +7,7 @@ const URL_ = CONFIG.supabaseUrl, KEY = CONFIG.supabaseKey, BUCKET = 'ps-photos';
 export const syncConfigured = () => !!(URL_ && KEY);
 const listeners = new Set();
 export const onSyncState = fn => { listeners.add(fn); return () => listeners.delete(fn); };
-export const state = { running: false, pending: 0, lastSync: null, error: null, user: null, signedOut: false }; // signedOut: the sign-in expired, not a sign-out the user chose
+export const state = { running: false, pending: 0, lastSync: null, error: null, user: null, signedOut: false, missing: 0 }; // missing: photos and voice notes that wouldn't download yet; signedOut: the sign-in expired, not a sign-out the user chose
 const emit = () => listeners.forEach(f => { try { f(state); } catch {} });
 
 // ---------- auth ----------
@@ -19,17 +19,34 @@ async function authCall(path, body) {
   if (!r.ok) throw new Error(j.error_description || j.msg || j.message || `Sign-in failed (${r.status})`);
   return j;
 }
-const keep = j => ({ access: j.access_token, refresh: j.refresh_token, exp: Date.now() + (j.expires_in || 3600) * 1000, user: { id: j.user?.id, email: j.user?.email } });
-export async function signIn(email, password) {
-  const j = await authCall('token?grant_type=password', { email, password });
-  authEpoch++; await setAuth(keep(j)); state.user = j.user?.email; state.signedOut = false; emit(); // a refresh for an earlier session must not overwrite this one
+// the server says when it issued the sign-in: enough to put right a phone whose clock is wrong before its first edits are compared
+const clockFrom = j => { const sk = (j.expires_at - j.expires_in) * 1000 - Date.now(); if (Math.abs(sk - (Date.parse(nowIso()) - Date.now())) > 5000) setClockSkew(sk); };
+const keep = j => (clockFrom(j), { access: j.access_token, refresh: j.refresh_token, exp: Date.now() + (j.expires_in || 3600) * 1000, user: { id: j.user?.id, email: j.user?.email } });
+// Whose data is on this phone? Versions before v37 didn't note it, but left a marker per account.
+async function lastAccount(id) {
+  const last = await db.get('settings', 'lastAccount'); if (last) return last.user;
+  const old = (await db.all('settings')).filter(x => x.id.startsWith('seeded:')).map(x => x.id.slice(7));
+  return old.length && !old.includes(id) ? { id: old[0], email: '' } : null;
+}
+// ask: called when the phone holds another account's data. It returns 'add' or 'erase'; anything else stops the sign-in with nothing uploaded.
+async function enter(j, ask) {
+  const a = keep(j), last = await lastAccount(a.user.id);
+  if (last && last.id !== a.user.id) {
+    let has = 0; for (const s of [...SYNCED, 'scans']) has += await db.count(s);
+    const how = has || await db.get('settings', 'rates') || await db.get('settings', 'prefs') ? await ask?.({ email: last.email, pending: (await db.outbox()).length }) : 'add';
+    if (how !== 'add' && how !== 'erase') { fetch(`${URL_}/auth/v1/logout?scope=local`, { method: 'POST', headers: { apikey: KEY, Authorization: `Bearer ${a.access}` } }).catch(() => {}); return 'cancelled'; }
+    while (state.running) await new Promise(r => setTimeout(r, 100)); // a sync for the last account may still be stopping
+    await (how === 'erase' ? db.wipe() : db.unlink());
+  }
+  await db.put('settings', { id: 'lastAccount', user: a.user });
+  authEpoch++; await setAuth(a); state.user = a.user.email; state.signedOut = false; emit(); // a refresh for an earlier session must not overwrite this one
   await seedOutbox();
   return syncNow();
 }
-export async function signUp(email, password) {
+export async function signIn(email, password, ask) { return enter(await authCall('token?grant_type=password', { email, password }), ask); }
+export async function signUp(email, password, ask) {
   const j = await authCall('signup', { email, password });
-  if (j.access_token) { authEpoch++; await setAuth(keep(j)); state.user = email; state.signedOut = false; emit(); await seedOutbox(); return syncNow(); }
-  return 'confirm'; // email confirmation needed
+  return j.access_token ? enter(j, ask) : 'confirm'; // email confirmation needed
 }
 let authEpoch = 0; // bumped on sign out, so a refresh still in flight can't save the session back
 // scope 'local' ends this phone's session; 'global' ends every session for the account (use it from another phone if one is lost)
@@ -87,41 +104,69 @@ const audioPath = (me, x) => `${me}/${x.id}.${x.ext || 'm4a'}`;
 async function upload(path, blob) {
   await api(`/storage/v1/object/${BUCKET}/${path}`, { method: 'POST', headers: { 'Content-Type': (blob.type || 'image/jpeg').split(';')[0], 'x-upsert': 'true', 'cache-control': '31536000' }, body: blob }, 120000);
 }
-async function push() {
-  const a = await getAuth(); const me = a.user.id;
-  const items = await db.outbox();
-  let firstErr = null;
-  for (const it of items) {
-   try {
-    let row;
-    if (it.deleted) {
-      // the row keeps the last copy (recoverable with SQL); photo and audio files are kept 30 days, then purged
-      row = { owner: me, store: it.store, id: it.id, property_id: it.last?.propertyId || (it.store === 'properties' ? it.id : null), data: it.last || null, deleted: true };
-      const files = it.store === 'photos' ? [`${me}/${it.id}.jpg`, `${me}/${it.id}_t.jpg`] : it.store === 'voice' ? ['m4a', 'webm', 'ogg'].map(e => `${me}/${it.id}.${e}`) : [];
-      if (files.length) { const tr = (await db.get('settings', 'fileTrash'))?.items || []; await db.put('settings', { id: 'fileTrash', items: [...tr.filter(t => !(t.store === it.store && t.id === it.id)), { store: it.store, id: it.id, files, at: tr.find(t => t.store === it.store && t.id === it.id)?.at || new Date().toISOString() }] }); } // a retry after a failed push must not add it twice
-    } else {
-      const x = await db.get(it.store, it.id);
-      if (!x) { await db.unqueue(it.key, it.at); continue; }
-      if (it.store === 'photos' && !x.uploaded && x.blob instanceof Blob) {
-        await upload(`${me}/${x.id}.jpg`, x.blob);
-        if (x.thumb instanceof Blob) await upload(`${me}/${x.id}_t.jpg`, x.thumb);
-        await db.patch('photos', x.id, { uploaded: true });
-      }
-      if (it.store === 'voice' && !x.uploaded && x.blob instanceof Blob) {
-        await upload(audioPath(me, x), x.blob);
-        await db.patch('voice', x.id, { uploaded: true });
-      }
-      row = { owner: me, store: it.store, id: it.id, property_id: x.propertyId || null, data: strip(it.store, x), deleted: false };
+const ROWS = '/rest/v1/ps_records', COLS = 'select=store,id,data,deleted,updated_at', FILES = ['photos', 'voice'];
+const noSignal = e => /timed out|Failed to fetch|NetworkError|Load failed/i.test(e?.message || '');
+const rowUrl = (me, s, id) => `${ROWS}?owner=eq.${me}&store=eq.${s}&id=eq.${encodeURIComponent(id)}`;
+const fetchRow = async (me, s, id) => (await (await api(`${rowUrl(me, s, id)}&${COLS}`)).json())[0];
+// Write a row only if the cloud still holds the version this phone last saw (its updated_at), or, for one it has never seen,
+// only if there isn't one. Returns the new version, or undefined if another device got there first.
+async function sendRow(row, at) {
+  const t0 = Date.now(), headers = p => ({ 'Content-Type': 'application/json', Prefer: p + 'return=representation' }), { owner, store, id, ...rest } = row;
+  const res = await (at ? api(`${rowUrl(owner, store, id)}&updated_at=eq.${encodeURIComponent(at)}&select=updated_at`, { method: 'PATCH', headers: headers(''), body: JSON.stringify(rest) })
+    : api(`${ROWS}?on_conflict=owner,store,id&select=updated_at`, { method: 'POST', headers: headers('resolution=ignore-duplicates,'), body: JSON.stringify(row) }));
+  const now = (await res.json())[0]?.updated_at, t1 = Date.now();
+  // the server stamps every write: compare with this phone's clock (taken mid-request) to correct edit times
+  if (now && t1 - t0 < 5000) { const sk = Date.parse(now) - (t0 + t1) / 2; setClockSkew(sk); await db.put('settings', { id: 'clockSkew', ms: sk }); }
+  return now;
+}
+// what goes up for a queued item (undefined = nothing there any more). Photo and audio files go before their row
+async function rowFor(it, me) {
+  if (it.deleted) {
+    // the row keeps the last copy (recoverable with SQL) and when it was deleted; photo and audio files are kept 30 days, then purged
+    const files = it.store === 'photos' ? [`${me}/${it.id}.jpg`, `${me}/${it.id}_t.jpg`] : it.store === 'voice' ? ['m4a', 'webm', 'ogg'].map(e => `${me}/${it.id}.${e}`) : [];
+    if (files.length) { const tr = (await db.get('settings', 'fileTrash'))?.items || []; await db.put('settings', { id: 'fileTrash', items: [...tr.filter(t => !(t.store === it.store && t.id === it.id)), { store: it.store, id: it.id, files, at: tr.find(t => t.store === it.store && t.id === it.id)?.at || new Date().toISOString() }] }); } // a retry after a failed push must not add it twice
+    return { owner: me, store: it.store, id: it.id, property_id: it.last?.propertyId || (it.store === 'properties' ? it.id : null), data: it.last ? { ...it.last, deletedAt: it.at, ...(it.with ? { deletedWith: it.with } : {}) } : null, deleted: true };
+  }
+  const x = await db.get(it.store, it.id); if (!x) return;
+  if (it.store === 'photos' && !x.uploaded && x.blob instanceof Blob) {
+    await upload(`${me}/${x.id}.jpg`, x.blob);
+    if (x.thumb instanceof Blob) await upload(`${me}/${x.id}_t.jpg`, x.thumb);
+    await db.patch('photos', x.id, { uploaded: true });
+  }
+  if (it.store === 'voice' && !x.uploaded && x.blob instanceof Blob) {
+    await upload(audioPath(me, x), x.blob);
+    await db.patch('voice', x.id, { uploaded: true });
+  }
+  return { owner: me, store: it.store, id: it.id, property_id: x.propertyId || null, data: strip(it.store, x), deleted: false };
+}
+async function pushItem(key, c) {
+  for (let n = 0; n < 5; n++) {
+    const it = await db.pending(key); if (!it) return;
+    if (it.deleted && it.with) { // deleted along with its property
+      if (await db.get('properties', it.with)) { c.back.add(it.with); return; } // which has come back since
+      if (await db.pending('properties:' + it.with)) return; // which has to go first, so other phones know what this belongs to
     }
-    const t0 = Date.now();
-    const res = await api('/rest/v1/ps_records?on_conflict=owner,store,id&select=updated_at', { method: 'POST', headers: { 'Content-Type': 'application/json', Prefer: 'resolution=merge-duplicates,return=representation' }, body: JSON.stringify(row) });
-    const t1 = Date.now(), at = (await res.json().catch(() => null))?.[0]?.updated_at;
-    // the server stamps every write: compare with this phone's clock (taken mid-request) to correct edit times
-    if (at && t1 - t0 < 5000) { const sk = Date.parse(at) - (t0 + t1) / 2; setClockSkew(sk); await db.put('settings', { id: 'clockSkew', ms: sk }); }
-    if (row.deleted) await db.dropBase(it.key); else await db.setBase(it.key, row.data);
-    await db.unqueue(it.key, it.at);
-    state.pending = Math.max(0, state.pending - 1); emit();
-   } catch (e) { firstErr ||= e; if (/timed out|Failed to fetch|NetworkError|Load failed/i.test(e.message)) break; } // offline: stop; other errors: skip this item
+    const row = await rowFor(it, c.me);
+    const at = row && await sendRow(row, (await db.base(key))?.at);
+    if (!row || at) {
+      if (at) await db.setBase(key, row.deleted ? null : row.data, at);
+      await db.unqueue(key, it.at);
+      state.pending = Math.max(0, state.pending - 1); emit();
+      return;
+    }
+    // another device changed it since: take that in, then send the merged copy
+    const cur = await fetchRow(c.me, it.store, it.id);
+    if (cur) await applyRow(cur, c); else await db.dropBase(key);
+  }
+  throw new Error('Another device is changing the same record. It will upload on the next sync');
+}
+async function push(c) {
+  // deleted properties first (see above), photos and voice notes last: small changes shouldn't wait for them
+  const rank = it => it.store === 'properties' ? 0 : FILES.includes(it.store) ? 2 : 1;
+  let firstErr = null;
+  for (const it of (await db.outbox()).sort((a, b) => rank(a) - rank(b))) {
+    try { await pushItem(it.key, c); }
+    catch (e) { firstErr ||= e; if (noSignal(e)) break; } // offline: stop; other errors: skip this item
   }
   if (firstErr) throw firstErr;
 }
@@ -144,6 +189,9 @@ export function merge3(b, l, r, localWins) {
 }
 function mergeVal(bv, lv, rv, hasBase, localWins) {
   if (same(lv, rv)) return lv;
+  // no agreed copy to compare with: what only one side has is kept (at worst a deleted item comes back)
+  if (!hasBase && lv === undefined) return rv;
+  if (!hasBase && rv === undefined) return lv;
   if (hasBase && same(lv, bv)) return rv; // only the cloud changed it
   if (hasBase && same(rv, bv)) return lv; // only this phone changed it
   if (isObj(lv) && isObj(rv)) return merge3(isObj(bv) ? bv : (hasBase ? {} : null), lv, rv, localWins);
@@ -169,102 +217,178 @@ async function purgeFiles() {
   if (r.ok) await db.put('settings', { id: 'fileTrash', items: tr.filter(x => !due.includes(x) && !back.includes(x)) });
 }
 // ---------- pull ----------
-async function pull() {
-  const a = await getAuth(); const me = a.user.id;
+// c is one sync's notes: me (user id), back (properties that outlived a delete), files (downloads still to do), changed
+// Files that wouldn't download are listed in settings and tried again on later syncs, less and less often, then only on "Sync now".
+const WAIT = [0, 0, 5, 30, 120, 360, 720, 1440, 1440, 1440]; // minutes, by number of failed tries
+function missed(c, store, id, tried) {
+  const key = store + ':' + id, was = c.files.get(key), n = (was?.n || 0) + (tried ? 1 : 0);
+  if (tried) c.seen.add(key); else if (was) return; // not tried this time: it keeps its place in the queue
+  c.files.set(key, { store, id, n, next: Date.now() + (WAIT[n] ?? 0) * 6e4 });
+}
+// is this file worth trying now? Once a sync at most, and not before its wait is up unless the user asked
+const fileDue = (c, key) => { const f = c.files.get(key); return !c.stopFiles && !c.seen.has(key) && (!f || c.all || f.n < WAIT.length && f.next <= Date.now()); };
+async function keepList(c) { state.missing = c.files.size; await db.put('settings', { id: 'fileRetry', items: [...c.files.values()] }); }
+// save a cloud row on this phone, with its file. False if the file wouldn't download (it is listed to try again)
+async function install(row, local, c) {
+  const { store, id } = row, { deletedAt, deletedWith, ...rec } = row.data;
+  if (FILES.includes(store)) {
+    const get = (p, ms) => api(`/storage/v1/object/authenticated/${BUCKET}/${p}`, { blob: true }, ms);
+    if (!local?.blob && !fileDue(c, store + ':' + id)) { missed(c, store, id); return false; }
+    try {
+      rec.blob = local?.blob || await get(store === 'photos' ? `${c.me}/${id}.jpg` : audioPath(c.me, rec), 120000);
+      if (store === 'photos') rec.thumb = local?.thumb || await get(`${c.me}/${id}_t.jpg`, 60000).catch(() => null);
+    } catch (e) { if (noSignal(e)) c.stopFiles = true; missed(c, store, id, true); return false; } // no signal: leave the other files for later too
+    rec.uploaded = true; c.files.delete(store + ':' + id);
+  }
+  if (await db.put(store, rec, { sync: true }) === false) return false; // edited here meanwhile: that edit is merged when it goes up
+  await db.setBase(store + ':' + id, row.data, row.updated_at); c.changed++;
+  return true;
+}
+// Bring this phone in line with one row from the cloud
+async function applyRow(row, c) {
+  const { store, id, data, updated_at: at } = row;
+  if (store === 'settings' ? !['rates', 'prefs'].includes(id) : !SYNCED.has(store)) return; // only shared settings: never the sign-in or sync cursors
+  if (!data && !row.deleted || data && data.id !== undefined && data.id !== id) return; // a row must describe itself
+  const key = store + ':' + id, pend = await db.pending(key), local = await db.get(store, id), base = await db.base(key); // read now: the user may have just undone a delete
+  if (row.deleted) {
+    const gone = data?.deletedAt, pid = data?.deletedWith, kept = pid && await db.get('properties', pid); // kept: the property it was deleted with is still here, so it was edited after
+    await db.setBase(key, null, at);
+    if (pend?.deleted) return; // deleted on both
+    if (pend && (pid ? kept : !gone || pend.at > gone)) { // edited here after the delete (older versions didn't say when): ours goes back up
+      if (FILES.includes(store)) await db.patch(store, id, { uploaded: false }); // its file may have been cleared out
+      if (store === 'properties') c.back.add(id);
+      return;
+    }
+    if (kept) { c.back.add(pid); return; }
+    if (pend) await db.unqueue(key, pend.at);
+    if (store === 'properties') for (const s of [...SYNCED, 'scans']) if (s !== 'properties') for (const x of await db.byProp(s, id)) { // everything in it goes too
+      await db.del(s, x.id, await db.pending(s + ':' + x.id) ? { with: id } : { sync: true }); } // one with changes the cloud hasn't seen sends its last copy up, for recovery
+    if (local) { await db.del(store, id, { sync: true }); c.changed++; }
+    return;
+  }
+  const remoteAt = data?.updatedAt || '', localAt = local?.updatedAt || '';
+  if (pend?.deleted) {
+    if (remoteAt <= pend.at || (pend.with && !await db.get('properties', pend.with))) { // deleted here since, or with its property: the delete goes up
+      if (remoteAt > (pend.last?.updatedAt || '')) await db.patch('outbox', key, { last: data }); // keep the newest copy for recovery
+      return db.setBase(key, data, at);
+    }
+    await db.unqueue(key, pend.at); // edited on another device after the delete: the edit wins
+    if (store === 'properties') c.back.add(id);
+  } else if (pend) {
+    if (local && base?.data && same(base.data, data)) return db.setBase(key, data, at); // the cloud hasn't changed since we last agreed: ours goes up
+    // both sides changed: merge field by field. A field changed on one side only keeps that change;
+    // a field changed on both keeps the later edit (edit times are on the server's clock).
+    const mix = l => merge3(base?.data, l, data, (l.updatedAt || '') >= remoteAt);
+    if (local && !same(mix(local), data)) { await db.update(store, id, l => l && mix(l), { outside: true }); await db.setBase(key, data, at); c.changed++; return; }
+    await db.unqueue(key, pend.at);
+  } else if (local) {
+    const agreed = base?.data && same(base.data, local); // nothing here the cloud hasn't seen, so whatever it says now is right
+    if (agreed ? same(base.data, data) : localAt === remoteAt) return db.setBase(key, data, at);
+    if (!agreed && localAt > remoteAt) { await db.setBase(key, data, at); await db.queue(store, id); return; } // ours is newer: send it back up
+  }
+  await install(row, local, c);
+}
+// a deleted row that should be live again: put it back here if it's gone, then send it up
+async function bringBack(row, c) {
+  const local = await db.get(row.store, row.id);
+  if (!local && !await install(row, null, c)) return;
+  if (FILES.includes(row.store)) await db.patch(row.store, row.id, { uploaded: false });
+  await db.setBase(row.store + ':' + row.id, null, row.updated_at); await db.queue(row.store, row.id);
+}
+// A property that was deleted on one device and edited later on another comes back with everything that was deleted with it
+async function revive(c) {
+  const any = c.back.size > 0;
+  for (const pid of c.back) {
+    for (let from = 0; ; from += 200) {
+      const rows = await (await api(`${ROWS}?${COLS}&property_id=eq.${encodeURIComponent(pid)}&store=neq.properties&order=store.asc,id.asc&limit=200&offset=${from}`)).json();
+      for (const row of rows) {
+        const key = row.store + ':' + row.id; let pend = await db.pending(key);
+        if (pend?.deleted && pend.with === pid) { await db.unqueue(key, pend.at); pend = null; }
+        if (!row.deleted) await applyRow(row, c);
+        else if (!pend && row.data?.deletedWith === pid) await bringBack(row, c);
+      }
+      if (rows.length < 200) break;
+    }
+    // things deleted with it here before the cloud ever had them
+    for (const it of await db.outbox()) if (it.deleted && it.with === pid) { await db.unqueue(it.key, it.at); if (it.last && !FILES.includes(it.store)) { await db.put(it.store, it.last, { keepStamp: true }); c.changed++; } }
+    c.back.delete(pid);
+  }
+  return any;
+}
+async function retryFiles(c) {
+  for (const x of [...c.files.values()].sort((a, b) => a.n - b.n)) {
+    const key = x.store + ':' + x.id;
+    if (c.stopFiles) break;
+    if (!fileDue(c, key)) continue;
+    const row = await fetchRow(c.me, x.store, x.id), live = row && (!row.deleted || row.data?.deletedWith && await db.get('properties', row.data.deletedWith));
+    if (!live || (await db.get(x.store, x.id))?.blob) c.files.delete(key);
+    else if (row.deleted) await bringBack(row, c); else await applyRow(row, c);
+  }
+}
+async function pull(c) {
   const cursorKey = await userKey('syncCursor');
   const cursor = (await db.get('settings', cursorKey))?.at || '1970-01-01T00:00:00Z';
   // re-read a few seconds of overlap so rows committed late aren't missed (re-applying is harmless)
   let last = cursor === '1970-01-01T00:00:00Z' ? cursor : new Date(new Date(cursor).getTime() - 5000).toISOString();
-  let maxSeen = cursor, changed = 0;
+  let maxSeen = cursor;
   for (;;) {
-    const r = await api(`/rest/v1/ps_records?select=store,id,data,deleted,updated_at&updated_at=gt.${encodeURIComponent(last)}&order=updated_at.asc&limit=200`);
-    const rows = await r.json();
-    for (const row of rows) {
-      last = row.updated_at; if (row.updated_at > maxSeen) maxSeen = row.updated_at;
-      if (row.store === 'settings' ? !['rates', 'prefs'].includes(row.id) : !SYNCED.has(row.store)) continue; // only shared settings: never the sign-in or sync cursors
-      if (row.data && row.data.id !== undefined && row.data.id !== row.id) continue; // a row must describe itself
-      const key = row.store + ':' + row.id, pend = await db.pending(key); // re-read: the user may have just undone a delete
-      const local = await db.get(row.store, row.id);
-      if (row.deleted) {
-        if (pend && !pend.deleted) continue; // edited here since: keep it (it will be re-uploaded)
-        if (local) { await db.del(row.store, row.id, { sync: true }); changed++; }
-        await db.dropBase(key);
-        if (row.store === 'properties') for (const x of await db.byProp('scans', row.id).catch(() => [])) await db.del('scans', x.id).catch(() => {}); // local-only scan files
-        continue;
-      }
-      const remoteAt = row.data?.updatedAt || '', localAt = local?.updatedAt || '';
-      if (pend) {
-        if (pend.deleted) continue; // deleted here since: the delete goes up
-        const base = await db.base(key);
-        if (local && base && base.updatedAt === remoteAt) continue; // the cloud hasn't changed since we last agreed: ours goes up
-        if (local) {
-          // both sides changed: merge field by field. A field changed on one side only keeps that change;
-          // a field changed on both keeps the later edit (edit times are on the server's clock).
-          const merged = merge3(base, local, row.data, localAt >= remoteAt);
-          if (!same(merged, row.data)) { merged.updatedAt = nowIso(); await db.put(row.store, merged, { keepStamp: true }); await db.setBase(key, row.data); changed++; continue; }
-        }
-        await db.dropQueued(key);
-      } else if (local && localAt > remoteAt) { await db.queue(row.store, row.id); continue; } // ours is newer: send it back up
-      else if (local && localAt === remoteAt) { await db.setBase(key, row.data); continue; }
-      const rec = { ...row.data };
-      if (row.store === 'photos') {
-        try {
-          rec.blob = local?.blob || await api(`/storage/v1/object/authenticated/${BUCKET}/${me}/${row.id}.jpg`, { blob: true }, 120000);
-          rec.thumb = local?.thumb || await api(`/storage/v1/object/authenticated/${BUCKET}/${me}/${row.id}_t.jpg`, { blob: true }, 60000).catch(() => null);
-        } catch (e) { if (e.status === 400 || e.status === 404) continue; throw e; } // file missing on server: skip this photo
-        rec.uploaded = true;
-      }
-      if (row.store === 'voice') {
-        try { rec.blob = local?.blob || await api(`/storage/v1/object/authenticated/${BUCKET}/${audioPath(me, rec)}`, { blob: true }, 120000); }
-        catch (e) { if (e.status === 400 || e.status === 404) continue; throw e; }
-        rec.uploaded = true;
-      }
-      await db.put(row.store, rec, { sync: true }); await db.setBase(key, row.data); changed++;
-    }
+    const rows = await (await api(`${ROWS}?${COLS}&updated_at=gt.${encodeURIComponent(last)}&order=updated_at.asc&limit=200`)).json();
+    for (const row of rows) { last = row.updated_at; if (row.updated_at > maxSeen) maxSeen = row.updated_at; await applyRow(row, c); }
     if (rows.length < 200) break;
   }
+  await keepList(c); // before the bookmark moves past them
   await db.put('settings', { id: cursorKey, at: maxSeen });
-  return changed;
 }
 
 // ---------- orchestration ----------
 let again = false;
-export async function syncNow() {
+export async function syncNow(all) { // all = the user asked: try every missing file again now
   if (!syncConfigured()) return;
   if (state.running) { again = true; return; }
   state.running = true; // claimed before the first await, so two syncs can't start together
-  const a = await getAuth().catch(() => undefined); // undefined = couldn't read it; null = signed out state.user = a?.user?.email || null;
+  const a = await getAuth().catch(() => undefined); // undefined = couldn't read it; null = signed out
   if (a === undefined) { state.running = false; state.error = 'Could not read the sign-in on this phone. Close and reopen the app.'; emit(); return; }
+  state.user = a?.user?.email || null; // signed out in another tab: show it
   if (!a) { state.running = false; emit(); return; }
   if (!navigator.onLine) { state.running = false; state.error = 'Offline: changes are saved on the phone and will upload later'; emit(); return; }
   state.error = null; state.pending = (await db.outbox()).length; emit();
-  let changed = 0;
+  const c = { me: a.user.id, all: all === true, back: new Set(), files: new Map(), seen: new Set(), changed: 0 };
   try {
-    let pushErr = null;
-    changed = await pull();
-    try { await push(); } catch (e) { pushErr = e; }
-    changed += await pull().catch(() => 0);
-    if (pushErr) throw pushErr;
+    for (const x of (await db.get('settings', 'fileRetry'))?.items || []) c.files.set(x.store + ':' + x.id, x);
+    // each part runs even if an earlier one failed, so one bad record can't hold up the rest; with no signal there's no point
+    let err = null; const part = async fn => { if (!noSignal(err)) try { return await fn(); } catch (e) { err ||= e; } };
+    await part(() => pull(c));
+    await part(() => revive(c));
+    await part(() => push(c));
+    if (await part(() => revive(c))) await part(() => push(c));
+    await part(() => retryFiles(c));
+    await part(() => pull(c));
+    if (await part(() => revive(c))) again = true;
+    await keepList(c);
+    if (err) throw err;
     await purgeFiles().catch(() => {});
     state.lastSync = new Date().toISOString();
     await db.put('settings', { id: 'lastSync', at: state.lastSync });
   } catch (e) { const m = e.message || String(e); state.error = /^(401|403)|row-level security|42501/.test(m) ? 'This account is not approved for sync, or the sign-in expired. Sign out and in again.' : m; }
   state.running = false; state.pending = (await db.outbox()).length; emit();
-  if (changed) window.dispatchEvent(new Event('sync-changed'));
+  if (c.changed) window.dispatchEvent(new Event('sync-changed'));
   if (again) { again = false; setTimeout(syncNow, 500); }
 }
 let t;
 export function scheduleSync(ms = 4000) { clearTimeout(t); t = setTimeout(syncNow, ms); }
 export async function initSync() {
   if (!syncConfigured()) return;
-  // v10 added synced stores (voice, receipts): older versions skipped those rows but moved the cursor on, so pull everything once
-  if (!(await db.get('settings', 'resync:v10'))) {
+  // pull everything once more after an update that needs it. v10 added synced stores (voice, receipts) that older versions skipped;
+  // v37 notes each record's version in the cloud, and picks up photos an older version gave up on
+  if (!(await db.get('settings', 'resync:v37'))) {
     for (const x of await db.all('settings')) if (x.id.startsWith('syncCursor:')) await db.del('settings', x.id);
-    await db.put('settings', { id: 'resync:v10', at: new Date().toISOString() });
+    await db.put('settings', { id: 'resync:v37', at: new Date().toISOString() });
   }
   state.lastSync = (await db.get('settings', 'lastSync'))?.at || null;
   setClockSkew((await db.get('settings', 'clockSkew'))?.ms || 0);
-  state.user = (await getAuth())?.user?.email || null;
+  const a = await getAuth(); state.user = a?.user?.email || null;
+  if (a?.user?.id && !await db.get('settings', 'lastAccount')) await db.put('settings', { id: 'lastAccount', user: a.user });
+  state.missing = (await db.get('settings', 'fileRetry'))?.items?.length || 0;
   state.pending = (await db.outbox()).length; emit();
   window.addEventListener('online', () => scheduleSync(500));
   document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'visible') scheduleSync(500); });
