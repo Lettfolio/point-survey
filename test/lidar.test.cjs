@@ -103,7 +103,7 @@ function captureGlb(room) {
   await pg.click('.toast.act button'); await pg.waitForTimeout(700);
   ok('Undo puts the old sizes back', (await v('length')) === before, [await v('length'), before]);
   await pg.goto(`${U}#/p/${pid}/plan`); await pg.waitForTimeout(1200);
-  ok('Plan tab offers a LiDAR scan for the floor', /Scan one room with LiDAR/.test(await pg.locator('#lidarscan').innerText().catch(() => '')));
+  ok('Plan tab offers a LiDAR scan for the floor', /Scan one room/.test(await pg.locator('#lidarscan').innerText().catch(() => '')));
   await pg.click('[data-scprev]'); await pg.waitForTimeout(300);
   ok('saved scan opens in the 3D viewer', (await pg.evaluate(() => window.__previewed)) === '/icon-192.png');
   ok('Plan tab offers a whole-house LiDAR scan', /whole house/.test(await pg.locator('#lidarhouse').innerText().catch(() => '')));

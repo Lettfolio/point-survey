@@ -176,16 +176,28 @@ const ymd = d => `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')
 const today = () => ymd(new Date());
 const dmy = iso => iso ? new Date(iso).toLocaleDateString('en-GB', { day: 'numeric', month: 'short', year: 'numeric' }) : '';
 const sizeTxt = d => d.lw ? `${f2(d.L)} × ${f2(d.W)} m · ${f1(d.floor)} m²` : `${f1(d.floor)} m² (irregular)`;
-function toast(msg, action) {
-  if (!action && document.querySelector('.toast.act')) return; // don't knock an Undo off the screen
-  document.querySelectorAll('.toast').forEach(x => x.remove());
-  const t = document.createElement('div'); t.setAttribute('role', 'status'); t.className = 'toast' + (document.querySelector('.bnav, .rbar') ? ' high' : ''); t.textContent = msg;
-  if (action) { t.classList.add('act'); const b = document.createElement('button'); b.textContent = action.label; b.onclick = async () => { t.remove(); try { await action.fn(); } catch (e) { toast(msg, action); throw e; } }; /* it failed: offer it again */ t.appendChild(b); }
+// action: { label, fn, ms, within } puts a button on it, usually Undo. next: { text, href, label } adds a line and a link to the next job,
+// which go once you move to another screen (the Undo stays while you're in that property)
+function toast(msg, action, next) {
+  const held = !action && !next && document.querySelector('.toast.act'); // an Undo on screen stays, and this message goes above it
+  document.querySelectorAll(held ? '.toast:not(.act)' : '.toast').forEach(x => x.remove());
+  const t = document.createElement('div'); t.setAttribute('role', 'status'); t.className = 'toast' + (document.querySelector('.bnav, .rbar, .wfoot') ? ' high' : '');
+  const s = document.createElement('span'); s.textContent = msg; t.appendChild(s);
+  const btn = (label, fn) => { const b = document.createElement('button'); b.type = 'button'; b.textContent = label; b.onclick = fn; t.appendChild(b); return b; };
+  if (action) btn(action.label, async () => { t.remove(); try { await action.fn(); } catch (e) { toast(msg, action, next); throw e; } }); // it failed: offer it again
+  if (action || next) t.classList.add('act');
+  if (next) {
+    t.classList.add('next');
+    const p = document.createElement('p'), a = document.createElement('a'); p.textContent = next.text; a.className = 'btn primary'; a.href = next.href; a.textContent = next.label; t.append(p, a);
+    const parts = [p, a, btn('Done', () => t.remove())];
+    addEventListener('hashchange', () => { parts.forEach(x => x.remove()); t.classList.remove('next'); if (!action) t.remove(); }, { once: true });
+  }
   if (action?.ms) { // a long Undo goes when you leave the screen, or (within) that property
     const left = () => { if (t.isConnected && action.within && location.hash.split('/')[2] === action.within) return; removeEventListener('hashchange', left); t.remove(); };
     addEventListener('hashchange', left);
   }
-  document.body.appendChild(t); setTimeout(() => t.remove(), action ? action.ms || 6000 : 2200);
+  document.body.appendChild(t); if (held) t.style.bottom = `${innerHeight - held.getBoundingClientRect().top + 8}px`;
+  setTimeout(() => t.remove(), action || next ? action?.ms || (next ? UNDO_MS : 6000) : 2200);
 }
 // A save that fails (phone storage full, database error) gets a red bar that stays until closed,
 // so typed figures never vanish without a word. Toasts hide themselves, so they aren't used for this.
@@ -924,12 +936,8 @@ async function renderRoom(P, rid) {
         </details>
         <label>Condition notes<textarea name="notes" rows="2" placeholder="e.g. damp on chimney breast, artex ceiling, single glazed">${esc(r.notes || '')}</textarea></label>
       </form>
-      <div class="toolrow"><button class="btn small tint" id="aisug">${ic('sparkles')} Suggest from photos</button>${RoomScan() ? `<button class="btn small primary" id="lidarroom">${ic('box')} Scan with LiDAR</button>` : ''}<button class="btn small" id="polyroom">${ic('box')} Sizes from Polycam</button><button class="btn small" id="ruler">${ic('ruler')} Measure from a photo</button><button class="btn small" id="howto">${ic('info')} How to measure fast</button></div>
-      <div id="rvoice"></div>
-      ${r.type === 'external' ? '' : `<details class="card damp" ${(r.damp || []).length ? 'open' : ''}><summary><b>Damp meter readings</b> <span class="muted">${(r.damp || []).length || 'none yet'}</span></summary>
-      ${(r.damp || []).length ? `<table class="wt"><thead><tr><th>Wall</th><th class="n">Height</th><th class="n">Reading</th><th></th></tr></thead><tbody>${r.damp.map((x, i) => `<tr><td>${esc(x.wall)}</td><td class="n">${esc(x.h)} cm</td><td class="n ${num(x.v) >= 20 ? 'bad' : ''}">${esc(x.v)}</td><td><button type="button" class="icon-btn" data-ddel="${i}" aria-label="Delete reading">${ic('trash-2', 's')}</button></td></tr>`).join('')}</tbody></table>` : ''}
-      <form id="dampf" class="qadd"><div class="row3"><select name="wall" aria-label="Wall">${['Front wall', 'Rear wall', 'Party wall (left)', 'Party wall (right)', 'Chimney breast', 'Internal wall', 'Floor'].map(w => `<option>${w}</option>`).join('')}</select><input name="h" inputmode="decimal" placeholder="cm up" aria-label="Height above floor in cm"><input name="v" inputmode="decimal" placeholder="Reading" aria-label="Meter reading" required></div>
-      <button class="btn small">${ic('plus', 's')} Add reading</button><p class="hint">Take readings at 15, 50 and 100 cm. Pin meters are scaled for timber, so on plaster and brick a high reading can mean salts or condensation, not rising damp. The pattern tells you more: a tide mark up to about 1 m on ground floor walls suggests rising damp; patches by gutters, windows or the chimney breast suggest water getting in. Readings print in the reports.</p></form></details>`}
+      ${RoomScan() && r.type !== 'external' ? `<button class="btn primary block" id="lidarroom">${ic('box')} Scan this room</button><p class="hint">Fills in the sizes. It doesn't add photos: take those below.</p>` : ''}
+      <details class="tools"><summary>More ways to measure</summary><div class="toolrow"><button class="btn small" id="polyroom">${ic('box')} Sizes from Polycam</button><button class="btn small" id="ruler">${ic('ruler')} Measure from a photo</button><button class="btn small" id="howto">${ic('info')} How to measure fast</button></div></details>
     </section>
     <section>
       <h3>Photos</h3>
@@ -946,12 +954,18 @@ async function renderRoom(P, rid) {
         return `<div class="thumbs" id="unlab">${un.map(p => `<img src="${photoUrl(p)}" data-view="${p.id}" data-drag="${p.id}" draggable="false" alt="">`).join('')}</div>`
           + (un.length && miss ? `<div class="labelbar"><button class="btn tint" id="labelph">${ic('tag')} Label ${un.length} photo${un.length > 1 ? 's' : ''} to the ${miss} missing shot${miss > 1 ? 's' : ''}</button><p class="hint">Or press and hold a photo, then drag it onto a missing shot.</p></div>` : ''); })()}
       <div class="btnrow grow"><button class="btn" id="extra">${ic('camera')} Extra photo</button><button class="btn" id="lib">${ic('image')} From library</button></div>
+      <button class="btn tint block" id="aisug">${ic('sparkles')} Suggest works from photos</button>
       ${stage !== 'viewing' && stage !== 'before' && rp.some(p => p.stage === 'before' || p.stage === 'viewing') && sp.length ? `<a class="btn small" href="#/p/${P.p.id}/photos" data-cmproom="${esc(r.id)}">Compare before / after</a>` : ''}
     </section>
     <section>
       <h3>Condition</h3>
       <p class="hint">Tap how each part looks. Tired or Replace adds the usual works below; change your mind and they come off again.</p>
       ${condHtml(r)}
+      <div id="rvoice"></div>
+      ${r.type === 'external' ? '' : `<details class="card damp" ${(r.damp || []).length ? 'open' : ''}><summary><b>Damp meter readings</b> <span class="muted">${(r.damp || []).length || 'none yet'}</span></summary>
+      ${(r.damp || []).length ? `<table class="wt"><thead><tr><th>Wall</th><th class="n">Height</th><th class="n">Reading</th><th></th></tr></thead><tbody>${r.damp.map((x, i) => `<tr><td>${esc(x.wall)}</td><td class="n">${esc(x.h)} cm</td><td class="n ${num(x.v) >= 20 ? 'bad' : ''}">${esc(x.v)}</td><td><button type="button" class="icon-btn" data-ddel="${i}" aria-label="Delete reading">${ic('trash-2', 's')}</button></td></tr>`).join('')}</tbody></table>` : ''}
+      <form id="dampf" class="qadd"><div class="row3"><select name="wall" aria-label="Wall">${['Front wall', 'Rear wall', 'Party wall (left)', 'Party wall (right)', 'Chimney breast', 'Internal wall', 'Floor'].map(w => `<option>${w}</option>`).join('')}</select><input name="h" inputmode="decimal" placeholder="cm up" aria-label="Height above floor in cm"><input name="v" inputmode="decimal" placeholder="Reading" aria-label="Meter reading" required></div>
+      <button class="btn small">${ic('plus', 's')} Add reading</button><p class="hint">Take readings at 15, 50 and 100 cm. Pin meters are scaled for timber, so on plaster and brick a high reading can mean salts or condensation, not rising damp. The pattern tells you more: a tide mark up to about 1 m on ground floor walls suggests rising damp; patches by gutters, windows or the chimney breast suggest water getting in. Readings print in the reports.</p></form></details>`}
       <h3>Works in this room</h3>
       <div id="rworks">${worksList(rw, r, rates)}</div>
       <div class="btnrow"><select id="addwork" aria-label="Add a works item"><option value="">+ Add a works item…</option>${addWorkOptions(r, rates, rw)}</select>
@@ -1038,6 +1052,7 @@ async function renderRoom(P, rid) {
   document.getElementById('ruler').onclick = () => photoRuler(sp.length ? sp : rp, r, form);
   document.getElementById('aisug').onclick = () => { const pool = sp.length ? sp : rp.filter(p => p.stage === 'viewing' || p.stage === 'before'); aiSuggestRoom(P, r, pool.length ? pool : rp); };
   document.getElementById('howto').onclick = () => modal(`<h3>Fastest way to measure</h3>
+    ${RoomScan() ? '<p><b>Scan this room:</b> walk slowly round it with the phone and the sizes, doors and windows fill in for you.</p>' : ''}
     <p><b>Laser measure (best):</b> a £20–£40 Bluetooth-free laser gives ±2 mm. Wall to wall, type it in. About 15 seconds a room.</p>
     <p><b>iPhone with LiDAR (Pro models):</b> open Apple's <b>Measure</b> app, point at one wall and drag to the other. It's accurate to a few cm in a clear room. Type the result in here.</p>
     <p><b>Polycam scan (iPhone Pro):</b> scan the room in Polycam's <b>Room</b> or <b>LiDAR</b> mode, export it as <b>GLB</b>, then tap <b>Sizes from Polycam</b> here. Length, width and height fill in for you.</p>
@@ -1435,12 +1450,13 @@ async function tabPlan(P, el) {
   if (unmeasured.length) flags.push(`<li class="warn">${unmeasured.length} room(s) not measured, so totals are low: ${unmeasured.map(r => esc(r.name)).join(', ')}.</li>`);
   const kit = P.rooms.find(r => r.type === 'kitchen'); if (kit && dims(kit).has && dims(kit).floor < 7) flags.push(`<li class="warn">Kitchen is ${f1(dims(kit).floor)} m². Small for a family let; check space for fridge-freezer and washer.</li>`);
   const bath = P.rooms.find(r => r.type === 'bathroom'); if (bath && bath.floor === 'Ground') flags.push(`<li class="warn">Ground-floor bathroom. Consider moving it upstairs (often worth it for family lets and valuation).</li>`);
-  const planPhotos = P.photos.filter(p => p.stage === 'plan');
+  const planPhotos = P.photos.filter(p => p.stage === 'plan'), scans = `<div id="scans">${await scansHtml(P, floor).catch(() => '')}</div>`;
   el.innerHTML = `
   <div class="seg">${floorsUsed.map(f => `<button data-floor="${f}" class="${f === floor ? 'on' : ''}">${f} <small>${f1(P.rooms.filter(r => r.floor === f).reduce((s, r) => s + dims(r).floor, 0))} m²</small></button>`).join('')}</div>
   ${rooms.length ? `<div class="planwrap" id="pw">${planSvg(rooms, { interactive: true, sel })}</div>
   <p class="hint">Drag rooms to arrange them. Tap a room to select it, then rotate or open it. Sizes come from the room measurements.</p>
-  ${sel && rooms.find(r => r.id === sel) ? `<div class="btnrow"><button class="btn small" id="rot">${ic('rotate-cw')} Rotate</button><a class="btn small" href="#/p/${P.p.id}/r/${sel}">Open room${ic('chevron-right', 's')}</a></div>` : ''}` : `<div class="empty">${ic('map')}<b>No rooms on this floor</b><p>Add rooms in the Rooms tab first.</p></div>`}
+  ${sel && rooms.find(r => r.id === sel) ? `<div class="btnrow"><button class="btn small" id="rot">${ic('rotate-cw')} Rotate</button><a class="btn small" href="#/p/${P.p.id}/r/${sel}">Open room${ic('chevron-right', 's')}</a></div>` : ''}` : `<div class="empty">${ic('map')}<b>No rooms on this floor</b><p>${RoomScan() ? 'Scan the house below, or add rooms in the Rooms tab.' : 'Add rooms in the Rooms tab first.'}</p></div>`}
+  ${RoomScan() ? scans : ''}
   <h3>Analysis</h3>
   <div class="kv">
     <div><span>Total internal floor area</span>${f1(gia)} m² (${Math.round(gia * 10.764)} ft²)</div>
@@ -1450,7 +1466,7 @@ async function tabPlan(P, el) {
   <p class="hint">Room-by-room total, not a measured gross internal area: it leaves out wall thickness, stairs and chimney breasts. Compare it with the EPC floor area. A big gap means a room is missing or mis-measured.</p>
   ${flags.length ? `<div class="callout a"><ul class="flags" style="margin:0;padding-left:18px">${flags.join('')}</ul></div>` : ''}
   <a class="btn primary block" href="#/p/${P.p.id}/3d">${ic('box')} View in 3D</a>
-  <div id="scans"></div>
+  ${RoomScan() ? '' : scans}
   <h3>Reference plans</h3>
   <p class="hint">Save the agent's floor plan, or a plan image from a LiDAR scanning app, here to compare.</p>
   <div class="thumbs">${planPhotos.map(p => `<img src="${photoUrl(p)}" data-view="${p.id}" alt="">`).join('')}</div>
@@ -1460,7 +1476,7 @@ async function tabPlan(P, el) {
   document.getElementById('addplan').onclick = async () => { const f = await pickPhotos({ camera: false, multiple: true }); if (f.length) { await savePhotoFiles(f, { propertyId: P.p.id, roomId: null, stage: 'plan', prompt: '' }); render(); } };
   document.getElementById('readplan').onclick = () => aiReadPlan(P);
   bindViewer(P);
-  scansHtml(P, floor).then(h => { const el = document.getElementById('scans'); if (el && el.isConnected) { el.innerHTML = h; bindScans(P, floor); } }).catch(() => {});
+  bindScans(P, floor);
   const rot = document.getElementById('rot');
   if (rot) rot.onclick = async () => { const r = rooms.find(x => x.id === sel); const S = scanOf(r); [r.length, r.width] = [r.width, r.length]; if (S) r.scan = turnScan(S, dims(r).L); await saveRec('rooms', r); render(); };
   const svg = el.querySelector('svg.plan'); if (!svg) return;
@@ -4039,20 +4055,35 @@ function scanWalls(T, S, outline, h, H, wm) {
 const scanUrls = new Map();
 const scanUrl = s => { if (!scanUrls.has(s.id)) scanUrls.set(s.id, URL.createObjectURL(s.blob)); return scanUrls.get(s.id); };
 const isUsdz = s => /\.usdz$/i.test(s.name);
+const floorTxt = f => /floor/i.test(f) || f === 'Basement' ? f.toLowerCase() : `${f.toLowerCase()} floor`;
+// What a saved scan is and what it holds. A room's size is shown on the newest scan it came from, while it is still the scan's
+function scanCard(P, s, newest) {
+  const rooms = [...new Set([...(s.links || []), s.roomId].filter(Boolean))].map(id => P.rooms.find(r => r.id === id)).filter(Boolean), n = rooms.length;
+  const fls = [...new Set(rooms.map(r => r.floor).filter(Boolean))], fl = fls.length > 1 ? `, ${fls.length} floors` : fls[0] || s.floor ? `, ${floorTxt(fls[0] || s.floor)}` : '';
+  const title = s.capture ? `3D model${fl}` : s.roomplan ? `${s.roomplan.house ? 'House' : 'Room'} scan${fl}` : s.name.replace(/\.[a-z0-9]+$/i, '');
+  const size = r => { const d = dims(r); return newest[r.id] === s.id && r.sizeSrc === 'scan' && d.lw ? ` ${f2(d.L)} × ${f2(d.W)} m` : ''; };
+  const holds = n ? rooms.slice(0, 6).map(r => `<li>${esc(r.name)}${size(r)}</li>`).join('') + (n > 6 ? `<li>and ${n - 6} more</li>` : '') : `<li>${isUsdz(s) && !s.roomplan ? 'To look at only. Export it as GLB to read its sizes' : 'No room sizes used from it yet'}</li>`;
+  return `<div class="card scan"><b>${esc(title)}</b><small class="muted">${dmy(s.created)}${n ? ` · ${n} room${n === 1 ? '' : 's'} read` : ''}</small><ul>${holds}</ul>
+    <div class="btnrow">${s.nativePath && RoomScan() ? `<button class="btn small primary" data-scprev="${s.id}">View in 3D</button>` : isUsdz(s) ? `<a class="btn small primary" rel="ar" href="${scanUrl(s)}"><img src="icon-192.png" alt="" style="width:1px;height:1px">View in AR</a>` : `<a class="btn small primary" href="#/p/${P.p.id}/scan/${s.id}">View in 3D</a><button class="btn small" data-sclink="${s.id}">${ic('refresh-cw')} ${s.capture && !n ? 'Read sizes from this model' : 'Link again'}</button>${n === 1 || (!n && !s.capture) ? `<button class="btn small" data-scread="${s.id}">Change room</button>` : ''}`}<button class="btn small danger" data-scdel="${s.id}">Remove</button></div></div>`;
+}
 async function scansHtml(P, floor) {
-  const scans = await db.byProp('scans', P.p.id);
-  const names = s => [...new Set([...(s.links || []), s.roomId].filter(Boolean))].map(id => P.rooms.find(r => r.id === id)?.name).filter(Boolean);
-  return `<h3>${RoomScan() ? '3D scans' : 'Polycam scans'}</h3>
-  <div class="callout i"><b>Rooms from a scan.</b> In Polycam, scan one room, or walk the whole floor in one go, in <b>Room</b> or <b>LiDAR</b> mode. Tap <b>Share</b>, <b>Export</b>, choose <b>GLB</b> (or glTF) and <b>Save to Files</b>. Then upload it here. Point Survey finds each room, matches it to your rooms on this floor and shows its sizes next to yours. You pick which to use before anything is saved.</div>
-  ${scans.map(s => { const n = names(s); return `<div class="card scan"><b>${esc(s.name)}</b> <span class="muted">${(s.blob.size / 1048576).toFixed(1)} MB · ${dmy(s.created)}${n.length ? ' · ' + esc(n.slice(0, 6).join(', ')) + (n.length > 6 ? '…' : '') : ''}</span>
-    <div class="btnrow">${s.nativePath && RoomScan() ? `<button class="btn small primary" data-scprev="${s.id}">View in 3D</button>` : isUsdz(s) ? `<a class="btn small primary" rel="ar" href="${scanUrl(s)}"><img src="icon-192.png" alt="" style="width:1px;height:1px">View in AR</a>` : `<a class="btn small primary" href="#/p/${P.p.id}/scan/${s.id}">View in 3D</a><button class="btn small" data-sclink="${s.id}">${ic('refresh-cw')} ${s.capture && !n.length ? 'Read sizes from this model' : 'Link again'}</button>${n.length === 1 || (!n.length && !s.capture) ? `<button class="btn small" data-scread="${s.id}">Change room</button>` : ''}`}<button class="btn small danger" data-scdel="${s.id}">Remove</button></div></div>`; }).join('')}
-  ${RoomScan() ? `<button class="btn primary block" id="lidarhouse">${ic('box')} Scan the whole house with LiDAR</button>
-  <p class="hint">Walk room to room: tap Room done in each, then Next room. Every room lands on the plan in its real place, and upstairs goes on the next floor up.</p>
-  <button class="btn block" id="lidarscan">${ic('box')} Scan one room with LiDAR${floor ? ` (${esc(floor)} floor)` : ''}</button>
-  <button class="btn block" id="capmodel">${ic('camera')} Capture a photo-real 3D model</button>
-  <p class="hint">Walk slowly round, about a metre from the walls, and point at every surface. The phone keeps photos as you go and lays them onto the LiDAR mesh. It also reads the room sizes it can see and shows them to you before anything changes.</p>` : ''}
-  <button class="btn block" id="addscan">${ic('box')} Upload Polycam scan${floor ? ` for ${esc(floor)} floor` : ''}</button>
-  <p class="hint">Scans stay on this phone. They're too big to sync and aren't in backups, so keep the originals in Polycam.</p>`;
+  const scans = (await db.byProp('scans', P.p.id)).sort((a, b) => String(a.created).localeCompare(String(b.created))), newest = {};
+  for (const s of scans) for (const id of [...(s.links || []), s.roomId]) if (id) newest[id] = s.id;
+  const cards = scans.map(s => scanCard(P, s, newest)).join('');
+  const poly = `<p class="hint">In Polycam, scan one room, or walk the whole floor in one go, in <b>Room</b> or <b>LiDAR</b> mode. Tap <b>Share</b>, <b>Export</b>, choose <b>GLB</b> (or glTF) and <b>Save to Files</b>. Then upload it here. You see its sizes next to yours and pick which to use before anything is saved.</p>
+    <button class="btn block" id="addscan">${ic('box')} Upload Polycam scan${floor ? ` for ${esc(floorTxt(floor))}` : ''}</button>`;
+  const photos = `<div class="callout i"><b>Scans don't add photos to your rooms.</b> They give you sizes and a 3D model. Room photos are taken separately.${P.rooms.length ? `<a class="btn block" id="scanphotos" href="#/p/${P.p.id}/walk">${ic('camera')} Add photos room by room</a>` : ''}</div>`;
+  const keep = '<p class="hint">Scans stay on this phone. They\'re too big to sync and aren\'t in backups.</p>';
+  if (!RoomScan()) return `<h3>Polycam scans</h3>${poly}${photos}${cards}${keep}`;
+  const opt = (id, icon, title, text, cls = '') => `<button class="btn block scanopt ${cls}" id="${id}">${ic(icon)}<span><b>${title}</b><small>${text}</small></span></button>`;
+  return `<h3>Scan this property</h3>
+  ${opt('lidarhouse', 'house', 'Scan the whole house', 'Walk room to room. You get sizes for every room, laid out on the plan. Best for exact sizes.', 'primary')}
+  ${opt('lidarscan', 'ruler', 'Scan one room', 'Walk round one room. You get sizes for that room, with its doors and windows.')}
+  ${opt('capmodel', 'box', 'Make a 3D model', 'Cover every surface with triangles. You get a photo-real model to look at, and it reads the room sizes it can see. Best for seeing the place.')}
+  <p class="hint">${floor ? `Scans start on the ${esc(floorTxt(floor))}, picked above. ` : ''}You check the sizes before anything changes.</p>
+  ${photos}
+  ${cards ? `<h3>Saved scans</h3>${cards}` : ''}
+  <details class="card polyc"><summary>Already scanned in Polycam?</summary>${poly}</details>${keep}`;
 }
 function bindScans(P, floor) {
   const b = document.getElementById('addscan'); if (!b) return;
@@ -4228,6 +4259,9 @@ function resFromHouse(h) {
     return { rooms: st.rooms, single: st.rooms.length === 1, named: true, floorFound: true, unit: 1, house: true, ...st.rooms[0] };
   });
 }
+// A scan gives sizes and a 3D model but no room photos, so every scan ends by offering them (not in the walkthrough, which is already taking them)
+const photosNext = (P, s) => location.hash.split('/')[3] === 'walk' ? undefined : { href: `#/p/${P.p.id}/walk`, label: 'Add photos room by room',
+  text: s?.capture ? "Next: room photos. The pictures in a 3D model stay in the model and don't go into your rooms." : "Next: room photos. Scans don't add photos to your rooms." };
 const lidarOk = async RS => {
   try { const r = await RS.isSupported(); if (!r.supported) { alert('LiDAR scanning needs an iPhone or iPad Pro with a LiDAR sensor. You can still upload a Polycam scan.'); return null; } return r; } catch { return {}; }
 };
@@ -4255,15 +4289,13 @@ async function captureModel(P, floor) {
   if (!blob?.size) { alert("The 3D model couldn't be saved. Try again."); return; }
   const s = { id: uid(), propertyId: P.p.id, roomId: null, floor: floor || null, capture: true, name: `3D model ${dmy(new Date().toISOString())}${floor ? ` (${floor.toLowerCase()} floor)` : ''}.glb`, blob: new Blob([blob], { type: 'model/gltf-binary' }), created: new Date().toISOString(), meta: { triangles: +d.triangles || 0, photos: +d.photos || 0 } };
   try { await db.put('scans', s); } catch (e) { alert('Could not save the 3D model: ' + e.message); return; }
-  const saved = `3D model saved: ${(s.blob.size / 1048576).toFixed(0)} MB, ${s.meta.photos} photo${s.meta.photos === 1 ? '' : 's'}`;
   // The model is the same kind of mesh as a Polycam file, so read the rooms and sizes it shows and offer them for review.
   // If it shows no whole room (one wall, a detail), just open it in 3D as before.
   const busy = modal(`<h3>Measuring the rooms…</h3><p class="hint">This takes a few seconds for a big model.</p>`);
   let res = null;
   try { const T = await import('./vendor/three-bundle.js'); res = analyseScan(T, (await loadScanGltf(T, s)).scene); } catch (e) { res = null; }
   if (busy.open) busy.close();
-  if (!res) { location.hash = `#/p/${P.p.id}/scan/${s.id}`; toast(saved); return; }
-  toast(saved);
+  if (!res) { addEventListener('hashchange', () => setTimeout(() => toast('3D model saved in Plan', undefined, photosNext(P, s))), { once: true }); location.hash = `#/p/${P.p.id}/scan/${s.id}`; return; }
   if (res.storeys) return applyStoreys(P, s, res.storeys, floor);
   return reviewAndApply(P, s, res, { floor });
 }
@@ -4285,7 +4317,7 @@ async function lidarHouse(P, floor) {
   const mk = (fl, withBlob, n) => ({ id: uid(), propertyId: P.p.id, roomId: null, floor: fl, name: `LiDAR house scan ${dmy(new Date().toISOString())}${n > 1 ? ` (${fl.toLowerCase()} floor)` : ''}.usdz`, blob: (withBlob && blob) || new Blob([], { type: 'model/vnd.usdz+zip' }), nativePath: h.usdzPath, roomplan: { house: true, rooms: (h.rooms || []).length }, created: new Date().toISOString() });
   const plans = groups.map((res, gi) => matchScan(P, { name: '' }, res, { floor: flOf(gi) }));
   if (!(await reviewScan(plans, true))) { // not used: the scan itself is still kept, to look at in 3D
-    try { await db.put('scans', mk(flOf(0), true, 1)); toast('Scan saved. No sizes were changed.'); } catch (e) { alert('Could not save the scan: ' + e.message); }
+    try { await db.put('scans', mk(flOf(0), true, 1)); toast('Scan saved. No sizes were changed.', undefined, photosNext(P)); } catch (e) { alert('Could not save the scan: ' + e.message); }
     render(); return; }
   const undos = [], sum = { updated: 0, added: 0 }, floors = [];
   const saved = [], rollback = async () => { for (const u of undos.reverse()) await u(); undos.length = 0; for (const id of saved) await db.del('scans', id).catch(() => {}); saved.length = 0; };
@@ -4299,7 +4331,7 @@ async function lidarHouse(P, floor) {
     if (out) { sum.updated += out.updated; sum.added += out.added; floors.push(fl); }
   }
   routeState.floor = floors[0]; render();
-  toast(`House scan: ${sum.updated} room${sum.updated === 1 ? '' : 's'} updated, ${sum.added} added${floors.length > 1 ? ` across ${floors.length} floors` : ''}`, { label: 'Undo', ms: UNDO_MS, within: P.p.id, fn: async () => { await rollback(); render(); } });
+  toast(`House scan: ${sum.updated} room${sum.updated === 1 ? '' : 's'} updated, ${sum.added} added${floors.length > 1 ? ` across ${floors.length} floors` : ''}`, { label: 'Undo', ms: UNDO_MS, within: P.p.id, fn: async () => { await rollback(); render(); } }, photosNext(P));
 }
 
 async function linkScan(P, s, { roomId = null, floor = null } = {}) {
@@ -4316,7 +4348,7 @@ async function linkScan(P, s, { roomId = null, floor = null } = {}) {
 async function applyStoreys(P, s, storeys, floor) {
   const k0 = Math.max(0, STOREYS.indexOf(floor || s.floor || 'Ground')), undos = [], sum = { updated: 0, added: 0 }, floors = [], links = [];
   const plans = storeys.map((res, i) => matchScan(P, s, res, { floor: STOREYS[k0 + i] || `Floor ${k0 + i}` }));
-  if (!(await reviewScan(plans))) { render(); toast('Scan saved. No sizes were changed.'); return; }
+  if (!(await reviewScan(plans))) { render(); toast(`${s.capture ? '3D model' : 'Scan'} saved. No sizes were changed.`, undefined, photosNext(P, s)); return; }
   for (const plan of plans) {
     const fl = plan.floor, out = await applyScanResult(P, s, plan, { silent: true });
     if (out) undos.push(out.undo);
@@ -4326,7 +4358,7 @@ async function applyStoreys(P, s, storeys, floor) {
   }
   s.links = links; s.roomId = null; s.floor = floors[0] || s.floor; await db.put('scans', s).catch(() => {});
   routeState.floor = floors[0]; render();
-  toast(`Scan read: ${sum.updated} room${sum.updated === 1 ? '' : 's'} updated, ${sum.added} added across ${floors.length} floor${floors.length === 1 ? '' : 's'}${sum.skipped ? `, ${sum.skipped} small bit${sum.skipped === 1 ? '' : 's'} left out` : ''}`, { label: 'Undo', ms: UNDO_MS, within: P.p.id, fn: async () => { for (const u of undos.reverse()) await u(); render(); } });
+  toast(`Scan read: ${sum.updated} room${sum.updated === 1 ? '' : 's'} updated, ${sum.added} added across ${floors.length} floor${floors.length === 1 ? '' : 's'}${sum.skipped ? `, ${sum.skipped} small bit${sum.skipped === 1 ? '' : 's'} left out` : ''}`, { label: 'Undo', ms: UNDO_MS, within: P.p.id, fn: async () => { for (const u of undos.reverse()) await u(); render(); } }, photosNext(P, s));
 }
 // Match a scan's rooms to the rooms on one floor. Nothing is written until the review sheet is confirmed.
 // Returns the pairs to offer (r0: the room it matched, or null for a new one), ticked unless the change needs a closer look.
@@ -4399,7 +4431,7 @@ function reviewScan(plans, native = false) {
 }
 async function reviewAndApply(P, s, res, { roomId = null, floor = null, native = false } = {}) {
   const plan = matchScan(P, s, res, { roomId, floor });
-  if (!(await reviewScan([plan], native))) { render(); toast('Scan saved. No sizes were changed.'); return; }
+  if (!(await reviewScan([plan], native))) { render(); toast(`${s.capture ? '3D model' : 'Scan'} saved. No sizes were changed.`, undefined, photosNext(P, s)); return; }
   return applyScanResult(P, s, plan);
 }
 const UNDO_MS = 30000; // long enough to look at the rooms before deciding
@@ -4461,7 +4493,7 @@ async function applyScanResult(P, s, plan, { silent = false } = {}) {
   if (failed) { document.querySelectorAll('.toast.act').forEach(x => x.remove()); await undo().catch(saveErr); render(); return; } // nor does an earlier scan's message
   render();
   const one = res.single || fixed ? (await db.get('rooms', ids[0]).catch(() => null))?.name || 'the room' : '';
-  toast(one ? `Sizes added to ${one}` : `Scan linked: ${pairs.length - created.length} room${pairs.length - created.length === 1 ? '' : 's'} updated, ${created.length} added${skipped ? `, ${skipped} small bit${skipped === 1 ? '' : 's'} left out` : ''}`, { label: 'Undo', ms: UNDO_MS, within: P.p.id, fn: async () => { await undo(); render(); } });
+  toast(one ? `Sizes added to ${one}` : `Scan linked: ${pairs.length - created.length} room${pairs.length - created.length === 1 ? '' : 's'} updated, ${created.length} added${skipped ? `, ${skipped} small bit${skipped === 1 ? '' : 's'} left out` : ''}`, { label: 'Undo', ms: UNDO_MS, within: P.p.id, fn: async () => { await undo(); render(); } }, photosNext(P, s));
 }
 
 // Work out room sizes from a scan. glTF is Y-up and in metres.
@@ -4889,7 +4921,7 @@ async function readScanSizes(P, s, roomId) {
     r.sizeOk = true; r.sizeSrc = 'scan';
     try { await saveRec('rooms', r); } catch (e) { alert('Could not save the sizes: ' + (e?.message || e)); saving = false; f.querySelector('button[type=submit]').disabled = false; return; }
     s.roomId = r.id; s.links = [r.id]; await db.put('scans', s).catch(() => {}); const now = plain(r);
-    m.close(); toast(`Sizes added to ${r.name}`, { label: 'Undo', ms: UNDO_MS, within: P.p.id, fn: async () => { await undoRooms(P.p.id, [[was, now]]); [s.roomId, s.links] = link; if (await db.get('scans', s.id)) await db.put('scans', s).catch(() => {}); render(); } }); render();
+    m.close(); toast(`Sizes added to ${r.name}`, { label: 'Undo', ms: UNDO_MS, within: P.p.id, fn: async () => { await undoRooms(P.p.id, [[was, now]]); [s.roomId, s.links] = link; if (await db.get('scans', s.id)) await db.put('scans', s).catch(() => {}); render(); } }, photosNext(P, s)); render();
   };
 }
 
@@ -5112,7 +5144,8 @@ async function renderWalk(P, rid, step) {
   if (st.i === 'size') {
     const d = dims(r), ext = r.type === 'external', fromPlan = sizeFromPlan(r);
     $app.innerHTML = `<div class="walkfs">${head}<main class="pad walk"><h2>${ext ? 'Condition' : 'Sizes and condition'}</h2>
-      ${ext ? '' : `${fromPlan ? `<div class="callout a">${ic('ruler')}<span>These sizes came from the agent's plan. Check them, then tap <b>Sizes are right</b> or type what you measure.</span></div>` : `<p class="hint">Metres, e.g. 3.65. Use a laser or the Measure app. Skip if you can't get in.</p>`}
+      ${ext ? '' : `${fromPlan ? `<div class="callout a">${ic('ruler')}<span>These sizes came from the agent's plan. Check them, then tap <b>Sizes are right</b> or type what you measure.</span></div>` : `<p class="hint">${RoomScan() ? 'Scan it, or type metres, e.g. 3.65.' : 'Metres, e.g. 3.65. Use a laser or the Measure app.'} Skip if you can't get in.</p>`}
+      ${RoomScan() ? `<button class="btn block" id="wscan">${ic('box')} Scan this room</button>` : ''}
       <form id="wsz" class="wsz"><label>Length<input name="length" inputmode="decimal" value="${esc(r.length || '')}"></label><label>Width<input name="width" inputmode="decimal" value="${esc(r.width || '')}"></label><label>Height<input name="height" inputmode="decimal" value="${esc(r.height || '')}"></label></form>
       <p id="wszout" class="muted"></p>
       ${fromPlan ? `<button class="btn block" id="wszok">${ic('check')} Sizes are right</button>` : ''}`}
@@ -5136,6 +5169,7 @@ async function renderWalk(P, rid, step) {
     if (f) f.onchange = keep; note.onchange = keep; // saved as you go, so a voice note re-render loses nothing
     const ok = document.getElementById('wszok'); if (ok) ok.onclick = async () => { await keep(); r.sizeOk = true; await saveRec('rooms', r); ok.remove(); document.querySelector('.walk .callout')?.remove(); toast('Sizes confirmed'); };
     document.getElementById('wnext').onclick = async () => { await keep(); location.hash = href(nextSt); };
+    const ws = document.getElementById('wscan'); if (ws) ws.onclick = async () => { await keep(); await lidarScan(P, r.id); };
     bindProb();
     return;
   }
