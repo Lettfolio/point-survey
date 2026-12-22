@@ -18,6 +18,7 @@ node test/sync.test.cjs             # v37: two phones and two accounts on a pret
 node test/v37.test.cjs              # v37: dropped or outdated database connection, text part-typed when the app is hidden, Undo for rooms, builders and Purchase items, what is kept when they go
 node test/v38.test.cjs              # v38: markup in plan positions, what a deleted property leaves in the cloud and its Undo, erase while signed out, 320px fit, 44px targets, contrast of the colour tokens
 node test/v39.test.cjs              # v39: part-priced quotes in the Deal, work with no size, deposit deadline, deleting an offer, one capture of two floors, open captures, rotating a scan
+node test/v40.test.cjs              # v40: deletes against later work, screens of deleted properties, erase, records that won't save, Settings rates, scan Undo, captures read again, unsafe ids, crafted scans
 ```
 
 Each prints PASS or FAIL per check and exits non-zero if anything fails. Nothing here talks to Supabase: `mock-supabase.cjs` stands in for it, answers its requests from memory and blocks every other request that isn't for localhost.
