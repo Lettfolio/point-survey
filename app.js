@@ -1,4 +1,4 @@
-import { db, uid, setOnChange } from './db.js';
+import { db, uid, setOnChange, STORES } from './db.js';
 import { syncConfigured, onSyncState, state as syncState, signIn, signOut, syncNow, scheduleSync, initSync, merge3 } from './sync.js';
 import { CONFIG } from './config.js';
 import { ROOM_TYPES, TERRACE_PRESET, WORK_ITEMS, UTILITY_TYPES, VIEWING_CHECKS, COMPLIANCE, ROOM_MIN } from './data.js';
@@ -675,12 +675,28 @@ async function renderPropForm(p) {
   const d = document.getElementById('delp');
   if (d) d.onclick = async () => {
     const word = String(p.address || '').trim().split(/\s+/).find(w => /[a-z]/i.test(w)) || 'DELETE';
-    const typed = prompt(`Delete ${p.address || 'this property'} with its rooms, photos and works? It goes from this phone and from sync (a copy is kept in the cloud for recovery, and photo files for 30 days). Type "${word}" to confirm.`);
+    const typed = prompt(`Delete ${p.address || 'this property'} with its rooms, photos and works? It goes from this phone and from sync. If you sync, tenant details, inventories and Purchase contacts are removed from the cloud straight away; the rest of the property is kept there for recovery, and photo files for 30 days. Type "${word}" to confirm.`);
     if (typed == null) return;
     if (typed.trim().toLowerCase() !== word.toLowerCase()) return toast('Not deleted: the word didn\'t match');
-    clearCal();
-    await db.delProp(p.id); location.hash = '#/';
+    await deleteProperty(p);
   };
+}
+// Delete a property, with Undo. Everything in it is copied into memory first, so Undo puts back the lot, tenant details included,
+// even if the delete has already synced (the copy kept in the cloud has them taken out: noPeople in db.js).
+async function deleteProperty(p) {
+  const parts = []; let size = 0;
+  for (const s of STORES) if (!['properties', 'settings'].includes(s)) for (const x of await db.byProp(s, p.id)) { parts.push([s, x]); size += (x.blob?.size || 0) + (x.thumb?.size || 0); }
+  const whole = await db.get('properties', p.id) || p, undo = size < 150e6; // more than that could run a phone out of memory: they typed the name to confirm
+  // Safari can lose a Blob read from IndexedDB once its record is deleted
+  if (undo) for (const [, x] of parts) for (const k of ['blob', 'thumb']) if (x[k] instanceof Blob) x[k] = new Blob([await x[k].arrayBuffer()], { type: x[k].type });
+  clearCal();
+  await db.delProp(p.id);
+  scheduleSync(UNDO_MS + 3000); // hold the upload while Undo is on screen
+  addEventListener('hashchange', () => setTimeout(() => toast('Property deleted', undo ? { label: 'Undo', ms: UNDO_MS, fn: async () => {
+    await db.batch([['properties', whole], ...parts.map(([s, { uploaded, ...x }]) => [s, x])]);
+    render();
+  } } : undefined)), { once: true });
+  location.hash = '#/';
 }
 
 // ---------- property view ----------
@@ -1340,7 +1356,8 @@ function scanShape(r, w, h) {
 }
 function planSvg(rooms, { interactive = false, sel = null } = {}) {
   let maxX = 6, maxY = 6;
-  for (const r of rooms) { const d = dims(r); maxX = Math.max(maxX, r.px + (d.L || 3)); maxY = Math.max(maxY, r.py + (d.W || 3)); }
+  const at = v => Number.isFinite(+v) ? +v : 0; // positions go straight into the drawing, so only a number ever gets through
+  for (const r of rooms) { const d = dims(r); maxX = Math.max(maxX, at(r.px) + (d.L || 3)); maxY = Math.max(maxY, at(r.py) + (d.W || 3)); }
   const pad = 0.6, vb = `${-pad} ${-pad} ${maxX + pad * 2} ${maxY + pad * 2}`;
   let grid = '';
   for (let i = 0; i <= Math.ceil(maxX); i++) grid += `<line x1="${i}" y1="0" x2="${i}" y2="${Math.ceil(maxY)}"/>`;
@@ -1348,7 +1365,7 @@ function planSvg(rooms, { interactive = false, sel = null } = {}) {
   return `<svg class="plan" viewBox="${vb}" xmlns="http://www.w3.org/2000/svg">
     <g class="grid">${grid}</g>
     ${rooms.map(r => { const d = dims(r); const w = d.L || 3, h = d.W || 3; const fs = Math.min(0.32, w / 7, h / 3.2);
-      return `<g class="proom ${d.has ? '' : 'nod'} ${sel === r.id ? 'sel' : ''} t-${r.type}" data-rid="${r.id}" transform="translate(${r.px} ${r.py})">
+      return `<g class="proom ${d.has ? '' : 'nod'} ${sel === r.id ? 'sel' : ''} t-${r.type}" data-rid="${r.id}" transform="translate(${at(r.px)} ${at(r.py)})">
         ${scanShape(r, w, h)}
         <text x="${w / 2}" y="${h / 2 - fs * 0.4}" font-size="${fs}">${esc(r.name)}</text>
         <text x="${w / 2}" y="${h / 2 + fs * 0.9}" font-size="${fs * 0.8}" class="dim">${d.has ? `${f2(d.L)}×${f2(d.W)} · ${f1(d.floor)}m²` : 'not measured'}</text>
@@ -5180,7 +5197,7 @@ function askAccount({ email, pending }, now) {
 }
 function renderSyncBox() {
   const box = document.getElementById('syncbox'); if (!box) return;
-  if (!syncConfigured()) { box.innerHTML = `<p class="hint">Cloud sync isn't switched on in this version yet.</p>`; return; }
+  if (!syncConfigured()) { box.innerHTML = `<p class="hint">Cloud sync isn't switched on in this version yet.</p>${eraseHtml()}`; bindErase(); return; }
   const s = syncState;
   if (!s.user) {
     box.innerHTML = `<div class="formcard">${syncState.signedOut ? '<p class="bad"><b>You were signed out.</b> Sign in again to keep syncing. Changes made meanwhile are kept on this phone and will upload.</p>' : ''}<p class="hint">Sign in to back up every property and photo automatically and see them on other devices. The phone keeps working offline; changes upload when there's signal.</p>
@@ -5188,14 +5205,15 @@ function renderSyncBox() {
     <label>Password<input name="password" type="password" autocomplete="current-password" minlength="8" required></label>
     <button class="btn primary block" name="act" value="in">Sign in</button></form>
     <p class="hint">Use your Lettfolio login. Sync is limited to approved accounts.</p>
-    <p id="autherr" class="bad"></p></div>`;
+    <p id="autherr" class="bad"></p></div>${eraseHtml()}`;
+    bindErase();
     const f = document.getElementById('authf');
     f.onsubmit = async e => {
       e.preventDefault();
       const fd = Object.fromEntries(new FormData(f));
       const err = document.getElementById('autherr'); err.textContent = '';
       try {
-        const how = await signIn(fd.email.trim(), fd.password, x => askAccount(x, fd.email.trim()));
+        const how = await signIn(fd.email.trim(), fd.password, async x => { const a = await askAccount(x, fd.email.trim()); if (a === 'erase') await removeScanFiles(); return a; });
         if (how === 'cancelled') { err.textContent = 'Not signed in. Nothing was uploaded.'; return; }
         render();
       } catch (x) { err.className = 'bad'; err.textContent = x.message; }
@@ -5211,15 +5229,31 @@ function renderSyncBox() {
     <details class="lost"><summary>Lost a phone, or handing this one on?</summary>
     <p class="hint"><b>Lost phone:</b> on this phone, tap Sign out everywhere. The lost phone can't sync any more, though what's already on it stays there.</p>
     <button class="btn block" id="signoutall">${ic('log-out', 's')} Sign out everywhere</button>
-    <p class="hint"><b>Selling or passing on this phone:</b> erase removes every property, photo and setting from this phone. Your synced copy in the cloud is kept.</p>
-    <button class="btn danger block" id="erase">${ic('trash-2', 's')} Sign out and erase this phone</button></details>`;
+    ${eraseHtml()}</details>`;
   document.getElementById('syncnow').onclick = () => syncNow(true);
   document.getElementById('signout').onclick = async () => { if (confirm('Sign out? Data stays on this phone; new changes upload when you sign in again.')) { await signOut(); clearCal(); renderSyncBox(); } };
   document.getElementById('signoutall').onclick = async () => { if (confirm('Sign out on every phone and computer signed in to this account? You will need to sign in again here too.')) { await signOut('global'); clearCal(); renderSyncBox(); toast('Signed out everywhere'); } };
+  bindErase();
+}
+// Erase this phone: offered signed in or out, as signing out comes first when a phone is handed on
+const eraseHtml = () => syncState.user ? `<p class="hint"><b>Selling or passing on this phone:</b> erase removes every property, photo, 3D scan and setting from this phone. Your synced copy in the cloud is kept.</p>
+    <button class="btn danger block" id="erase">${ic('trash-2', 's')} Sign out and erase this phone</button>`
+  : `<details class="lost"><summary>Selling or passing on this phone?</summary>
+    <p class="hint">Erase removes every property, photo, 3D scan and setting from this phone. Anything not backed up or synced is gone for good.</p>
+    <button class="btn danger block" id="erase">${ic('trash-2', 's')} Erase this phone</button></details>`;
+// The iPhone app keeps its scans' 3D models as files of their own, outside the database. Does nothing in the web app
+async function removeScanFiles() {
+  const RS = RoomScan(); if (!RS) return;
+  try { await RS.deleteScans(); } catch (e) { console.error(e); alert("The 3D scan files couldn't be removed from this phone. Delete the Point Survey app to remove them."); } // an older build has no deleteScans
+}
+function bindErase() {
+  const s = syncState;
   document.getElementById('erase').onclick = async () => {
     if (s.pending && !confirm(`${s.pending} change(s) haven't uploaded yet and will be lost. Erase anyway?`)) return;
     if ((prompt('This deletes everything on this phone. Type ERASE to confirm.') || '').trim().toUpperCase() !== 'ERASE') { toast('Nothing erased'); return; }
     await signOut('local');
+    await removeScanFiles();
+    await db.wipe().catch(() => {}); // empty it first: another open window can hold up deleting the database itself
     try { for (const k of await caches.keys()) await caches.delete(k); } catch {}
     try { for (const r of await navigator.serviceWorker?.getRegistrations?.() || []) await r.unregister(); } catch {}
     try { localStorage.clear(); } catch {}

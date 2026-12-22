@@ -33,7 +33,8 @@ class PointSurveyViewController: CAPBridgeViewController {
 ///                    rejects with "cancelled" if the person closes the scanner
 ///   scanHouse()   -> { rooms: [same shape as scanRoom, without usdzPath], usdzPath }
 ///                    one walk-through, room after room; all rooms share one coordinate space (iOS 17+)
-///   preview({ path }) opens a saved .usdz in Apple's 3D/AR viewer
+///   preview({ path }) opens a saved .usdz in Apple's 3D/AR viewer (only files in the app's own scans folder)
+///   deleteScans() removes every saved scan and any leftover model or capture files (used by "Erase this phone")
 ///   captureModel() -> { glbPath, triangles, photos }   photo-real 3D model: the LiDAR mesh with the
 ///                    camera's photos laid onto it, saved as a .glb the web app's 3D viewer opens
 @objc(RoomScanPlugin)
@@ -45,6 +46,7 @@ public class RoomScanPlugin: CAPPlugin, CAPBridgedPlugin, QLPreviewControllerDat
         CAPPluginMethod(name: "scanRoom", returnType: CAPPluginReturnPromise),
         CAPPluginMethod(name: "scanHouse", returnType: CAPPluginReturnPromise),
         CAPPluginMethod(name: "preview", returnType: CAPPluginReturnPromise),
+        CAPPluginMethod(name: "deleteScans", returnType: CAPPluginReturnPromise),
         CAPPluginMethod(name: "captureModel", returnType: CAPPluginReturnPromise),
     ]
     private var previewURL: URL?
@@ -110,12 +112,16 @@ public class RoomScanPlugin: CAPPlugin, CAPBridgedPlugin, QLPreviewControllerDat
     }
 
     @objc func preview(_ call: CAPPluginCall) {
-        guard let path = call.getString("path"), FileManager.default.fileExists(atPath: path) else {
+        // only the file's name is used, looked up in our own scans folder: no other file can be opened, and a scan
+        // still opens after an app update, when iOS may have moved the app's folder
+        let name = URL(fileURLWithPath: call.getString("path") ?? "").lastPathComponent
+        let url = RoomScanPlugin.scansDir.appendingPathComponent(name)
+        guard name.hasSuffix(".usdz"), FileManager.default.fileExists(atPath: url.path) else {
             call.reject("This scan's 3D file isn't on this phone any more.")
             return
         }
         DispatchQueue.main.async {
-            self.previewURL = URL(fileURLWithPath: path)
+            self.previewURL = url
             let ql = QLPreviewController()
             ql.dataSource = self
             self.bridge?.viewController?.present(ql, animated: true)
@@ -123,13 +129,34 @@ public class RoomScanPlugin: CAPPlugin, CAPBridgedPlugin, QLPreviewControllerDat
         }
     }
 
+    @objc func deleteScans(_ call: CAPPluginCall) {
+        let files = FileManager.default
+        do {
+            if files.fileExists(atPath: RoomScanPlugin.scansDir.path) { try files.removeItem(at: RoomScanPlugin.scansDir) }
+            // captureModel writes its photos to capture-... and the finished model to model-....glb
+            for url in try files.contentsOfDirectory(at: files.temporaryDirectory, includingPropertiesForKeys: nil) {
+                let name = url.lastPathComponent
+                if name.hasPrefix("capture-") || name.hasPrefix("model-") { try files.removeItem(at: url) }
+            }
+            call.resolve()
+        } catch { call.reject("Could not remove the scan files: \(error.localizedDescription)") }
+    }
+
     public func numberOfPreviewItems(in controller: QLPreviewController) -> Int { previewURL == nil ? 0 : 1 }
     public func previewController(_ controller: QLPreviewController, previewItemAt index: Int) -> QLPreviewItem { previewURL! as NSURL }
 
+    static var scansDir: URL {
+        FileManager.default.urls(for: .documentDirectory, in: .userDomainMask)[0].appendingPathComponent("scans", isDirectory: true)
+    }
+
     static func scanURL(_ kind: String, ext: String = "usdz") throws -> URL {
         // keep the 3D model with the app so it can be opened again later
-        let dir = FileManager.default.urls(for: .documentDirectory, in: .userDomainMask)[0].appendingPathComponent("scans", isDirectory: true)
+        var dir = scansDir
         try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        // leave these files out of iCloud and computer backups (the web app keeps its own copy in its database)
+        var noBackup = URLResourceValues()
+        noBackup.isExcludedFromBackup = true
+        try? dir.setResourceValues(noBackup)
         return dir.appendingPathComponent("\(kind)-\(Int(Date().timeIntervalSince1970)).\(ext)")
     }
 
