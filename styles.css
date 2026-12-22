@@ -1137,3 +1137,9 @@ dialog.modal:has(> .vwrap) > .mclose { margin: 8px 8px -52px 0; }
 .verdict p a { display: inline-block; padding: 12px 4px; margin: -12px -4px; color: var(--brand-2); font-weight: 650; }
 #moved:empty { display: none; }
 @media print { .print .pfoot { break-before: avoid; } .cmp2.ba { max-width: 82%; margin: 6px 0; } } /* three pairs to a page */
+
+/* v42: something in Settings needs doing */
+.icon-btn.todo { position: relative; }
+.icon-btn.todo::after, h3 .dot { content: ''; width: 10px; height: 10px; border-radius: 50%; background: #f04438; box-shadow: 0 0 0 2px var(--bg, #0b1f1c); }
+.icon-btn.todo::after { position: absolute; top: 4px; right: 4px; }
+h3 .dot { display: inline-block; margin-left: 6px; vertical-align: middle; box-shadow: none; }
