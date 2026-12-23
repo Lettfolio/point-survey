@@ -1,4 +1,4 @@
-// v50 "documents other people read agree with the screen": what the agreement covers, stages that add up, money paid to a previous builder, like-for-like quotes, lines for a specialist, the
+// v50 "documents other people read agree with the screen": what the agreement covers, stages that add up, money paid to another builder, like-for-like quotes, lines for a specialist, the
 // refinance pack and lender summary side by side, part-measured floor areas, targets no price meets, contracts dearer than the deal, offers that aren't agreed, unknown causes, deposits returned, odd dates, owned houses
 const { Cloud, phone, prop, room, nap, close } = require('./mock-supabase.cjs');
 const fs = require('fs'), path = require('path');
@@ -73,9 +73,9 @@ const share = pg => pg.evaluate(() => { navigator.share = async x => { window.__
   await part('3 previous builder', async () => {
     /* £3,000 to Old & Co, £10,000 to Bob: spent 13,000. Forecast is Bob's 40,404 and no more; with the 3,000 the job costs 43,404, which is 1,596 under £45,000. £500 still due to Old & Co is in neither */
     const A = await app(); await A.put('works', work('w1', { rate: 39754 })); await A.put('properties', JOB({ budget: 45000, payments: [pay('Deposit', 3000, { builderId: 'b0' }), pay('Stage', 10000), pay('Later', 500, { builderId: 'b0', date: day(20) })] })); await A.open('p/p1/costs'); const t = await A.text('#tab'); await shot(A, 'costs');
-    ok('3 the forecast is the contract with the builder you have', /£40,404 forecast final cost/.test(t), t); ok('3 what the last builder had is on its own', /£3,000 paid to a previous builder/.test(await A.text('#oldstat')) && /£3,000 paid to a previous builder \(Old & Co\).*the job comes to £43,404/.test(await A.text('#oldpaid')), t);
+    ok('3 the forecast is the contract with the builder you have', /£40,404 forecast final cost/.test(t), t); ok('3 what the last builder had is on its own', /£3,000 paid to another builder/.test(await A.text('#oldstat')) && /£3,000 paid to another builder \(Old & Co\).*the job comes to £43,404/.test(await A.text('#oldpaid')), t);
     ok('3 and still counts as spent, once', /£13,000 (spent|actual)/.test(t) && !/£16,000/.test(t), t); ok('3 the budget counts it too', /under by £1,596/.test(t), t); ok('3 money only due to them is left out, and it says so', /£500 is still down as due to Old & Co/.test(t) && !/£40,904|£43,904/.test(t), t);
-    await A.open('p/p1/builders'); ok('3 Builders says the same', /£3,000 paid to a previous builder \(Old & Co\)/.test(await A.text('#oldpaid')), await A.text('#tab'));
+    await A.open('p/p1/builders'); ok('3 Builders says the same', /£3,000 paid to another builder \(Old & Co\)/.test(await A.text('#oldpaid')), await A.text('#tab'));
     await A.put('properties', { ...await A.prop(), deal: { ...btl, worksSource: 'actual' } }); await A.open('p/p1/deal', '#dealf'); ok('3 the deal on actual spend counts each pound once: 13,000 + 30,404 still to pay', /£43,404/.test(await A.text('#dealf')) && !/£46,404/.test(await A.text('#tab')), await A.text('#dealout')); await A.ctx.close();
   });
   await part('4 and 6 quotes', async () => {
