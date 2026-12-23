@@ -103,6 +103,6 @@ Everything App Store Connect asks for before TestFlight and review. The privacy 
 ## Building locally (Mac only)
 
 ```
-cd native && npm install && npm run sync
+cd native && npm ci && npm run sync
 open ios/App/App.xcodeproj
 ```

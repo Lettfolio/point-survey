@@ -29,9 +29,10 @@ jobs:
     env:
       HAVE_KEYS: ${{ secrets.ASC_KEY_P8 != '' && secrets.APPLE_TEAM_ID != '' }}
     steps:
-      - uses: actions/checkout@v4
+      # actions are pinned to an exact commit, and packages to the lock file, as this job later holds the Apple key
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
 
-      - uses: actions/setup-node@v4
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
         with:
           node-version: 24
 
@@ -45,7 +46,7 @@ jobs:
       - name: Copy the web app into the iPhone project
         working-directory: native
         run: |
-          npm install --no-audit --no-fund
+          npm ci --no-audit --no-fund
           npm run sync
 
       - name: Compile (unsigned)
