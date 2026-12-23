@@ -72,6 +72,7 @@ let b;
   const ret = Math.round(sum * (p1.contract.retentionPct ?? 5) / 100);
   ok('stages pay exactly the contract less retention', Math.abs(paid - (sum - ret)) <= 1, { paid, sum, ret });
   onDialog = d => d.dismiss();
+  await pg.evaluate(() => { const d = document.querySelector('details[data-fold=pc]'); if (d) d.open = true; }); // v55: Practical completion is a row that opens
   await pg.fill('#pc input[data-cf=pcDate]', '2099-01-10'); await pg.dispatchEvent('#pc input[data-cf=pcDate]', 'change'); await pg.waitForTimeout(600);
   await pg.click('#retpay'); await pg.waitForTimeout(500);
   ok('early retention needs a yes', !((await prop()).payments || []).some(x => x.desc === 'Retention released'));

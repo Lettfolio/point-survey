@@ -74,4 +74,15 @@ async function phone(cloud, name = 'A') {
 }
 const prop = o => ({ id: 'p1', address: '1 Test Street', status: 'works', created: '2026-01-01T00:00:00.000Z', checks: {}, compliance: {}, ...o });
 const room = o => ({ id: 'r1', propertyId: 'p1', name: 'Front', type: 'living', floor: 'Ground', height: 2.4, order: 0, created: '2026-01-01T00:00:00.000Z', ...o });
-module.exports = { Cloud, phone, prop, room, nap, close };
+// A backup file as an object in the version 1 layout ({ app, version, properties: [...], photos: [...] }), whichever version the app wrote.
+// v55 writes version 2 (one record a line); older checks that open the file read it through this, and restoring what it gives tests the version 1 reader
+function readBackup(raw) {
+  const text = Buffer.isBuffer(raw) ? raw.toString('utf8') : String(raw);
+  if (!/^\{"app":"point-survey","version":2/.test(text)) return JSON.parse(text);
+  const [head, ...lines] = text.split('\n').filter(Boolean), h = JSON.parse(head), out = { app: h.app, version: 1, exported: h.exported, ...(h.property ? { property: h.property } : {}) }, pieces = {};
+  for (const l of lines) { const o = JSON.parse(l); if (o.c) { (pieces[o.c] ||= []).push(o.d); continue; } if (!o.s) continue;
+    const r = o.r; for (const k of ['blob', 'thumb']) if (r[k] && typeof r[k] === 'object' && r[k].$c) r[k] = `data:${r[k].type};base64,${pieces[r[k].$c].join('')}`;
+    (out[o.s] ||= []).push(r); }
+  return out;
+}
+module.exports = { Cloud, phone, prop, room, nap, close, readBackup };

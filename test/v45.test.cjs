@@ -28,14 +28,14 @@ const fine = { walls: 'ok' }, nums = t => t.match(/-?£[\d,]+|\d+(?:\.\d+)?%/g) 
        Stress test: 75,000 x 8% x 1.25 / 12 = 625 a month needed, 900 received */
     const A = await app(), pg = A.pg; await A.put('properties', prop({ price: 100000, deal: btl }));
     await A.open('p/p1/deal', '#cashin'); let t = await A.text('#tab');
-    ok('1 mortgage: cash needed £53,450', /Cash you need £53,450/.test(await A.text('#cashin')), await A.text('#cashin'));
-    ok('1 mortgage: £362 a month, 8.1% back, 8.4% yield', /£362/.test(await A.text('#mprofit')) && /8\.1%/.test(t) && /8\.4%/.test(t), t.slice(0, 900));
+    ok('1 mortgage: cash needed £57,440 (v55: £53,450 plus £3,990 for 6 months empty: £1,740 bills and £2,250 mortgage interest, as the works are 20% of the price)', /Cash you need £57,440/.test(await A.text('#cashin')), await A.text('#cashin'));
+    ok('1 mortgage: £362 a month, 7.6% back, 8.2% yield (v55: was 8.1% and 8.4% before the months empty were counted)', /£362/.test(await A.text('#mprofit')) && /7\.6%/.test(t) && /8\.2%/.test(t), t.slice(0, 900));
     ok('1 mortgage: rent covers it at the stress rate, £625 needed', /£625/.test(await A.text('#stress')), await A.text('#stress'));
-    ok('1 mortgage: one plain sentence says it', /At £100,000 this makes about £362 a month after costs, an? 8\.1% return on the £53,450 you put in/.test(await A.text('.verdict')), await A.text('.verdict'));
+    ok('1 mortgage: one plain sentence says it', /At £100,000 this makes about £362 a month after costs, an? 7\.6% return on the £57,440 you put in/.test(await A.text('.verdict')), await A.text('.verdict'));
     /* The highest price: at P the cash is .25P + .05P + 2,700 + 20,000 + .0075P = .3075P + 22,700 and the year is 8,847 - .045P; 5% of the cash is .015375P + 1,135, so P = 7,712 / .060375 = 127,735 at a flat 5%.
        Above £125,000 stamp duty is 7%, 2% x (P - 125,000) more: 7,712 + 125 = 7,837 over .061375 = 127,690, shown rounded down to £127,500 */
-    ok('1 mortgage: offer up to £127,500', /£127,500/.test(await A.text('#maxoffer')), await A.text('#maxoffer'));
-    ok('1 mortgage: no bridge or refinance words or inputs', !/bridg|refinanc|left in|GDV/i.test((await A.text('#tab')).replace(/Bridge, then refinance/, '')) && await pg.locator('[data-d=bridgeLtv],[data-d=refiLtv],[data-d=target]').count() === 0, t.match(/.{30}(bridg|refinanc|left in|GDV).{30}/gi));
+    ok('1 mortgage: offer up to £123,500 (v55: was £127,500)', /£123,500/.test(await A.text('#maxoffer')), await A.text('#maxoffer'));
+    ok('1 mortgage: no bridge or refinance words or inputs', !/bridg|refinanc|left in|GDV/i.test((await pg.evaluate(() => { const c = document.querySelector('#tab').cloneNode(true); c.querySelectorAll('#fundwhy, #habitable').forEach(x => x.remove()); return c.innerText; })).replace(/Bridge, then refinance/, '')) /* v55: the line on lenders and a habitable house, and the one saying why a bridge gives another verdict, name the bridge on purpose */ && await pg.locator('[data-d=bridgeLtv],[data-d=refiLtv],[data-d=target]').count() === 0, t.match(/.{30}(bridg|refinanc|left in|GDV).{30}/gi));
     ok('1 mortgage: the verdict is on profit and return', await A.verdict() === 'GO', await A.verdict());
     await A.set('[data-d=rent]', '600'); ok('1 mortgage: a rent below the stress test says so', await A.sees('#stress', /doesn't cover this mortgage/), await A.text('#stress'));
     ok('1 mortgage: and the deal is no longer a GO', await A.verdict() !== 'GO', await A.verdict()); await A.ctx.close();
@@ -44,8 +44,8 @@ const fine = { walls: 'ok' }, nums = t => t.match(/-?£[\d,]+|\d+(?:\.\d+)?%/g) 
     /* The same house for cash: 100,000 + 5,000 + 2,700 + 20,000 = 127,700. Year 4,347 + 4,500 interest = 8,847: 737 a month, 6.9%
        Offer: 8,847 / 5% = 176,940 to put in; less 22,700 = 154,240 = P + .05P + .02(P - 125,000), so P = 156,740 / 1.07 = 146,486, shown as £146,000 */
     const A = await app(), pg = A.pg; await A.put('properties', prop({ price: 100000, deal: { ...btl, fund: 'cash' } })); await A.open('p/p1/deal', '#cashin'); const t = await A.text('#tab');
-    ok('1 cash: £127,700 in, £737 a month, 6.9%', /Cash you need £127,700/.test(await A.text('#cashin')) && /£737/.test(await A.text('#mprofit')) && /6\.9%/.test(t), t.slice(0, 900));
-    ok('1 cash: offer up to £146,000', /£146,000/.test(await A.text('#maxoffer')), await A.text('#maxoffer'));
+    ok('1 cash: £129,440 in, £737 a month, 6.8% (v55: was £127,700 and 6.9% before 6 months of empty bills, £1,740)', /Cash you need £129,440/.test(await A.text('#cashin')) && /£737/.test(await A.text('#mprofit')) && /6\.8%/.test(t), t.slice(0, 900));
+    ok('1 cash: offer up to £144,500 (v55: was £146,000)', /£144,500/.test(await A.text('#maxoffer')), await A.text('#maxoffer'));
     ok('1 cash: no mortgage inputs or stress test', await pg.locator('#stress,[data-d=refiRate],[data-d=deposit]').count() === 0 && !/Mortgage interest/.test(t));
     await A.ctx.close();
   });

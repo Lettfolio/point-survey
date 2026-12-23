@@ -20,10 +20,10 @@ const shot = async (A, n) => { if (process.env.SHOT) await A.pg.screenshot({ pat
 const part = async (n, f) => { if (process.env.ONLY && !n.startsWith(process.env.ONLY)) return; try { await f(); } catch (e) { ok(`${n}: ran to the end`, false, e.stack.slice(0, 600)); } };
 const d2 = n => String(n).padStart(2, '0'), day = n => { const d = new Date(Date.now() + n * 864e5); return `${d.getFullYear()}-${d2(d.getMonth() + 1)}-${d2(d.getDate())}`; };
 const work = (id, o) => ({ id, propertyId: 'p1', roomId: null, key: 'custom', desc: id, unit: 'item', qtyMode: 'manual', qty: 1, rate: 100, status: 'planned', trade: 'Builder', created: '2026-12-01T00:00:00.000Z', ...o });
-const GROUPS = eval(fs.readFileSync(require('path').join(__dirname, '../data.js'), 'utf8').match(/VIEWING_CHECKS = (\[[\s\S]*?\n\]);/)[1]), KEYS = GROUPS.flatMap(([g, i]) => i.map(x => g + '|' + x));
+const GROUPS = eval(fs.readFileSync(require('path').join(__dirname, '../data.js'), 'utf8').match(/VIEWING_CHECKS = (\[[\s\S]*?\n\]);/)[1]), KEYS = GROUPS.filter(([g]) => g !== 'Older houses').flatMap(([g, i]) => i.map(x => g + '|' + x)); // v55: the older-house checks show only once the house's age is set
 const answers = (n, o = {}) => ({ ...Object.fromEntries(KEYS.slice(0, n).map(k => [k, { s: 'ok' }])), ...o });
 const KNOT = 'Legal and other|Japanese knotweed', CRACK = 'Structure|Cracks in brickwork / over openings', fine = { walls: 'ok' };
-/* The house from test/v45: £100,000 on a 25% mortgage, £20,000 works, £900 rent. 4,347 a year on 53,450 put in: 8.1%, £362 a month. A GO on the money; the most it could cost is £127,500 */
+/* The house from test/v45: £100,000 on a 25% mortgage, £20,000 works, £900 rent. v55 counts 6 months empty while the works are done (£3,990), so 4,347 a year on 57,440 put in: 7.6%, £362 a month. A GO on the money; the most it could cost is £123,500 (£127,500 before v55) */
 const btl = { fund: 'btl', deposit: 25, refiRate: 6, stressRate: 8, productFee: 1, minRoi: 5, rent: 900, worksSource: 'manual', worksManual: 20000, legal: 2000, survey: 700, running: 8, voids: 5, insurance: 350, licence: 199, stressCover: 125, minNet: 100 };
 const view = o => prop({ status: 'viewing', price: 100000, deal: btl, checks: answers(33), ...o });
 (async () => {
@@ -49,14 +49,14 @@ const view = o => prop({ status: 'viewing', price: 100000, deal: btl, checks: an
   await part('2 ceiling', async () => {
     const A = await app(), pg = A.pg; await A.put('rooms', room({ cond: fine })); await A.put('rooms', room({ id: 'r2', name: 'Back', order: 1 })); await A.put('properties', view({ price: '', asking: 100000, checks: answers(2) }));
     await A.open('p/p1/deal', '#maxoffer'); let v = await A.text('.verdict'), m = await A.text('#maxoffer'); await shot(A, 'ceiling');
-    ok('2 it works at the asking price', /The numbers work at the asking price of £100,000\. They would still work up to £127,500/.test(v), v);
+    ok('2 it works at the asking price', /The numbers work at the asking price of £100,000\. They would still work up to £123,500/.test(v), v);
     ok('2 a limit, not an offer, from a part survey', /a limit, not an offer to make, and it is based on a part survey: 1 of 2 rooms looked at and 2 of 33 viewing checks answered/.test(v), v);
-    ok('2 the big figure is the asking price', await A.text('#maxoffer > span') === '£100,000' && /limit £127,500, based on a part survey/.test(m), m); ok('2 nowhere says offer up to it', !/offer up to/i.test(await A.text('#dealout')));
-    await A.put('properties', view({ price: 90000, asking: 140000 })); await A.patch('rooms', 'r2', { cond: fine }); await A.open('p/p1/deal', '#maxoffer'); v = await A.text('.verdict'); ok('2 a limit under the asking price is still what to offer up to', /Offer up to £127,500 to meet your targets/.test(v) && await A.text('#maxoffer > span') === '£127,500', v);
+    ok('2 the big figure is the asking price', await A.text('#maxoffer > span') === '£100,000' && /limit £123,500, based on a part survey/.test(m), m); ok('2 nowhere says offer up to it', !/offer up to/i.test(await A.text('#dealout')));
+    await A.put('properties', view({ price: 90000, asking: 140000 })); await A.patch('rooms', 'r2', { cond: fine }); await A.open('p/p1/deal', '#maxoffer'); v = await A.text('.verdict'); ok('2 a limit under the asking price is still what to offer up to', /Offer up to £123,500 to meet your targets/.test(v) && await A.text('#maxoffer > span') === '£123,500', v);
     await A.put('properties', view({ price: 90000, asking: 100000 })); await A.open('p/p1/deal', '#maxoffer'); v = await A.text('.verdict'); ok('2 an offer below asking: the asking price is still the headline, with no part survey note', /at the asking price of £100,000\./.test(v) && !/part survey/.test(v), v);
     // bridge: £135,000 end value, £28,000 of works: the most for the target is £83,500 (test/v45)
     await A.put('properties', view({ price: '', asking: 80000, deal: { gdv: 135000, rent: 825, worksSource: 'manual', worksManual: 28000 } })); await A.open('p/p1/deal', '.verdict'); const s = await pg.locator('.stat', { hasText: 'limit £83,500' }).innerText(); ok('2 bridge: the same', /^£80,000/.test(s) && /the numbers work at the asking price/.test(s), s);
-    await A.put('properties', view({ id: 'p2', address: 'B', price: '', asking: 100000 })); await pg.evaluate(() => localStorage.setItem('ps-homeview', 'numbers')); await A.open('', '.pfrow'); const row = await A.text('.pfrow[href="#/p/p2/deal"]'); ok('2 the portfolio does not call it a bid', /£100,000 asking is within your limit of £127,500/.test(row) && !/£127,500 max bid/.test(row), row); await A.ctx.close();
+    await A.put('properties', view({ id: 'p2', address: 'B', price: '', asking: 100000 })); await pg.evaluate(() => localStorage.setItem('ps-homeview', 'numbers')); await A.open('', '.pfrow'); const row = await A.text('.pfrow[href="#/p/p2/deal"]'); ok('2 the portfolio does not call it a bid', /£100,000 asking is within your limit of £123,500/.test(row) && !/£123,500 max bid/.test(row), row); await A.ctx.close();
   });
   await part('3 close', async () => {
     /* Bridge, £82,000, works 28,000: £23,114 left in, £1,544 a year (test/v45). Against a target of £22,000 left in: £1,114 over, 5.1%: close. Against £20,000: £3,114 over, 15.6%: not close
@@ -67,8 +67,9 @@ const view = o => prop({ status: 'viewing', price: 100000, deal: btl, checks: an
     t = await see({ target: 22000, minNet: 150 }); ok('3 one near and one not: not close, both given', !/Close/.test(t) && /£1,114 too much left in and £256 a year short on profit/.test(t), t); await shot(A, 'close');
     t = await see({ target: 25000, minNet: 140 }); ok('3 8% short on profit is close', /Close: check/.test(t) && /£136 a year short/.test(t), t);
     /* Mortgage: 8.1329% a year. Against 9%: 0.9 of a point short, within 10%. Against 10%: 1.9 points, 81% of it */
-    t = await see(0, { price: 100000, deal: { ...btl, minRoi: 9 } }); ok('3 mortgage: 8.1% against 9% is close', /Close: check/.test(t) && /0\.9 percentage points short on return/.test(t), t);
-    t = await see(0, { price: 100000, deal: { ...btl, minRoi: 10 } }); ok('3 mortgage: against 10% is not', !/Close/.test(t) && /1\.9 percentage points short on return/.test(t), t); await A.ctx.close();
+    // v55: the months empty while the £20,000 works are done take the return from 8.1% to 7.6%, so the targets either side of "close" (within 10% of the target) move to 8.3% and 9.5%
+    t = await see(0, { price: 100000, deal: { ...btl, minRoi: 8.3 } }); ok('3 mortgage: 7.6% against 8.3% is close', /Close: check/.test(t) && /0\.7 percentage points short on return/.test(t), t);
+    t = await see(0, { price: 100000, deal: { ...btl, minRoi: 9.5 } }); ok('3 mortgage: against 9.5% is not', !/Close/.test(t) && /1\.9 percentage points short on return/.test(t), t); await A.ctx.close();
   });
   await part('4 budget', async () => {
     /* Marcus's house. Budget £28,000: £23,114 left in, max £83,500. One room priced at 4,680, with 10% contingency 5,148: on that alone, 23,114 - (28,000 - 5,148) = £262 left in */
@@ -108,7 +109,7 @@ const view = o => prop({ status: 'viewing', price: 100000, deal: btl, checks: an
   });
   await part('6 drafts', async () => {
     const c = new Cloud(), A = await app('A', c), pg = A.pg, F = n => `#pf [name=${n}]`, nasty = '9 "Half" <img src=x onerror="window.__x=1"> Road'; await A.open('new', '#pf'); ok('6 nothing kept to start with', await pg.locator('.draftnote').count() === 0);
-    await pg.fill(F('address'), nasty); await pg.fill(F('notes'), 'Ring the agent'); await pg.selectOption(F('status'), 'offer'); await pg.uncheck(F('preset')); await pg.reload(); await pg.waitForSelector('.draftnote');
+    await pg.fill(F('address'), nasty); await pg.click('#pfmore summary'); /* v55: notes and status are under More details */ await pg.fill(F('notes'), 'Ring the agent'); await pg.selectOption(F('status'), 'offer'); await pg.uncheck(F('preset')); await pg.reload(); await pg.waitForSelector('.draftnote');
     ok('6 a reload keeps the New property form', await pg.inputValue(F('address')) === nasty && await pg.inputValue(F('notes')) === 'Ring the agent' && await pg.inputValue(F('status')) === 'offer' && !await pg.isChecked(F('preset')) && !(await pg.evaluate(() => window.__x)));
     ok('6 and says so', /We kept what you typed/.test(await A.text('.draftnote'))); await shot(A, 'm-draft'); const all = JSON.stringify([await A.all('properties'), await A.all('settings')]); ok('6 it is not in the database', !/Half|Ring the agent/.test(all), all);
     await pg.click('.draftnote button'); ok('6 Clear it empties the form', await pg.inputValue(F('address')) === '' && await pg.locator('.draftnote').count() === 0 && await pg.evaluate(() => !Object.keys(localStorage).some(k => /draft/.test(k)))); await pg.reload(); await pg.waitForSelector('#pf'); ok('6 for good', await pg.inputValue(F('address')) === '');
@@ -150,7 +151,7 @@ const view = o => prop({ status: 'viewing', price: 100000, deal: btl, checks: an
     await A.open('p/p1/print/refi'); let t = await A.text('article.print'); await shot(A, 'refi'); ok('7c the pack counts only what is paid', /£2,500 spent on works/.test(t) && /Builder payments \(1\) £2,000/.test(t) && /Total spent on works £2,500/.test(t) && !/£5,500|£5,000/.test(t), t);
     ok('7c and lists the rest as due', /Due later, not counted above: £3,000 on .* \(First <b>fix\)/.test(await A.text('#refidue')), await A.text('#refidue').catch(() => '')); ok('7c nothing measured: no 0 m²', !/\b0 m²|\b0 ft²/.test(t) && !/measured internally/.test(t) && /Rooms not measured/.test(t), t.slice(0, 700));
     await A.put('rooms', room({ id: 'r2', name: 'Back', order: 1, length: '4', width: '3' })); await A.open('p/p1/print/refi'); t = await A.text('article.print'); ok('7c one of two measured: says so', /12 m² \/ 129 ft², 1 of 2 rooms measured internally/.test(t), t.slice(0, 700));
-    await A.open('p/p1/costs', '.stats'); t = await A.text('.stats'); ok('7c Costs: spent, and due later', /£2,500 spent so far £2,000 builder · £500 receipts · £3,000 due later/.test(t) && /£10,500 forecast/.test(t), t); await A.open('p/p1/builders', '#payf'); t = await A.text('#tab'); ok('7c Builders: £2,000 paid, £8,000 remaining', /£2,000 paid \(20%\)/.test(t) && /£8,000 remaining £3,000 of it has a date/.test(t) && /Paid so far £2,000 of £10,000, with £3,000 more due/.test(t), t.slice(0, 3000));
+    await A.open('p/p1/costs', '.stats'); t = await A.text('.stats'); ok('7c Costs: spent, and due later', /£2,500 spent so far £2,000 builder · £500 receipts · £3,000 due later/.test(t) && /£10,500 forecast/.test(t), t); await A.open('p/p1/builders', '#payf'); t = await A.text('#tab'); ok('7c Builders: £2,000 paid, £8,000 remaining (v55: one "owed" line)', /Paid £2,000 \(20%\)/.test(t) && /£8,000 still owed to Test Builds of £10,000 \(£3,000 of it has a date\)/.test(t) && /Paid so far £2,000 of £10,000, with £3,000 more due/.test(t), t.slice(0, 3000));
     // the deal on actual spend: 2,500 + 8,000 still owed = 10,500, whether or not a date has been put on some of it
     await A.open('p/p1/deal', '#cashin'); ok('7c the deal still counts all of it', /Works £10,500/.test(await A.text('#cashin')), await A.text('#cashin')); await A.ctx.close();
   });

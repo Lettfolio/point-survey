@@ -1,5 +1,5 @@
 // v52 "signed records can't be changed by another phone, one bad record can't close the app, and sign-in asks for the code"
-const { Cloud, phone, prop, room, nap, close } = require('./mock-supabase.cjs');
+const { Cloud, phone, prop, room, nap, close, readBackup } = require('./mock-supabase.cjs');
 const fs = require('fs');
 let fails = 0; const ok = (n, c, x) => { console.log((c ? 'PASS  ' : 'FAIL  ') + n + (c ? '' : '  ' + JSON.stringify(x ?? ''))); if (!c) fails++; };
 const U0 = (process.env.PS_URL || process.env.URL || `http://localhost:${process.env.PORT || 8123}/`), seen = [];
@@ -97,9 +97,9 @@ const J = JSON.stringify;
     const { c, A, B } = await two(); await B.run(async (_, { db }) => { await db.del('photos', 'ph1'); }); await settle(B, A); ok('5 any other photo is still deleted everywhere', !await A.get('photos', 'ph1') && c.row('photos', 'ph1').deleted === true); await shut(A, B);
   });
   await part('6 restore', async () => {
-    const A = await app(); await put1(A); await A.open('settings', '#exp'); await A.pg.click('#exp'); await A.pg.waitForSelector('#shareb'); const old = JSON.parse((await A.file('#shareb')).raw);
+    const A = await app(); await put1(A); await A.open('settings', '#exp'); await A.pg.click('#exp'); await A.pg.waitForSelector('#shareb'); const old = readBackup((await A.file('#shareb')).raw);
     await lock(A); await A.sign('[data-sign=tenant]', 'Sam Obi'); const inv0 = J((await A.prop()).inv), size = () => A.run(async (_, { db }) => (await db.get('photos', 'ph1')).blob.size), s0 = await size();
-    await A.open('settings', '#exp'); await A.pg.click('#exp'); await A.pg.waitForSelector('#shareb'); const now = JSON.parse((await A.file('#shareb')).raw);
+    await A.open('settings', '#exp'); await A.pg.click('#exp'); await A.pg.waitForSelector('#shareb'); const now = readBackup((await A.file('#shareb')).raw);
     old.properties[0].notes = 'from the backup'; old.properties[0].address = '1 Test St'; await restore(A, old, '#rsall'); let p = await A.prop();
     ok('6 a backup from before the lock leaves the signed inventory', J(p.inv) === inv0 && p.notes === 'from the backup' && p.address === '1 Test St', p.inv); ok('6 and says what it kept', A.dialogs.some(d => /kept as they are on this phone, not replaced, for: 1 Test Street/.test(d)), A.dialogs);
     now.properties[0].inv.lock.rooms[0].items[0].c = 'Poor'; now.photos[0].blob = 'data:image/jpeg;base64,' + (await A.jpg()).toString('base64'); await restore(A, now, '#rsall'); p = await A.prop(); ok('6 an edited backup changes neither the record nor its photo', J(p.inv) === inv0 && await size() === s0, [await size(), s0]);

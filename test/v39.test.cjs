@@ -52,7 +52,7 @@ const near = (a, b, t = .03) => Math.abs(a - b) <= t;
     ok('the Deal says what it includes', /Includes £25,000 of work your builder hasn't priced, at our estimate/.test(await A.text('#wnote')), await A.text('#wnote'));
     ok('and holds the verdict at MAYBE, saying why', /^MAYBE/.test(v) && /£25,000 of work isn't priced by your builder/.test(v), v);
     ok('the works figure on offer is the one used (£33,220)', /Chosen builder \+ contingency \(£33,220\)/.test(await A.text('[data-d=worksSource]')), await A.text('[data-d=worksSource]'));
-    await A.go('p/p1/builders'); let t = await A.text('.cmpq');
+    await A.go('p/p1/builders'); await A.pg.evaluate(() => { const d = document.querySelector('details[data-fold=cmp]'); if (d) d.open = true; }); let t = await A.text('.cmpq'); // v55: with a builder chosen, Comparison is a row that opens
     ok('like for like adds back the section they never priced', /Left out, at our estimate £25,000 1 line/.test(t) && /Like for like £30,000 £30,200/.test(t), t);
     await quote({ lines: { w1: { p: 5000, s: 'inc' }, w2: { p: '', s: 'exc' } } }); await A.go2('p/p1/deal'); v = await A.text('.verdict');
     ok('an excluded line counts at our estimate too', near(await A.left(), was, 1) && /^MAYBE/.test(v) && /Includes £25,000/.test(await A.text('#wnote')), [await A.left(), v]);

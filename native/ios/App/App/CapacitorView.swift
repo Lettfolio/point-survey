@@ -34,7 +34,7 @@ class PointSurveyViewController: CAPBridgeViewController {
 ///                                 <name>.pdf and opens the share sheet (Save to Files, Mail, Print...)
 ///   writeChunk({ name, data, first }) appends base64 bytes to a file in the app's share folder; first starts it afresh
 ///   shareFile({ name, mime })  -> { shared }  opens the share sheet for that file
-/// Files live in tmp/share and are cleared at the start of the next print or share, so tenant details don't pile up.
+/// Files live in tmp/share: each is deleted when its share sheet closes, and the folder is cleared at the start of the next print or share.
 /// The page is drawn with the web view's print formatter rather than WKWebView.createPDF: createPDF draws the
 /// screen layout as one tall page, the formatter uses the print CSS and breaks it into A4 pages.
 @objc(PrintSharePlugin)
@@ -121,12 +121,14 @@ public class PrintSharePlugin: CAPPlugin, CAPBridgedPlugin {
     private func present(_ url: URL, _ call: CAPPluginCall) {
         var top = bridge?.viewController
         while let next = top?.presentedViewController, !next.isBeingDismissed { top = next }
-        guard let host = top else { call.reject("The share sheet couldn't open. Try again."); return }
+        // no window to show it on: say so now, or the call would never finish and Save PDF would wait for ever
+        guard let host = top, host.view.window != nil else { call.reject("The share sheet couldn't open. Try again."); return }
         let sheet = UIActivityViewController(activityItems: [url], applicationActivities: nil)
         var done = false
         sheet.completionWithItemsHandler = { _, completed, _, _ in
             if done { return }
             done = true
+            try? FileManager.default.removeItem(at: url) // the sheet has closed: the copy it made is done, and tenant details don't stay behind
             call.resolve(["shared": completed])
         }
         if let pop = sheet.popoverPresentationController { // iPad: a popover needs somewhere to point

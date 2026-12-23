@@ -157,6 +157,9 @@ export const db = {
   get: (s, id) => tx([s], 'readonly', t => req(t.objectStore(s).get(id))),
   all: (s) => tx([s], 'readonly', t => req(t.objectStore(s).getAll())),
   byProp: (s, pid) => tx([s], 'readonly', t => req(t.objectStore(s).index('propertyId').getAll(pid))),
+  // a property's cover photo: the first viewing photo with a thumbnail, else the first with one. Reads only as far as it has to (v55)
+  cover: (pid) => tx(['photos'], 'readonly', t => new Promise((res, rej) => { let any = null; const r = t.objectStore('photos').index('propertyId').openCursor(IDBKeyRange.only(pid));
+    r.onsuccess = () => { const c = r.result; if (!c) return res(any); const x = c.value; if (x.thumb) { if (x.stage === 'viewing') return res(x); any ||= x; } c.continue(); }; r.onerror = () => rej(r.error); })),
   count: (s, pid) => tx([s], 'readonly', t => req(pid ? t.objectStore(s).index('propertyId').count(pid) : t.objectStore(s).count())),
   // opts.sync = true when the change came from the cloud (don't queue it again); keepStamp = it keeps its own edit time;
   // restore = from a backup that replaces what's here, so it counts as an edit made now

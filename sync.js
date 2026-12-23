@@ -146,6 +146,14 @@ const ROWS = '/rest/v1/ps_records', COLS = 'select=store,id,data,deleted,updated
 const noSignal = e => stopping || /Sync stopped|timed out|Failed to fetch|NetworkError|Load failed/i.test(e?.message || '');
 const rowUrl = (me, s, id) => `${ROWS}?owner=eq.${me}&store=eq.${s}&id=eq.${encodeURIComponent(id)}`;
 const fetchRow = async (me, s, id) => (await (await api(`${rowUrl(me, s, id)}&${COLS}`)).json())[0];
+let savedSkew = NaN;
+// Run fn over items, at most n at once. fn returning false stops new ones starting (v55: files go 4 at a time, and so do rows)
+export const FILE_POOL = 4;
+async function pool(items, n, fn) {
+  let i = 0, stop = false;
+  const lane = async () => { while (!stop && i < items.length) { const x = items[i++]; if (await fn(x) === false) stop = true; } };
+  await Promise.all(Array.from({ length: Math.min(n, items.length) }, lane));
+}
 // Write a row only if the cloud still holds the version this phone last saw (its updated_at), or, for one it has never seen,
 // only if there isn't one. Returns the new version, or undefined if another device got there first.
 async function sendRow(row, at) {
@@ -154,7 +162,7 @@ async function sendRow(row, at) {
     : api(`${ROWS}?on_conflict=owner,store,id&select=updated_at`, { method: 'POST', headers: headers('resolution=ignore-duplicates,'), body: JSON.stringify(row) }));
   const now = (await res.json())[0]?.updated_at, t1 = Date.now();
   // the server stamps every write: compare with this phone's clock (taken mid-request) to correct edit times
-  if (now && t1 - t0 < 5000) { const sk = Date.parse(now) - (t0 + t1) / 2; setClockSkew(sk); await db.put('settings', { id: 'clockSkew', ms: sk }); }
+  if (now && t1 - t0 < 5000) { const sk = Date.parse(now) - (t0 + t1) / 2; setClockSkew(sk); if (!(Math.abs(sk - savedSkew) <= 1000)) { savedSkew = sk; await db.put('settings', { id: 'clockSkew', ms: sk }); } } // saved only when it moves by more than a second (v55)
   return now;
 }
 // A photo's or voice note's file, if the cloud hasn't got it yet
@@ -213,12 +221,19 @@ async function pushItem(key, c) {
   throw new Error('Another device is changing the same record. It will upload on the next sync');
 }
 async function push(c) {
-  // deleted properties first (see above), photos and voice notes last: small changes shouldn't wait for them
-  const rank = it => it.store === 'properties' ? 0 : FILES.includes(it.store) ? 2 : 1;
-  let firstErr = null;
-  for (const it of (await db.outbox()).sort((a, b) => rank(a) - rank(b))) {
-    try { await pushItem(it.key, c); }
-    catch (e) { firstErr ||= e; if (noSignal(e)) break; } // offline: stop; other errors: skip this item
+  // properties first (deleted ones before what went with them), then the other rows, then photos and voice notes: small changes shouldn't wait for them.
+  // v55: within each group up to 4 go at once, and the photo and voice files go up 4 at a time, ahead of their rows
+  const rank = it => it.store === 'properties' ? 0 : FILES.includes(it.store) ? 2 : 1, all = await db.outbox();
+  let firstErr = null, off = false;
+  const one = async it => { try { await pushItem(it.key, c); } catch (e) { firstErr ||= e; if (noSignal(e)) { off = true; return false; } } }; // offline: stop; other errors: skip this item
+  for (const r of [0, 1, 2]) {
+    if (off) break;
+    const group = all.filter(it => rank(it) === r);
+    if (r === 2) await pool(group.filter(it => !it.deleted), FILE_POOL, async it => {
+      try { const x = await db.get(it.store, it.id); if (x && await db.pending(it.key)) await sendFile(it.store, x, c.me); }
+      catch (e) { if (noSignal(e)) { off = true; firstErr ||= e; return false; } } // any other failure is met again, and reported, when its row goes
+    });
+    if (!off) await pool(group, FILE_POOL, one);
   }
   if (firstErr) throw firstErr;
 }
@@ -336,8 +351,9 @@ async function install(row, local, c) {
     const get = (name, ms) => api(`/storage/v1/object/authenticated/${filePath(c.me, name)}`, { blob: true }, ms);
     if (!local?.blob && !fileDue(c, store + ':' + id)) { missed(c, store, id); return false; }
     try {
+      if (store === 'photos' && !local?.thumb && row.thumb === undefined) row.thumb = await get(`${id}_t.jpg`, 60000).catch(() => null); // the thumbnail first
       rec.blob = local?.blob || await get(store === 'photos' ? `${id}.jpg` : audioName({ ...rec, id }), 120000);
-      if (store === 'photos') rec.thumb = local?.thumb || await get(`${id}_t.jpg`, 60000).catch(() => null);
+      if (store === 'photos') rec.thumb = local?.thumb || row.thumb || null;
     } catch (e) { if (noSignal(e)) c.stopFiles = true; missed(c, store, id, true); return false; } // no signal: leave the other files for later too
     rec.uploaded = true;
   }
@@ -399,7 +415,22 @@ async function applyRow(row, c) {
     if (agreed ? same(base.data, data) : localAt === remoteAt) return db.setBase(key, data, at);
     if (!agreed && localAt > remoteAt) { await db.setBase(key, data, at); await db.queue(store, id); return; } // ours is newer: send it back up
   }
+  // v55: in the main pull a file that has to download waits until the rows are all in, then comes down with the others, 4 at a time
+  if (c.defer && FILES.includes(store) && !local?.blob) { c.defer.set(key, row); missed(c, store, id); return; }
   await install(row, local, c);
+}
+// The files held back while the rows came in: thumbnails first, then the photos and voice notes, 4 at a time, in batches so few are held at once
+async function pullFiles(c) {
+  const rows = [...c.defer.values()]; c.defer = null;
+  for (let k = 0; k < rows.length && !c.stopFiles; k += 40) {
+    const batch = [];
+    for (const r of rows.slice(k, k + 40)) { const pid = r.data?.propertyId; if (fileDue(c, r.store + ':' + r.id) && (!pid || await db.get('properties', pid))) batch.push(r); } // one whose property isn't here stays on the list to try again
+    await pool(batch.filter(r => r.store === 'photos'), FILE_POOL, async r => {
+      if (c.stopFiles) return false;
+      r.thumb = await api(`/storage/v1/object/authenticated/${filePath(c.me, `${r.id}_t.jpg`)}`, { blob: true }, 60000).catch(e => { if (noSignal(e)) c.stopFiles = true; return null; });
+    });
+    await pool(batch, FILE_POOL, async r => { if (c.stopFiles) return false; await tryRow(c, () => applyRow(r, c)); });
+  }
 }
 // a deleted row that should be live again: put it back here if it's gone, then send it up
 async function bringBack(row, c) {
@@ -448,11 +479,15 @@ async function pull(c) {
   // re-read a few seconds of overlap so rows committed late aren't missed (re-applying is harmless)
   let last = cursor === '1970-01-01T00:00:00Z' ? cursor : new Date(new Date(cursor).getTime() - 5000).toISOString();
   let maxSeen = cursor, stuck = false; // the bookmark stops at the first record that couldn't be saved, so it is read again next time
-  for (;;) {
-    const rows = await (await api(`${ROWS}?${COLS}&updated_at=gt.${encodeURIComponent(last)}&order=updated_at.asc&limit=200`)).json();
-    for (const row of rows) { last = row.updated_at; if (!await tryRow(c, () => applyRow(row, c))) stuck = true; else if (!stuck && row.updated_at > maxSeen && sane(row.updated_at)) maxSeen = row.updated_at; }
-    if (rows.length < 200) break;
-  }
+  c.defer = new Map(); // files to fetch once the rows are in. Each is on the retry list meanwhile, so none is lost if this stops part way
+  try {
+    for (;;) {
+      const rows = await (await api(`${ROWS}?${COLS}&updated_at=gt.${encodeURIComponent(last)}&order=updated_at.asc&limit=200`)).json();
+      for (const row of rows) { last = row.updated_at; if (!await tryRow(c, () => applyRow(row, c))) stuck = true; else if (!stuck && row.updated_at > maxSeen && sane(row.updated_at)) maxSeen = row.updated_at; }
+      if (rows.length < 200) break;
+    }
+    await pullFiles(c);
+  } finally { c.defer = null; }
   await keepList(c); // before the bookmark moves past them
   await db.put('settings', { id: cursorKey, at: maxSeen });
 }
@@ -515,7 +550,7 @@ export async function initSync() {
     await db.put('settings', { id: 'resync:v37', at: new Date().toISOString() });
   }
   state.lastSync = (await db.get('settings', 'lastSync'))?.at || null;
-  setClockSkew((await db.get('settings', 'clockSkew'))?.ms || 0);
+  setClockSkew(savedSkew = (await db.get('settings', 'clockSkew'))?.ms || 0);
   const a = await getAuth(); state.user = a?.user?.email || null; state.second = !!a?.apps?.length;
   if (a?.user?.id && !await db.get('settings', 'lastAccount')) await db.put('settings', { id: 'lastAccount', user: a.user });
   state.missing = (await db.get('settings', 'fileRetry'))?.items?.length || 0;

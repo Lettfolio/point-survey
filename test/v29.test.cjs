@@ -23,6 +23,8 @@ let b;
   ok('viewer shows its place in the photos', /^1 \/ \d+$/.test(await count() || ''), await count());
 
   // swipe left for the next photo
+  // the viewer zooms up from the thumbnail: measure the photo once it has landed (v55 opens it sooner, so it was measured mid-zoom)
+  await pg.waitForFunction(() => new Promise(r => { const i = document.querySelector('dialog[open] img.full'), y = i.getBoundingClientRect().y; setTimeout(() => r(Math.abs(i.getBoundingClientRect().y - y) < 0.5), 80); }));
   const box = await (await pg.$('dialog[open] img.full')).boundingBox();
   const swipe = async (from, to) => { await pg.mouse.move(box.x + box.width * from, box.y + box.height / 2); await pg.mouse.down(); await pg.mouse.move(box.x + box.width * to, box.y + box.height / 2 + 3, { steps: 6 }); await pg.mouse.up(); await pg.waitForTimeout(400); };
   const first = await viewerId();
