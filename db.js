@@ -67,9 +67,20 @@ let onChange = () => {};
 // Edit times use the server's clock: sync measures how far this phone's clock is out and sets it here,
 // so a phone with a wrong clock can't always win (or always lose) a conflict.
 let skew = 0;
-export const setClockSkew = ms => { if (Number.isFinite(ms) && Math.abs(ms) < 365 * 864e5) skew = ms; };
+export const setClockSkew = ms => { if (Number.isFinite(ms)) skew = ms; };
 export const nowIso = () => new Date(Date.now() + skew).toISOString();
+// a time that can be true: not garbage, and not in the future (an hour's grace). A record stamped 2099 would otherwise win every conflict, deletes included
+export const sane = t => typeof t === 'string' && Date.parse(t) <= Date.parse(nowIso()) + 36e5;
+// nothing the app makes goes more than about ten levels down; a record that goes on for thousands would exhaust the phone's memory
+export const tooDeep = (o, n = 40) => !!o && typeof o === 'object' && !(o instanceof Blob) && (n < 0 || Object.values(o).some(v => tooDeep(v, n - 1)));
 export function setOnChange(fn) { onChange = fn; }
+// The account the sync running in this window is for. What it saves goes in only while that account is still signed in on this phone, checked in the
+// same step as the save: another window may have erased the phone or signed in as somebody else since
+let owner = null;
+export const setOwner = id => { owner = id; };
+const SYNC_NOTE = /^(syncCursor:|fileRetry$|fileTrash$|lastSync$)/;
+const still = async (t, me) => { if (me && (await req(t.objectStore('settings').get('auth')))?.value?.user?.id !== me) throw new Error('Sync stopped'); };
+const withSet = (me, l) => me && !l.includes('settings') ? [...l, 'settings'] : l;
 // Records from a backup file or the cloud are checked before they are saved: short code-like fields
 // (ids, types, statuses...) are put straight into the page's HTML, so quote and bracket characters are
 // stripped from them. A tampered backup can't then run script in the app.
@@ -118,9 +129,11 @@ function clean(o, k) {
   return o;
 }
 // A record from a backup or the cloud: tidy it, or refuse it if its id (or a voice note's file type) isn't safe
-function tidy(s, obj) {
+function tidy(s, obj, cloud) {
+  if (tooDeep(obj)) return false;
   badId = false; clean(obj); if (badId || typeof obj.id !== 'string' || !obj.id || (s === 'voice' && obj.ext != null && !AUDIO_EXT.includes(obj.ext))) { console.warn('Skipped a record with an invalid id', s); return false; }
-  if (s === 'properties') shape(obj);
+  if (s === 'properties') { shape(obj); delete obj.deleted; } // nothing here sets deleted, and it would hide the property for good
+  if (!cloud && obj.updatedAt != null && !sane(obj.updatedAt)) obj.updatedAt = nowIso();
   if (s !== 'settings' && typeof obj.created !== 'string') obj.created = typeof obj.updatedAt === 'string' && !Number.isNaN(Date.parse(obj.updatedAt)) ? obj.updatedAt : nowIso(); // lists sort by it
   return true;
 }
@@ -148,10 +161,12 @@ export const db = {
   // opts.sync = true when the change came from the cloud (don't queue it again); keepStamp = it keeps its own edit time;
   // restore = from a backup that replaces what's here, so it counts as an edit made now
   put: async (s, obj, opts = {}) => {
-    if ((opts.sync || opts.keepStamp || opts.restore) && !tidy(s, obj)) return;
+    if ((opts.sync || opts.keepStamp || opts.restore) && !tidy(s, obj, opts.sync)) return;
+    const me = opts.sync || opts.guard || s === 'settings' && SYNC_NOTE.test(obj.id) ? owner : null;
     const mine = queued(s, obj.id), q = !opts.sync && mine, now = nowIso();
     if (q && !(opts.keepStamp && obj.updatedAt)) obj.updatedAt = now;
-    const done = await tx(mine ? [s, 'outbox'] : [s], 'readwrite', async t => {
+    const done = await tx(withSet(me, mine ? [s, 'outbox'] : [s]), 'readwrite', async t => {
+      await still(t, me);
       if (mine && opts.sync && await req(t.objectStore('outbox').get(s + ':' + obj.id))) return false; // edited here a moment ago: never write over that
       putIn(t, s, obj, q && now); return true; // queued with the time it was put back, so an older delete can't win over it
     });
@@ -161,8 +176,8 @@ export const db = {
   // read, change and save in one step, so nothing can land in between. fn gets the stored copy and returns the new one
   // (nothing = leave it alone). opts.outside = it holds data from the cloud
   update: async (s, id, fn, opts = {}) => {
-    const q = queued(s, id), now = nowIso();
-    const out = await tx(q ? [s, 'outbox'] : [s], 'readwrite', async t => { const obj = fn(await req(t.objectStore(s).get(id))); if (!obj || opts.outside && !tidy(s, obj)) return; if (q) obj.updatedAt = now; putIn(t, s, obj, q && now); return obj; });
+    const q = queued(s, id), now = nowIso(), me = opts.outside ? owner : null;
+    const out = await tx(withSet(me, q ? [s, 'outbox'] : [s]), 'readwrite', async t => { await still(t, me); const obj = fn(await req(t.objectStore(s).get(id))); if (!obj || opts.outside && !tidy(s, obj, true)) return; if (q) obj.updatedAt = now; putIn(t, s, obj, q && now); return obj; });
     if (q) onChange();
     return out;
   },
@@ -203,9 +218,9 @@ export const db = {
   }),
   // { data, at }: the last copy agreed with the cloud and the cloud's own time for it (its version). data is null once deleted there
   base: (key) => tx(['syncbase'], 'readonly', t => req(t.objectStore('syncbase').get(key))),
-  setBase: (key, data, at) => tx(['syncbase'], 'readwrite', t => req(t.objectStore('syncbase').put({ key, at, data: data ? JSON.parse(JSON.stringify(data)) : null }))),
+  setBase: (key, data, at, me = owner) => tx(withSet(me, ['syncbase']), 'readwrite', async t => { await still(t, me); return req(t.objectStore('syncbase').put({ key, at, data: data ? JSON.parse(JSON.stringify(data)) : null })); }),
   dropBase: (key) => tx(['syncbase'], 'readwrite', t => req(t.objectStore('syncbase').delete(key))),
-  queue: (s, id) => tx(['outbox'], 'readwrite', t => req(t.objectStore('outbox').put({ key: s + ':' + id, store: s, id, deleted: false, at: nowIso() }))),
+  queue: (s, id, me = owner) => tx(withSet(me, ['outbox']), 'readwrite', async t => { await still(t, me); return req(t.objectStore('outbox').put({ key: s + ':' + id, store: s, id, deleted: false, at: nowIso() })); }),
   // Forget the last account's cloud but keep the data: as far as the next account goes, nothing here has been uploaded
   unlink: () => tx(['settings', 'photos', 'voice', 'outbox', 'syncbase'], 'readwrite', async t => {
     for (const s of ['outbox', 'syncbase']) t.objectStore(s).clear();
