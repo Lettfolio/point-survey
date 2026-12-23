@@ -1,5 +1,5 @@
-// Polycam Room-mode scan checks: a generated glTF with named Floor, Wall, Door and Window parts, uploaded on a room.
-// Emulated iPhone 14, demo property.   cd point-survey && python3 -m http.server 8123 &   then   node test/polycam.test.cjs
+// Scan file checks: a generated glTF with named Floor, Wall, Door and Window parts, uploaded on a room.
+// Emulated iPhone 14, demo property.   cd point-survey && python3 -m http.server 8123 &   then   node test/scan-file.test.cjs
 const { chromium, devices } = require('playwright');
 const fs = require('fs'), os = require('os'), path = require('path');
 const U = process.env.URL || 'http://localhost:8123/';
@@ -44,10 +44,12 @@ let b;
   await pg.goto(U); await pg.click('#demo'); await pg.waitForFunction(() => location.hash.includes('/p/')); await pg.waitForTimeout(1500);
   const pid = await pg.evaluate(() => location.hash.split('/')[2]);
   await pg.goto(`${U}#/p/${pid}/rooms`); await pg.waitForTimeout(700); await pg.locator('a[href*="/r/"]').first().click(); await pg.waitForTimeout(700);
-  await pg.click('details.tools > summary'); const [fc] = await Promise.all([pg.waitForEvent('filechooser'), pg.click('#polyroom')]);
+  const src = await pg.evaluate(async () => (await Promise.all(['app.js', 'data.js', 'index.html', 'privacy.html', 'styles.css'].map(f => fetch(f).then(r => r.text())))).join('\n'));
+  ok('v51: no other scanning app is named', src.length > 1e5 && !/polycam|scaniverse|magicplan|matterport/i.test(src));
+  await pg.click('details.tools > summary'); const [fc] = await Promise.all([pg.waitForEvent('filechooser'), pg.click('#scanroom')]);
   await fc.setFiles(file); await useSizes(pg); await pg.waitForSelector('.toast.act', { timeout: 20000 });
   const v = async n => pg.inputValue(`input[name=${n}]`);
-  ok('room sized from the Polycam scan', (await v('length')) === '4.00' && (await v('width')) === '3.00', [await v('length'), await v('width')]);
+  ok('room sized from the scan file', (await v('length')) === '4.00' && (await v('width')) === '3.00', [await v('length'), await v('width')]);
   const dimTxt = await pg.locator('#dimout').innerText();
   ok('exact wall area less the door and window (32.0 m²)', /walls 32(\.0)? m²/.test(dimTxt), dimTxt);
   ok('skirting less the door (13.2 m) with the scan tag', /skirting 13\.2 m/.test(dimTxt) && /Scanned: less doors and windows/.test(dimTxt), dimTxt);
@@ -71,7 +73,7 @@ let b;
   const len0 = await v('length'), dlg = [];
   pg.removeAllListeners('dialog'); pg.on('dialog', d => { dlg.push(d.message()); d.dismiss(); });
   await pg.evaluate(() => { const put = IDBObjectStore.prototype.put; IDBObjectStore.prototype.put = function (...a) { if (this.name === 'rooms') throw new Error('disk full'); return put.apply(this, a); }; });
-  await pg.click('details.tools > summary'); const [fc2] = await Promise.all([pg.waitForEvent('filechooser'), pg.click('#polyroom')]); await fc2.setFiles(file); await useSizes(pg); await pg.waitForTimeout(3000);
+  await pg.click('details.tools > summary'); const [fc2] = await Promise.all([pg.waitForEvent('filechooser'), pg.click('#scanroom')]); await fc2.setFiles(file); await useSizes(pg); await pg.waitForTimeout(3000);
   const t2 = await pg.locator('.toast').allInnerTexts();
   const links = await pg.evaluate(async () => { const db = await new Promise(r => { const q = indexedDB.open('point-survey'); q.onsuccess = () => r(q.result); }); return new Promise(r => { const q = db.transaction('scans').objectStore('scans').getAll(); q.onsuccess = () => r(q.result.map(x => (x.links || []).length)); }); });
   ok('failed save: told so, room unchanged, scan not linked, no success message', dlg.some(m => /Could not save/.test(m)) && (await v('length')) === len0 && !t2.some(x => /Sizes added|Scan linked/.test(x)) && links.filter(n => n).length === 1, { dlg, len0, now: await v('length'), t2, links });

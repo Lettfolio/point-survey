@@ -1,4 +1,4 @@
-// A raw LiDAR mesh like Polycam's LiDAR/Space mode export: no named parts, small triangles, one group per storey.
+// A raw LiDAR mesh as LiDAR scanning apps export: no named parts, small triangles, one group per storey.
 // Checks the floor is found from upward surfaces, walls split rooms at doorways, both storeys land on their floors,
 // and the scan viewer's storey buttons, cut-away and measuring work.
 //   cd point-survey && python3 -m http.server 8123 &   then   node test/raw-scan.test.cjs
@@ -35,7 +35,7 @@ function rawGlb() {
     meshes.push({ primitives: [{ attributes: { POSITION: i }, material: 0 }] });
     nodes.push({ mesh: i });
   });
-  // Polycam calls them "Story 0"; other apps say "Floor 1", which must not make the walls inside count as floor
+  // Some apps call them "Story 0"; other apps say "Floor 1", which must not make the walls inside count as floor
   nodes.push({ name: 'Story 0', children: [0] }, { name: 'Floor 1', children: [1] }, { children: [2, 3] });
   const json = { asset: { version: '2.0' }, scene: 0, scenes: [{ nodes: [4] }], nodes, meshes, materials: [{ pbrMetallicRoughness: { baseColorFactor: [.8, .8, .8, 1] }, doubleSided: true }], accessors, bufferViews: views, buffers: [{ byteLength: bin.length }] };
   let jb = Buffer.from(JSON.stringify(json)); jb = Buffer.concat([jb, Buffer.alloc((4 - jb.length % 4) % 4, 0x20)]);
