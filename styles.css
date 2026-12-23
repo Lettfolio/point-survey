@@ -1228,3 +1228,8 @@ main.pad .signimg { background: #fff; border-radius: 8px; padding: 4px 8px; max-
 .snagedit { display: flex; align-items: center; gap: 8px; width: 100%; min-height: 44px; padding: 0; border: 0; background: none; color: inherit; font: inherit; text-align: left; cursor: pointer; } .snagedit b { flex: 1; min-width: 0; overflow-wrap: anywhere; } .snagedit .ic { flex: none; color: var(--faint); }
 .snagaf { display: flex; align-items: center; gap: 8px; margin: 6px 0; } .snagaf img { width: 64px; height: 48px; object-fit: cover; border-radius: 8px; }
 .lrow small .lqty { font-weight: 600; color: var(--text-2); }
+/* each builder's total above the comparison table, so it needs no sideways scrolling on a phone */
+.qsum { display: grid; gap: 6px; margin: 0 0 10px; }
+.qsum > div { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 2px 10px; align-items: baseline; padding: 10px 12px; border-radius: 12px; background: var(--sunk); }
+.qsum span { overflow-wrap: anywhere; } .qsum b { font-size: 1.05rem; font-variant-numeric: tabular-nums; } .qsum small { grid-column: 1 / -1; color: var(--muted); }
+details#ownmore > summary, #tab [data-pt] details > summary { min-height: 44px; display: flex; align-items: center; cursor: pointer; }
