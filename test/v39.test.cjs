@@ -92,9 +92,10 @@ const near = (a, b, t = .03) => Math.abs(a - b) <= t;
   // ---- UX2-2: deleting the offer the price came from
   await part('offers', async () => {
     const A = await solo({ status: 'offer', asking: 95000, deal: { gdv: 160000, rent: 1000 } }); await A.go('p/p1/deal');
-    const add = async n => { await A.pg.fill('#offf [name=amount]', String(n)); await A.click('#offf button'); await nap(500); }, del = async n => { await A.pg.locator('#offers tr', { hasText: n }).locator('[data-odel]').evaluate(e => e.click()); await nap(600); }, price = async () => +(await A.get('properties', 'p1')).price || 0;
-    await add(82000); await add(8800); ok('setup: the last offer is the price', await price() === 8800, await price());
-    await del('£8,800'); ok('deleting it goes back to the offer before', await price() === 82000 && /Offer deleted\. The deal now uses £82,000/.test(await A.text('.toast')), [await price(), await A.text('.toast')]);
+    const add = async n => { await A.pg.fill('#offf [name=amount]', String(n)); await A.click('#offf button'); await nap(500); }, del = async n => { await A.pg.locator('#offers tr', { hasText: n }).locator('[data-odel]').evaluate(e => e.click()); await nap(600); }, price = async () => +(await A.get('properties', 'p1')).price || 0, accept = async n => { await A.pg.locator('#offers tr', { hasText: n }).locator('select').selectOption('accepted'); await nap(500); };
+    // v50: an offer only becomes the price once it is accepted
+    await add(82000); await accept('£82,000'); await add(8800); ok('setup: an offer that is only made is not the price', await price() === 82000, await price()); await accept('£8,800'); ok('setup: the last one accepted is', await price() === 8800, await price());
+    await del('£8,800'); ok('deleting it goes back to the one accepted before', await price() === 82000 && /Offer deleted\. The deal now uses £82,000/.test(await A.text('.toast')), [await price(), await A.text('.toast')]);
     await A.click('.toast button'); await nap(600); ok('Undo puts the offer and the price back', await price() === 8800 && (await A.get('properties', 'p1')).offers.length === 2, await price());
     await del('£82,000'); ok('deleting another offer leaves the price', await price() === 8800 && /still uses £8,800/.test(await A.text('.toast')), [await price(), await A.text('.toast')]);
     await del('£8,800'); ok('deleting the only one goes back to the asking price, and says so', await price() === 0 && /now uses the asking price, £95,000/.test(await A.text('.toast')) && await A.pg.locator('#onasking').count() === 1, [await price(), await A.text('.toast')]);
