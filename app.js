@@ -836,7 +836,7 @@ async function portfolioHtml(props) {
   const by = { new: (a, b) => b.p.created.localeCompare(a.p.created), verdict: (a, b) => vOrd[a.c.rag] - vOrd[b.c.rag], leftin: (a, b) => (a.ready ? a.c.a.leftIn : big) - (b.ready ? b.c.a.leftIn : big), roi: (a, b) => (b.ready && b.c.hasRent ? b.c.a.roi : -big) - (a.ready && a.c.hasRent ? a.c.a.roi : -big), maxbid: (a, b) => (isOwned(b.p) || !b.c.meets ? -1 : b.c.maxOffer) - (isOwned(a.p) || !a.c.meets ? -1 : a.c.maxOffer), net: (a, b) => (b.profitOk ? b.profit : -big) - (a.profitOk ? a.profit : -big) }[sort] || (() => 0);
   shown.sort(by);
   const owned = rows.filter(r => isOwned(r.p));
-  const leftIn = owned.filter(r => r.ready).reduce((t, r) => t + r.c.a.leftIn, 0), noGdv = owned.filter(r => !r.ready && !r.value).length, noPaid = owned.filter(r => !r.ready && r.value).length; // a value but no price paid: nothing to work the cash left in out from
+  const leftIn = owned.filter(r => r.ready).reduce((t, r) => t + r.c.a.leftIn, 0), unpaid = r => !r.ready && !!r.value && !dealPrice(r.p), noGdv = owned.filter(r => !r.ready && !unpaid(r)).length, noPaid = owned.filter(unpaid).length; // a value but no price paid: nothing to work the cash left in out from
   const lets = rows.filter(r => r.p.status === 'let');
   const rentY = lets.reduce((t, r) => t + num(r.c.d.rent) * 12, 0), T = pfTotals(rows), netIn = T.H, noNet = T.lets.length - T.net.length; // a let with no rent typed has no net to miss
   const owedAll = owned.reduce((t, r) => t + r.owed, 0);
