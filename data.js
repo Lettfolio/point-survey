@@ -120,9 +120,9 @@ export const VIEWING_CHECKS = [
   ['Services', ['Boiler age and make noted', 'Consumer unit type (RCD? old fuse wire?)', 'Lead or old galvanised pipework', 'Gas meter location', 'Water pressure at taps', 'Drains run freely']],
   ['Windows and doors', ['Window condition (uPVC / timber / single glazed)', 'Front and rear door security', 'Fire escape windows in bedrooms']],
   ['Lettability', ['Bedroom sizes OK', 'Bathroom location (upstairs?)', 'Kitchen space for appliances', 'Parking / street feel', 'Outside space', 'Broadband / mobile signal']],
-  // v55: the classic Liverpool terrace defects. Shown once the house's age is set, each where its age and walls fit (CHECK_WHEN in app.js)
-  ['Older houses', ['Chimney breast removed below without support', 'Rear offshoot: roof, walls, crack where it joins', 'Ground level outside at or above the damp course', 'Lath and plaster ceilings sagging or cracked', 'Loft party wall fire-stopped', 'Cellar: damp, joist ends', 'Flat roof age and condition', 'Wall ties (cavity walls)', 'Meter tails and main earthing', 'Stair headroom and winders']],
   ['Legal and other', ['Selective licence area', 'Rentcharge / ground rent', 'Council notices / works in default', 'Japanese knotweed', 'Asbestos suspects (artex, tiles, boards)', 'Signs of illegal occupation / squatting']],
+  // v55: the classic Liverpool terrace defects. Shown once the house's age is set, each where its age and walls fit (CHECK_WHEN in app.js)
+  ['Older houses', ['Chimney breast removed below without support', 'Rear offshoot: roof, walls, crack where it joins', 'Ground level outside at or above the damp course', 'Lath and plaster ceilings sagging or cracked', 'Loft party wall fire-stopped', 'Cellar: damp, joist ends', 'Flat roof age and condition', 'Wall ties (cavity walls)', 'Meter tails and main earthing', 'Stair headroom and winders']]
 ];
 
 export const COMPLIANCE = [

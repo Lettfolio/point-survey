@@ -1276,3 +1276,14 @@ details.fold > summary > .muted { grid-column: 1; }
 details.fold > summary::after { grid-column: 2; grid-row: 1 / span 2; align-self: center; margin-left: 0; }
 p.owed { margin: 4px 0 12px; line-height: 1.45; } p.owed b { font-size: 1.25rem; } p.owed.bad b { color: var(--bad); }
 .tiles.one { grid-template-columns: 1fr; }
+/* v55: item photos and claims on inventory rows, tenant comments, the tenant's choice on the pad, inspection rooms */
+.itbtns { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; margin-top: 6px; }
+.itbtns .btn.small { min-height: 44px; }
+.itbtns .noreason { color: var(--warn, #9a5b00); font-weight: 600; }
+.tcom { margin: 8px 0; } .tcom p { margin: 4px 0; }
+fieldset.signsay { border: 1px solid var(--line, #d5dcda); border-radius: 10px; padding: 6px 10px; margin: 8px 0; }
+fieldset.signsay legend { font-size: 14px; font-weight: 600; padding: 0 4px; }
+fieldset.signsay label.tick { min-height: 44px; display: flex; align-items: center; gap: 8px; }
+.iroom { border-top: 1px solid var(--line, #d5dcda); padding-top: 6px; margin-top: 6px; }
+.iroom .btnrow { align-items: center; }
+.cmp2.itpair { max-width: 82%; }
