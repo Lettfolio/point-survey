@@ -27,7 +27,7 @@ async function app(name = 'A', cloud = new Cloud()) {
   A.setup = async (p = {}, o = {}) => { await A.put('properties', let_(p)); for (const r of o.rooms || [room({ id: 'r1', name: 'Lounge' })]) await A.put('rooms', r); for (const u of o.utils || []) await A.put('utilities', { propertyId: 'p1', ...u }); for (const x of o.photos || []) await A.photo({ propertyId: 'p1', roomId: 'r1', stage: 'after', ...x }); for (const w of o.works || []) await A.put('works', w); };
   return A;
 }
-const U0 = process.env.URL || 'http://localhost:8123/';
+const U0 = (process.env.PS_URL || process.env.URL || `http://localhost:${process.env.PORT || 8123}/`);
 const shot = async (A, n) => { if (process.env.SHOT) await A.pg.screenshot({ path: `${process.env.SHOT}-${n}.png`, fullPage: true }); };
 // each part runs even if one before it stops short, so a crash can't hide the rest
 const part = async (n, f) => { try { await f(); } catch (e) { ok(`${n}: ran to the end`, false, e.message.slice(0, 400)); } };
@@ -156,7 +156,7 @@ const part = async (n, f) => { try { await f(); } catch (e) { ok(`${n}: ran to t
     ok('4 one protected in time is not listed', !r.some(x => /3 Good/.test(x)));
     ok('5 a let with no certificates recorded is listed; N/A and a viewing are not', r.some(x => /No gas safety or EPC record · 5 Bare Road/.test(x)) && !r.some(x => /7 View/.test(x)), r);
     const bad = await pg.$$eval('#due a', a => a.map(e => e.classList.contains('bad'))); ok('5 everything overdue comes first and shows', bad.filter(Boolean).length === 4 && bad.slice(0, 4).every(Boolean) && r.some(x => /Gas safety certificate · 6 Gas Road/.test(x)), r); await shot(A, 'home');
-    ok('5 only what is not due yet is folded', /Show 4 more, not due yet/.test(await A.text('#duemore')) && r.length === 7, r); await pg.click('#duemore'); r = await rows(); ok('5 and one tap shows it', r.length === 11 && await pg.locator('#duemore').count() === 0, r);
+    /* v54: the let houses not on the landlord register add one line between them, at the end */ ok('5 only what is not due yet is folded', /Show 5 more, not due yet/.test(await A.text('#duemore')) && r.length === 7, r); await pg.click('#duemore'); r = await rows(); ok('5 and one tap shows it', r.length === 12 && /^Landlord register · \d+ let houses/.test(r.at(-1)) && await pg.locator('#duemore').count() === 0, r);
     ok('5 each row goes where it is fixed', await pg.$$eval('#due a', a => a.every(e => /Deposit/.test(e.innerText) ? /\/let$/.test(e.hash) : /\/checks\/certs$/.test(e.hash))));
     await A.patch('properties', 'over', { compliance: {} }); await A.patch('properties', 'over', { compliance: { gsc: { date: day(-400) } } }); await A.open('p/over/overview', '#todo'); const td = (await pg.locator('#todo a').allInnerTexts()).map(x => x.replace(/\s+/g, ' '));
     ok('5 on the Overview the overdue ones come before the rest, not behind Show all', /Deposit overdue/.test(td[0]) && td.slice(0, 3).some(x => /certificate overdue/.test(x)) && td.slice(0, 3).some(x => /No EICR or EPC record/.test(x)), td);

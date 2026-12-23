@@ -22,6 +22,119 @@ public struct CapacitorView: UIViewControllerRepresentable {
 class PointSurveyViewController: CAPBridgeViewController {
     override open func capacitorDidLoad() {
         bridge?.registerPluginInstance(RoomScanPlugin())
+        bridge?.registerPluginInstance(PrintSharePlugin())
+    }
+}
+
+// MARK: - PDFs and files out of the app (v54)
+
+/// JavaScript: Capacitor.Plugins.PrintShare. The web app falls back to window.print() and the web share sheet
+/// when this is missing or fails, so a mistake here costs a working button, never data.
+///   printPage({ name })        -> { shared }  lays the page out as it prints (A4, the print stylesheet) into
+///                                 <name>.pdf and opens the share sheet (Save to Files, Mail, Print...)
+///   writeChunk({ name, data, first }) appends base64 bytes to a file in the app's share folder; first starts it afresh
+///   shareFile({ name, mime })  -> { shared }  opens the share sheet for that file
+/// Files live in tmp/share and are cleared at the start of the next print or share, so tenant details don't pile up.
+/// The page is drawn with the web view's print formatter rather than WKWebView.createPDF: createPDF draws the
+/// screen layout as one tall page, the formatter uses the print CSS and breaks it into A4 pages.
+@objc(PrintSharePlugin)
+public class PrintSharePlugin: CAPPlugin, CAPBridgedPlugin {
+    public let identifier = "PrintSharePlugin"
+    public let jsName = "PrintShare"
+    public let pluginMethods: [CAPPluginMethod] = [
+        CAPPluginMethod(name: "printPage", returnType: CAPPluginReturnPromise),
+        CAPPluginMethod(name: "writeChunk", returnType: CAPPluginReturnPromise),
+        CAPPluginMethod(name: "shareFile", returnType: CAPPluginReturnPromise),
+    ]
+
+    static var shareDir: URL { FileManager.default.temporaryDirectory.appendingPathComponent("share", isDirectory: true) }
+
+    /// only a plain file name is used, so nothing outside the share folder can be written or shared
+    static func safeName(_ raw: String?) -> String? {
+        let name = String(URL(fileURLWithPath: raw ?? "").lastPathComponent.trimmingCharacters(in: .whitespacesAndNewlines).prefix(120))
+        guard !name.isEmpty, !name.hasPrefix(".") else { return nil }
+        return name
+    }
+
+    static func freshDir() throws {
+        let files = FileManager.default
+        if files.fileExists(atPath: shareDir.path) { try files.removeItem(at: shareDir) }
+        try files.createDirectory(at: shareDir, withIntermediateDirectories: true)
+    }
+
+    @objc func printPage(_ call: CAPPluginCall) {
+        guard let base = PrintSharePlugin.safeName(call.getString("name")) else { call.reject("No file name."); return }
+        let name = base.lowercased().hasSuffix(".pdf") ? base : base + ".pdf"
+        DispatchQueue.main.async {
+            guard let web = self.bridge?.webView else { call.reject("The page couldn't be read."); return }
+            let a4 = CGRect(x: 0, y: 0, width: 595.2, height: 841.8)
+            let renderer = UIPrintPageRenderer()
+            renderer.addPrintFormatter(web.viewPrintFormatter(), startingAtPageAt: 0)
+            renderer.setValue(NSValue(cgRect: a4), forKey: "paperRect")
+            renderer.setValue(NSValue(cgRect: a4.insetBy(dx: 28, dy: 28)), forKey: "printableRect")
+            let pages = renderer.numberOfPages
+            guard pages > 0 else { call.reject("The page came out empty."); return }
+            let data = NSMutableData()
+            UIGraphicsBeginPDFContextToData(data, a4, [kCGPDFContextTitle as String: base])
+            renderer.prepare(forDrawingPages: NSRange(location: 0, length: pages))
+            for i in 0..<pages {
+                UIGraphicsBeginPDFPage()
+                renderer.drawPage(at: i, in: UIGraphicsGetPDFContextBounds())
+            }
+            UIGraphicsEndPDFContext()
+            do {
+                try PrintSharePlugin.freshDir()
+                let url = PrintSharePlugin.shareDir.appendingPathComponent(name)
+                try data.write(to: url, options: .completeFileProtection)
+                self.present(url, call)
+            } catch { call.reject("Could not save the PDF: \(error.localizedDescription)") }
+        }
+    }
+
+    @objc func writeChunk(_ call: CAPPluginCall) {
+        guard let name = PrintSharePlugin.safeName(call.getString("name")) else { call.reject("No file name."); return }
+        guard let bytes = Data(base64Encoded: call.getString("data") ?? "") else { call.reject("The file arrived damaged."); return }
+        let url = PrintSharePlugin.shareDir.appendingPathComponent(name)
+        do {
+            if call.getBool("first") ?? false {
+                try PrintSharePlugin.freshDir()
+                try bytes.write(to: url, options: .completeFileProtection)
+            } else {
+                guard FileManager.default.fileExists(atPath: url.path) else { call.reject("The start of the file is missing."); return }
+                let h = try FileHandle(forWritingTo: url)
+                defer { try? h.close() }
+                try h.seekToEnd()
+                try h.write(contentsOf: bytes)
+            }
+            call.resolve()
+        } catch { call.reject("Could not save the file: \(error.localizedDescription)") }
+    }
+
+    @objc func shareFile(_ call: CAPPluginCall) {
+        guard let name = PrintSharePlugin.safeName(call.getString("name")) else { call.reject("No file name."); return }
+        let url = PrintSharePlugin.shareDir.appendingPathComponent(name)
+        guard FileManager.default.fileExists(atPath: url.path) else { call.reject("The file to share isn't there."); return }
+        DispatchQueue.main.async { self.present(url, call) }
+    }
+
+    /// the share sheet over whatever is on top; resolves once, when it closes: shared is false if the person cancelled
+    private func present(_ url: URL, _ call: CAPPluginCall) {
+        var top = bridge?.viewController
+        while let next = top?.presentedViewController, !next.isBeingDismissed { top = next }
+        guard let host = top else { call.reject("The share sheet couldn't open. Try again."); return }
+        let sheet = UIActivityViewController(activityItems: [url], applicationActivities: nil)
+        var done = false
+        sheet.completionWithItemsHandler = { _, completed, _, _ in
+            if done { return }
+            done = true
+            call.resolve(["shared": completed])
+        }
+        if let pop = sheet.popoverPresentationController { // iPad: a popover needs somewhere to point
+            pop.sourceView = host.view
+            pop.sourceRect = CGRect(x: host.view.bounds.midX, y: host.view.bounds.midY, width: 0, height: 0)
+            pop.permittedArrowDirections = []
+        }
+        host.present(sheet, animated: true)
     }
 }
 

@@ -2,7 +2,7 @@
 // Emulated iPhone 14, demo property.   cd point-survey && python3 -m http.server 8123 &   then   node test/scan-file.test.cjs
 const { chromium, devices } = require('playwright');
 const fs = require('fs'), os = require('os'), path = require('path');
-const U = process.env.URL || 'http://localhost:8123/';
+const U = (process.env.PS_URL || process.env.URL || `http://localhost:${process.env.PORT || 8123}/`);
 let fails = 0; const ok = (name, cond, got) => { console.log(`${cond ? 'PASS' : 'FAIL'}  ${name}${cond ? '' : '  got: ' + JSON.stringify(got)}`); if (!cond) fails++; };
 
 // a 4.0 x 3.0 m room, 2.5 m high: walls 10 cm thick outside the floor, a 0.8 x 2.0 m door and a 1.2 x 1.2 m window
@@ -58,8 +58,8 @@ let b;
   ok('door and window drawn on the plan', await pg.locator('svg.plan line.pdoor').count() === 1 && await pg.locator('svg.plan line.pwin').count() === 1, [await pg.locator('svg.plan line.pdoor').count(), await pg.locator('svg.plan line.pwin').count()]);
   await pg.goto(`${U}#/p/${pid}/print/plan`); await pg.waitForTimeout(1200);
   const plan = await pg.locator('article.print').innerText();
-  ok('measured floor plan PDF: floor plans and room sizes', /Measured floor plan/.test(plan) && /Room sizes/.test(plan) && /Total internal floor area/.test(plan) && await pg.locator('article.print svg.plan').count() >= 1, plan.slice(0, 300));
-  const scanRows = await pg.locator('article.print table.wt tbody tr').evaluateAll(rs => rs.filter(r => r.lastElementChild?.textContent.trim() === 'Scan').map(r => r.firstElementChild.textContent.trim()));
+  ok('floor plan PDF of a partly scanned house: "Room layout and sizes" (v54: "Measured floor plan" only when every room is scanned), floor plans and room sizes', /Room layout and sizes/.test(plan) && !/Measured floor plan/.test(plan) && /Room sizes/.test(plan) && /Total internal floor area/.test(plan) && await pg.locator('article.print svg.plan').count() >= 1, plan.slice(0, 300));
+  const scanRows = await pg.locator('article.print table.wt tbody tr').evaluateAll(rs => rs.filter(r => r.children[4]?.textContent.trim() === 'Scan').map(r => r.firstElementChild.textContent.trim()));
   ok('plan PDF says which rooms were scanned', /1 of \d+\s*rooms measured by scan/.test(plan) && scanRows.length === 1, scanRows);
   ok('door and window schedule in mm, with the sill', /Door 1\s+800 × 2000/.test(plan) && /Window 1\s+1200 × 1200\s+900/.test(plan), plan.slice(plan.indexOf('Doors and windows'), plan.indexOf('Doors and windows') + 300));
   await pg.screenshot({ path: process.env.SHOT || '/tmp/plan-pdf.png', fullPage: true });

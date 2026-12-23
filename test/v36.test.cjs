@@ -3,7 +3,7 @@
 //   cd point-survey && python3 -m http.server 8123 &   then   node test/v36.test.cjs
 const { chromium, devices } = require('playwright');
 const fs = require('fs'), os = require('os'), path = require('path');
-const U = process.env.URL || 'http://localhost:8123/';
+const U = (process.env.PS_URL || process.env.URL || `http://localhost:${process.env.PORT || 8123}/`);
 let fails = 0; const ok = (name, cond, got) => { console.log(`${cond ? 'PASS' : 'FAIL'}  ${name}${cond ? '' : '  got: ' + JSON.stringify(got)}`); if (!cond) fails++; };
 
 // A raw LiDAR-style mesh: a 4 x 3.5 m room and a 3 x 3 m room, 10 cm wall between, joined by an opening `w` wide and `head` high.
@@ -106,7 +106,7 @@ let b;
 
   // ---- the same job counted twice
   const old = (await all('works')).map(w => w.id), liv = R.find(r => r.type === 'living').id, ext = R.find(r => r.type === 'external').id;
-  const pair = async (a, b) => { await pg.evaluate(async ([pid, a, b]) => { const mk = ([id, key, roomId]) => ({ id, created: id, propertyId: pid, roomId, key, desc: key, unit: 'item', qtyMode: 'manual', qty: 1, rate: 100, status: 'planned', trade: 'x' }); await __do('works', [mk(a), mk(b)], (await __all('works')).filter(w => w.propertyId === pid).map(w => w.id)); }, [pid, a, b]); await go('works'); return await pg.locator('#dedupe').count() ? text('.callout.r') : ''; };
+  const pair = async (a, b) => { await pg.evaluate(async ([pid, a, b]) => { const mk = ([id, key, roomId]) => ({ id, created: id, propertyId: pid, roomId, key, desc: key, unit: 'item', qtyMode: 'manual', qty: 1, rate: 100, status: 'planned', trade: 'x' }); await __do('works', [mk(a), mk(b)], (await __all('works')).filter(w => w.propertyId === pid).map(w => w.id)); }, [pid, a, b]); await go('works'); return await pg.locator('#dedupe').count() ? text('.callout.r:has(#dedupe)') : ''; };
   const keepW = await all('works');
   const c1 = await pair(['a', 'ceilpb', liv], ['b', 'skimc', liv]), c2 = await pair(['a', 'castgut', ext], ['b', 'gutters', null]), c3 = await pair(['a', 'reroof', ext], ['b', 'roof', ext]), c0 = await pair(['a', 'ceilpb', liv], ['b', 'skimc', kit.id]);
   ok('counted twice: overboard and skim', /1 item is counted twice.*skimc/.test(c1), c1); ok('counted twice: new gutters and gutters', /1 item is counted twice.*gutters/.test(c2), c2); ok('counted twice: re-roof and roof repairs', /1 item is counted twice.*roof/.test(c3), c3);

@@ -2,7 +2,7 @@
 const { Cloud, phone, prop, room, nap, close } = require('./mock-supabase.cjs');
 const fs = require('fs');
 let fails = 0; const ok = (n, c, x) => { console.log((c ? 'PASS  ' : 'FAIL  ') + n + (c ? '' : '  ' + JSON.stringify(x ?? ''))); if (!c) fails++; };
-const U0 = process.env.URL || 'http://localhost:8123/', seen = [];
+const U0 = (process.env.PS_URL || process.env.URL || `http://localhost:${process.env.PORT || 8123}/`), seen = [];
 const csv = t => { const R = [[]]; let c = '', q = false; for (let i = 0; i < t.length; i++) { const x = t[i]; if (q) { if (x !== '"') c += x; else if (t[i + 1] === '"') { c += '"'; i++; } else q = false; } else if (x === '"') q = true; else if (x === ',') { R.at(-1).push(c); c = ''; } else if (x === '\n') { R.at(-1).push(c.replace(/\r$/, '')); c = ''; R.push([]); } else c += x; } R.at(-1).push(c); return R; };
 async function app(name = 'A', cloud = new Cloud()) {
   const A = await phone(cloud, name); seen.push([cloud, A]); const pg = A.pg; pg.setDefaultTimeout(8000);
@@ -31,7 +31,7 @@ const letP = o => prop({ status: 'let', tenancy: TEN, inv: inv(), ...o });
 
 const lock = async A => { await A.open('p/p1/inventory', '#invlock'); await A.pg.click('#invlock'); await A.pg.waitForSelector('#invfix'); };
 const pdf = async (A, w) => { await A.open('p/p1/print/' + w); return A.text('article.print'); };
-const put1 = async (A, o) => { await A.put('properties', letP(o)); await A.put('rooms', room()); await A.photo({ id: 'ph1', propertyId: 'p1', roomId: 'r1', stage: 'after', caption: 'clean wall' }); };
+const put1 = async (A, o) => { await A.put('properties', letP(o)); await A.put('rooms', room()); await A.photo({ id: 'ph1', propertyId: 'p1', roomId: 'r1', stage: 'after', caption: 'clean wall', created: new Date(Date.now() - 20 * 864e5).toISOString() }); }; // v54: taken on the check-in day, so locking doesn't ask about late photos
 const two = async o => { const c = new Cloud(), A = await app('A', c), B = await app('B', c); await put1(A, o); await A.signIn(); await A.sync(); await B.signIn(); await B.sync(); return { c, A, B }; };
 const settle = async (A, B) => { for (let i = 0; i < 3; i++) { await A.sync(); await B.sync(); } };
 const shut = async (...L) => { for (const A of L) await A.ctx.close(); };

@@ -1,0 +1,38 @@
+# Runs every test suite (test/run-all.sh) in Chromium on each pull request, on an emulated iPhone 14.
+# Nothing here talks to Supabase: test/mock-supabase.cjs answers for it and blocks every other request.
+# Playwright comes from test/package-lock.json, so the version is the one the tests were written against.
+name: Tests
+
+on:
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: tests-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
+        with:
+          node-version: 24
+
+      - name: Install Playwright and Chromium
+        working-directory: test
+        run: |
+          npm ci --ignore-scripts
+          npx playwright install --with-deps chromium
+
+      - name: Run every suite
+        env:
+          PORT: 8123
+        run: bash test/run-all.sh
+

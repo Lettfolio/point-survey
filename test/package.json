@@ -1,0 +1,11 @@
+{
+  "name": "point-survey-tests",
+  "private": true,
+  "description": "Playwright for the test suites (test/run-all.sh). The app itself has no build step or packages.",
+  "scripts": {
+    "test": "bash run-all.sh"
+  },
+  "devDependencies": {
+    "playwright": "1.63.0"
+  }
+}

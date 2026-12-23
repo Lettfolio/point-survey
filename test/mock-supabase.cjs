@@ -2,7 +2,7 @@
 // conditional PATCH, insert that ignores duplicates) and the ps-photos bucket. Every request that isn't for localhost ends here:
 // calls to the project in config.js are answered from memory, anything else is refused and listed in cloud.stray. Nothing leaves this machine.
 const { chromium, devices } = require('playwright');
-const U = process.env.URL || 'http://localhost:8123/';
+const U = (process.env.PS_URL || process.env.URL || `http://localhost:${process.env.PORT || 8123}/`);
 const HOST = /^https:\/\/[a-z0-9]+\.supabase\.co\//, LOCAL = /^(https?:\/\/(localhost|127\.0\.0\.1)(:\d+)?\/|data:|blob:)/;
 const nap = ms => new Promise(r => setTimeout(r, ms));
 class Cloud {

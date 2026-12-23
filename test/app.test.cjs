@@ -2,7 +2,7 @@
 //   cd point-survey && python3 -m http.server 8123 &   then   node test/app.test.cjs
 // Needs Playwright with Chromium (require('playwright')). Exits non-zero if any check fails.
 const { chromium, devices } = require('playwright');
-const U = process.env.URL || 'http://localhost:8123/';
+const U = (process.env.PS_URL || process.env.URL || `http://localhost:${process.env.PORT || 8123}/`);
 let fails = 0; const ok = (name, cond, got) => { console.log(`${cond ? 'PASS' : 'FAIL'}  ${name}${cond ? '' : '  got: ' + JSON.stringify(got)}`); if (!cond) fails++; };
 let b;
 (async () => {

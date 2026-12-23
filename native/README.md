@@ -11,7 +11,7 @@ behind. The model is for looking at; room sizes still come from the RoomPlan sca
 The web app in the repo root is copied in at build time, so the iPhone app works offline and gets every
 web change on its next build. Sign in with the same account and your properties sync across.
 
-- `ios/App/App/CapacitorView.swift`: the RoomScan plugin and the full-screen scanner.
+- `ios/App/App/CapacitorView.swift`: the RoomScan plugin and the full-screen scanner, and (v54) the PrintShare plugin: Save PDF lays the page out as A4 and opens the share sheet, and backups and spreadsheets are written in pieces then shared. Without it the web app uses the print dialog and the web share sheet. Check on a TestFlight build: Save PDF on three reports, share a backup and a spreadsheet, on iPhone and iPad.
 - `app.js` (repo root): `lidarScan()`/`resFromRoomPlan()` (one room) and `lidarHouse()`/`resFromHouse()`
   (whole house) turn a scan into room sizes; the buttons
   only show inside the iPhone app.

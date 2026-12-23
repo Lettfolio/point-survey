@@ -118,7 +118,7 @@ export const COMPLIANCE = [
   { key: 'fire',  label: 'Escape windows / fire doors where needed' },
   { key: 'ins',   label: 'Landlord / unoccupied buildings insurance' },
   { key: 'deposit', label: 'Deposit protected within 30 days, prescribed information given' },
-  { key: 'prs', label: 'Landlord database registration (Renters\' Rights Act, when it opens)' },
+  { key: 'prs', label: 'Registered on the landlord register (Renters\' Rights Act)' },
   { key: 'ctaxacc', label: 'Council tax account set up (empty-home charges checked)' },
   { key: 'h2r',   label: 'Tenancy paperwork: written terms / information sheet, How to Rent' },
 ];

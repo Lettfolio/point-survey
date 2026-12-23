@@ -4,7 +4,7 @@
 //   cd point-survey && python3 -m http.server 8123 &   then   node test/raw-scan.test.cjs
 const { chromium, devices } = require('playwright');
 const fs = require('fs'), os = require('os'), path = require('path');
-const U = process.env.URL || 'http://localhost:8123/';
+const U = (process.env.PS_URL || process.env.URL || `http://localhost:${process.env.PORT || 8123}/`);
 let fails = 0; const ok = (name, cond, got) => { console.log(`${cond ? 'PASS' : 'FAIL'}  ${name}${cond ? '' : '  got: ' + JSON.stringify(got)}`); if (!cond) fails++; };
 
 // Each storey: a 6 x 4 m box split by a 10 cm wall from x = 3.5 to 3.6 with a 0.8 m doorway, so rooms of 3.5 x 4 and 2.4 x 4 m.

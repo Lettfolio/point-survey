@@ -1,7 +1,7 @@
 // In-app LiDAR scanner checks, with the iPhone app's RoomScan plugin faked. Emulated iPhone 14, demo property.
 //   cd point-survey && python3 -m http.server 8123 &   then   node test/lidar.test.cjs
 const { chromium, devices } = require('playwright');
-const U = process.env.URL || 'http://localhost:8123/';
+const U = (process.env.PS_URL || process.env.URL || `http://localhost:${process.env.PORT || 8123}/`);
 let fails = 0; const ok = (name, cond, got) => { console.log(`${cond ? 'PASS' : 'FAIL'}  ${name}${cond ? '' : '  got: ' + JSON.stringify(got)}`); if (!cond) fails++; };
 // every scan goes through the review sheet: tick every room, then use the sizes
 const useSizes = async pg => { await pg.waitForSelector('#srok', { timeout: 30000 }); for (const c of await pg.locator('[data-sr]').all()) await c.check(); await pg.click('#srok'); };

@@ -16,7 +16,7 @@ async function make({ native = false, p = {}, rooms = [room(), room({ id: 'r2', 
     await A.pg.route('**/capture-room.glb', r => r.fulfill({ body: captureGlb(true), contentType: 'model/gltf-binary' })); await A.pg.route('**/capture-test.glb', r => r.fulfill({ body: captureGlb(), contentType: 'model/gltf-binary' }));
   }
   await A.put('properties', prop(p)); for (const r of rooms) await A.put('rooms', r);
-  await A.pg.goto('about:blank'); await A.pg.goto(process.env.URL || 'http://localhost:8123/'); await nap(700);
+  await A.pg.goto('about:blank'); await A.pg.goto((process.env.PS_URL || process.env.URL || `http://localhost:${process.env.PORT || 8123}/`)); await nap(700);
   return A;
 }
 const hash = A => A.pg.evaluate(() => location.hash);
