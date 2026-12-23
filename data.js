@@ -81,7 +81,23 @@ export const WORK_ITEMS = [
   { key: 'gsc',      desc: 'Gas safety certificate',                   unit: 'item', q: 'each', rate: 70,   trade: 'Heating',     scope: 'house' },
   { key: 'epc',      desc: 'EPC',                                      unit: 'item', q: 'each', rate: 85,   trade: 'Assessor',    scope: 'house' },
   { key: 'clean',    desc: 'Builders clean',                           unit: 'item', q: 'each', rate: 250,  trade: 'Cleaner',     scope: 'house' },
+  // v55: lines most Liverpool terrace jobs need (surveyor review, Dec 2026)
+  { key: 'makegood', desc: 'Make good after rewire (chase and patch plaster)', unit: 'item', q: 'each', rate: 650, trade: 'Plasterer', scope: 'house' },
+  { key: 'stairpl',  desc: 'Stairwell walls: plaster at double height, with tower', unit: 'item', q: 'each', rate: 900, trade: 'Plasterer', scope: 'house' },
+  { key: 'fd30',     desc: 'FD30 fire door, hung with closer',         unit: 'each', q: 'each', rate: 420, trade: 'Joiner',      scope: 'room' },
+  { key: 'eshower',  desc: 'Electric shower, with its own circuit',    unit: 'item', q: 'each', rate: 650, trade: 'Electrician', scope: 'room' },
+  { key: 'cylinder', desc: 'Remove old cylinder and loft tank, cap off', unit: 'item', q: 'each', rate: 350, trade: 'Plumber',  scope: 'house' },
+  { key: 'offshoot', desc: 'Rear offshoot roof: strip and re-cover',   unit: 'item', q: 'each', rate: 2400, trade: 'Roofer',     scope: 'ext' },
+  { key: 'alleygate',desc: 'Alley gate or front boundary wall and gate', unit: 'item', q: 'each', rate: 750, trade: 'Builder',   scope: 'ext' },
+  { key: 'skippermit', desc: 'Skip permit on the highway (council)',   unit: 'each', q: 'each', rate: 60,  trade: 'Labour',      scope: 'house' },
+  { key: 'bcfee',    desc: 'Building Control fee',                     unit: 'item', q: 'each', rate: 600, trade: 'Council',     scope: 'house' },
+  { key: 'mould',    desc: 'Mould wash and stain block',               unit: 'm²', q: 'wc',    rate: 6,   trade: 'Decorator',   scope: 'room' },
+  { key: 'licfee',   desc: 'Selective licence fee (council)',          unit: 'item', q: 'each', rate: 750, trade: 'Council',     scope: 'house' },
 ];
+// v55: what a house is, for the checks that apply to it (surveyor review). None set: everything shows as before
+export const AGE_BANDS = [['pre1919', 'Before 1919'], ['1919', '1919 to 1944'], ['1945', '1945 to 1979'], ['1980', '1980 to 1999'], ['2000', '2000 or later']];
+export const HOUSE_TYPES = [['mid', 'Mid terrace'], ['end', 'End terrace'], ['semi', 'Semi-detached'], ['detached', 'Detached'], ['flat', 'Flat'], ['other', 'Other']];
+export const WALL_TYPES = [['solid', 'Solid brick or stone'], ['cavity', 'Cavity'], ['timber', 'Timber or system built'], ['unknown', "Don't know"]];
 
 export const UTILITY_TYPES = [
   { key: 'stopcock', label: 'Internal stopcock', meter: false },
@@ -104,6 +120,8 @@ export const VIEWING_CHECKS = [
   ['Services', ['Boiler age and make noted', 'Consumer unit type (RCD? old fuse wire?)', 'Lead or old galvanised pipework', 'Gas meter location', 'Water pressure at taps', 'Drains run freely']],
   ['Windows and doors', ['Window condition (uPVC / timber / single glazed)', 'Front and rear door security', 'Fire escape windows in bedrooms']],
   ['Lettability', ['Bedroom sizes OK', 'Bathroom location (upstairs?)', 'Kitchen space for appliances', 'Parking / street feel', 'Outside space', 'Broadband / mobile signal']],
+  // v55: the classic Liverpool terrace defects. Shown once the house's age is set, each where its age and walls fit (CHECK_WHEN in app.js)
+  ['Older houses', ['Chimney breast removed below without support', 'Rear offshoot: roof, walls, crack where it joins', 'Ground level outside at or above the damp course', 'Lath and plaster ceilings sagging or cracked', 'Loft party wall fire-stopped', 'Cellar: damp, joist ends', 'Flat roof age and condition', 'Wall ties (cavity walls)', 'Meter tails and main earthing', 'Stair headroom and winders']],
   ['Legal and other', ['Selective licence area', 'Rentcharge / ground rent', 'Council notices / works in default', 'Japanese knotweed', 'Asbestos suspects (artex, tiles, boards)', 'Signs of illegal occupation / squatting']],
 ];
 

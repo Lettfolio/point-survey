@@ -1,7 +1,7 @@
 import { db, onPlan, uid, setOnChange, STORES, nowIso } from './db.js';
 import { syncConfigured, onSyncState, state as syncState, signIn, signOut, syncNow, scheduleSync, stopSync, resumeSync, initSync, merge3, same as alike, heldPhoto, secondStep } from './sync.js';
 import { CONFIG } from './config.js';
-import { ROOM_TYPES, TERRACE_PRESET, WORK_ITEMS, UTILITY_TYPES, VIEWING_CHECKS, COMPLIANCE, ROOM_MIN } from './data.js';
+import { ROOM_TYPES, TERRACE_PRESET, WORK_ITEMS, UTILITY_TYPES, VIEWING_CHECKS, COMPLIANCE, ROOM_MIN, AGE_BANDS, HOUSE_TYPES, WALL_TYPES } from './data.js';
 
 // Line icons from Lucide (ISC licence, see vendor/LUCIDE-LICENSE.txt), inlined so they work offline.
 const ICONS = {
@@ -103,13 +103,49 @@ const CHECK_WORKS = {
   'Windows and doors|Front and rear door security': [{ key: 'frontdoor' }, { key: 'backdoor' }],
   'Windows and doors|Fire escape windows in bedrooms': [{ key: 'window', room: true, auto: 'bedrooms' }],
   'Legal and other|Asbestos suspects (artex, tiles, boards)': [{ key: 'asbestos' }],
+  // v55: older houses
+  'Older houses|Chimney breast removed below without support': [{ key: 'custom', desc: "Structural engineer's design, steel or gallows brackets under the chimney breast", rate: 2200, trade: 'Engineer' }, { key: 'bcfee' }],
+  'Older houses|Rear offshoot: roof, walls, crack where it joins': [{ key: 'offshoot' }],
+  'Older houses|Ground level outside at or above the damp course': [{ key: 'ground' }],
+  'Older houses|Lath and plaster ceilings sagging or cracked': [{ key: 'ceilpb', room: true }],
+  'Older houses|Loft party wall fire-stopped': [{ key: 'custom', desc: 'Fire-stop the loft party wall', rate: 450, trade: 'Builder' }],
+  'Older houses|Cellar: damp, joist ends': [{ key: 'custom', desc: 'Cellar: treat or splice joist ends, ventilate', rate: 900, trade: 'Joiner' }],
+  'Older houses|Flat roof age and condition': [{ key: 'flatroof', qty: 8 }],
+  'Older houses|Wall ties (cavity walls)': [{ key: 'custom', desc: 'Wall tie survey and replacement', rate: 1500, trade: 'Builder' }],
+  'Older houses|Meter tails and main earthing': [{ key: 'custom', desc: 'Upgrade meter tails and main earth bonding', rate: 350, trade: 'Electrician' }],
+  'Older houses|Stair headroom and winders': [{ key: 'custom', desc: 'Stair alterations for headroom or winders', rate: 800, trade: 'Joiner' }],
 };
+// v55: which checks fit the house, from its age band, type and walls. A house with no age set sees every check it saw before, and none of the Older houses ones
+const OLD = a => a === 'pre1919' || a === '1919', PRE80 = a => OLD(a) || a === '1945';
+const CHECK_WHEN = {
+  'Legal and other|Asbestos suspects (artex, tiles, boards)': f => f.age !== '2000',
+  'Services|Lead or old galvanised pipework': f => PRE80(f.age),
+  'Older houses|Chimney breast removed below without support': f => OLD(f.age),
+  'Older houses|Rear offshoot: roof, walls, crack where it joins': f => OLD(f.age) && f.type !== 'flat',
+  'Older houses|Ground level outside at or above the damp course': f => PRE80(f.age),
+  'Older houses|Lath and plaster ceilings sagging or cracked': f => OLD(f.age),
+  'Older houses|Loft party wall fire-stopped': f => PRE80(f.age) && f.type !== 'detached',
+  'Older houses|Cellar: damp, joist ends': f => OLD(f.age),
+  'Older houses|Flat roof age and condition': f => !!f.age,
+  'Older houses|Wall ties (cavity walls)': f => f.walls === 'cavity' && (f.age === '1919' || f.age === '1945'),
+  'Older houses|Meter tails and main earthing': f => PRE80(f.age),
+  'Older houses|Stair headroom and winders': f => OLD(f.age),
+};
+const factsOf = p => ({ age: AGE_BANDS.some(([k]) => k === p?.age) ? p.age : '', type: p?.htype || '', walls: p?.walls || '' });
+const checkFits = (p, k) => { const f = factsOf(p); if (!f.age) return !k.startsWith('Older houses|'); return CHECK_WHEN[k] ? CHECK_WHEN[k](f) : true; };
+const checksFor = p => VIEWING_CHECKS.map(([g, items]) => [g, items.filter(it => checkFits(p, g + '|' + it))]).filter(([, items]) => items.length);
+// a new room's height: from the house's age band, marked assumed until measured (v55). 2.4 m when the age isn't known
+const startH = (p, floor) => { const a = factsOf(p).age; return OLD(a) ? { height: floor === 'Ground' || floor === 'Basement' ? 2.7 : 2.5, hGuess: true } : { height: 2.4 }; };
+const houseFactsHtml = p => `<div class="formcard" id="facts"><h4>The house</h4><p class="hint">Sets which checks are shown and the room heights new rooms start with.</p>
+  <div class="row2"><label>Built<select name="age"><option value="">Not known</option>${AGE_BANDS.map(([k, l]) => `<option value="${k}" ${p.age === k ? 'selected' : ''}>${l}</option>`).join('')}</select></label>
+  <label>Type<select name="htype"><option value="">Not set</option>${HOUSE_TYPES.map(([k, l]) => `<option value="${k}" ${p.htype === k ? 'selected' : ''}>${l}</option>`).join('')}</select></label></div>
+  <label>Walls<select name="walls"><option value="">Not set</option>${WALL_TYPES.map(([k, l]) => `<option value="${k}" ${p.walls === k ? 'selected' : ''}>${l}</option>`).join('')}</select></label></div>`;
 // Asbestos: a test before anyone drills, sands or strips. Where a note or a problem mentions what may hold it, and whether work that disturbs it is priced with no test
 const ASB_WORDS = /\bartex\b|polystyrene (ceiling )?tiles?|asbestos|\bAIB\b|asbestos[- ]?(cement )?boards?/i;
 const hasAsbTest = P => P.works.some(w => w.key === 'asbestos' || /asbestos (test|survey)/i.test(w.desc || ''));
 const asbSeen = P => [...P.rooms.filter(r => ASB_WORDS.test(r.notes || '')).map(r => r.name), ...(P.p.defects || []).filter(d => ASB_WORDS.test(`${d.desc || ''} ${d.notes || ''}`)).map(d => d.desc)].filter(Boolean);
 const DISTURB = new Set(['strip', 'clear', 'hackoff', 'skimc', 'ceilpb', 'rewire', 'skimw']);
-const asbNeed = P => !hasAsbTest(P) && (asbSeen(P).length > 0 || P.p.checks?.['Legal and other|Asbestos suspects (artex, tiles, boards)']?.s === 'issue' || P.works.some(w => DISTURB.has(w.key) || /\bceiling|strip[- ]?out/i.test(w.desc || '')));
+const asbNeed = P => factsOf(P.p).age !== '2000' && !hasAsbTest(P) && (asbSeen(P).length > 0 || P.p.checks?.['Legal and other|Asbestos suspects (artex, tiles, boards)']?.s === 'issue' || P.works.some(w => DISTURB.has(w.key) || /\bceiling|strip[- ]?out/i.test(w.desc || '')));
 // An old fuse box is what the price list calls a consumer unit. say: plain words for a suggestion. when: ticked only if the problem's own words say so
 const OLD_FUSES = /\bfuse|consumer unit|\brcd\b/i;
 // A logged defect -> the works that usually fix it. Elements not listed go in as one line at the cost typed (or unpriced).
@@ -365,7 +401,7 @@ export function dims(r) {
 
 // Nobody has measured this height: it is the 2.4 m every room starts with, or none that can be used. hOk: typed on the room or the walkthrough. A height typed or
 // scanned before v48 has no hOk but was stored as text, where the starting one is a number
-const heightGuess = r => { const h = dnum(r.height); return !(h > 0 && h <= 5) || h === 2.4 && !r.hOk && typeof r.height !== 'string'; };
+const heightGuess = r => { const h = dnum(r.height); return !(h > 0 && h <= 5) || (h === 2.4 || r.hGuess) && !r.hOk && typeof r.height !== 'string'; };
 const heightTxt = (r, d, m = '') => `${f2(d.H)}${m}${heightGuess(r) ? ' (assumed)' : ''}`;
 // A size typed over a scan's: the floor area the scan worked out no longer fits, so it goes (one typed by hand stays), and the room no longer counts as scanned
 function sizeEdited(r, x) {
@@ -383,6 +419,28 @@ function photoUrl(p, full) {
   if (!(b instanceof Blob)) return '';
   if (!urlCache.has(k)) urlCache.set(k, URL.createObjectURL(b));
   return urlCache.get(k);
+}
+// Photos in a report: drawn from the thumbnail first, then each swapped for a 1000 px copy made one at a time and kept for the session (v55).
+// A full 1800 px photo is never put in a PDF, so a long report doesn't hold dozens of full-size images in memory at once
+const hiBlobs = new Map(), hiUrls = new Map(), HI_PX = 1000;
+const hi = p => { if (p?.blob instanceof Blob) hiBlobs.set(p.id, p.blob); return `src="${hiUrls.get(p?.id) || photoUrl(p)}" data-hi="${esc(p?.id || '')}"`; };
+let hiRun = null;
+function hiRes() {
+  if (hiRun) return hiRun;
+  return hiRun = (async () => {
+    try {
+      for (const img of document.querySelectorAll('img[data-hi]')) {
+        const id = img.dataset.hi; let url = hiUrls.get(id);
+        if (!url) {
+          const b = hiBlobs.get(id); if (!(b instanceof Blob)) continue;
+          let bm = null;
+          try { bm = await createImageBitmap(b); url = URL.createObjectURL(await toBlob(scaled(bm, HI_PX), .85)); hiUrls.set(id, url); hiBlobs.delete(id); }
+          catch { continue; } finally { bm?.close?.(); }
+        }
+        if (img.isConnected && img.getAttribute('src') !== url) { img.src = url; await img.decode().catch(() => {}); }
+      }
+    } finally { hiRun = null; }
+  })();
 }
 const toBlob = (c, q) => new Promise((res, rej) => c.toBlob(b => b ? res(b) : rej(new Error('Could not encode image')), 'image/jpeg', q));
 function scaled(src, max) {
@@ -469,6 +527,7 @@ async function getRates() {
 // Up to v42 every phone printed this name until it was changed. A phone with a property from before v43 and no name saved keeps it, so
 // nobody's PDFs lose their heading; anyone starting from v43 starts blank. Worked out from the data, so it also holds after a restore or on a new phone.
 const OLD_COMPANY = 'Point Property Management Ltd', V43_AT = '2026-12-22T18:00:00Z';
+const rateStale = prefs => !prefs.rateChecked || Date.now() - Date.parse(prefs.rateChecked + 'T12:00:00') > 90 * 864e5;
 async function getPrefs() {
   const saved = (await db.get('settings', 'prefs'))?.values || {};
   const company = saved.company ?? ((await db.all('properties')).some(p => !p.deleted && !(p.created >= V43_AT)) ? OLD_COMPANY : '');
@@ -477,7 +536,7 @@ async function getPrefs() {
   for (const k of ['contingency', 'dayRate']) p[k] = num(p[k]);
   const dd = {}; for (const [k] of DEAL_SETTINGS) if (p.deal?.[k] !== undefined && p.deal[k] !== '') dd[k] = num(p.deal[k]); for (const [k] of DEAL_FLAGS) if (p.deal?.[k] !== undefined) dd[k] = p.deal[k] === true;
   if (isFund(p.deal?.fund)) dd.fund = p.deal.fund;
-  p.deal = dd;
+  p.deal = dd; p.rateChecked = /^\d{4}-\d{2}-\d{2}$/.test(saved.rateChecked || '') ? saved.rateChecked : '';
   return p;
 }
 
@@ -762,7 +821,7 @@ async function route() {
       if (parts[2] === 'walk') return await renderWalk(P, parts[3], parts[4]);
       if (parts[2] === '3d') return await render3d(P);
       if (parts[2] === 'scan') return await render3d(P, parts[3]);
-      if (parts[2] === 'print') { await renderPrint(P, parts[3] || 'builder', parts[4]); return wrapTables(); }
+      if (parts[2] === 'print') { await renderPrint(P, parts[3] || 'builder', parts[4]); wrapTables(); hiRes(); return; }
       return await renderProp(P, parts[2] || 'overview');
     }
     renderHome();
@@ -774,12 +833,14 @@ function topbar(title, back, right = '', sub = '') {
 }
 
 // Is a backup due? Only when there is something to lose and neither sync nor a backup is under 3 days old.
+// A file for every property on the phone counts as a backup of the whole phone, as of the oldest of them (v55): set is that time
 async function backupDue() {
-  const last = (await db.get('settings', 'lastBackup'))?.at;
+  const rec = await db.get('settings', 'lastBackup');
   const gone = new Set(), live = (await db.all('properties')).filter(p => !p.deleted || !gone.add(p.id));
+  const each = live.map(p => rec?.props?.[p.id]), set = live.length && each.every(Boolean) ? each.sort()[0] : '', last = [rec?.at, set].filter(Boolean).sort().at(-1);
   const any = live.length || (await db.all('photos')).some(x => !gone.has(x.propertyId));
   const synced = syncState.user && syncState.lastSync && Date.now() - new Date(syncState.lastSync) < 3 * 864e5;
-  return { last, due: !!(any && !synced && (!last || Date.now() - new Date(last) > 3 * 864e5)) };
+  return { last, set, due: !!(any && !synced && (!last || Date.now() - new Date(last) > 3 * 864e5)) };
 }
 // ---------- home ----------
 // One property whose record is damaged must not take the others down with it: each is worked out on its own, and one that can't be is set aside
@@ -788,7 +849,8 @@ const byNew = (a, b) => String(b.created || '').localeCompare(String(a.created |
 const badCard = p => `<div class="card prop-bad" data-bad="${esc(p.id)}" data-q="${esc(String(p.address || '').slice(0, 300).toLowerCase())}"><b>${esc(String(p.address || 'A property').slice(0, 120))}</b><p class="muted">This property can't be shown: its record is damaged. The others are not affected. Back up in Settings before you delete it, in case it can be put right.</p><button type="button" class="btn danger small" data-baddel="${esc(p.id)}">${ic('trash-2', 's')} Delete this property</button></div>`;
 async function renderHome() {
   const props = (await db.all('properties')).filter(p => !p.deleted).sort(byNew);
-  const photos = await db.all('photos');
+  // v55: counted, and one cover read each, not every photo on the phone
+  const pcs = new Map(await Promise.all(props.map(async p => [p.id, [await db.count('photos', p.id).catch(() => 0), await db.cover(p.id).catch(() => null)]])));
   const stale = (await backupDue()).due;
   const groups = [['Pipeline', ['viewing', 'offer', 'accepted']], ['In works', ['bought', 'works']], ['Let', ['let']]];
   const view = props.length > 1 && localStorage.getItem('ps-homeview') === 'numbers' ? 'numbers' : 'cards';
@@ -810,8 +872,7 @@ async function renderHome() {
     ${props.length ? '' : `<div class="empty">${ic('house')}<b>No properties yet</b><p>Add one before a viewing. Everything saves on this phone as you go and works without signal.</p></div>`}
     <div class="cards">
     ${props.map(q => tryProp(q, p => {
-      const pp = photos.filter(x => x.propertyId === p.id), pc = pp.length;
-      const cover = pp.find(x => x.stage === 'viewing' && x.thumb) || pp.find(x => x.thumb);
+      const [pc, cover] = pcs.get(p.id) || [0, null];
       const soon = p.viewDate && p.viewDate >= today() ? `Viewing ${dmy(p.viewDate)}` : '';
       const dsa = p.status === 'accepted' ? daysSinceAccepted(p) : null, nx = p.status === 'accepted' ? nextMilestone(p) : null;
       return `<a class="card prop st-${esc(p.status || 'viewing')}" href="#/p/${p.id}" data-q="${esc(`${p.address} ${p.postcode || ''} ${p.agent || ''}`.toLowerCase())}">${cover ? `<img class="cover" src="${photoUrl(cover)}" alt="">` : `<span class="nocover">${ic('house')}</span>`}
@@ -1034,20 +1095,26 @@ async function renderPropForm(p) {
   const isNew = !p; p = p || { status: 'viewing' };
   $app.innerHTML = topbar(isNew ? 'New property' : 'Edit property', isNew ? '#/' : `#/p/${p.id}`) + `
   <main class="pad"><form id="pf" class="form">
-    <div class="formcard"><h4>Property</h4>
-    <label>Address<input name="address" required value="${esc(p.address)}" placeholder="e.g. 11 Example Road" autocomplete="off"></label>
-    <div class="row2"><label>Postcode<input name="postcode" value="${esc(p.postcode)}" autocapitalize="characters" placeholder="L13 8BP"></label>
-    <label>Status<select name="status">${['viewing', 'offer', 'accepted', 'bought', 'works', 'let', 'passed'].map(s => `<option value="${s}" ${p.status === s ? 'selected' : ''}>${statusLabel(s)}</option>`).join('')}</select></label></div>
-    <label>Agent / contact<input name="agent" value="${esc(p.agent || '')}"></label></div>
-    <div class="formcard"><h4>Money</h4>
+    ${(() => {
+    const addr = `<label>Address<input name="address" required value="${esc(p.address)}" placeholder="e.g. 11 Example Road" autocomplete="off"></label>`;
+    const pc = `<label>Postcode<input name="postcode" value="${esc(p.postcode)}" autocapitalize="characters" placeholder="L13 8BP"></label>`, vd = `<label>Viewing date<input type="date" name="viewDate" value="${esc(p.viewDate || '')}"></label>`;
+    const status = `<label>Status<select name="status">${['viewing', 'offer', 'accepted', 'bought', 'works', 'let', 'passed'].map(s => `<option value="${s}" ${p.status === s ? 'selected' : ''}>${statusLabel(s)}</option>`).join('')}</select></label>`;
+    const agent = `<label>Agent / contact<input name="agent" value="${esc(p.agent || '')}"></label>`;
+    const money = `<div class="formcard"><h4>Money</h4>
     <div class="row2"><label>Asking price £<input name="asking" inputmode="decimal" value="${esc(p.asking || '')}"></label>
     <label>Price £ (offered or agreed)<input name="price" inputmode="decimal" value="${esc(p.price || '')}" placeholder="The deal uses this"></label></div>
-    <label>Works budget £<input name="budget" inputmode="decimal" value="${esc(p.budget || '')}"></label></div>
-    <div class="formcard"><h4>Dates</h4>
-    <label>Viewing date<input type="date" name="viewDate" value="${esc(p.viewDate || '')}"></label>
+    <label>Works budget £<input name="budget" inputmode="decimal" value="${esc(p.budget || '')}"></label></div>`;
+    const dates = (v) => `<div class="formcard"><h4>Dates</h4>${v ? vd : ''}
     <div class="row2"><label>Completion<input type="date" name="completion" value="${esc(p.completion || '')}"></label>
-    <label>Works start<input type="date" name="worksStart" value="${esc(p.worksStart || '')}"></label></div></div>
-    <div class="formcard"><h4>Notes</h4><label><textarea name="notes" rows="3" aria-label="Notes" placeholder="Anything to remember about this property">${esc(p.notes)}</textarea></label></div>
+    <label>Works start<input type="date" name="worksStart" value="${esc(p.worksStart || '')}"></label></div></div>`;
+    const facts = houseFactsHtml(p);
+    const notes = `<div class="formcard"><h4>Notes</h4><label><textarea name="notes" rows="3" aria-label="Notes" placeholder="Anything to remember about this property">${esc(p.notes)}</textarea></label></div>`;
+    // v55: a new property asks only what a viewing needs; the rest is under More details, and can be filled in later on Edit
+    if (isNew) return `<div class="formcard">${addr}<div class="row2">${pc}${vd}</div></div>
+    <details class="card fold" id="pfmore"><summary><b>More details (optional)</b><span class="muted">Status, agent, prices, dates, the house, notes</span></summary><div class="foldin">
+    <div class="formcard"><div class="row2">${status}${agent}</div></div>${money}${dates(false)}${facts}${notes}</div></details>`;
+    return `<div class="formcard"><h4>Property</h4>${addr}<div class="row2">${pc}${status}</div>${agent}</div>${money}${dates(true)}${facts}${notes}`;
+    })()}
     ${isNew ? `<label class="check"><input type="checkbox" name="preset" checked><span>Start with typical terrace rooms<br><small class="muted">Hall, 2 receptions, kitchen, landing, 2 bedrooms, bathroom, exterior</small></span></label>` : ''}
     <button class="btn primary block big">${isNew ? 'Create property' : 'Save changes'}</button>
     ${isNew ? '' : `<button type="button" class="btn danger block" id="delp">${ic('trash-2')} Delete property and all its photos</button>`}
@@ -1055,6 +1122,7 @@ async function renderPropForm(p) {
   const pf = document.getElementById('pf'); if (!isNew) drawn.set(pf, formVals(pf));
   const typed = () => JSON.stringify({ ...formVals(pf), preset: 0 }), blank = typed();
   const drop = isNew ? keepDraft(pf, 'new', ['preset']) : () => {}; // after blank: a form put back from a draft isn't saved yet
+  const more = document.getElementById('pfmore'); if (more && [...more.querySelectorAll('input, select, textarea')].some(x => x.tagName === 'SELECT' ? x.name === 'status' ? x.value !== 'viewing' : !!x.value : !!x.value)) more.open = true;
   unsaved = { hash: location.hash, dirty: () => pf.isConnected && typed() !== blank, save: () => pf.requestSubmit(), drop };
   pf.onsubmit = async e => {
     e.preventDefault();
@@ -1071,7 +1139,7 @@ async function renderPropForm(p) {
       try { await saveRec('properties', p, keys); } catch (e) { drawn.set(pf, was); throw e; } } // not saved: the same fields still count as changed when Save is tapped again
     if (isNew && fd.preset) {
       let i = 0;
-      for (const [name, type, floor] of TERRACE_PRESET) await db.put('rooms', { id: uid(), propertyId: rec.id, name, type, floor, height: 2.4, order: i++ });
+      for (const [name, type, floor] of TERRACE_PRESET) await db.put('rooms', { id: uid(), propertyId: rec.id, name, type, floor, ...startH(rec, floor), order: i++ });
     }
     unsaved = null; drop(); location.hash = `#/p/${rec.id}`;
   };
@@ -1170,8 +1238,85 @@ async function renderProp(P, tab) {
   const lt = document.getElementById('lesstabs'); if (lt) lt.onclick = e => { e.preventDefault(); showAllTabs.delete(P.p.id); saveAllTabs(); render(); };
   await fn(P, el);
   const on = document.querySelector('.tabs .on'); if (on) on.scrollIntoView({ inline: 'center', block: 'nearest' });
+  const tb = document.querySelector('nav.tabs'); if (tb) { const end = () => tb.classList.toggle('atend', tb.scrollLeft + tb.clientWidth >= tb.scrollWidth - 2); end(); tb.addEventListener('scroll', end, { passive: true }); }
+  $app.insertAdjacentHTML('beforeend', `<button type="button" class="fab" id="qaplus" aria-label="Quick add: photo, problem, snag, receipt, payment or note" aria-haspopup="dialog">${ic('plus')}</button>`);
+  document.getElementById('qaplus').onclick = () => quickAdd(P);
 }
+// ---------- quick add (v55) ----------
+// One "+" on every property screen: the six jobs done most on site, each its short form filled in for this property and the last room used
+const lastRoomOf = pid => routeState.lastRoom?.pid === pid ? routeState.lastRoom.rid : '';
+function quickAdd(P) {
+  const rooms = P.rooms, lr = lastRoomOf(P.p.id);
+  const JOBS = [['photo', 'camera', 'Photo'], ['problem', 'triangle-alert', 'Problem'], ['snag', 'clipboard-check', 'Snag'], ['receipt', 'receipt', 'Receipt'], ['payment', 'hard-hat', 'Payment'], ['note', 'file-text', 'Note']];
+  const m = modal(`<h3>Add to ${esc(P.p.address || 'this property')}</h3>
+    ${rooms.length ? `<label class="qroom">Room<select id="qaroom"><option value="">Whole house</option>${rooms.map(r => `<option value="${r.id}" ${r.id === lr ? 'selected' : ''}>${esc(r.name)}</option>`).join('')}</select></label>` : ''}
+    <div class="qgrid">${JOBS.map(([k, i, l]) => `<button type="button" class="btn" data-qa="${k}">${ic(i)}<span>${l}</span></button>`).join('')}</div>`);
+  const pick = () => rooms.find(r => r.id === m.querySelector('#qaroom')?.value) || null;
+  m.querySelectorAll('[data-qa]').forEach(b => b.onclick = () => { const r = pick(); if (r) routeState.lastRoom = { pid: P.p.id, rid: r.id }; m.close(); QA[b.dataset.qa](P, r); });
+}
+const qaForm = (title, body, buttons) => modal(`<h3>${title}</h3><form class="form" id="qaf">${body}<div class="btnrow grow">${buttons}</div></form>`);
+const QA = {
+  async photo(P, r) {
+    const files = await pickPhotos(); if (!files.length) return;
+    if (await savePhotoFiles(files.slice(0, 1), { propertyId: P.p.id, roomId: r?.id || null, stage: defaultStage(P), prompt: r ? '' : 'Whole house' })) { toast(`Photo saved${r ? ' to ' + r.name : ''}`); render(); }
+  },
+  problem(P, r) {
+    if (!r) { const rr = P.rooms[0]; if (!rr) return toast('Add a room first: a problem belongs to a room'); r = rr; }
+    const last = P.photos.filter(p => p.roomId === r.id).sort((a, b) => String(a.created).localeCompare(String(b.created))).at(-1);
+    problemHere(P, r, last, render);
+  },
+  snag(P, r) {
+    const m = qaForm('Add a snag', `<label>What's wrong?<input name="desc" required placeholder="e.g. socket loose"></label>
+      <label>Priority<select name="rag"><option value="r">Must fix</option><option value="a" selected>Fix soon</option><option value="g">Cosmetic</option></select></label>${r ? `<p class="hint">In ${esc(r.name)}.</p>` : ''}`,
+      `<button class="btn primary" name="act" value="nophoto">Add</button><button class="btn" name="act" value="photo">${ic('camera', 's')} Add with photo</button>`);
+    const f = m.querySelector('#qaf'); f.querySelector('[name=desc]').focus();
+    f.onsubmit = async e => {
+      e.preventDefault(); const fd = Object.fromEntries(new FormData(f)); if (!fd.desc.trim()) return;
+      const s = { id: uid(), propertyId: P.p.id, desc: fd.desc.trim(), roomId: r?.id || null, rag: fd.rag, trade: '', due: '', status: 'open', created: new Date().toISOString() }; m.close();
+      if (e.submitter?.value === 'photo') { const files = await pickPhotos(); if (files.length) { const pid = uid(); if (await savePhotoFiles(files.slice(0, 1), { id: pid, propertyId: P.p.id, roomId: s.roomId, stage: 'during', prompt: 'Snag', snagId: s.id })) s.photoId = pid; } }
+      await db.put('snags', s); toast('Snag added'); render();
+    };
+  },
+  receipt(P, r) {
+    const m = qaForm('Add a receipt', `<label>Amount £<input name="amount" inputmode="decimal" required></label><label>What for<input name="desc" placeholder="e.g. paint and fillers"></label>
+      <label>Type<select name="cat">${COST_CATS.map(([k, l]) => `<option value="${k}">${l}</option>`).join('')}</select></label>${r ? `<p class="hint">Against ${esc(r.name)}. Dated today; change it on Costs.</p>` : '<p class="hint">Dated today; change it on Costs.</p>'}`,
+      `<button class="btn primary" name="go" value="plain">Save</button><button class="btn" name="go" value="photo">${ic('camera', 's')} Save with photo</button>`);
+    const f = m.querySelector('#qaf'); f.querySelector('[name=amount]').focus();
+    f.onsubmit = async e => {
+      e.preventDefault(); const fd = Object.fromEntries(new FormData(f)); if (!(num(fd.amount) > 0)) { toast('Enter the amount'); return; }
+      const x = { id: uid(), propertyId: P.p.id, date: today(), amount: num(fd.amount), supplier: '', desc: fd.desc.trim(), cat: fd.cat, created: new Date().toISOString(), ...(r ? { roomId: r.id } : {}) }; m.close();
+      await db.put('receipts', x);
+      if (e.submitter?.value === 'photo') { const files = await pickPhotos(); if (files.length) { const pid = uid(); await savePhotoFiles(files.slice(0, 1), { id: pid, propertyId: P.p.id, roomId: x.roomId || null, stage: 'receipt', prompt: 'Receipt' }); if (await db.get('photos', pid)) { x.photoId = pid; await db.put('receipts', x); } } }
+      toast(`Receipt saved · ${gbp(x.amount)}`); render();
+    };
+  },
+  payment(P) {
+    const B = P.p.builders || [], chosen = B.find(b => b.id === P.p.contractor), nx = chosen ? stagePlan(P, chosen).next?.st : null;
+    const m = qaForm('Record a payment', `<label>Amount £<input name="amount" inputmode="decimal" required></label><label>What for<input name="desc" required value="${esc(nx ? nx.name : 'Payment')}"></label>
+      ${B.length ? `<label>To<select name="builderId">${B.map(b => `<option value="${b.id}" ${b.id === P.p.contractor ? 'selected' : ''}>${esc(b.name || 'Builder')}</option>`).join('')}</select></label>` : ''}<p class="hint">Dated today; change it on Builders.</p>`,
+      `<button class="btn primary">Add payment</button>`);
+    const f = m.querySelector('#qaf'); f.querySelector('[name=amount]').focus();
+    f.onsubmit = async e => {
+      e.preventDefault(); const fd = Object.fromEntries(new FormData(f)); if (!(num(fd.amount) > 0)) { toast('Enter the amount'); return; }
+      m.close(); (P.p.payments ||= []).push({ id: uid(), date: today(), amount: num(fd.amount), desc: fd.desc.trim() || 'Payment', builderId: fd.builderId || null });
+      await saveProp(P, ['payments']); toast(`Payment recorded · ${gbp(num(fd.amount))}`); render();
+    };
+  },
+  note(P, r) {
+    const m = qaForm('Add a note', `<label>Note<textarea name="t" rows="4" required placeholder="Tap the mic on the keyboard to dictate"></textarea></label>${r ? `<p class="hint">Saved with ${esc(r.name)}'s notes.</p>` : '<p class="hint">Saved in Notes on the day, on Overview.</p>'}`, `<button class="btn primary">Save</button>`);
+    const f = m.querySelector('#qaf'); f.querySelector('textarea').focus();
+    f.onsubmit = async e => {
+      e.preventDefault(); const t = new FormData(f).get('t').trim(); if (!t) return; m.close();
+      const line = `${dmy(today())}: ${t}`;
+      if (r) { const cur = await db.get('rooms', r.id); if (cur) { cur.notes = [cur.notes, line].filter(Boolean).join('\n'); await db.put('rooms', cur); } }
+      else { P.p.quickNotes = [P.p.quickNotes, line].filter(Boolean).join('\n'); await saveProp(P, ['quickNotes']); }
+      toast('Note saved'); render();
+    };
+  },
+};
 
+// A let house with no works under way: no prompts for refurb photos, sizes or works (v55)
+const letQuiet = P => P.p.status === 'let' && !(P.works.some(w => w.status !== 'done') && P.p.contractor && !contractOf(P).pcDate && P.p.worksStart);
 async function tabOverview(P, el) {
   const prefs = await getPrefs();
   const t = worksTotals(P, prefs);
@@ -1185,12 +1330,14 @@ async function tabOverview(P, el) {
   const defN = openDefects(P).length, flagged = issues + defN, urgentN = openDefects(P).filter(d => num(d.sev) === 3).length;
   const budget = num(P.p.budget), BL = budgetLines(t, moneyOf(P, await db.byProp('receipts', P.p.id).catch(() => [])), budget, prefs.contingency);
   const next = [], go = (tab, n, text, tone = '', icon = 'circle') => next.push(`<a class="todo-row ${tone}" href="#/p/${P.p.id}/${tab}"><b>${n !== '' ? n : ic(icon)}</b><span>${text}</span>${ic('chevron-right')}</a>`);
-  const allChecks = VIEWING_CHECKS.reduce((s, [, items]) => s + items.length, 0), answered = Object.values(P.p.checks || {}).filter(c => c.s).length;
-  const after = ['bought', 'works', 'let'].includes(P.p.status);
+  const allChecks = checksFor(P.p).reduce((s, [, items]) => s + items.length, 0), answered = Object.entries(P.p.checks || {}).filter(([k, c]) => c.s && checkFits(P.p, k)).length;
+  const after = ['bought', 'works', 'let'].includes(P.p.status), quiet = letQuiet(P); // v55: a let house with no works open isn't asked for refurb jobs
+  if (!quiet) {
   if (missing || unsized || planSized) go('walk', '', 'Walk the house: photos and sizes, room by room', 'go', 'footprints');
   if (unsized) go('rooms', unsized, `room${unsized > 1 ? 's' : ''} not measured`);
   if (planSized) go('walk', planSized, `room size${planSized > 1 ? 's' : ''} still from the agent's plan: confirm on site`);
   if (missing) go('rooms', missing, `${STAGE_WORD[pStage]} photo${missing > 1 ? 's' : ''} still to take`);
+  }
   if (allChecks - answered > 0 && !after) go('checks', allChecks - answered, 'viewing checks not answered');
   const unpriced = unpricedIssues(P);
   if (unpriced) go('checks', unpriced, `flagged issue${unpriced > 1 ? 's' : ''} not in the works yet`, 'bad');
@@ -1204,10 +1351,12 @@ async function tabOverview(P, el) {
     const ob = B.before.filter(x => !x.done).length; if (ob) go('buy', ob, `check${ob > 1 ? 's' : ''} to do before exchange`);
     const sq = beforeSuggest(P).length + solSuggest(P).length; if (sq) go('buy', sq, `flagged item${sq > 1 ? 's' : ''} to check or ask the solicitor about`, 'bad');
   }
+  if (!quiet) {
   if (!P.works.length && !P.p.owned) go('works', '', 'Build the schedule of works', '', 'hammer');
   if (!P.p.owned && (!dealPrice(P.p) || !(isSimple(dealOf(P, prefs)) ? dealFacts(P, prefs).rent : P.p.deal?.gdv))) go('deal', '', 'Run the deal numbers for a go / no-go', '', 'pound-sterling');
   if (after && P.works.length && !P.p.contractor) go('builders', '', 'Choose a builder (add quotes in Builders)', '', 'hard-hat');
   if (after && !P.p.worksStart && !P.p.owned) go('edit', '', 'Set the works start date for the programme', '', 'calendar-plus');
+  }
   const openSnags = after ? (await db.byProp('snags', P.p.id).catch(() => [])).filter(x => x.status === 'open').length : 0;
   const od = []; // overdue: these go first, and are never behind "Show all"
   if (tabShown(P.p, 'let')) for (const [tone, m, late] of tenancyChecks(P)) { go('let', '', m, tone === 'bad' ? 'bad' : '', 'door-open'); if (late) od.push(next.pop()); }
@@ -1229,7 +1378,9 @@ async function tabOverview(P, el) {
     report: ['report', 'Reports', 'PDFs to share', 'file-text', 'brand'],
     let: ['let', 'Tenancy', 'Tenant, deposit, documents', 'door-open', 'teal'],
   };
-  const shortcuts = { pre: ['walk', 'deal'], accepted: ['buy', 'walk'], works: ['works', 'builders'], let: ['let', 'report'] }[stg].map(k => SC[k]);
+  // v55: a shortcut the to-do list already links to isn't shown twice
+  const linked = k => next.some(h => h.includes(`href="#/p/${P.p.id}/${k}"`)), shortcuts = { pre: ['walk', 'deal'], accepted: ['buy', 'walk'], works: ['works', 'builders'], let: ['let', 'report'] }[stg].filter(k => !linked(k)).map(k => SC[k]);
+  const photoPc = promptsTot ? Math.round((promptsTot - missing) / promptsTot * 100) : 0;
   el.innerHTML = `
   <div class="hero ${cover ? 'has-img' : ''}">${cover ? `<img src="${photoUrl(cover, true)}" alt="">` : ''}<div>
     <span class="pill ${P.p.status}">${esc(statusLabel(P.p.status))}</span>
@@ -1237,12 +1388,13 @@ async function tabOverview(P, el) {
     <p>${[esc(P.p.postcode || ''), P.p.price ? gbp(P.p.price) : '', `${P.rooms.length} rooms`, `${P.photos.length} photos`].filter(Boolean).join(' · ')}</p></div></div>
   <h3 class="first">Still to do</h3>
   ${next.length ? `<div class="todo-list" id="todo">${next.slice(0, shown).join('')}${next.length > shown ? `<button class="todo-row more" id="todoall"><span>Show all ${next.length}</span>${ic('chevron-down')}</button>` : ''}</div>` : `<div class="allgood">${ic('circle-check')}All the basics are captured.</div>`}
-  <div class="tiles two">${shortcuts.map(([k, l, sub, i, g]) => `<a class="tile t-${g}" href="#/p/${P.p.id}/${k}"><span class="tile-ic" aria-hidden="true">${ic(i)}</span><b>${l}</b><small>${sub}</small></a>`).join('')}</div>
-  <div class="stats">
-    <div class="stat ${BL.tone}" id="wbudget"><span>${gbp(t.total)}</span>works estimate${BL.L.map(x => `<br>${x}`).join('')}</div>
-    <div class="stat"><span>${gia ? `${f1(gia)} m²` : '—'}</span>internal area<br><small>${GA.all && gia ? `${Math.round(gia * 10.764)} ft² · sum of rooms` : gia ? `measured so far (${GA.part})` : 'no rooms measured yet'}</small></div>
-    <div class="stat ${flagged ? 'bad' : ''}" id="flagged"><span>${flagged}</span>issue${flagged === 1 ? '' : 's'} flagged${defN ? `<br><small>${issues ? `${issues} on the checklist, ` : ''}${defN} defect${defN === 1 ? '' : 's'}${urgentN ? ` (${urgentN} urgent)` : ''}</small>` : ''}</div>
-    <div class="stat ${!missing && !unsized ? 'good' : ''}"><span>${promptsTot ? Math.round((promptsTot - missing) / promptsTot * 100) : 0}%</span>${STAGE_WORD[pStage]} photos${tabShown(P.p, 'utilities') ? `<br><small>${utilDone}/${UTILITY_TYPES.length} utilities found</small>` : ''}</div>
+  ${shortcuts.length ? `<div class="tiles ${shortcuts.length === 2 ? 'two' : 'one'}">${shortcuts.map(([k, l, sub, i, g]) => `<a class="tile t-${g}" href="#/p/${P.p.id}/${k}"><span class="tile-ic" aria-hidden="true">${ic(i)}</span><b>${l}</b><small>${sub}</small></a>`).join('')}</div>` : ''}
+  ${(() => { /* v55: a tile with nothing in it yet isn't shown */ const T = [
+    (t.total || budget) && `<div class="stat ${BL.tone}" id="wbudget"><span>${gbp(t.total)}</span>works estimate${BL.L.map(x => `<br>${x}`).join('')}</div>`,
+    gia && `<div class="stat"><span>${f1(gia)} m²</span>internal area<br><small>${GA.all ? `${Math.round(gia * 10.764)} ft² · sum of rooms` : `measured so far (${GA.part})`}</small></div>`,
+    flagged && `<div class="stat bad" id="flagged"><span>${flagged}</span>issue${flagged === 1 ? '' : 's'} flagged${defN ? `<br><small>${issues ? `${issues} on the checklist, ` : ''}${defN} defect${defN === 1 ? '' : 's'}${urgentN ? ` (${urgentN} urgent)` : ''}</small>` : ''}</div>`,
+    (photoPc || utilDone) && !quiet && `<div class="stat ${!missing && !unsized ? 'good' : ''}"><span>${photoPc}%</span>${STAGE_WORD[pStage]} photos${tabShown(P.p, 'utilities') ? `<br><small>${utilDone}/${UTILITY_TYPES.length} utilities found</small>` : ''}</div>`].filter(Boolean);
+    return T.length ? `<div class="stats" id="ovstats">${T.join('')}` : '<div hidden>'; })()}
   </div>
   ${up.length ? `<h3>Coming up</h3><div class="kv dates">${up.slice(0, 6).map(e => `<div><span>${dmy(e.date)}</span>${esc(e.title.split(' · ')[0])}</div>`).join('')}</div>
     <button class="btn block" id="ics">${ic('calendar-plus')} Add ${up.length} date${up.length > 1 ? 's' : ''} to my calendar</button>` : ''}
@@ -1293,7 +1445,7 @@ async function tabRooms(P, el) {
     e.preventDefault();
     const fd = Object.fromEntries(new FormData(e.target));
     const id = uid();
-    await db.put('rooms', { id, propertyId: P.p.id, ...fd, height: 2.4, order: P.rooms.length }); drop();
+    await db.put('rooms', { id, propertyId: P.p.id, ...fd, ...startH(P.p, fd.floor), order: P.rooms.length }); drop();
     location.hash = `#/p/${P.p.id}/r/${id}`;
   };
 }
@@ -1302,6 +1454,7 @@ const sizedTag = has => `<span class="tag ${has ? 'ok' : 'warn'}" id="sizedtag">
 async function renderRoom(P, rid) {
   const r = P.rooms.find(x => x.id === rid);
   if (!r) { location.hash = `#/p/${P.p.id}/rooms`; return; }
+  routeState.lastRoom = { pid: P.p.id, rid: r.id }; // the quick add's room
   const stage = routeState.stage || defaultStage(P);
   const rates = await getRates();
   const rp = P.photos.filter(p => p.roomId === r.id);
@@ -2044,14 +2197,16 @@ function cwHtml(P, k, rates) {
 async function tabChecks(P, el) {
   const rates = await getRates();
   const checks = P.p.checks || (P.p.checks = {}), comp = P.p.compliance || (P.p.compliance = {});
-  const tot = VIEWING_CHECKS.reduce((s, [, items]) => s + items.length, 0), done = Object.values(checks).filter(c => c.s).length, nIss = Object.values(checks).filter(c => c.s === 'issue').length;
+  const CL = checksFor(P.p), fits = Object.entries(checks).filter(([k]) => checkFits(P.p, k)).map(([, c]) => c);
+  const tot = CL.reduce((s, [, items]) => s + items.length, 0), done = fits.filter(c => c.s).length, nIss = fits.filter(c => c.s === 'issue').length;
   const show = (k, c) => chkKeep.has(k) || (routeState.chk === 'issues' ? c.s === 'issue' : routeState.chk === 'todo' ? !c.s : true);
   el.innerHTML = `<h3>Viewing checklist <small class="muted">${done} of ${tot} answered</small></h3>
   <div class="meter ${done === tot ? 'done' : ''}" style="margin:0 0 10px"><i style="width:${Math.round(done / tot * 100)}%"></i></div>
   <p class="hint">Mark each one fine, issue or not applicable. Add a note to anything flagged: it goes into the reports.</p>
   ${autoIssues(P) ? `<button class="btn primary block" id="cwall">${ic('plus', 's')} Add works for ${autoIssues(P)} flagged issue${autoIssues(P) > 1 ? 's' : ''} not priced</button>` : ''}
   <div class="seg" id="chkf" role="group" aria-label="Show checks">${[['all', 'All'], ['todo', `Not answered (${tot - done})`], ['issues', `Issues (${nIss})`]].map(([k, l]) => `<button data-v="${k}" class="${(routeState.chk || 'all') === k ? 'on' : ''}">${l}</button>`).join('')}</div>
-  ${VIEWING_CHECKS.map(([grp, items]) => { const its = items.filter(it => show(grp + '|' + it, checks[grp + '|' + it] || {})); return its.length ? `<h4>${grp}</h4>${its.map(it => { const k = grp + '|' + it, c = checks[k] || {};
+  ${factsOf(P.p).age ? `<p class="hint" id="factsnote">Checks for a house built ${esc(AGE_BANDS.find(([k]) => k === factsOf(P.p).age)[1].toLowerCase())}${factsOf(P.p).walls === 'cavity' ? ' with cavity walls' : factsOf(P.p).walls === 'solid' ? ' with solid walls' : ''}. <a href="#/p/${P.p.id}/edit">Change</a></p>` : `<p class="hint" id="factsnote">Set when the house was built (Edit property, The house) to see the checks for its age, such as removed chimney breasts in older terraces.</p>`}
+  ${CL.map(([grp, items]) => { const its = items.filter(it => show(grp + '|' + it, checks[grp + '|' + it] || {})); return its.length ? `<h4>${grp}</h4>${its.map(it => { const k = grp + '|' + it, c = checks[k] || {};
     return `<div class="chk ${c.s || ''}" data-k="${esc(k)}"><span>${esc(it)}${glFor(it)}</span><div class="tri" role="group" aria-label="${esc(it)}">${[['ok', ic('check'), 'Fine'], ['issue', ic('triangle-alert'), 'Issue'], ['na', '<b>N/A</b>', 'N/A, not applicable']].map(([s, l, a]) => `<button data-s="${s}" class="${c.s === s ? 'on' : ''}" aria-label="${a}" aria-pressed="${c.s === s}">${l}</button>`).join('')}</div>
     ${c.s === 'issue' || c.note ? `<input class="cnote" placeholder="What did you see?" aria-label="Note: ${esc(it)}" value="${esc(c.note || '')}">` : ''}
     ${c.s === 'issue' && CHECK_WORKS[k] ? cwHtml(P, k, rates) : ''}</div>`; }).join('')}` : ''; }).join('')}
@@ -2489,6 +2644,7 @@ const fileName = t => String(t ?? '').replace(/[\/\\:?%*|"<>\u0000-\u001f]+/g, '
 async function printPage(title) {
   const old = document.title, PS = PrintShare(); document.title = title;
   try {
+    if (document.querySelector('img[data-hi]')) { while (hiRun) await hiRun; await hiRes(); } // every photo at 1000 px before the page goes
     if (PS?.printPage) { try { await PS.printPage({ name: fileName(title) }); return; } catch (e) { console.error(e); logErr(e, 'printPage'); } }
     window.print();
   } finally { setTimeout(() => { document.title = old; }, 1000); }
@@ -2699,16 +2855,16 @@ async function renderPrint(P, mode, arg) {
       const prompts = [...new Set(after.map(p => p.prompt))];
       if (!after.length) return '';
       return `<section class="pb"><h2>${esc(r.name)}</h2>${prompts.map(pr => { const b = before.filter(p => p.prompt === pr).pop(), a = after.filter(p => p.prompt === pr).pop();
-        return `<div class="cmp2 ba"><p class="lbl">${esc(pr || 'Other')}</p><figure>${b ? `<img src="${photoUrl(b, true)}">` : ''}<figcaption>Before${b ? ' · ' + dmy(b.created) : ''}</figcaption></figure><figure><img src="${photoUrl(a, true)}"><figcaption>After · ${dmy(a.created)}</figcaption></figure></div>`; }).join('')}</section>`;
+        return `<div class="cmp2 ba"><p class="lbl">${esc(pr || 'Other')}</p><figure>${b ? `<img ${hi(b)}>` : ''}<figcaption>Before${b ? ' · ' + dmy(b.created) : ''}</figcaption></figure><figure><img ${hi(a)}><figcaption>After · ${dmy(a.created)}</figcaption></figure></div>`; }).join('')}</section>`;
     }).join('') || '<p>No "after" photos yet. Take them in each room under the After tab.</p>';
   } else {
     const issues = Object.entries(P.p.checks || {}).filter(([, c]) => c.s === 'issue');
     const snagRows = (await db.byProp('snags', P.p.id).catch(() => [])).filter(x => x.status === 'open').sort((a, b) => ({ r: 0, a: 1, g: 2 }[a.rag] ?? 3) - ({ r: 0, a: 1, g: 2 }[b.rag] ?? 3));
     const dlog = openDefects(P).sort((a, b) => (b.sev - a.sev) || ELEMENTS.indexOf(a.element) - ELEMENTS.indexOf(b.element));
     const defectsHtml = (issues.length || dlog.length ? `<h2>Defects found on survey</h2>${!prices ? '<p class="small">Please include these in your price, or list them separately if they are not covered by the schedule below.</p>' : ''}
-    ${dlog.length ? `<table class="wt"><thead><tr><th>Rating</th><th>Element</th><th>Where</th><th>Defect</th><th>Photo</th></tr></thead><tbody>${dlog.map(x => { const ph = P.photos.find(q => q.id === x.photoId); return `<tr><td><b>${x.sev}</b> ${sevOf(x.sev)[0]}</td><td>${esc(x.element)}</td><td>${esc(P.rooms.find(r => r.id === x.roomId)?.name || 'Whole house')}</td><td>${esc(x.desc)}${(ws => ws.some(w => todo.includes(w) && !isLook(w)) || prices && ws.length ? ' <small>(in the schedule)</small>' : ws.some(w => w.status !== 'done' && isLook(w)) ? ' <small>(being looked into first: the repair is not in the schedule)</small>' : ws.length ? ' <small>(already done)</small>' : '')(defectWorks(P, x))}</td><td>${ph ? `<img class="sthumb" src="${photoUrl(ph, true)}">` : ''}</td></tr>`; }).join('')}</tbody></table><p class="small">Ratings: 3 serious or urgent, 2 needs repair, 1 monitor.</p>` : ''}
+    ${dlog.length ? `<table class="wt"><thead><tr><th>Rating</th><th>Element</th><th>Where</th><th>Defect</th><th>Photo</th></tr></thead><tbody>${dlog.map(x => { const ph = P.photos.find(q => q.id === x.photoId); return `<tr><td><b>${x.sev}</b> ${sevOf(x.sev)[0]}</td><td>${esc(x.element)}</td><td>${esc(P.rooms.find(r => r.id === x.roomId)?.name || 'Whole house')}</td><td>${esc(x.desc)}${(ws => ws.some(w => todo.includes(w) && !isLook(w)) || prices && ws.length ? ' <small>(in the schedule)</small>' : ws.some(w => w.status !== 'done' && isLook(w)) ? ' <small>(being looked into first: the repair is not in the schedule)</small>' : ws.length ? ' <small>(already done)</small>' : '')(defectWorks(P, x))}</td><td>${ph ? `<img class="sthumb" ${hi(ph)}>` : ''}</td></tr>`; }).join('')}</tbody></table><p class="small">Ratings: 3 serious or urgent, 2 needs repair, 1 monitor.</p>` : ''}
     ${issues.length ? `<ul>${issues.map(([k, c]) => `<li><b>${esc(k.split('|')[1])}</b>${c.note ? ': ' + esc(c.note) : ''}</li>`).join('')}</ul>` : ''}
-` : '') + (prices && snagRows.length ? `<h2>Open snags</h2><table class="wt"><thead><tr><th>Priority</th><th>Room</th><th>Defect</th><th>Photo</th></tr></thead><tbody>${snagRows.map(x => { const ph = P.photos.find(q => q.id === x.photoId); return `<tr><td>${{ r: 'Must fix', a: 'Fix soon', g: 'Cosmetic' }[x.rag] || ''}</td><td>${esc(P.rooms.find(r => r.id === x.roomId)?.name || 'General')}</td><td>${esc(x.desc || '')}${x.trade ? ` <small>(${esc(x.trade)})</small>` : ''}</td><td>${ph ? `<img class="sthumb" src="${photoUrl(ph, true)}">` : ''}</td></tr>`; }).join('')}</tbody></table>` : '');
+` : '') + (prices && snagRows.length ? `<h2>Open snags</h2><table class="wt"><thead><tr><th>Priority</th><th>Room</th><th>Defect</th><th>Photo</th></tr></thead><tbody>${snagRows.map(x => { const ph = P.photos.find(q => q.id === x.photoId); return `<tr><td>${{ r: 'Must fix', a: 'Fix soon', g: 'Cosmetic' }[x.rag] || ''}</td><td>${esc(P.rooms.find(r => r.id === x.roomId)?.name || 'General')}</td><td>${esc(x.desc || '')}${x.trade ? ` <small>(${esc(x.trade)})</small>` : ''}</td><td>${ph ? `<img class="sthumb" ${hi(ph)}>` : ''}</td></tr>`; }).join('')}</tbody></table>` : '');
     const askTo = [prefs.preparer, prefs.contact].filter(Boolean).join(', ');
     const gaps = !prices ? packGaps(P, prefs) : [];
     const brief = !prices ? `${gaps.length ? `<div class="callout r noprint"><b>Not ready to send.</b> Add ${gaps.join(', ').replace(/, ([^,]*)$/, ' and $1')}, or the builder will have to ask. Dates and access are on the <a href="#/p/${P.p.id}/report">Reports tab</a>.</div>` : ''}${packChecks(P).map(x => `<div class="callout r noprint">${x}</div>`).join('')}${askTo || P.p.quoteBy || P.p.access ? `<div class="kv">${askTo ? `<div><span>Return prices to</span>${esc(askTo)}</div>` : ''}${P.p.quoteBy ? `<div><span>Prices back by</span>${dmy(P.p.quoteBy)}</div>` : ''}${P.p.access ? `<div><span>Access and keys</span>${esc(P.p.access)}</div>` : ''}</div>` : ''}` : '';
@@ -2899,7 +3055,7 @@ async function renderRefi(P, prefs) {
     if (!after.length) return '';
     const before = ps.filter(p => p.stage === 'before' || p.stage === 'viewing');
     const a = after[after.length - 1], b = before.filter(p => p.prompt === a.prompt).pop() || before[before.length - 1];
-    return `<div class="cmp2"><p class="lbl">${esc(r.name)}</p><figure>${b ? `<img src="${photoUrl(b, true)}">` : ''}<figcaption>Before${b ? ' · ' + dmy(b.created) : ''}</figcaption></figure><figure><img src="${photoUrl(a, true)}"><figcaption>After · ${dmy(a.created)}</figcaption></figure></div>`;
+    return `<div class="cmp2"><p class="lbl">${esc(r.name)}</p><figure>${b ? `<img ${hi(b)}>` : ''}<figcaption>Before${b ? ' · ' + dmy(b.created) : ''}</figcaption></figure><figure><img ${hi(a)}><figcaption>After · ${dmy(a.created)}</figcaption></figure></div>`;
   }).join('');
   const body = `
   <div class="pstats"><div><b>${P.p.price ? gbp(num(P.p.price)) : '—'}</b>${bought ? 'purchase price' : 'agreed price'}${P.p.completion ? '<br>' + (bought ? '' : 'completion due ') + dmy(P.p.completion) : ''}</div><div><b>${gbp(paid + rec)}</b>spent on works${allDone ? '' : ' so far'}</div><div><b>${gia ? `${f1(gia)} m²` : '—'}</b>${gia ? `${Math.round(gia * 10.764)} ft² (${sized < inside.length ? `${sized} of ${inside.length} rooms` : 'sum of rooms'})` : 'floor area not measured'}</div><div><b>${esc(roomCount(P)) || '—'}</b>accommodation</div></div>
@@ -2968,7 +3124,7 @@ async function renderDealSum(P, prefs) {
   ${gaps.length ? `<p class="noprint dsgaps callout a" id="dsgaps"><span><b>Before you send it, add:</b> ${gaps.join(', ').replace(/, ([^,]*)$/, ' and $1')}. This note doesn't print.</span></p>` : ''}
   <article class="print dsum">
     <header class="phead">${brandHtml(prefs)}<h1>Deal summary</h1><p class="addr">${clip(P.p.address, 90)}${P.p.postcode ? ', ' + clip(P.p.postcode, 12) : ''}</p><p>Prepared ${dmy(today())} for a lender or broker</p></header>
-    <div class="dstop ${pic ? '' : 'nopic'}">${pic ? `<img src="${photoUrl(pic, true)}" alt="">` : ''}<table class="wt"><tbody>
+    <div class="dstop ${pic ? '' : 'nopic'}">${pic ? `<img ${hi(pic)} alt="">` : ''}<table class="wt"><tbody>
       ${row('Applicant', [prefs.company, prefs.preparer, prefs.contact].filter(Boolean).map(x => clip(x, 60)).join(' · '))}${row('Property', [roomCount(P) && clip(roomCount(P), 90), gia ? GA.all ? `${f1(gia)} m² (${Math.round(gia * 10.764)} ft²)` : GA.txt : ''].filter(Boolean).join(', '))}${row('Tenure', clip(P.p.tenure, 20))}${row('EPC', epc.rating ? 'Band ' + clip(epc.rating, 2) : '')}${row('Stage', `${{ viewing: 'Viewing', offer: 'Offer made', accepted: 'Offer accepted', bought: 'Bought', works: 'Works under way', let: 'Let', passed: 'Not going ahead' }[P.p.status] || ''}${P.p.completion ? `, completion ${dmy(P.p.completion)}` : ''}`)}</tbody></table></div>
     <div class="pstats"><div><b>${price ? gbp(price) : dash}</b>${{ asking: 'asking price', offer: 'offer made, not agreed', mine: 'price used here' }[priceIs(P.p)] || 'purchase price'}</div><div id="dsworks"><b>${gbp(c.works)}</b>${c.onBudget ? 'works budget' : { contract: "works, builder's price", manual: 'works, own figure', actual: 'works, spent and to come' }[c.d.worksSource] || 'works, with contingency'}</div><div><b>${r.value ? gbp(r.value) : dash}</b>${r.valueBy === 'Valuation' ? 'valuation' : r.valueBy === 'Price' ? 'value (at price)' : 'end value'}</div><div><b>${cash ? 'No loan' : r.loanOk ? gbp(a.refiLoan) : dash}</b>${cash ? 'cash purchase' : `${real ? 'mortgage in place' : 'loan wanted'}${r.hold ? `, ${pc1(r.ltv)} LTV` : ''}`}</div></div>
     <div class="dsgrid"><div><h2>Costs</h2>${price ? `<table class="wt"><tbody>${simple && a.refiLoan ? sums(withOdd([['Price', price], ...cost.L.slice(1).filter(x => !/^Rounding/.test(x[0]))], a.allIn)) + tot('Price, costs and works', gbp(a.allIn)) + sums(withOdd([['', Math.round(a.allIn)], ['Less the mortgage', -a.refiLoan]], a.leftIn).slice(1)) : sums(cost.L)}${tot(simple ? "Applicant's own cash" : cost.label, gbp(cost.total))}${simple ? '' : sums([['Own cash needed before the refinance', a.peak]])}</tbody></table>` : '<p class="small">No price yet.</p>'}
@@ -3310,6 +3466,7 @@ async function renderSettings() {
   let est = '';
   try { const e = await navigator.storage.estimate(); est = `${(e.usage / 1048576).toFixed(1)} MB of data`; } catch {}
   const persisted = await navigator.storage?.persisted?.().catch(() => false);
+  const allScans = await db.all('scans').catch(() => []), nScans = allScans.length, scanMB = allScans.reduce((a, x) => a + (x.blob?.size || 0), 0) / 1048576;
   swVersion().then(v => { const el = document.querySelector('.appver'); if (el) el.textContent = v; });
   $app.innerHTML = topbar('Settings', cameFrom || '#/') + `<main class="pad">
   <h3>${ic('cloud', 's')} Cloud sync${gl('sync')}</h3>
@@ -3317,8 +3474,9 @@ async function renderSettings() {
   <h3 id="bkhead">${ic('download', 's')} Backup${bk.due ? ' <span class="dot" aria-hidden="true"></span>' : ''}</h3>
   ${bk.due ? `<div class="callout a" id="bkdue">${ic('triangle-alert')}<span><b>Back up this phone.</b> ${bk.last ? 'Last backup ' + dmy(bk.last) : 'No backup yet'}. Everything lives only on this phone until you back up or sign in to sync.</span></div>` : ''}
   <div id="bkok" role="status"></div>
-  <div class="formcard"><p id="bklast">${lastBackupTxt(bk.last)}</p><p class="hint">This phone holds ${est || 'your data'}${persisted ? ', protected from clean-up' : ''}. Back up after each viewing: Share, then Save to Files (iCloud Drive). 3D scans made here are only on this phone until you back them up: the backup doesn't hold them yet, so keep the phone's copy until it does.</p>
-  ${bprops.length > 1 ? `<label>What to back up<select id="expwhat"><option value="">Everything (${bprops.length} properties)</option>${bprops.map(p => `<option value="${p.id}">${esc(p.address || 'Property')} only</option>`).join('')}</select></label><p class="hint">One property makes a smaller file: easier to keep, send or restore. Restore adds it back alongside the others.</p>` : ''}
+  <div class="formcard"><p id="bklast">${lastBackupTxt(bk.last)}</p><p class="hint">This phone holds ${est || 'your data'}${persisted ? ', protected from clean-up' : ''}. Back up after each viewing: Share, then Save to Files (iCloud Drive). 3D scans made here are only on this phone until you back them up with "With 3D scans" ticked: they don't sync.</p>
+  ${bprops.length > 1 ? `<label>What to back up<select id="expwhat"><option value="">Everything (${bprops.length} properties)</option>${bprops.map(p => `<option value="${p.id}">${esc(p.address || 'Property')} only</option>`).join('')}</select></label><p class="hint">One property makes a smaller file: easier to keep, send or restore. Restore adds it back alongside the others. A file for every property counts as a backup of the whole phone.</p>` : ''}
+  ${nScans ? `<label class="tick"><input type="checkbox" id="expscans" checked> With 3D scans (${nScans}, about ${Math.max(1, Math.round(scanMB))} MB)</label>` : ''}
   <div class="btnrow grow"><button class="btn primary" id="exp">Back up now</button><button class="btn" id="imp">Restore</button></div></div>
   <h3>${ic('download', 's')} Spreadsheet</h3>
   <div class="formcard"><p class="hint">One row for each property: price, works, value, loan, rent, profit, dates and certificates. No tenant names or contact details. Opens in Excel, Numbers or Google Sheets.</p><button class="btn block" id="pfcsv">Export to a spreadsheet</button></div>
@@ -3337,10 +3495,13 @@ async function renderSettings() {
     <div class="formcard">${glWrap(`<label>New properties are paid for with<select name="d_fund">${FUNDS.map(([k, l]) => `<option value="${k}" ${(prefs.deal.fund || 'bridge') === k ? 'selected' : ''}>${l}</option>`).join('')}</select></label>`, 'fund')}<p class="hint">Properties you already have keep their own choice: change it at the top of their Deal tab.</p>
     <p class="hint">The figures below are used by every property's Deal tab unless you change them there.</p>
     ${(() => { const dv = { ...DEAL_DEFAULTS, ...prefs.deal }; const f = ([k, l, g]) => glWrap(`<label>${l}<input name="d_${k}" inputmode="decimal" value="${esc(dv[k])}"></label>`, g); const rows = []; for (let i = 0; i < DEAL_SETTINGS.length; i += 2) rows.push(`<div class="row2">${DEAL_SETTINGS.slice(i, i + 2).map(f).join('')}</div>`); return rows.join(''); })()}
-    ${DEAL_FLAGS.map(([k, l, g]) => glWrap(`<label class="tick"><input type="checkbox" name="d_${k}" ${prefs.deal[k] ?? DEAL_DEFAULTS[k] ? 'checked' : ''}> ${l}</label>`, g)).join('')}</div>
+    ${DEAL_FLAGS.map(([k, l, g]) => glWrap(`<label class="tick"><input type="checkbox" name="d_${k}" ${prefs.deal[k] ?? DEAL_DEFAULTS[k] ? 'checked' : ''}> ${l}</label>`, g)).join('')}
+    <label>Mortgage rate last checked<input type="date" name="rateChecked" value="${esc(prefs.rateChecked)}"></label>
+    <p class="hint ${rateStale(prefs) ? 'warn' : ''}" id="ratechk">${rateStale(prefs) ? `${prefs.rateChecked ? `Last checked ${dmy(prefs.rateChecked)}, over 90 days ago` : 'Not checked yet'}: compare the mortgage rate above with lenders' current buy-to-let rates and update it, then set today's date here.` : `Checked ${dmy(prefs.rateChecked)}. You'll be reminded after 90 days.`}</p></div>
     <details class="card"><summary><b>Default rates</b> <span class="muted">${WORK_ITEMS.length - 1} items, £ · <span id="ratesat">Rates as at ${monYr(await ratesAt())}</span></span></summary>
     ${WORK_ITEMS.filter(w => w.key !== 'custom').map(w => `<label class="rate"><span>${esc(w.desc)} <small>/${w.unit}</small></span><input name="r_${w.key}" inputmode="decimal" value="${esc(rates[w.key])}"></label>`).join('')}
-    <p class="hint">New rates apply to items you add from now on. Existing items keep their own rate.</p></details>
+    <p class="hint">New rates apply to items you add from now on. Existing items keep their own rate.</p>
+    <div class="row2 uplift"><label>Uplift all rates by %<input id="upliftpc" inputmode="decimal" placeholder="e.g. 5"></label><button type="button" class="btn" id="uplift">Uplift all</button></div></details>
   </form>
   <details class="card" id="errlog"><summary><b>Details</b> <span class="muted">${errsOf().length ? `${errsOf().length} problem${errsOf().length === 1 ? '' : 's'} noted on this phone` : 'no problems noted on this phone'}</span></summary>
     <p class="hint">The last 20 errors, kept on this phone only: when, the app version and the screen, never your property details. Nothing is sent anywhere. If something goes wrong, tap Copy details and paste them into a message to us.</p>
@@ -3354,7 +3515,7 @@ async function renderSettings() {
   const sf = document.getElementById('sf'), read = () => { const v = formVals(sf); for (const [k] of DEAL_FLAGS) v['d_' + k] ??= ''; return v; };
   let saved = read();
   sf.onchange = async () => {
-    const was = saved, fd = read(), ch = Object.keys(fd).filter(k => fd[k] !== was[k]), rs = ch.filter(k => k.startsWith('r_')), flag = new Set(DEAL_FLAGS.map(([k]) => 'd_' + k)); saved = fd;
+    const was = saved, fd = read(), ch = Object.keys(fd).filter(k => fd[k] !== was[k]), rs = ch.filter(k => k.startsWith('r_')), flag = new Set(DEAL_FLAGS.map(([k]) => 'd_' + k)); saved = fd; if (!ch.length) return;
     try {
       if (rs.length) await db.update('settings', 'rates', cur => ({ ...cur, id: 'rates', at: today().slice(0, 7), values: { ...cur?.values, ...Object.fromEntries(rs.map(k => [k.slice(2), num(fd[k])])) } }));
       if (rs.length < ch.length) await db.update('settings', 'prefs', cur => {
@@ -3372,38 +3533,45 @@ async function renderSettings() {
     toast('Saved');
   };
   document.getElementById('pfcsv').onclick = () => portfolioCsv();
+  // v55: every rate up (or down) by one percentage, to the penny, and the "as at" date moves to this month
+  document.getElementById('uplift').onclick = async () => {
+    const pc = decNum(document.getElementById('upliftpc').value); if (!(Math.abs(pc) > 0 && Math.abs(pc) <= 100)) return toast('Type the % to uplift by, e.g. 5');
+    const cur = await getRates();
+    await db.update('settings', 'rates', r => ({ ...r, id: 'rates', at: today().slice(0, 7), values: Object.fromEntries(WORK_ITEMS.filter(w => w.key !== 'custom').map(w => [w.key, Math.round(num(cur[w.key]) * (1 + pc / 100) * 100) / 100])) }));
+    toast(`Rates uplifted by ${pc}%`); render();
+  };
   document.getElementById('exp').onclick = e => busy('making a backup', async () => {
     const btn = e.currentTarget; btn.disabled = true; btn.textContent = 'Preparing backup…';
     try {
-      const only = document.getElementById('expwhat')?.value || '', mine = x => !only || x.propertyId === only;
-      // v54: every piece goes into a Blob as soon as it is made, so the photos' text is never all held at once
-      const parts = [], put = t => parts.push(new Blob([t]));
-      const photos = (await db.all('photos')).filter(mine), big = photos.reduce((a, p) => a + (p.blob?.size || 0) + (p.thumb?.size || 0), 0);
-      if (!only && big > BIG_BACKUP && bprops.length > 1 && confirm(`The photos come to about ${Math.round(big / 1048576)} MB. A backup that big may be too big to restore on this phone. Back up one property at a time instead? Cancel makes the one big file anyway.`)) {
-        btn.textContent = 'Back up now'; btn.disabled = false; const w = document.getElementById('expwhat'); w?.focus(); w?.scrollIntoView({ block: 'center' }); return; }
-      put(`{"app":"point-survey","version":1,"exported":${JSON.stringify(new Date().toISOString())}${only ? `,"property":${JSON.stringify(only)}` : ''}`);
-      for (const s of ['properties', 'rooms', 'utilities', 'works', 'snags', 'receipts', ...(only ? [] : ['settings'])]) parts.push(`,${JSON.stringify(s)}:${JSON.stringify((await db.all(s)).filter(x => s === 'settings' ? ['rates', 'prefs'].includes(x.id) : s === 'properties' ? !only || x.id === only : mine(x)))}`);
-      put(',"photos":[');
-      // one photo at a time so memory stays low
-      for (let i = 0; i < photos.length; i++) {
-        const p = photos[i];
-        put((i ? ',' : '') + JSON.stringify({ ...p, uploaded: undefined, blob: p.blob instanceof Blob ? await b64(p.blob) : null, thumb: p.thumb instanceof Blob ? await b64(p.thumb) : null }));
-        if (i % 10 === 9) btn.textContent = `Preparing backup… ${i + 1}/${photos.length}`;
+      const only = document.getElementById('expwhat')?.value || '', mine = x => !only || x.propertyId === only, withScans = !!document.getElementById('expscans')?.checked;
+      // v55, version 2: one record a line, each photo its own line, written straight into Blob pieces so no photo's text is kept once written.
+      // A file this big can be read back a line at a time (restore streams it), however many photos it holds
+      const parts = [], put = t => parts.push(new Blob([t + '\n']));
+      const photos = (await db.all('photos')).filter(mine), voice = (await db.all('voice').catch(() => [])).filter(mine), scans = withScans ? (await db.all('scans').catch(() => [])).filter(mine) : [];
+      const rows = {}; for (const s of BK_STORES) rows[s] = (await db.all(s)).filter(x => s === 'settings' ? !only && ['rates', 'prefs'].includes(x.id) : s === 'properties' ? !only || x.id === only : mine(x));
+      const counts = { ...Object.fromEntries(BK_STORES.map(s => [s, rows[s].length])), photos: photos.length, voice: voice.length, scans: scans.length };
+      put(JSON.stringify({ app: 'point-survey', version: 2, exported: new Date().toISOString(), release: RELEASE, ...(only ? { property: only } : {}), counts }));
+      for (const s of BK_STORES) for (const r of rows[s]) put(JSON.stringify({ s, r }));
+      const total = photos.length + voice.length + scans.length; let done = 0;
+      for (const [s, list] of [['photos', photos], ['voice', voice], ['scans', scans]]) for (const x of list) {
+        const r = { ...x, uploaded: undefined, nativePath: undefined };
+        for (const k of ['blob', 'thumb']) if (k in x) r[k] = x[k] instanceof Blob ? await bkBlob(x[k], `${s}:${x.id}:${k}`, put) : null;
+        put(JSON.stringify({ s, r }));
+        if (++done % 10 === 0) btn.textContent = `Preparing backup… ${done}/${total}`;
       }
-      put('],"voice":[');
-      const voice = (await db.all('voice').catch(() => [])).filter(mine);
-      for (let i = 0; i < voice.length; i++) { const v = voice[i]; put((i ? ',' : '') + JSON.stringify({ ...v, uploaded: undefined, blob: v.blob instanceof Blob ? await b64(v.blob) : null })); }
-      put(']}');
+      put(JSON.stringify({ end: true, counts }));
       const blob = new Blob(parts, { type: 'application/json' });
       const oneP = only && (await db.get('properties', only)), slug = oneP ? '-' + String(oneP.address || 'property').toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '').slice(0, 40) : '';
       const name = `point-survey-backup${slug}-${today()}.json`;
       btn.textContent = 'Back up now'; btn.disabled = false;
-      const what = `${oneP ? oneP.address || '1 property' : `${bprops.length} propert${bprops.length === 1 ? 'y' : 'ies'}`} with ${photos.length} photo${photos.length === 1 ? '' : 's'}`;
+      const what = `${oneP ? oneP.address || '1 property' : `${bprops.length} propert${bprops.length === 1 ? 'y' : 'ies'}`} with ${photos.length} photo${photos.length === 1 ? '' : 's'}${scans.length ? ` and ${scans.length} 3D scan${scans.length === 1 ? '' : 's'}` : ''}`;
       const ready = modal(`<h3>Backup ready</h3><p>${esc(what)}, ${Math.max(.1, blob.size / 1048576).toFixed(1)} MB. Tap Share, then <b>Save to Files</b> (iCloud Drive). It holds tenant details, so keep it somewhere private: the file isn't encrypted, and anyone who has it can read it${blob.size > 2e7 ? ', and it is too big to email' : ''}.</p><button class="btn primary block" id="shareb">Share backup</button>`);
       ready.querySelector('#shareb').onclick = async () => { const sent = await downloadFile(blob, name); if (!sent) return toast('Backup not saved: tap Share again', undefined, undefined, FAIL_MS); ready.close();
         const at = new Date().toISOString(), okb = document.getElementById('bkok');
-        if (!only) { await db.put('settings', { id: 'lastBackup', at }); document.getElementById('bkdue')?.remove(); document.querySelector('h3 .dot')?.remove(); const l = document.getElementById('bklast'); if (l) l.innerHTML = lastBackupTxt(at); }
-        if (okb) { okb.innerHTML = `<div class="callout i">${ic('circle-check')}<span><b>Backed up.</b> ${esc(what)}, saved where you chose. ${only ? "Only that property is in the file, so this doesn't count as a backup of the whole phone." : 'Anything you add from now on needs another backup.'}</span></div>`; okb.scrollIntoView({ block: 'nearest' }); }
+        // a file for every property, made one at a time, counts as a backup of the whole phone once the set is complete (v55)
+        const was = await db.get('settings', 'lastBackup'); await db.put('settings', only ? { ...was, id: 'lastBackup', props: { ...was?.props, [only]: at } } : { id: 'lastBackup', at });
+        const bk = await backupDue(); if (!bk.due) { document.getElementById('bkdue')?.remove(); document.querySelector('h3 .dot')?.remove(); } const l = document.getElementById('bklast'); if (l) l.innerHTML = lastBackupTxt(bk.last);
+        if (okb) { okb.innerHTML = `<div class="callout i">${ic('circle-check')}<span><b>Backed up.</b> ${esc(what)}, saved where you chose. ${only ? ((await backupDue()).set ? 'Every property now has a file of its own, so together they count as a backup of the whole phone.' : "Only that property is in the file: once every property has its own file, together they count as a backup of the whole phone.") : 'Anything you add from now on needs another backup.'}</span></div>`; okb.scrollIntoView({ block: 'nearest' }); }
         toast('Backed up'); }; // counts only once it has left the app
     } catch (err) {
       btn.textContent = 'Back up now'; btn.disabled = false;
@@ -3415,12 +3583,17 @@ async function renderSettings() {
     i.onchange = () => busy('restoring a backup', async () => {
       try {
         const f = i.files[0], named = /point-survey-backup/i.test(f.name || ''); let data, why = '';
+        // version 2 (v55): read a line at a time, however big. Only its first line is read before asking what to do
+        const head = await f.slice(0, 65536).text().catch(() => ''), v2 = /^\{"app":"point-survey","version":2[,}]/.test(head);
+        if (v2) { try { data = JSON.parse(head.slice(0, head.indexOf('\n') < 0 ? undefined : head.indexOf('\n'))); } catch { data = null; } if (data?.app !== 'point-survey') return alert("That backup file is damaged at the start, so nothing has been changed. Try another copy of it."); }
+        else {
         // a file too big for this phone's memory fails here, in text() or JSON.parse. When it is named like a backup, say that, not that it isn't one (v54)
         // past the longest text a browser can hold, it can't be read at all: say so before trying, which could take the app down with it
         if (f.size > MAX_TEXT) { if (named || /\.json$/i.test(f.name || '')) return alert(tooBigBackup(f.size)); return alert("That file isn't a Point Survey backup, so nothing has been changed. Pick the one named point-survey-backup, ending in .json."); }
         try { data = JSON.parse(await f.text()); } catch (e) { why = e?.name || 'read'; } // a photo or any other file
         if (named && data?.app !== 'point-survey' && (f.size > BIG_BACKUP || why === 'RangeError' || why === 'NotReadableError')) return alert(tooBigBackup(f.size));
         if (data?.app !== 'point-survey') return alert("That file isn't a Point Survey backup, so nothing has been changed. Pick the one named point-survey-backup, ending in .json.");
+        }
         const mode = await new Promise(res => {
           const m = modal(`<h3>Restore from backup</h3><p>Backup from ${esc(dmy(data.exported) || 'an earlier date')}.${syncState.user ? ` What it adds uploads to <b>${esc(syncState.user)}</b>, tenant details included.` : ''}</p>
             <button class="btn primary block" id="rsmiss">Add only what's missing</button><p class="hint">Brings back deleted rooms, photos, works and so on. Nothing on this phone is changed.</p>
@@ -3437,10 +3610,15 @@ async function renderSettings() {
           if (await db.put(s, files ? files(x) : x, how)) n++; else skipped++; };
         // one damaged photo or voice note is counted and passed over. A phone out of space stops the lot, as the next would fail too
         const file = async (s, x, f) => { try { await add(s, x, f); } catch (e) { if (e?.psSave) throw e; skipped++; } };
-        for (const s of ['properties', 'rooms', 'utilities', 'works', 'snags', 'receipts', 'settings']) for (const x of data[s] || []) if (s === 'settings' && data.property) continue; else if (s !== 'settings' || ['rates', 'prefs'].includes(x?.id)) await add(s, x);
+        let short = '';
+        if (v2) short = await restoreLines(f, data, { add, file, skip: () => { skipped++; }, progress: t => { document.getElementById('imp').textContent = t; } }).finally(() => { const b = document.getElementById('imp'); if (b) b.textContent = 'Restore'; });
+        else {
+        for (const s of BK_STORES) for (const x of data[s] || []) if (s === 'settings' && data.property) continue; else if (s !== 'settings' || ['rates', 'prefs'].includes(x?.id)) await add(s, x);
         for (const p of data.photos || []) if (p?.blob) await file('photos', p, ({ uploaded, ...rest }) => ({ ...rest, blob: unb64(p.blob), thumb: p.thumb ? unb64(p.thumb) : null }));
         for (const v of data.voice || []) if (v?.blob) await file('voice', v, ({ uploaded, ...rest }) => ({ ...rest, blob: unb64(v.blob) }));
+        }
         toast(n ? `Restored ${n} item${n === 1 ? '' : 's'}` : 'Nothing was missing'); location.hash = '#/';
+        if (short) alert(short);
         if (kept.size) alert(`Locked or signed inventories, their photos and past tenancies were kept as they are on this phone, not replaced, for: ${[...kept].join('; ')}. Everything else came from the backup.`);
         if (skipped) alert(`${skipped} item${skipped === 1 ? ' was' : 's were'} skipped: ${skipped === 1 ? 'it is' : 'they are'} damaged or ${skipped === 1 ? 'was' : 'were'} not made by Point Survey.`);
       } catch (e) { alert('Restore failed: ' + e.message); }
@@ -3457,6 +3635,50 @@ function keepSealed(cur, x) {
   if (sealedInv || ended) { stay('inv'); stay('invFrom'); } if (ended) stay('tenancy');
   if (was.length) y.pastTen = [...was, ...(Array.isArray(x.pastTen) ? x.pastTen : []).filter(t => t?.id && !was.some(w => w.id === t.id))];
   return alike(y, x) ? x : y;
+}
+const BK_STORES = ['properties', 'rooms', 'utilities', 'works', 'snags', 'receipts', 'settings'], BK_INLINE = 8 * 1048576, BK_PIECE = 3 * 262144; // BK_PIECE: a whole number of 3-byte groups, so pieces of base64 join up
+// One photo's, voice note's or scan's file in a version 2 backup: small ones inline as a data URL, big ones (scans) as lines of their own first
+async function bkBlob(b, key, put) {
+  if (b.size <= BK_INLINE) return await b64(b);
+  for (let at = 0; at < b.size; at += BK_PIECE) put(JSON.stringify({ c: key, d: (await b64(b.slice(at, at + BK_PIECE))).split(',')[1] || '' }));
+  return { $c: key, type: b.type || 'application/octet-stream', size: b.size };
+}
+const b64bytes = d => { const bin = atob(d); const u = new Uint8Array(bin.length); for (let i = 0; i < bin.length; i++) u[i] = bin.charCodeAt(i); return u; };
+// Restore a version 2 backup, streaming it a line at a time. Each whole record is restored; a damaged line is skipped and counted; a file that stops
+// short restores what it holds and says what it didn't. Returns that message, or ''
+async function restoreLines(f, head, { add, file, skip, progress }) {
+  const STORE_NAMES = { properties: 'properties', rooms: 'rooms', utilities: 'meters and services', works: 'works items', snags: 'snags', receipts: 'receipts and payments', photos: 'photos', voice: 'voice notes', scans: '3D scans' };
+  const pieces = new Map(), got = {}; let ended = false, first = true, lines = 0;
+  const blobOf = v => { if (typeof v === 'string') return /^data:/.test(v) ? unb64(v) : null; if (v && typeof v === 'object' && typeof v.$c === 'string') { const p = pieces.get(v.$c); pieces.delete(v.$c); return p && new Blob(p, { type: String(v.type || '') }).size === +v.size ? new Blob(p, { type: String(v.type || '') }) : null; } return null; };
+  const line = async t => {
+    if (first) { first = false; return; } // the header, read already
+    if (!t.trim()) return;
+    let o; try { o = JSON.parse(t); } catch { skip(); return; }
+    if (o?.end) { ended = true; return; }
+    if (typeof o?.c === 'string' && typeof o.d === 'string') { try { const l = pieces.get(o.c) || []; l.push(new Blob([b64bytes(o.d)])); pieces.set(o.c, l); } catch { skip(); } return; }
+    const s = o?.s, r = o?.r; if (!STORE_NAMES[s] && s !== 'settings' || !r || typeof r !== 'object') { skip(); return; }
+    got[s] = (got[s] || 0) + 1;
+    if (s === 'settings') { if (head.property || !['rates', 'prefs'].includes(r.id)) return; return add(s, r); }
+    if (s === 'photos' || s === 'voice' || s === 'scans') {
+      if (r.blob == null) return; // a photo that hadn't downloaded to that phone: nothing to bring back
+      const blob = blobOf(r.blob); if (!blob) { skip(); return; }
+      const { uploaded, nativePath, ...rest } = r; rest.blob = blob; if (s === 'photos') rest.thumb = blobOf(r.thumb);
+      if (++lines % 20 === 0) progress(`Restoring… ${lines}`);
+      return file(s, rest);
+    }
+    return add(s, r);
+  };
+  const rd = f.stream().pipeThrough(new TextDecoderStream()).getReader(); let buf = '';
+  for (;;) {
+    let chunk; try { chunk = await rd.read(); } catch { break; } // the file went away or can't be read further: what came so far stands
+    if (chunk.done) break;
+    buf += chunk.value; let i;
+    while ((i = buf.indexOf('\n')) >= 0) { const t = buf.slice(0, i); buf = buf.slice(i + 1); await line(t); }
+  }
+  if (buf.trim()) await line(buf);
+  const want = head.counts && typeof head.counts === 'object' ? head.counts : {}, short = Object.keys(STORE_NAMES).map(s => [s, Math.max(0, (+want[s] || 0) - (got[s] || 0))]).filter(([, k]) => k > 0);
+  if (ended && !short.length) return '';
+  return `This backup file stops short${short.length ? `: ${andList(short.map(([s, k]) => `${k} ${k === 1 ? STORE_NAMES[s].replace(/s$/, '').replace(/ and payment$/, '') : STORE_NAMES[s]}`))} ${short.length === 1 && short[0][1] === 1 ? 'is' : 'are'} not in it` : ''}. Everything that was whole in it has been restored. If you have another copy of the file, restore that too with "Add only what's missing".`;
 }
 const BIG_BACKUP = 200 * 1048576, MAX_TEXT = 512 * 1048576 - 64; // MAX_TEXT: about the longest string a browser holds
 const tooBigBackup = n => `This backup is too big to restore on this phone (${Math.round(n / 1048576)} MB): it ran out of memory reading it. Nothing has been changed, and the file itself is probably fine. Keep it, and restore it in Point Survey on a computer's browser, or on this phone make one backup per property (Settings, Back up, pick the property) and restore those one at a time.`;
@@ -3484,9 +3706,10 @@ const PHASE_OF = { strip: 'strip', clear: 'strip', skip: 'strip', roof: 'externa
   damp: 'first', subfloor: 'first', rewire: 'first', cu: 'first', ch: 'first', boiler: 'first', socket: 'first', light: 'first', alarm: 'first', fan: 'first', loftins: 'first', window: 'first',
   hackoff: 'plaster', skimw: 'plaster', skimc: 'plaster', ceilpb: 'plaster', kitchen: 'second', bathroom: 'second', tiling: 'second', door: 'second', skirting: 'second', rad: 'second',
   paint: 'decor', carpet: 'floor', lvt: 'floor', eicr: 'handover', gsc: 'handover', epc: 'handover', clean: 'handover', custom: 'second',
-  baywin: 'first', asbestos: 'pre', coalarm: 'second', towelrail: 'second', handrail: 'second', stairc: 'floor' };
+  baywin: 'first', asbestos: 'pre', coalarm: 'second', towelrail: 'second', handrail: 'second', stairc: 'floor',
+  makegood: 'plaster', stairpl: 'plaster', fd30: 'second', eshower: 'second', cylinder: 'strip', offshoot: 'external', alleygate: 'external', skippermit: 'strip', bcfee: 'pre', mould: 'decor', licfee: 'handover' };
 // share of an item's price that is labour on site (drives duration)
-const LAB = { kitchen: .3, bathroom: .4, window: .3, frontdoor: .25, backdoor: .25, door: .4, carpet: .25, lvt: .35, boiler: .35, rad: .4, cu: .5, clear: .8, skip: 0, epc: 0, eicr: 0, gsc: 0, clean: .9 };
+const LAB = { skippermit: 0, bcfee: 0, licfee: 0, kitchen: .3, bathroom: .4, window: .3, frontdoor: .25, backdoor: .25, door: .4, carpet: .25, lvt: .35, boiler: .35, rad: .4, cu: .5, clear: .8, skip: 0, epc: 0, eicr: 0, gsc: 0, clean: .9 };
 const phaseOf = w => w.phase || PHASE_OF[w.key] || 'second';
 // England and Wales bank holidays, moved to the next working day when they fall on a weekend
 const HOLIDAYS = new Set(['2026-12-25', '2026-12-28', '2027-01-01', '2027-03-26', '2027-03-29', '2027-05-03', '2027-05-31', '2027-08-30', '2027-12-27', '2027-12-28',
@@ -3752,7 +3975,7 @@ window.addEventListener('pagehide', flush);
 function withoutMarkedOriginals(list) { const marked = new Set(list.map(p => p.markedFrom).filter(Boolean)); return list.filter(p => !marked.has(p.id)); }
 // photos saved before v44 have no taken field, so they keep the plain date they were added
 const photoWhen = p => p.taken ? `taken ${dmyt(p.taken)}${p.takenSrc === 'file' ? ' (file date)' : ''}` : 'taken' in p ? `added ${dmy(p.created)}` : dmy(p.created);
-const photoFig = p => `<figure>${p.blob ? `<img src="${photoUrl(p, true)}" alt="">` : `<p class="small nophoto">${p.updatedAt ? 'This photo has not downloaded to this phone yet.' : 'This photo is not on this phone. It may have been deleted, or not have downloaded yet.'}</p>`}<figcaption class="pcap">${esc(p.caption || p.prompt || '')}${p.caption || p.prompt ? ' · ' : ''}${photoWhen(p)}${p.late ? ' · ' + p.late : ''}</figcaption></figure>`;
+const photoFig = p => `<figure>${p.blob ? `<img ${hi(p)} alt="">` : `<p class="small nophoto">${p.updatedAt ? 'This photo has not downloaded to this phone yet.' : 'This photo is not on this phone. It may have been deleted, or not have downloaded yet.'}</p>`}<figcaption class="pcap">${esc(p.caption || p.prompt || '')}${p.caption || p.prompt ? ' · ' : ''}${photoWhen(p)}${p.late ? ' · ' + p.late : ''}</figcaption></figure>`;
 
 // ---------- photo markup ----------
 function markupPhoto(P, p) {
@@ -4439,7 +4662,7 @@ async function tabBuilders(P, el) {
   const lineRows = b => { const ls = lineSecs(P, b); return sections.map(s => { const ws = P.works.filter(w => secOfWork(w) === s.id); if (!ws.length) return ''; return `<div class="lsec"><b>${esc(s.name)}</b>${ws.map(w => { const l = b.lines?.[w.id] || {}, e = line({ ...w }); return `<div class="lrow ${l.s === 'exc' ? 'exc' : ''}" data-wid="${w.id}"><span>${esc(w.desc)}<small class="muted"><b class="lqty">${esc(sizeOfLine(w))}</b> · est. ${gbp(e)}${nos.has(w.id) ? ` · pack no. ${nos.get(w.id)}` : w.status === 'done' ? ' · already done, not in the pack' : ' · for a specialist, not in the pack'}</small></span><input data-lp="${w.id}" inputmode="decimal" placeholder="£" aria-label="Price for ${esc(w.desc)}" value="${esc(l.p || '')}" ${l.s === 'exc' ? 'disabled' : ''}><select data-ls="${w.id}" aria-label="Included or not">${LINE_ST.map(([k, t]) => `<option value="${k}" ${(l.s || 'inc') === k ? 'selected' : ''}>${t}</option>`).join('')}</select></div>`; }).join('')}${ls.has(s.id) ? '' : '<small class="muted">Not priced line by line: the room price above is used.</small>'}</div>`; }).join(''); };
   el.innerHTML = `
   <h3>Quotes</h3>
-  <p class="hint">Add each builder, then type their price per room (or one lump sum). Send them the Builder pack PDF and the price sheet from Reports first.</p>
+  ${B.length ? '' : '<p class="hint">Add each builder, then type their price per room (or one lump sum). Send them the Builder pack PDF and the price sheet from Reports first.</p>'}
   ${B.map(b => `<details class="card bq" ${b.id === routeState.openB ? 'open' : ''} data-bid="${b.id}"><summary><b>${esc(b.name || 'Builder')}</b> ${b.id === P.p.contractor ? '<span class="pill let">Chosen</span>' : ''} <span class="muted">${qTotal(b) ? gbp(qTotal(b)) : 'no price yet'}</span></summary>
     <div class="form"><div class="row2"><label>Name<input data-bf="name" value="${esc(b.name)}"></label><label>Phone / email<input data-bf="contact" value="${esc(b.contact || '')}"></label></div>
     <div class="row2"><label>Lump sum £ (optional)<input data-bf="lump" inputmode="decimal" value="${esc(b.lump || '')}"></label><label>Duration (weeks)<input data-bf="weeks" inputmode="decimal" value="${esc(b.weeks || '')}"></label></div>
@@ -4457,25 +4680,21 @@ async function tabBuilders(P, el) {
     <div class="btnrow"><button type="button" class="btn small ${b.id === P.p.contractor ? 'tint' : 'primary'}" data-bact="choose">${b.id === P.p.contractor ? ic('check', 's') + ' Chosen' : 'Choose this builder'}</button><button type="button" class="btn small danger" data-bact="del">Remove</button></div></div></details>`).join('')}
   ${B.length ? '' : `<div class="empty">${ic('hard-hat')}<b>No quotes yet</b><p>Send builders the Builder pack PDF from Reports, then add each quote here to compare.</p></div>`}
   <button class="btn ${B.length ? '' : 'primary'} block" id="addb">${ic('plus')} Add builder</button>
-  ${quoted.length ? `<h3>Comparison</h3>${`<div class="qsum" id="qsum">${[...quoted.map(b => { const g = gaps[b.id], v = g.exc + g.gap; return [esc(b.name || 'Builder') + (b.id === P.p.contractor ? ' <span class="pill let">Chosen</span>' : ''), gbp(qTotal(b)), [num(b.lump) ? 'lump sum' : byTradeMode(b) ? 'by trade' : '', !complete(b) && 'partial', v >= 1 && `${gbp(qTotal(b) + v)} like for like`].filter(Boolean).join(', ')]; }), ['Our estimate', gbp(estSum), '']].map(([l, v, sub]) => `<div><span>${l}</span><b>${v}</b>${sub ? `<small>${sub}</small>` : ''}</div>`).join('')}</div>`}<div class="tablewrap"><table class="wt cmpq"><thead><tr><th>Section</th><th class="n">Our estimate</th>${B.map(b => `<th class="n">${esc(b.name || 'Builder')}</th>`).join('')}</tr></thead><tbody>
+  ${quoted.length ? fold(P, 'cmp', !chosen, `<b>Comparison</b><span class="muted">${quoted.length} quote${quoted.length === 1 ? '' : 's'}${lowTot ? `, lowest complete ${gbp(lowTot)}` : ''}${estSum ? ` · our estimate ${gbp(estSum)}` : ''}</span>`, `${`<div class="qsum" id="qsum">${[...quoted.map(b => { const g = gaps[b.id], v = g.exc + g.gap; return [esc(b.name || 'Builder') + (b.id === P.p.contractor ? ' <span class="pill let">Chosen</span>' : ''), gbp(qTotal(b)), [num(b.lump) ? 'lump sum' : byTradeMode(b) ? 'by trade' : '', !complete(b) && 'partial', v >= 1 && `${gbp(qTotal(b) + v)} like for like`].filter(Boolean).join(', ')]; }), ['Our estimate', gbp(estSum), '']].map(([l, v, sub]) => `<div><span>${l}</span><b>${v}</b>${sub ? `<small>${sub}</small>` : ''}</div>`).join('')}</div>`}<div class="tablewrap"><table class="wt cmpq"><thead><tr><th>Section</th><th class="n">Our estimate</th>${B.map(b => `<th class="n">${esc(b.name || 'Builder')}</th>`).join('')}</tr></thead><tbody>
     ${sections.map(s => `<tr><td>${esc(s.name)}</td><td class="n">${gbp(est[s.id])}</td>${B.map(b => { const v = secVal(b, s.id); return `<td class="n ${v && v === lows[s.id] && B.length > 1 ? 'low' : ''} ${v && est[s.id] && v > est[s.id] * 1.3 ? 'hi' : ''}">${v ? gbp(v) : '—'}</td>`; }).join('')}</tr>`).join('')}
     <tr class="tot"><th>Total</th><th class="n">${gbp(estSum)}</th>${B.map(b => `<th class="n">${qTotal(b) ? gbp(qTotal(b)) : '—'}${num(b.lump) ? '<br><small>lump sum</small>' : byTradeMode(b) ? `<br><small>by trade${complete(b) ? '' : ', partial'}</small>` : qTotal(b) && !complete(b) ? '<br><small>partial</small>' : ''}</th>`).join('')}</tr>
     ${anyLines ? `<tr><td>Provisional sums in that total${gl('ps')}</td><td class="n"></td>${B.map(b => `<td class="n">${gaps[b.id].ps ? gbp(gaps[b.id].ps) : '—'}</td>`).join('')}</tr>
     <tr><td>Left out, at our estimate</td><td class="n"></td>${B.map(b => { const g = gaps[b.id], v = qTotal(b) ? g.exc + g.gap : 0; return `<td class="n ${v ? 'hi' : ''}">${v ? gbp(v) + `<br><small>${g.nExc + g.nGap} line${g.nExc + g.nGap > 1 ? 's' : ''}</small>` : '—'}</td>`; }).join('')}</tr>
     <tr class="tot"><th>Like for like</th><th class="n">${gbp(estSum)}</th>${B.map(b => { const g = gaps[b.id]; return `<th class="n">${qTotal(b) ? gbp(qTotal(b) + g.exc + g.gap) : '—'}</th>`; }).join('')}</tr>` : ''}
     <tr><td>Weeks</td><td class="n">${programme(P, prefs).weeks || '—'}</td>${B.map(b => `<td class="n">${esc(b.weeks || '—')}</td>`).join('')}</tr>
-    </tbody></table></div><p class="hint">Green = cheapest for that section. Red = more than 30% over our estimate: check what's included.${anyLines ? ' Like for like adds back anything a builder excluded or didn\'t price, at our estimate.' : ''} ${lowTot ? `Lowest complete quote${anyLines ? ' (like for like)' : ''} ${gbp(lowTot)}${estSum ? `, ${lowTot > estSum ? 'above' : 'below'} our estimate by ${gbp(Math.abs(lowTot - estSum))}` : ''}.` : 'No complete quote yet: a partial quote leaves some rooms unpriced.'}</p>${notAsked.length ? `<p class="hint" id="notasked">Not compared, as the pack tells builders not to price ${notAsked.length === 1 ? 'it' : 'them'}: ${esc(lineNames(P, notAsked))} (${gbp(notAsked.reduce((t, w) => t + line(w), 0))} at our estimate).</p>` : ''}` : ''}
+    </tbody></table></div><p class="hint">Green = cheapest for that section. Red = more than 30% over our estimate: check what's included.${anyLines ? ' Like for like adds back anything a builder excluded or didn\'t price, at our estimate.' : ''} ${lowTot ? `Lowest complete quote${anyLines ? ' (like for like)' : ''} ${gbp(lowTot)}${estSum ? `, ${lowTot > estSum ? 'above' : 'below'} our estimate by ${gbp(Math.abs(lowTot - estSum))}` : ''}.` : 'No complete quote yet: a partial quote leaves some rooms unpriced.'}</p>${notAsked.length ? `<p class="hint" id="notasked">Not compared, as the pack tells builders not to price ${notAsked.length === 1 ? 'it' : 'them'}: ${esc(lineNames(P, notAsked))} (${gbp(notAsked.reduce((t, w) => t + line(w), 0))} at our estimate).</p>` : ''}`) : ''}
   ${B.some(byTradeMode) ? `<h3>By trade</h3><div class="tablewrap"><table class="wt cmpq"><thead><tr><th>Trade</th><th class="n">Our estimate</th>${B.filter(byTradeMode).map(b => `<th class="n">${esc(b.name || 'Builder')}</th>`).join('')}</tr></thead><tbody>
     ${trades.map(k => `<tr><td>${esc(k)}</td><td class="n">${gbp(tEst[k])}</td>${B.filter(byTradeMode).map(b => { const v = num(b.trades[k]) * vatF(b); return `<td class="n ${v && tEst[k] && v > tEst[k] * 1.3 ? 'hi' : ''}">${v ? gbp(v) : '—'}</td>`; }).join('')}</tr>`).join('')}
     </tbody></table></div><p class="hint">Our estimate by trade comes from the Works tab. Red = more than 30% over it.</p>` : ''}
   ${chosen ? contractHtml(P, chosen) : ''}
   ${chosen && lineSecs(P, chosen).size && !num(chosen.lump) ? `<button type="button" class="btn block" id="ratesq">${ic('refresh-cw')} Update my default rates from this quote</button>` : ''}
   <h3>Payments</h3>
-  ${chosen ? `<div class="stats">
-    <div class="stat"><span>${gbp(contract)}</span>contract sum (${esc(chosen.name)})</div>
-    <div class="stat"><span>${gbp(paid)}</span>paid (${Math.round(paidPct * 100)}%)</div>
-    <div class="stat"><span>${gbp(contract - paid)}</span>remaining${due ? `<br><small>${gbp(due)} of it has a date</small>` : ''}</div>
-    <div class="stat ${paidPct > donePct + 0.1 ? 'bad' : 'good'}"><span>${Math.round(donePct * 100)}%</span>works marked done${paidPct > donePct + 0.1 ? '<br><small>paid ahead of work</small>' : ''}</div></div>${paidOther || dueOther ? `<p class="hint" id="oldpaid">${prevTxt(P, moneyOf(P, []))}</p>` : ''}` : '<p class="muted">Choose a builder above to track payments against their price.</p>'}
+  ${chosen ? `<p class="owed ${paidPct > donePct + 0.1 ? 'bad' : ''}" id="owed"><b>${gbp(contract - paid)}</b> still owed to ${esc(chosen.name || 'the builder')} of ${gbp(contract)}${due ? ` (${gbp(due)} of it has a date)` : ''}. Paid ${gbp(paid)} (${Math.round(paidPct * 100)}%), ${Math.round(donePct * 100)}% of the works marked done${paidPct > donePct + 0.1 ? ': paid ahead of work' : ''}.</p>${paidOther || dueOther ? `<p class="hint" id="oldpaid">${prevTxt(P, moneyOf(P, []))}</p>` : ''}` : '<p class="muted">Choose a builder above to track payments against their price.</p>'}
   ${pays.length ? `<div class="tablewrap"><table class="wt"><thead><tr><th>Date</th><th>For</th><th class="n">Amount</th><th></th></tr></thead><tbody>${pays.slice().sort((a, b) => a.date.localeCompare(b.date)).map(x => `<tr><td>${isDue(x) ? '<b class="warn">Due</b> ' : ''}${dmy(x.date)}</td><td>${esc(x.desc)}<br><small class="muted">${esc(paidTo(B, x))}</small></td><td class="n">${gbp(x.amount)}</td><td><button class="x" data-pdel="${x.id}" aria-label="Delete payment">${ic('trash-2')}</button></td></tr>`).join('')}</tbody></table></div>` : ''}
   <form id="payf" class="form inline"><b>Record a payment</b><div class="row2"><input type="date" name="date" value="${today()}" aria-label="Payment date" required><input name="amount" inputmode="decimal" placeholder="Amount £" aria-label="Amount paid" required></div>
     <input name="desc" placeholder="What for, e.g. first fix" aria-label="What the payment is for" required>
@@ -4522,6 +4741,7 @@ async function tabBuilders(P, el) {
   el.querySelectorAll('[data-sheet]').forEach(b => b.onclick = () => pickPriceSheet(P, b.dataset.sheet));
   if (chosen) bindContract(P, chosen, save);
   const rq = document.getElementById('ratesq'); if (rq) rq.onclick = () => ratesFromQuote(P, chosen);
+  bindFolds(P, el);
   const pdrop = keepDraft(document.getElementById('payf'), `pay:${P.p.id}`);
   document.getElementById('payf').onsubmit = async e => {
     e.preventDefault(); const fd = Object.fromEntries(new FormData(e.target));
@@ -4589,6 +4809,10 @@ function stagePlan(P, chosen) {
 }
 // why a stage isn't just its share: the same words on the screen and in the agreement
 const stageNote = ({ amt, short, used }) => [short >= 1 && `plus ${gbp(short)} not covered by the stages already paid`, used >= 1 && `less ${gbp(used)} paid ${short >= 1 ? 'outside the stages' : 'earlier'}`].filter(Boolean).join(', ').replace(/^/, `${gbp(amt)} `);
+// A section folded to one line that opens (v55). It opens by itself when it needs doing (open), and remembers being opened or shut for the session
+const foldOpen = (P, k, open) => routeState.folds?.[P.p.id + ':' + k] ?? open;
+const fold = (P, k, open, sum, inner, id = '') => `<details class="card fold" data-fold="${k}" ${id ? `id="${id}"` : ''} ${foldOpen(P, k, open) ? 'open' : ''}><summary>${sum}</summary><div class="foldin">${inner}</div></details>`;
+const bindFolds = (P, el) => el.querySelectorAll('details.fold[data-fold]').forEach(d => d.addEventListener('toggle', () => { (routeState.folds ||= {})[P.p.id + ':' + d.dataset.fold] = d.open; }));
 function contractHtml(P, chosen) {
   const c = contractOf(P), base = builderTotal(P, chosen), pays = P.p.payments || [];
   const { sum, ret, rows, looseTotal, paidTotal, owed, next: nx } = stagePlan(P, chosen), next = nx?.st;
@@ -4604,8 +4828,8 @@ function contractHtml(P, chosen) {
   </div>
   <div class="card form" id="ctr">
     <b>Stage payments</b>
-    <p class="hint">Pay only when a stage is finished and you've seen it. Stages are shares of the contract sum, extras included. Retention is held back from the last stage and paid once the defects period ends.</p>
-    ${looseTotal ? `<p class="small">${gbp(looseTotal)} ${(L => !L.some(isDue) ? 'already paid' : L.every(isDue) ? 'due' : 'paid or due')(pays.filter(x => !x.stageId && x.id !== c.retPayId && (!x.builderId || x.builderId === chosen.id)))} to ${esc(chosen.name || 'this builder')} outside the stages counts towards the first unpaid stages.</p>` : ''}
+    <p class="hint">Pay only for a stage that is finished and seen. Stages share the contract sum, extras included; retention comes off the last.</p>
+    ${looseTotal && c.stages.length ? `<p class="small">${gbp(looseTotal)} ${(L => !L.some(isDue) ? 'already paid' : L.every(isDue) ? 'due' : 'paid or due')(pays.filter(x => !x.stageId && x.id !== c.retPayId && (!x.builderId || x.builderId === chosen.id)))} to ${esc(chosen.name || 'this builder')} outside the stages counts towards the first unpaid stages.</p>` : ''}
     <p class="small ${paidTotal > sum ? 'bad' : 'muted'}">Paid so far ${gbp(paidTotal - dueTotal)} of ${gbp(sum)}${dueTotal ? `, with ${gbp(dueTotal)} more due` : ''}${paidTotal > sum ? `: ${gbp(paidTotal - sum)} more than the contract sum` : ''}.</p>
     ${c.stages.length ? `<label>Date for the next payment<input type="date" id="spdate" value="${today()}"></label><div class="stages">
     ${rows.map(row => { const { st, last, amt, pd, short, used, due } = row; return `<div class="stage ${pd ? 'paid' : st === next ? 'next' : ''}" data-st="${st.id}">
@@ -4615,24 +4839,25 @@ function contractHtml(P, chosen) {
       ${pd ? `<span class="okc small">${ic('check', 's')} ${pd.covered ? 'Covered by earlier payments' : isDue(pd) ? 'Due' : 'Paid'} ${dmy(pd.date)}</span>` : `<button type="button" class="btn small ${st === next ? 'primary' : ''}" data-spay="${st.id}" data-amt="${due}">${due > 0 ? 'Mark paid' : 'Mark done (already paid)'}</button>`}</div></div>`; }).join('')}
     </div>
     <p class="small ${Math.round(c.stages.reduce((t, st) => t + num(st.pct), 0)) === 100 ? 'muted' : 'bad'}">Stages add up to ${c.stages.reduce((t, st) => t + num(st.pct), 0)}% of the contract sum.</p>` : `<button type="button" class="btn primary block" id="ststd">${ic('list-checks')} Set up standard stage payments</button>`}
-    <div class="row2"><label>Retention %<input data-cf="retentionPct" inputmode="decimal" value="${esc(c.retentionPct ?? 5)}"></label><label>Defects period (months)<input data-cf="retentionMonths" inputmode="decimal" value="${esc(c.retentionMonths ?? 3)}"></label></div>
-    <p class="hint" id="dlphint">12 months is standard in JCT Minor Works; new contracts here start at 6.</p>
+    ${fold(P, 'ret', false, `<b>Retention and defects period</b><span class="muted">${esc(c.retentionPct ?? 5)}% held for ${esc(c.retentionMonths ?? 3)} months</span>`, `<div class="row2"><label>Retention %<input data-cf="retentionPct" inputmode="decimal" value="${esc(c.retentionPct ?? 5)}"></label><label>Defects period (months)<input data-cf="retentionMonths" inputmode="decimal" value="${esc(c.retentionMonths ?? 3)}"></label></div>
+    <p class="hint" id="dlphint">12 months is standard in JCT Minor Works; new contracts here start at 6.</p>`)}
   </div>
+  ${fold(P, 'vars', vars.some(v => (v.status || 'proposed') === 'proposed'), `<b>Extras and variations</b><span class="muted">${vars.length ? `${vars.length} · ${gbp(extrasAgreed(P))} agreed${vars.filter(v => (v.status || 'proposed') === 'proposed').length ? `, ${vars.filter(v => (v.status || 'proposed') === 'proposed').length} to agree` : ''}` : 'none yet'}</span>`, `
   <div class="card form" id="vars">
-    <b>Extras and variations</b>
     <p class="hint">Agree a price before the work is done. Agreed extras add to the contract sum and the forecast.</p>
     ${vars.length ? `<div class="tablewrap"><table class="wt"><thead><tr><th>Extra</th><th class="n">£</th><th>Status</th><th></th></tr></thead><tbody>${vars.map(v => `<tr data-v="${v.id}"><td>${esc(v.desc)}<br><small class="muted">${esc(room(v.roomId))} · ${dmy(v.date)}</small></td><td class="n">${gbp(num(v.amount))}</td><td><select data-vf="status" aria-label="Status">${[['proposed', 'Proposed'], ['agreed', 'Agreed'], ['rejected', 'Rejected']].map(([k, l]) => `<option value="${k}" ${v.status === k ? 'selected' : ''}>${l}</option>`).join('')}</select></td><td><button type="button" class="icon-btn" data-vdel="${v.id}" aria-label="Delete extra">${ic('trash-2', 's')}</button></td></tr>`).join('')}</tbody></table></div>` : ''}
     <form id="varf"><input name="desc" placeholder="e.g. replace joist ends" aria-label="What the extra is" required>
     <div class="row2"><input name="amount" inputmode="decimal" placeholder="Price £" aria-label="Price of the extra" required><select name="roomId" aria-label="Room"><option value="">Whole house</option>${P.rooms.map(r => `<option value="${r.id}">${esc(r.name)}</option>`).join('')}</select></div>
     <button class="btn small">${ic('plus', 's')} Add extra</button></form>
   </div>
+`)}
   <a class="btn block" href="#/p/${P.p.id}/print/contract">${ic('file-text')} Agreement and payment schedule (PDF)</a>
+  ${fold(P, 'pc', !!(c.pcDate && ret && !retPaid) || (P.works.length > 0 && P.works.every(w => w.status === 'done')), `<b>Practical completion</b><span class="muted">${c.pcDate ? `finished ${dmy(c.pcDate)}${ret && !retPaid ? ' · retention to release' : ''}` : 'not yet'}</span>`, `
   <div class="card form" id="pc">
-    <b>Practical completion</b>
     <label>Date the works were finished<input type="date" data-cf="pcDate" value="${esc(c.pcDate || '')}"></label>
     ${HANDOVER_DOCS.map(([k, l]) => `<label class="tick"><input type="checkbox" data-hd="${k}" ${c.handover?.[k] ? 'checked' : ''}> ${esc(l)}</label>`).join('')}
     ${c.pcDate && ret && !retPaid ? `<p class="hint">Retention is ${retWhen(c)}.</p><label>Date paid<input type="date" id="retdate" value="${today()}"></label><button type="button" class="btn small" id="retpay">Mark retention paid (${gbp(ret)})</button>` : ''}
-  </div>`;
+  </div>`)}`;
 }
 function bindContract(P, chosen, save) {
   const c = contractOf(P), ctr = document.getElementById('ctr'); if (!ctr) return;
@@ -4859,7 +5084,7 @@ const CHECKS_MIN = .5; // under this share of the viewing checks answered, the s
 // unknown: open problems with only a survey priced, so what they will cost isn't in the figures.
 // low: too few rooms. few: too few viewing checks. flags: problems marked on the viewing checks. None of them matter once the house is yours
 function coverage(P) {
-  const of = P.rooms.length, n = P.rooms.filter(r => lookedAt(P, r)).length, ch = P.p.checks || {}, all = VIEWING_CHECKS.flatMap(([g, i]) => i.map(x => [x, ch[g + '|' + x]?.s])), checks = all.length, answered = all.filter(([, s]) => s).length, mine = isOwned(P.p) || !!P.p.owned;
+  const of = P.rooms.length, n = P.rooms.filter(r => lookedAt(P, r)).length, ch = P.p.checks || {}, all = checksFor(P.p).flatMap(([g, i]) => i.map(x => [x, ch[g + '|' + x]?.s])), checks = all.length, answered = all.filter(([, s]) => s).length, mine = isOwned(P.p) || !!P.p.owned;
   return { n, of, checks, answered, mine, low: !mine && (!of || n / of < COVER_MIN), few: !mine && answered / checks < CHECKS_MIN, flags: mine ? [] : all.filter(([, s]) => s === 'issue').map(([x]) => x), unknown: mine ? [] : openDefects(P).filter(d => noCause(P, d)) };
 }
 const flagTxt = f => `there's a problem marked on ${f.length > 3 ? `${f.slice(0, 2).map(x => `“${x}”`).join(', ')} and ${f.length - 2} other checks` : andList(f.map(x => `“${x}”`))}`;
@@ -5396,7 +5621,7 @@ async function renderSnagsPrint(P, prefs) {
   $app.innerHTML = `<div class="noprint printbar"><a class="btn small" href="#/p/${P.p.id}/snags">${ic('chevron-left', 's')} Back</a><button class="btn primary small" id="doprint">${ic('download', 's')} Save PDF</button></div>
   <article class="print sowr"><header class="phead">${brandHtml(prefs)}<h1>Snagging list</h1><p class="addr">${esc(P.p.address)}${P.p.postcode ? ', ' + esc(P.p.postcode) : ''}</p><p>${dmy(new Date().toISOString())} · ${nOpen} open item${nOpen === 1 ? '' : 's'}${snags.length > nOpen ? `, ${snags.length - nOpen} fixed and waiting to be checked` : ''}</p>${builder ? `<p><b>Issued to:</b> ${esc(builder.name || 'Builder')}</p>` : ''}</header>
   <table class="wt snagt"><thead><tr><th>#</th><th>Priority</th><th>Room</th><th>Item</th><th>Trade</th><th>Status</th><th>Target date</th><th>Done / initials</th><th>Photo</th></tr></thead><tbody>
-  ${snags.map((s, i) => { const ph = P.photos.find(p => p.id === s.photoId); return `<tr><td>${i + 1}</td><td><span class="chip ${s.rag === 'r' ? 'essential' : s.rag === 'a' ? 'recommended' : 'optional'}">${{ r: 'Must fix', a: 'Fix soon', g: 'Cosmetic' }[s.rag]}</span></td><td>${esc(room(s.roomId))}</td><td>${esc(s.desc)}</td><td class="nw">${esc(s.trade || '')}</td><td>${s.status === 'fixed' ? 'Fixed, to check' : 'Open'}</td><td class="nw">${s.due ? dmy(s.due) : ''}</td><td class="sign"></td><td>${ph ? `<img class="snagimg" src="${photoUrl(ph, true)}">` : ''}${(af => af ? `<br><small>After</small><br><img class="snagimg" src="${photoUrl(af, true)}">` : '')(P.photos.find(p => p.id === s.afterId))}</td></tr>`; }).join('')}</tbody></table>
+  ${snags.map((s, i) => { const ph = P.photos.find(p => p.id === s.photoId); return `<tr><td>${i + 1}</td><td><span class="chip ${s.rag === 'r' ? 'essential' : s.rag === 'a' ? 'recommended' : 'optional'}">${{ r: 'Must fix', a: 'Fix soon', g: 'Cosmetic' }[s.rag]}</span></td><td>${esc(room(s.roomId))}</td><td>${esc(s.desc)}</td><td class="nw">${esc(s.trade || '')}</td><td>${s.status === 'fixed' ? 'Fixed, to check' : 'Open'}</td><td class="nw">${s.due ? dmy(s.due) : ''}</td><td class="sign"></td><td>${ph ? `<img class="snagimg" ${hi(ph)}>` : ''}${(af => af ? `<br><small>After</small><br><img class="snagimg" ${hi(af)}>` : '')(P.photos.find(p => p.id === s.afterId))}</td></tr>`; }).join('')}</tbody></table>
   ${ret && !retPaid ? `<p class="small" style="margin-top:12px">Retention of ${gbp(ret)} is ${retWhen(c)}.</p>` : ''}
   <footer class="pfoot">${footWho(prefs)}Please confirm each item when complete</footer></article>`;
   document.getElementById('doprint').onclick = () => { printPage(`${P.p.address} - Snagging list`); };
@@ -5706,7 +5931,7 @@ async function scansHtml(P, floor) {
   const poly = `<p class="hint">Have a 3D scan of a room or a whole floor? Save it to Files as <b>GLB</b> (or glTF), then upload it here. You see its sizes next to yours and pick which to use before anything is saved.</p>
     <button class="btn block" id="addscan">${ic('box')} Upload a scan file${floor ? ` for ${esc(floorTxt(floor))}` : ''}</button>`;
   const photos = `<div class="callout i"><b>Scans don't add photos to your rooms.</b> They give you sizes and a 3D model. Room photos are taken separately.${P.rooms.length ? `<a class="btn block" id="scanphotos" href="#/p/${P.p.id}/walk">${ic('camera')} Add photos room by room</a>` : ''}</div>`;
-  const keep = '<p class="hint">Scans stay on this phone. They\'re too big to sync and aren\'t in backups.</p>';
+  const keep = '<p class="hint">Scans stay on this phone: they\'re too big to sync. Back up with 3D scans (Settings) to keep a copy.</p>';
   if (!RoomScan()) return `<h3>3D scans</h3>${poly}${photos}${cards}${keep}`;
   const opt = (id, icon, title, text, cls = '') => `<button class="btn block scanopt ${cls}" id="${id}">${ic(icon)}<span><b>${title}</b><small>${text}</small></span></button>`;
   return `<h3>Scan this property</h3>

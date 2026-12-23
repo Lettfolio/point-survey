@@ -1,5 +1,5 @@
 // v53 "two windows, odd clocks, damaged backups and a lost offline cache": erase and account changes across tabs, future dates, odd sign-in answers, restore, scan files, calendar, the service worker
-const { Cloud, phone, prop, room, nap, close } = require('./mock-supabase.cjs');
+const { Cloud, phone, prop, room, nap, close, readBackup } = require('./mock-supabase.cjs');
 const fs = require('fs'), os = require('os'), path = require('path'), http = require('http'), { chromium, devices } = require('playwright');
 let fails = 0; const ok = (n, c, x) => { console.log((c ? 'PASS  ' : 'FAIL  ') + n + (c ? '' : '  ' + JSON.stringify(x ?? ''))); if (!c) fails++; };
 const U0 = (process.env.PS_URL || process.env.URL || `http://localhost:${process.env.PORT || 8123}/`), seen = [];
@@ -87,7 +87,7 @@ const auth = async A => (await A.get('settings', 'auth'))?.value;
   });
   await part('8 backup and restore', async () => {
     const A = await app(); await A.put('properties', letP()); await A.put('properties', prop({ id: 'p2', address: 'Two' })); await A.photo({ id: 'ph1', propertyId: 'p1' }); await A.photo({ id: 'ph2', propertyId: 'p1' }); await A.photo({ id: 'ph3', propertyId: 'p1' }); await A.run(async (_, { db }) => { await db.put('settings', { id: 'prefs', values: { company: 'Mine Ltd' } }); });
-    const get = async one => { await A.open('settings', '#exp'); if (one) await A.pg.selectOption('#expwhat', one); await A.pg.click('#exp'); await A.pg.waitForSelector('#shareb'); const t = await A.text('dialog[open]'); return [JSON.parse((await A.file('#shareb')).raw), t]; };
+    const get = async one => { await A.open('settings', '#exp'); if (one) await A.pg.selectOption('#expwhat', one); await A.pg.click('#exp'); await A.pg.waitForSelector('#shareb'); const t = await A.text('dialog[open]'); return [readBackup((await A.file('#shareb')).raw), t]; };
     const [all, said] = await get(''), [one] = await get('p1'); ok('8 the backup says it is not encrypted', /isn't encrypted, and anyone who has it can read it/.test(said), said); ok('8 one property\'s file leaves your settings out, the whole one keeps them', !(one.settings || []).length && all.settings.some(x => x.id === 'prefs'));
     one.settings = [{ id: 'prefs', values: { company: 'Evil Ltd' } }]; await restore(A, one, '#rsall'); ok('8 and one with settings in it changes none of yours', (await A.get('settings', 'prefs')).values.company === 'Mine Ltd');
     const B = await app('B'); await B.signIn('gareth'); all.photos[1].blob = 'junk'; const ask = await restore(B, all, '#rsmiss'); ok('8 restoring names the account it will upload to', /uploads to gareth@test.invalid, tenant details included/.test(ask), ask);
