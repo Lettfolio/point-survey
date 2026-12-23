@@ -324,6 +324,154 @@ const HOUSE = o => prop({ status: 'viewing', price: 95000, ...o, deal: { gdv: 15
     await A.ctx.close();
   });
 
+  // ---- After the CTO's v55 check and the PR 54 review: F1 to F10 and the two review comments ----
+  await part('12 F1 purge list', async () => {
+    const c = new Cloud(), A = await app('A', c); await A.signIn(); await A.put('properties', prop()); await A.put('rooms', room());
+    for (let i = 0; i < 12; i++) await A.photo({ id: 'pd' + i, propertyId: 'p1', roomId: 'r1' });
+    let s = await A.sync(); ok('12 F1 twelve photos upload', [...Array(12).keys()].every(i => c.files.has(`u-dan/pd${i}.jpg`)) && !s.error, s);
+    await A.run(async (_, { db }) => { for (let i = 0; i < 12; i++) await db.del('photos', 'pd' + i); }); s = await A.sync();
+    const rows = [...Array(12).keys()].map(i => c.row('photos', 'pd' + i)), tr = (await A.get('settings', 'fileTrash'))?.items || [];
+    ok('12 F1 all 12 rows are marked deleted in the cloud', rows.every(r => r?.deleted) && !s.error, rows.map(r => r?.deleted));
+    ok('12 F1 and all 12 are on the list of files to purge after 30 days (4 uploads at once no longer overwrite it)', tr.length === 12 && [...Array(12).keys()].every(i => tr.some(t => t.id === 'pd' + i && t.files.includes(`u-dan/pd${i}.jpg`) && t.files.includes(`u-dan/pd${i}_t.jpg`))), tr.map(t => t.id));
+    // 30 days on: every one of them is purged, and the list empties
+    await A.put('settings', { id: 'fileTrash', items: tr.map(t => ({ ...t, at: new Date(Date.now() - 31 * 864e5).toISOString() })) }); await A.sync();
+    ok('12 F1 after 30 days all 24 files go from the bucket and the list is empty', [...Array(12).keys()].every(i => !c.files.has(`u-dan/pd${i}.jpg`) && !c.files.has(`u-dan/pd${i}_t.jpg`)) && !((await A.get('settings', 'fileTrash'))?.items || []).length, [...c.files.keys()].filter(k => /pd/.test(k)));
+    ok('12 F1 no page errors', !A.errs.length, A.errs); await A.ctx.close();
+  });
+
+  await part('12 F2 Settings in every backup file', async () => {
+    const A = await app(), pg = A.pg; await A.put('properties', HOUSE()); await A.put('properties', HOUSE({ id: 'p2', address: '4 Two Street' }));
+    await A.put('settings', { id: 'rates', at: '2026-11', values: { paint: 55 } }); await A.put('settings', { id: 'prefs', values: { company: 'Point Property Management Ltd', contact: '0151 000 0000', deal: { minRoi: 6 } } });
+    await A.open('settings', '#exp'); await pg.selectOption('#expwhat', 'p1'); await pg.click('#exp'); await pg.waitForSelector('#shareb'); const [dl] = await Promise.all([pg.waitForEvent('download'), pg.click('#shareb')]);
+    const raw = fs.readFileSync(await dl.path()), back = readBackup(raw), file = path.join(os.tmpdir(), `ps-v56-${process.pid}-point-survey-backup-one.json`); fs.writeFileSync(file, raw);
+    ok('12 F2 a one-property file carries the price list and Settings', back.property === 'p1' && back.properties?.length === 1 && back.settings?.some(x => x.id === 'rates' && x.values.paint === 55) && back.settings?.some(x => x.id === 'prefs' && x.values.company === 'Point Property Management Ltd'), back.settings);
+    await nap(300); ok('12 F2 and says so after saving', /Only that property and your Settings are in the file/.test(await A.text('#bkok')), await A.text('#bkok')); await A.ctx.close();
+    // a clean phone: the file brings the company details, price list and deal targets back
+    const B = await app('B'); await B.open('settings', '#imp'); const fc = B.pg.waitForEvent('filechooser'); await B.pg.click('#imp'); await (await fc).setFiles(file); await B.pg.waitForSelector('#rsmiss'); await B.pg.click('#rsmiss');
+    await B.until(async () => (await B.all('properties')).length === 1);
+    const br = await B.get('settings', 'rates'), bp = await B.get('settings', 'prefs');
+    ok('12 F2 restored into a clean profile, the price list, company details and deal targets come back', br?.values?.paint === 55 && bp?.values?.company === 'Point Property Management Ltd' && bp.values.deal?.minRoi === 6, { br, bp });
+    await B.open('settings', '#sf'); ok('12 F2 and Settings shows them', await B.pg.inputValue('#sf [name=company]') === 'Point Property Management Ltd'); await B.ctx.close();
+    // a phone with Settings of its own keeps them, even on "Replace with the backup"
+    const C = await app('C'); await C.put('settings', { id: 'rates', at: '2026-12', values: { paint: 70 } }); await C.put('settings', { id: 'prefs', values: { company: 'Other Lettings Ltd' } });
+    await C.open('settings', '#imp'); const fc2 = C.pg.waitForEvent('filechooser'); await C.pg.click('#imp'); await (await fc2).setFiles(file); await C.pg.waitForSelector('#rsall'); await C.pg.click('#rsall');
+    await C.until(async () => (await C.all('properties')).length === 1);
+    const cr = await C.get('settings', 'rates'), cp = await C.get('settings', 'prefs');
+    ok('12 F2 a phone that has its own Settings keeps them: a one-property file never overwrites them, not even on Replace', cr.values.paint === 70 && cp.values.company === 'Other Lettings Ltd' && !cp.values.deal, { cr, cp });
+    ok('12 F2 no page errors', !C.errs.length, C.errs); await C.ctx.close(); fs.unlinkSync(file);
+  });
+
+  const TEN = { tenants: 'Sam Obi', start: day(-200), rent: 800, deposit: 865, scheme: 'DPS', depRef: 'R1', depReceived: day(-200), depProtected: day(-195), docs: {} };
+  const ITEMS = { r1: [{ id: 'i1', name: 'Walls', c: 'Good', cl: 'Clean' }, { id: 'i2', name: 'Carpet', c: 'Good', cl: 'Clean' }] };
+  const LOCKED = o => prop({ status: 'let', tenancy: { ...TEN }, inv: { date: day(-200), lockedAt: new Date(Date.now() - 199 * 864e5).toISOString(), rooms: ITEMS, lock: { at: new Date(Date.now() - 199 * 864e5).toISOString(), date: day(-200), rooms: [{ id: 'r1', name: 'Front', items: ITEMS.r1 }], photos: [], ten: { tenants: 'Sam Obi', start: day(-200), deposit: 865 } }, out: { date: day(-1), items: {} } }, ...o });
+  const draw = async pg => { await pg.waitForSelector('.signpad canvas'); await pg.evaluate(async () => { await new Promise(r => requestAnimationFrame(() => requestAnimationFrame(r))); const c = document.querySelector('.signpad canvas'), b = c.getBoundingClientRect(), fire = (t, [x, y]) => c.dispatchEvent(new PointerEvent(t, { pointerId: 7, pointerType: 'touch', isPrimary: true, bubbles: true, cancelable: true, clientX: b.left + x * b.width, clientY: b.top + y * b.height }));
+    const l = [[.1, .6], [.25, .2], [.35, .7], [.5, .25], [.62, .65], [.85, .35]]; fire('pointerdown', l[0]); for (let i = 1; i < l.length; i++) for (let k = 1; k <= 8; k++) fire('pointermove', [l[i - 1][0] + (l[i][0] - l[i - 1][0]) * k / 8, l[i - 1][1] + (l[i][1] - l[i - 1][1]) * k / 8]); fire('pointerup', l.at(-1)); }); };
+
+  await part('12 claims that stand up (F3, F4, F7, F8)', async () => {
+    const A = await app(), pg = A.pg; await A.put('properties', LOCKED()); await A.put('rooms', room());
+    await A.open('p/p1/inventory'); await pg.click('[data-im=out]'); await pg.click('details.invroom summary');
+    await pg.click('[data-claim=i2]'); await pg.waitForSelector('#claimf'); await pg.fill('#claimf [name=why]', 'Burn by the window');
+    await pg.fill('#claimf [name=cost]', '450'); await pg.fill('#claimf [name=age]', '4'); await pg.fill('#claimf [name=life]', '10');
+    ok('12 F3 the worked figure (£270) fills the claim, no warning', await pg.inputValue('#claimf [name=amt]') === '270' && await pg.locator('#claimover').isHidden());
+    await pg.fill('#claimf [name=amt]', '450'); const w = await A.text('#claimover');
+    ok('12 F3 overtyped as £450, the sheet warns it is more than the worked figure', await pg.locator('#claimover').isVisible() && /more than the worked figure for its age \(£270\)/.test(w) && /£450/.test(w), w);
+    const fz = await pg.evaluate(() => [...document.querySelectorAll('#claimf input, #claimf select')].map(e => parseFloat(getComputedStyle(e).fontSize))); ok('12 F3 claim fields still 16 px or more', fz.every(f => f >= 16), fz);
+    await pg.click('#claimf .primary'); await nap(500);
+    A.dialogs.length = 0; A.yes = false; await pg.click('[data-sign=tenant]'); await A.until(async () => A.dialogs.length); A.yes = true;
+    ok('12 F3 and it is on the list shown before signing', A.dialogs.some(d => /1 claim is more than the worked figure for the item's age \(Carpet\)/.test(d)), A.dialogs);
+    // F4 and F8: £333.33 at 2.5 of 7 years is £214.28; a quote photo behind it
+    await A.run(async (_, { db }) => { const c = document.createElement('canvas'); c.width = 1200; c.height = 900; c.getContext('2d').fillRect(0, 0, 1200, 900); const blob = await new Promise(r => c.toBlob(r, 'image/jpeg', .8));
+      await db.put('photos', { id: 'pq', propertyId: 'p1', roomId: 'r1', itemId: 'i2', stage: 'quote', prompt: 'Quote or invoice', created: new Date().toISOString(), blob, thumb: blob }); });
+    await A.put('properties', { ...(await A.prop()), inv: { ...(await A.prop()).inv, out: { date: day(-1), keys: { n: 2 }, items: { i1: { c: 'Poor', charge: 1050, claim: { cat: 'Redecoration', why: 'Walls marked throughout' } }, i2: { c: 'Poor', charge: 214.28, claim: { cat: 'Damage', why: 'Burn', cost: 333.33, age: 2.5, life: 7, photoId: 'pq' } } } } } });
+    await A.open('p/p1/print/checkout'); let s = await A.text('#claimsum');
+    ok('12 F4 claims, workings and totals print to the penny', /£333\.33 × 4\.5\/7 years left = £214\.28/.test(s) && /£214\.28/.test(s) && /Total proposed £1,264\.28/.test(s) && /£1,050/.test(s), s);
+    ok('12 F8 the quote or invoice photo is printed under its claim row', await pg.locator('[data-claimrow=i2] figure.claimph img').count() === 1 && !/Quote or invoice photo kept/.test(s), s);
+    ok('12 F8 and is not taken for the item\'s check-out photo', !(await pg.locator('[data-pair=i2] img[data-hi=pq]').count()));
+    await A.open('p/p1/let'); const dep = await A.text('#depend');
+    ok('12 F4 the Let tab gives the deductions and the over-the-deposit warning to the penny', /Proposed deductions £1,264\.28 from a £865 deposit/.test(dep) && /\(£1,264\.28\) are more than the deposit \(£865\)/.test(dep), dep);
+    // sign it: the quote photo is held with the signed record
+    await A.open('p/p1/inventory'); await pg.click('[data-im=out]'); A.yes = true; await pg.click('[data-sign=landlord]'); await pg.waitForSelector('#signf'); await pg.fill('#signf [name=name]', 'Dan Agent'); await draw(pg); await pg.click('#signf .primary'); await pg.waitForSelector('#signf', { state: 'detached' }); await nap(500);
+    const p = await A.prop(), held = await A.run(async (p, { S }) => S.heldPhoto(p, 'pq'), p);
+    ok('12 F8 signed, the quote photo is in the signed record and held (can\'t be deleted)', p.inv.out.rec?.photos?.some(x => x.id === 'pq' && x.stage === 'quote') && held === true, p.inv.out.rec?.photos);
+    await A.open('p/p1/print/checkout'); ok('12 F8 the signed report still prints it, and not as a check-out photo', await pg.locator('[data-claimrow=i2] figure.claimph img').count() === 1 && !(await pg.locator('.pgrid img[data-hi=pq], [data-pair] img[data-hi=pq]').count()));
+    ok('12 claims: no page errors', !A.errs.length, A.errs); await A.ctx.close();
+    // F7: deposit agreed, not returned, then the tenancy ended: the reminder stays on Home and in the calendar until a return date is recorded
+    const B = await app('B'), pb = B.pg; await B.put('properties', prop({ status: 'let', tenancy: { docs: {} }, pastTen: [{ ...TEN, id: 't0', tenants: 'Old Tenant', depEnd: { s: 'agreed', on: day(-2) }, endedAt: day(-1), deleteAfter: '2032-12-01' }] })); await B.put('rooms', room());
+    await B.open('', 'main'); const home = await B.text('main');
+    ok('12 F7 after End tenancy, Home still says return the deposit, by 10 days from agreement', /Return the deposit/.test(home) && /Old Tenant/.test(home) && home.includes(`return it by ${new Date(Date.now() + 8 * 864e5).toLocaleDateString('en-GB', { day: 'numeric', month: 'short', year: 'numeric' })}`), home.slice(0, 600));
+    await B.open('p/p1/overview'); const evs = await pb.evaluate(() => [...document.querySelectorAll('.kv.dates > div')].map(d => d.innerText));
+    ok('12 F7 and the calendar keeps it', evs.some(x => /Return the deposit to Old Tenant/.test(x)), evs);
+    await B.put('properties', { ...(await B.prop()), pastTen: [{ ...(await B.prop()).pastTen[0], depReturnedOn: day(0), depReturned: 865 }] }); await B.open('', 'main');
+    ok('12 F7 once the return date is recorded, it goes', !/Return the deposit/.test(await B.text('main')));
+    await B.ctx.close();
+  });
+
+  await part('12 F5 F6 quick add', async () => {
+    const A = await app(), pg = A.pg; await A.put('properties', prop()); await A.put('rooms', room()); await A.put('rooms', room({ id: 'r2', name: 'Back room', order: 1 }));
+    await A.open('p/p1/overview'); await pg.click('#qaplus'); await pg.waitForSelector('[data-qa=problem]');
+    ok('12 F5 Room starts at Whole house', await pg.inputValue('#qaroom') === '');
+    const sv = await pg.evaluate(() => document.querySelector('[data-qa=receipt] svg')?.innerHTML || '');
+    ok('12 F6 the Receipt icon has no dollar sign: a plain receipt with lines', !!sv && !/M12 17V7|M16 8h-6a2 2/.test(sv) && /M8 8h8/.test(sv), sv.slice(0, 200));
+    await pg.click('[data-qa=problem]'); await nap(300);
+    ok('12 F5 Problem with Whole house picked asks for a room, the sheet stays open and no room is chosen for you', await pg.locator('#qaask').isVisible() && /Pick a room for a problem/.test(await A.text('#qaask')) && !(await pg.locator('#phf').count()) && await pg.evaluate(() => document.activeElement?.id === 'qaroom'));
+    await pg.selectOption('#qaroom', 'r2'); ok('12 F5 picking a room clears the question', !(await pg.locator('#qaask').count()));
+    await pg.click('[data-qa=problem]'); await pg.waitForSelector('#phf'); ok('12 F5 then the problem opens in the room picked', /Problem in Back room/.test(await A.text('dialog[open]')));
+    ok('12 F5 F6 no page errors', !A.errs.length, A.errs); await A.ctx.close();
+  });
+
+  await part('12 F9 and the hiRes review comment', async () => {
+    const A = await app(), pg = A.pg; await A.put('properties', HOUSE({ status: 'works' })); await A.put('rooms', room());
+    const big = id => A.run(async (id, { db }) => { const c = document.createElement('canvas'); c.width = 1800; c.height = 1200; c.getContext('2d').fillRect(0, 0, 1800, 1200); const blob = await new Promise(r => c.toBlob(r, 'image/jpeg', .8)), s = document.createElement('canvas'); s.width = 360; s.height = 240; s.getContext('2d').drawImage(c, 0, 0, 360, 240); const thumb = await new Promise(r => s.toBlob(r, 'image/jpeg', .7));
+      await db.put('photos', { id, propertyId: 'p1', roomId: 'r1', stage: 'after', prompt: id === 'pa1' ? 'Overall view' : 'Window wall', created: new Date().toISOString(), blob, thumb }); }, id);
+    const sizes = () => pg.evaluate(() => [...document.querySelectorAll('.print img[data-hi]')].map(x => [x.dataset.hi, x.complete ? x.naturalWidth : 0]));
+    const allHi = async n => A.until(async () => { const s = await sizes(); return s.length === n && s.every(x => x[1] === 1000) && s; }, 15000);
+    const go = async h => { await pg.evaluate(h => { location.hash = h; }, h); await pg.waitForFunction(h => location.hash === h && !!document.querySelector('main, article'), h); await nap(500); };
+    await big('pa1'); await A.open('p/p1/print/after'); ok('12 hiRes the report\'s photo goes to 1000 px', !!await allHi(1));
+    // a report with nothing to upgrade finishes at once; it used to leave hiRun set, so the next report kept its thumbnails
+    await go('#/p/p1/print/contract'); ok('12 hiRes (a report with no photos in between)', await pg.locator('.print img[data-hi]').count() === 0);
+    await go('#/p/p1/print/after'); await big('pa2'); await go('#/p/p1/print/contract'); await go('#/p/p1/print/after');
+    const s2 = await allHi(2); ok('12 hiRes after one print with nothing to upgrade, a later report still gets its new photo at 1000 px, not the 360 px thumbnail', !!s2, await sizes());
+    // F9: leaving the reports lets the 1000 px copies go
+    await pg.evaluate(() => { window.__rev = 0; const r = URL.revokeObjectURL; URL.revokeObjectURL = u => { window.__rev++; return r.call(URL, u); }; });
+    await go('#/p/p1/overview'); const rev = await pg.evaluate(() => window.__rev);
+    ok('12 F9 leaving the reports releases the 1000 px copies', rev >= 2, rev);
+    await go('#/p/p1/print/after'); ok('12 F9 and opening a report again makes them again', !!await allHi(2), await sizes());
+    ok('12 F9 no page errors', !A.errs.length, A.errs); await A.ctx.close();
+  });
+
+  await part('12 F10 return to one decimal, holding cost without a step', async () => {
+    const A = await app(), pg = A.pg; await A.put('properties', HOUSE({ deal: { fund: 'btl' } })); await A.put('rooms', room());
+    const hold = async w => { await A.patch('properties', 'p1', { deal: { ...(await A.prop()).deal, worksManual: w } }); await A.open('p/p1/deal', '#cashin');
+      return { hold: await pg.evaluate(() => [...document.querySelectorAll('#cashin [data-cost]')].filter(d => /empty/.test(d.innerText)).reduce((t, d) => t + +d.dataset.cost, 0)), allIn: gbpN(await pg.locator('#allin b').last().innerText().catch(() => '0')), note: await pg.locator('#holdnote').count() ? await A.text('#holdnote') : '' }; };
+    const h40 = await hold(40000); ok('12 F10 works of 42% of the price still count all 6 months (about £4,034)', Math.abs(h40.hold - 4034) <= 2 && /more than 15% of the price/.test(h40.note), h40);
+    const t = await A.text('#tab'); ok('12 F10 the return set against its target shows the decimals: 4.97%, not 5%', /4\.97%/.test(t) && /0\.03 percentage points short on return/.test(t) && !/\(5% against 5%\)/.test(t), t.match(/.{40}(4\.97|percentage points).{40}/g));
+    // by hand, £95,000 on a 75% mortgage at 6.44%: share of the 6 months = (works ÷ price − 5%) ÷ 10%; bills £290 a month, interest £71,250 × 6.44% ÷ 12 a month
+    const byHand = w => { const m = 6 * Math.min(1, Math.max(0, (w / 95000 - .05) / .1)); return 290 * m + 71250 * .0644 / 12 * m; };
+    const a = await hold(9400), b = await hold(9600);
+    ok(`12 F10 works £9,400 count £${Math.round(byHand(9400))} and £9,600 count £${Math.round(byHand(9600))} of empty months, by hand`, Math.abs(a.hold - byHand(9400)) <= 2 && Math.abs(b.hold - byHand(9600)) <= 2, { a, b });
+    ok('12 F10 so £200 more works adds about £285 to the cost, not about £4,200', b.hold - a.hold < 120 && b.hold - a.hold > 0, { a: a.hold, b: b.hold });
+    ok('12 F10 the note says how many months are counted and why', /of the 6 months? empty/.test(b.note) && /in proportion/.test(b.note), b.note);
+    const c = await hold(4000); ok('12 F10 works of 5% of the price or less count no empty months', c.hold === 0 && !c.note, c);
+    ok('12 F10 no page errors', !A.errs.length, A.errs); await A.ctx.close();
+  });
+
+  await part('12 refurb bridge with interest retained', async () => {
+    // CTO plan v56 item 6 says cash needed before refinance "falls by the works less interest". With interest rolled up it is paid from the refinance,
+    // so it falls by the works less the fee on them (part 6). With the interest retained, held back from the advance on day one, the interest on the
+    // works comes off too: £40,000 − £800 fee − £1,656 interest (0.69% × 6 months on £40,000) = £37,544
+    const A = await app(), pg = A.pg; await A.put('properties', HOUSE({ deal: { bridgeRetained: true } }));
+    const read = async () => { await A.open('p/p1/deal', '#allin'); return gbpN(await pg.locator('.stat', { hasText: 'cash needed before refinance' }).locator('span').first().innerText()); };
+    const r0 = await read(); await A.patch('properties', 'p1', { deal: { ...(await A.prop()).deal, bridgeWorks: 100 } }); const r1 = await read();
+    ok('12 bridge: interest retained, 100% of the works funded: cash needed falls by the works less fee and interest on them (£37,544)', r0 - r1 === 37544, [r0, r1]);
+    ok('12 bridge: no page errors', !A.errs.length, A.errs); await A.ctx.close();
+  });
+
+  await part('12 Swift: share and camera clean up', async () => {
+    const sw = read('native/ios/App/App/CapacitorView.swift'), pres = sw.slice(sw.indexOf('private func present(_ url: URL'), sw.indexOf('let sheet = UIActivityViewController'));
+    ok('12 Swift: when the share sheet can\'t open, the written file is removed before it rejects', /guard let host = top, host\.view\.window != nil else \{\s*try\? FileManager\.default\.removeItem\(at: url\)\s*call\.reject/.test(pres), pres);
+    ok('12 Swift: the camera cleans up if taken away other than by Done (stops, answers once with the shots)', /override func viewDidDisappear[\s\S]{0,400}session\.stopRunning\(\)[\s\S]{0,200}finish\?\(shots, at, true\); finish = nil/.test(sw));
+  });
+
   if (demoA) await demoA.ctx.close();
   await close(); console.log(`\n${checks - fails} of ${checks} passed in ${Math.round((Date.now() - t0) / 1000)} s`); process.exit(fails ? 1 : 0);
 })();

@@ -31,7 +31,7 @@ const ICONS = {
   'box': '<path d="M21 8a2 2 0 0 0-1-1.73l-7-4a2 2 0 0 0-2 0l-7 4A2 2 0 0 0 3 8v8a2 2 0 0 0 1 1.73l7 4a2 2 0 0 0 2 0l7-4A2 2 0 0 0 21 16Z"/><path d="m3.3 7 8.7 5 8.7-5"/><path d="M12 22V12"/>',
   'mic': '<path d="M12 19v3"/><path d="M19 10v2a7 7 0 0 1-14 0v-2"/><rect x="9" y="2" width="6" height="13" rx="3"/>',
   'square': '<rect width="18" height="18" x="3" y="3" rx="2"/>',
-  'receipt': '<path d="M12 17V7"/><path d="M16 8h-6a2 2 0 0 0 0 4h4a2 2 0 0 1 0 4H8"/><path d="M4 3a1 1 0 0 1 1-1 1.3 1.3 0 0 1 .7.2l.933.6a1.3 1.3 0 0 0 1.4 0l.934-.6a1.3 1.3 0 0 1 1.4 0l.933.6a1.3 1.3 0 0 0 1.4 0l.933-.6a1.3 1.3 0 0 1 1.4 0l.934.6a1.3 1.3 0 0 0 1.4 0l.933-.6A1.3 1.3 0 0 1 19 2a1 1 0 0 1 1 1v18a1 1 0 0 1-1 1 1.3 1.3 0 0 1-.7-.2l-.933-.6a1.3 1.3 0 0 0-1.4 0l-.934.6a1.3 1.3 0 0 1-1.4 0l-.933-.6a1.3 1.3 0 0 0-1.4 0l-.933.6a1.3 1.3 0 0 1-1.4 0l-.934-.6a1.3 1.3 0 0 0-1.4 0l-.933.6a1.3 1.3 0 0 1-.7.2 1 1 0 0 1-1-1z"/>',
+  'receipt': '<path d="M8 8h8"/><path d="M8 12h8"/><path d="M8 16h5"/><path d="M4 3a1 1 0 0 1 1-1 1.3 1.3 0 0 1 .7.2l.933.6a1.3 1.3 0 0 0 1.4 0l.934-.6a1.3 1.3 0 0 1 1.4 0l.933.6a1.3 1.3 0 0 0 1.4 0l.933-.6a1.3 1.3 0 0 1 1.4 0l.934.6a1.3 1.3 0 0 0 1.4 0l.933-.6A1.3 1.3 0 0 1 19 2a1 1 0 0 1 1 1v18a1 1 0 0 1-1 1 1.3 1.3 0 0 1-.7-.2l-.933-.6a1.3 1.3 0 0 0-1.4 0l-.934.6a1.3 1.3 0 0 1-1.4 0l-.933-.6a1.3 1.3 0 0 0-1.4 0l-.933.6a1.3 1.3 0 0 1-1.4 0l-.934-.6a1.3 1.3 0 0 0-1.4 0l-.933.6a1.3 1.3 0 0 1-.7.2 1 1 0 0 1-1-1z"/>',
   copy: '<rect width="14" height="14" x="8" y="8" rx="2" ry="2"/><path d="M4 16c-1.1 0-2-.9-2-2V4c0-1.1.9-2 2-2h10c1.1 0 2 .9 2 2"/>',
   'clipboard-check': '<rect width="8" height="4" x="8" y="2" rx="1" ry="1"/><path d="M16 4h2a2 2 0 0 1 2 2v14a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2V6a2 2 0 0 1 2-2h2"/><path d="m9 14 2 2 4-4"/>',
   'map': '<path d="M14.106 5.553a2 2 0 0 0 1.788 0l3.659-1.83A1 1 0 0 1 21 4.619v12.764a1 1 0 0 1-.553.894l-4.553 2.277a2 2 0 0 1-1.788 0l-4.212-2.106a2 2 0 0 0-1.788 0l-3.659 1.83A1 1 0 0 1 3 19.381V6.618a1 1 0 0 1 .553-.894l4.553-2.277a2 2 0 0 1 1.788 0z"/><path d="M15 5.764v15"/><path d="M9 3.236v15"/>',
@@ -226,6 +226,8 @@ const num = v => { const t = String(v ?? '').trim().toLowerCase(); const n = par
 // "2,5" is a decimal comma, "1,200" is thousands
 const decNum = v => { const t = String(v ?? '').replace(/[^0-9.,\-]/g, ''); return /^-?\d+,\d{1,2}$/.test(t) ? parseFloat(t.replace(',', '.')) : num(t); };
 const pc1 = v => isFinite(v) ? Math.round(v * 1000) / 10 + '%' : 'All cash out';
+// a return set against its target: always one decimal place, and two where one would make it read the same as the target (4.97% against 5.0%, CTO v55 check F10)
+const pcR = (v, t) => { if (!isFinite(v)) return pc1(v); const f = n => (Math.round(n * 1000) / 10).toFixed(1); let s = f(v); if (t != null && isFinite(t) && Math.abs(v - t) > 1e-9 && s === f(t)) s = (Math.round(v * 10000) / 100).toFixed(2); return s + '%'; };
 const gbp = n => { const r = Math.round(n) || 0; return (r < 0 ? '−£' : '£') + Math.abs(r).toLocaleString('en-GB'); };
 const andList = L => L.length > 1 ? `${L.slice(0, -1).join(', ')} and ${L.at(-1)}` : L.join('');
 const f1 = n => (Math.round(n * 10) / 10).toLocaleString('en-GB');
@@ -423,27 +425,40 @@ function photoUrl(p, full) {
   if (!urlCache.has(k)) urlCache.set(k, URL.createObjectURL(b));
   return urlCache.get(k);
 }
-// Photos in a report: drawn from the thumbnail first, then each swapped for a 1000 px copy made one at a time and kept for the session (v55).
-// A full 1800 px photo is never put in a PDF, so a long report doesn't hold dozens of full-size images in memory at once
+// Photos in a report: drawn from the thumbnail first, then each swapped for a 1000 px copy made one at a time (v55).
+// A full 1800 px photo is never put in a PDF, so a long report doesn't hold dozens of full-size images in memory at once.
+// The copies are kept while reports are open (going from one to another, or printing twice) and let go on leaving them (CTO v55 check F9)
 const hiBlobs = new Map(), hiUrls = new Map(), HI_PX = 1000;
 const hi = p => { if (p?.blob instanceof Blob) hiBlobs.set(p.id, p.blob); return `src="${hiUrls.get(p?.id) || photoUrl(p)}" data-hi="${esc(p?.id || '')}"`; };
-let hiRun = null;
+let hiRun = null, hiAgain = false, hiGen = 0;
+function hiFree() {
+  if (!hiUrls.size && !hiBlobs.size) return;
+  hiGen++; for (const u of hiUrls.values()) URL.revokeObjectURL(u); hiUrls.clear(); hiBlobs.clear();
+}
+// hiRun is set before the work can finish and cleared after it, even when there is nothing to upgrade and it finishes at once: left set,
+// every later call returned the finished run and later reports kept their 360 px thumbnails (PR 54 review). A call while one is running asks
+// for another pass, for the photos of a report drawn since that run started
 function hiRes() {
-  if (hiRun) return hiRun;
-  return hiRun = (async () => {
-    try {
+  if (hiRun) { hiAgain = true; return hiRun; }
+  const run = (async () => {
+    do {
+      hiAgain = false; const gen = hiGen;
       for (const img of document.querySelectorAll('img[data-hi]')) {
         const id = img.dataset.hi; let url = hiUrls.get(id);
         if (!url) {
           const b = hiBlobs.get(id); if (!(b instanceof Blob)) continue;
           let bm = null;
-          try { bm = await createImageBitmap(b); url = URL.createObjectURL(await toBlob(scaled(bm, HI_PX), .85)); hiUrls.set(id, url); hiBlobs.delete(id); }
+          try { bm = await createImageBitmap(b); url = URL.createObjectURL(await toBlob(scaled(bm, HI_PX), .85)); }
           catch { continue; } finally { bm?.close?.(); }
+          if (gen !== hiGen) { URL.revokeObjectURL(url); break; } // the reports were left while it was made
+          hiUrls.set(id, url); hiBlobs.delete(id);
         }
         if (img.isConnected && img.getAttribute('src') !== url) { img.src = url; await img.decode().catch(() => {}); }
       }
-    } finally { hiRun = null; }
+    } while (hiAgain);
   })();
+  hiRun = run; run.catch(() => {}).finally(() => { if (hiRun === run) hiRun = null; });
+  return run;
 }
 const toBlob = (c, q) => new Promise((res, rej) => c.toBlob(b => b ? res(b) : rej(new Error('Could not encode image')), 'image/jpeg', q));
 function scaled(src, max) {
@@ -845,6 +860,7 @@ const wrapTables = () => document.querySelectorAll('.print table').forEach(t => 
 async function route() {
   dispose3d();
   const parts = location.hash.replace(/^#\/?/, '').split('/').filter(Boolean);
+  if (parts[2] !== 'print') hiFree(); // left the reports: let the 1000 px copies go
   try {
     if (!parts.length) return await renderHome();
     if (parts[0] === 'new') return await renderPropForm();
@@ -1293,7 +1309,13 @@ function quickAdd(P) {
     ${rooms.length ? `<label class="qroom">Room<select id="qaroom"><option value="">Whole house</option>${rooms.map(r => `<option value="${r.id}" ${r.id === lr ? 'selected' : ''}>${esc(r.name)}</option>`).join('')}</select></label>` : ''}
     <div class="qgrid">${JOBS.map(([k, i, l]) => `<button type="button" class="btn" data-qa="${k}">${ic(i)}<span>${l}</span></button>`).join('')}</div>`);
   const pick = () => rooms.find(r => r.id === m.querySelector('#qaroom')?.value) || null;
-  m.querySelectorAll('[data-qa]').forEach(b => b.onclick = () => { const r = pick(); if (r) routeState.lastRoom = { pid: P.p.id, rid: r.id }; m.close(); QA[b.dataset.qa](P, r); });
+  m.querySelectorAll('[data-qa]').forEach(b => b.onclick = () => { let r = pick();
+    // a problem belongs to a room: with Whole house picked it asks which, rather than filing it in the first room unsaid (CTO v55 check F5). With one room, that one
+    if (b.dataset.qa === 'problem' && !r && rooms.length > 1) { const sel = m.querySelector('#qaroom'), h = m.querySelector('#qaask') || sel.closest('label').insertAdjacentElement('afterend', Object.assign(document.createElement('p'), { id: 'qaask', className: 'hint warn', role: 'status' }));
+      h.textContent = 'Pick a room for a problem: a problem belongs to a room.'; sel.focus(); return; }
+    if (b.dataset.qa === 'problem' && !r && rooms.length === 1) r = rooms[0];
+    if (r) routeState.lastRoom = { pid: P.p.id, rid: r.id }; m.close(); QA[b.dataset.qa](P, r); });
+  m.querySelector('#qaroom')?.addEventListener('change', () => m.querySelector('#qaask')?.remove());
 }
 const qaForm = (title, body, buttons) => modal(`<h3>${title}</h3><form class="form" id="qaf">${body}<div class="btnrow grow">${buttons}</div></form>`);
 const QA = {
@@ -2737,6 +2759,8 @@ const unsizedWorks = P => { const rb = Object.fromEntries(P.rooms.map(r => [r.id
 const lineNames = (P, L) => L.map(w => { const rn = P.rooms.find(r => r.id === w.roomId)?.name; return printDesc(w) + (rn ? ` (${rn})` : ''); }).join('; ');
 const printDesc = w => String(w.desc ?? '').replace(/ *\(set qty to damp wall length\)/, ''); // a note to the landlord, stored in lines added before v43
 const qtyTxt = (w, q) => needsSize(w, q) ? 'Measure on site' : ['each', 'item'].includes(w.unit) ? String(Math.round(q * 100) / 100) : f2(q);
+// money settled to the penny (deposit claims, CTO v55 check F4): pence shown when there are any, whole pounds as gbp
+const gbpp = n => { const c = Math.round(num(n) * 100); return c % 100 ? (c < 0 ? '−£' : '£') + (Math.abs(c) / 100).toLocaleString('en-GB', { minimumFractionDigits: 2, maximumFractionDigits: 2 }) : gbp(c / 100); };
 const rateTxt = r => num(r) % 1 ? '£' + num(r).toLocaleString('en-GB', { minimumFractionDigits: 2, maximumFractionDigits: 2 }) : gbp(r);
 const slug = s => String(s).toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '');
 // ---------- PDFs and files out of the app (v54) ----------
@@ -3067,7 +3091,7 @@ function dueOf(p) {
     else if (!dd && p.status === 'let' && v?.s === 'done' && LET_CERTS.some(x => x[0] === c.key)) out.push({ to: 'checks/certs', over: false, due: '9998', what: certName(c), sub: 'Marked done with no issue date, so the app can\'t tell when it runs out' }); }
   if (epcLow(p)) out.push({ to: 'checks/certs', over: true, due: '9997', what: `EPC rated ${epcLow(p)}`, sub: cap1(EPC_LOW) });
   if (none) out.push({ to: 'checks/certs', over: true, due: '9999', what: none, sub: 'Let, with nothing recorded. Add the issue date, or mark it N/A' });
-  { const by = depRetBy(p.tenancy || {}); if (by) out.push({ to: 'let', over: by < today(), due: by, what: 'Return the deposit', sub: `Agreed ${dmy(p.tenancy.depEnd.on)}: return it by ${dmy(by)}` }); }
+  for (const { t, by, past } of depRets(p)) out.push({ to: 'let', over: by < today(), due: by, what: 'Return the deposit', sub: `${past ? `${t.tenants || 'Past tenant'}, tenancy ended: agreed` : 'Agreed'} ${dmy(t.depEnd.on)}: return it by ${dmy(by)}` });
   { const sn = p.inv?.sent; if (lockAt(p.inv) && sn?.date && !p.tenancy?.endedAt) { const by = addDays(sn.date, 7); if (by >= today()) out.push({ to: 'inventory', over: false, due: by, what: "Tenant's comments on the inventory", sub: `Sent ${dmy(sn.date)}: comments by ${dmy(by)}` }); } }
   if (prsDue(p)) { const by = comp.prs?.by; out.push({ to: 'checks/certs', over: !!by && by < today(), due: /^\d{4}-\d{2}-\d{2}$/.test(by || '') ? by : '9996', what: 'Landlord register', sub: inWales(p) ? 'Rent Smart Wales: no registration number recorded yet. Add it, or mark it done (check GOV.WALES)' : by ? `Not registered yet: register by ${dmy(by)}` : 'Not registered yet: add the number once registered, or the date to register by (check GOV.UK for your area)' }); }
   return out;
@@ -3103,7 +3127,7 @@ function calEvents(P, prefs) {
   add('rentrev', tn.rentReview, 'Rent review due', 30);
   add('inspnext', inspOf(tn)[0]?.next, 'Next property inspection: give the tenant written notice first', 7);
   if (!inWales(p)) add('rtrend', tn.rtrEnds, 'Right to rent: permission ends. Do a follow-up check before this date (check GOV.UK)', 28);
-  add('depret', depRetBy(tn), 'Return the deposit: 10 days from agreement (check the scheme rules)', 2);
+  for (const { t, by, past } of depRets(p)) add(past ? 'depret-' + t.id : 'depret', by, `Return the deposit${past ? ` to ${t.tenants || 'the past tenant'}` : ''}: 10 days from agreement (check the scheme rules)`, 2);
   add('tstart', tn.start, `Tenancy starts${tn.tenants ? ': ' + tn.tenants : ''}. Readings, alarms test, keys, inventory signed`, 1);
   const ct = p.contract; if (ct?.pcDate) add('retention', addMonths(ct.pcDate, num(ct.retentionMonths) || 3), 'Defects period ends: walk round with the builder, then release the retention', 7);
   return ev.sort((a, b) => a.date.localeCompare(b.date)).map(e => ({ ...e, title: `${e.title} · ${p.address}` }));
@@ -3337,7 +3361,9 @@ function recChange(P, was) {
 // A signed check-out keeps what it was signed for in inv.out.rec, until somebody taps Change the check-out: photos and readings, and from v52 the items, date, address
 // and landlord too. Reports print from that copy. What inv.out holds can still move (a phone that hadn't heard of the signature), and is listed as changed after signing
 const outSigned = P => !!P.p.inv?.out?.signs?.some(x => x?.id && !x.off);
-const outRec = (P, prefs) => ({ at: nowIso(), date: P.p.inv?.out?.date || '', items: structuredClone(P.p.inv?.out?.items || {}), keys: structuredClone(P.p.inv?.out?.keys || {}), ...(prefs ? { address: P.p.address || '', postcode: P.p.postcode || '', who: whoOf(prefs) } : {}), photos: tenPhotos(P, 'checkout').map(photoMeta), met: Object.fromEntries(P.utils.map(u => [u.type, ['Check-in', 'Check-out'].map(l => readKey(tenReadings(P, u).filter(x => x.label === l).pop()))]).filter(([, v]) => v.some(Boolean))) });
+// the quote or invoice photos behind the charges: held with the signed check-out like its own photos, so they can't be deleted afterwards (CTO v55 check F8)
+const quotePhotos = (P, items) => { const ids = new Set(Object.values(items || {}).filter(o => num(o?.charge) > 0 && o?.claim?.photoId).map(o => o.claim.photoId)); return P.photos.filter(p => ids.has(p.id)); };
+const outRec = (P, prefs) => ({ at: nowIso(), date: P.p.inv?.out?.date || '', items: structuredClone(P.p.inv?.out?.items || {}), keys: structuredClone(P.p.inv?.out?.keys || {}), ...(prefs ? { address: P.p.address || '', postcode: P.p.postcode || '', who: whoOf(prefs) } : {}), photos: [...tenPhotos(P, 'checkout'), ...quotePhotos(P, P.p.inv?.out?.items)].map(photoMeta), met: Object.fromEntries(P.utils.map(u => [u.type, ['Check-in', 'Check-out'].map(l => readKey(tenReadings(P, u).filter(x => x.label === l).pop()))]).filter(([, v]) => v.some(Boolean))) });
 // the check-out as it counts: what was signed for while a signature stands, else as it is now. One signed before v52 kept no items, so it goes by today's
 const outNow = P => { const o = P.p.inv?.out || {}, R = outSigned(P) && o.rec?.items ? o.rec : null; return { items: (R || o).items || {}, date: (R || o).date || '', keys: (R ? R.keys : o.keys) || {}, rec: R }; };
 // What a check-out shouldn't be signed without (v54): photos in every room, a check-out reading on each meter, and the keys returned. Said, never refused
@@ -3347,7 +3373,8 @@ function outGaps(P) {
   return [noPh.length && `${noPh.length} room${noPh.length === 1 ? ' has' : 's have'} no check-out photos (${andList(noPh.slice(0, 4))}${noPh.length > 4 ? ' and more' : ''})`,
     !have.length ? 'no check-out meter readings' : noRd.length && `no check-out meter reading for ${andList(noRd.map(x => x.toLowerCase()))}`,
     !(String(k.n ?? '').trim() || String(k.what ?? '').trim()) && 'keys returned not recorded',
-    (n => n.length && `${n.length} charge${n.length === 1 ? '' : 's'} with no reason given (${andList(n.slice(0, 4))}${n.length > 4 ? ' and more' : ''})`)(lockRooms(P).flatMap(r => r.items).filter(it => noWhy(outNow(P).items[it.id])).map(it => it.name))].filter(Boolean);
+    (n => n.length && `${n.length} charge${n.length === 1 ? '' : 's'} with no reason given (${andList(n.slice(0, 4))}${n.length > 4 ? ' and more' : ''})`)(lockRooms(P).flatMap(r => r.items).filter(it => noWhy(outNow(P).items[it.id])).map(it => it.name)),
+    (n => n.length && `${n.length} claim${n.length === 1 ? ' is' : 's are'} more than the worked figure for the item's age (${andList(n.slice(0, 4))}${n.length > 4 ? ' and more' : ''})`)(lockRooms(P).flatMap(r => r.items).filter(it => overApport(outNow(P).items[it.id])).map(it => it.name))].filter(Boolean);
 }
 const keysTxt = k => [String(k?.n ?? '').trim(), String(k?.what ?? '').trim()].filter(Boolean).join(': ');
 const outDed = P => Object.values(outNow(P).items).reduce((t, o) => t + num(o?.charge), 0);
@@ -3356,8 +3383,11 @@ const outDed = P => Object.values(outNow(P).items).reduce((t, o) => t + num(o?.c
 const CLAIM_CATS = ['Cleaning', 'Damage', 'Missing item', 'Redecoration', 'Garden', 'Keys and locks', 'Rubbish removal', 'Rent owed', 'Other'];
 const yrs = n => String(Math.round(n * 10) / 10);
 const apport = c => { const cost = num(c?.cost), life = num(c?.life), age = num(c?.age); return cost > 0 && life > 0 ? Math.round(cost * Math.max(0, life - age) / life * 100) / 100 : null; };
-const apportTxt = c => apport(c) == null ? '' : `${gbp(num(c.cost))} × ${yrs(Math.max(0, num(c.life) - num(c.age)))}/${yrs(num(c.life))} years left = ${gbp(apport(c))}`;
+const apportTxt = c => apport(c) == null ? '' : `${gbpp(num(c.cost))} × ${yrs(Math.max(0, num(c.life) - num(c.age)))}/${yrs(num(c.life))} years left = ${gbpp(apport(c))}`;
 const noWhy = o => num(o?.charge) > 0 && !String(o?.claim?.why || '').trim();
+// a claim typed over the figure its own workings give: the PDF would print both, which hands the tenant the argument (CTO v55 check F3)
+const overApport = o => { const a = apport(o?.claim); return a != null && num(o?.charge) > a + .005; };
+const overTxt = (amt, a) => `The claim (${gbpp(amt)}) is more than the worked figure for its age (${gbpp(a)}). The report prints both, so claim ${gbpp(a)}, or clear the cost new, age and life if they don't apply.`;
 const claimTxt = o => !num(o?.charge) && !o?.claim ? '' : `${esc(o?.claim?.cat || 'Not given')}: ${String(o?.claim?.why || '').trim() ? esc(o.claim.why) : '<i>no reason given</i>'}${apportTxt(o?.claim) ? ` (${apportTxt(o.claim)})` : ''}`;
 function claimSheet(P, it, roomId, o = {}) {
   return new Promise(res => {
@@ -3368,12 +3398,13 @@ function claimSheet(P, it, roomId, o = {}) {
       <p class="small muted">If it is being replaced, allow for its age: the tenant pays for the life it had left, not for a new one.</p>
       <div class="row3"><label>Cost new £<input name="cost" inputmode="decimal" value="${esc(c.cost ?? '')}"></label><label>Age (years)<input name="age" inputmode="decimal" value="${esc(c.age ?? '')}"></label><label>Expected life (years)<input name="life" inputmode="decimal" value="${esc(c.life ?? '')}" placeholder="e.g. 10"></label></div>
       <p class="hint" id="apport" role="status">${apportTxt(c)}</p>
-      <label>Claim £<input name="amt" inputmode="decimal" value="${esc(o.charge ?? '')}"></label>
+      <label>Claim £<input name="amt" inputmode="decimal" value="${esc(o.charge ?? '')}"></label><p class="hint warn" id="claimover" role="status"${overApport(o) ? '' : ' hidden'}>${overApport(o) ? overTxt(num(o.charge), apport(c)) : ''}</p>
       <div class="btnrow"><button type="button" class="btn small" id="claimph">${ic('camera', 's')} Photo of the quote or invoice</button><small id="claimphn">${c.photoId ? 'Photo added' : ''}</small></div>
       <button class="btn primary block">Save the claim</button></form>`);
     const f = m.querySelector('#claimf'); let photoId = c.photoId || '', out = null;
-    f.addEventListener('input', e => { if (!['cost', 'age', 'life'].includes(e.target.name)) return; const v = Object.fromEntries(new FormData(f)), a = apport(v);
-      m.querySelector('#apport').textContent = apportTxt(v); if (a != null) f.amt.value = a; });
+    const over = () => { const v = Object.fromEntries(new FormData(f)), a = apport(v), amt = decNum(v.amt) || 0, w = m.querySelector('#claimover'), bad = a != null && amt > a + .005; w.hidden = !bad; w.textContent = bad ? overTxt(amt, a) : ''; };
+    f.addEventListener('input', e => { if (e.target.name === 'amt') return over(); if (!['cost', 'age', 'life'].includes(e.target.name)) return; const v = Object.fromEntries(new FormData(f)), a = apport(v);
+      m.querySelector('#apport').textContent = apportTxt(v); if (a != null) f.amt.value = a; over(); });
     m.querySelector('#claimph').onclick = async () => { const files = await pickPhotos(); if (!files.length) return; const id = uid();
       if (await savePhotoFiles(files.slice(0, 1), { id, propertyId: P.p.id, roomId, itemId: it.id, stage: 'quote', prompt: 'Quote or invoice', caption: it.name })) { photoId = id; m.querySelector('#claimphn').textContent = 'Photo added'; } };
     f.onsubmit = e => { e.preventDefault(); const v = Object.fromEntries(new FormData(f)), n = k => decNum(v[k]) || '';
@@ -3381,7 +3412,7 @@ function claimSheet(P, it, roomId, o = {}) {
     m.addEventListener('close', () => res(out));
   });
 }
-const outTxt = o => [o?.c, o?.cl, o?.n].filter(Boolean).join(', ') + (num(o?.charge) ? `${o.c || o.cl || o.n ? ', ' : ''}charge ${gbp(num(o.charge))}` : '');
+const outTxt = o => [o?.c, o?.cl, o?.n].filter(Boolean).join(', ') + (num(o?.charge) ? `${o.c || o.cl || o.n ? ', ' : ''}charge ${gbpp(num(o.charge))}` : '');
 // what differs between two copies of a check-out, a and b, as [area, item, a, b]
 function outDiff(P, a, b) {
   const L = lockRooms(P), all = L.flatMap(r => r.items.map(it => [r.name, it.name, it.id])), known = new Set(all.map(x => x[2])), A = a.items || {}, B = b.items || {};
@@ -3488,8 +3519,8 @@ function signPad({ role, name = '', what, again, choice, read }) {
 // "Read it first" on the pad: the locked check-in, or the check-out as it would be signed, room by room
 function readFirst(P, isOut) {
   const O = outNow(P).items, L = lockOf(P);
-  return `<p class="small">Check-in locked ${dmyt(L?.at)}${isOut ? ` · proposed deductions ${gbp(outDed(P))}` : ''}</p>${lockRooms(P).map(r => `<h4>${esc(r.name)}</h4><div class="tablewrap"><table class="wt readfirst"><thead><tr><th>Item</th><th>Check-in</th>${isOut ? '<th>Check-out</th><th class="n">Charge</th>' : ''}</tr></thead><tbody>${r.items.map(it => { const o = O[it.id];
-    return `<tr><td>${esc(it.name)}</td><td>${esc([it.c, it.cl, it.n].filter(Boolean).join(', ') || 'not recorded')}</td>${isOut ? `<td>${esc(outDone(o) ? [o.c, o.cl, o.n].filter(Boolean).join(', ') : 'not checked')}${num(o?.charge) ? `<br><small>${claimTxt(o)}</small>` : ''}</td><td class="n">${num(o?.charge) ? gbp(num(o.charge)) : ''}</td>` : ''}</tr>`; }).join('')}</tbody></table></div>`).join('')}`;
+  return `<p class="small">Check-in locked ${dmyt(L?.at)}${isOut ? ` · proposed deductions ${gbpp(outDed(P))}` : ''}</p>${lockRooms(P).map(r => `<h4>${esc(r.name)}</h4><div class="tablewrap"><table class="wt readfirst"><thead><tr><th>Item</th><th>Check-in</th>${isOut ? '<th>Check-out</th><th class="n">Charge</th>' : ''}</tr></thead><tbody>${r.items.map(it => { const o = O[it.id];
+    return `<tr><td>${esc(it.name)}</td><td>${esc([it.c, it.cl, it.n].filter(Boolean).join(', ') || 'not recorded')}</td>${isOut ? `<td>${esc(outDone(o) ? [o.c, o.cl, o.n].filter(Boolean).join(', ') : 'not checked')}${num(o?.charge) ? `<br><small>${claimTxt(o)}</small>` : ''}</td><td class="n">${num(o?.charge) ? gbpp(num(o.charge)) : ''}</td>` : ''}</tr>`; }).join('')}</tbody></table></div>`).join('')}`;
 }
 const pastNote = P => !P.past ? '' : `<p class="small" id="pastnote"><b>Past tenancy, ended ${dmy(P.past.endedAt)}.</b> ${P.past.snap ? 'Printed from the record kept when it was ended.' : 'It was ended before version 44 of the app, so its photographs, meter readings and certificate dates were not kept with it. The items are as recorded.'}</p>`;
 const invBack = P => `<a class="btn small" href="#/p/${P.p.id}/${P.past ? 'let' : /\/inventory$/.test(cameFrom) ? 'inventory' : 'report'}">${ic('chevron-left', 's')} Back</a>`;
@@ -3587,14 +3618,14 @@ async function renderRepair(P, prefs, id) {
 function claimPage(P, now) {
   const rows = lockRooms(P).flatMap(r => r.items.filter(it => num(now.items[it.id]?.charge) > 0).map(it => [r, it, now.items[it.id]])), tot = rows.reduce((t, [, , o]) => t + num(o.charge), 0), dep = num(P.p.tenancy?.deposit);
   if (!rows.length) return '';
-  return `<section class="pb" id="claimsum"><h2>Deposit claim summary</h2><table class="wt"><thead><tr><th>Area</th><th>Item</th><th>For</th><th>Why, and how it was worked out</th><th class="n">Claim</th></tr></thead><tbody>${rows.map(([r, it, o]) => `<tr data-claimrow="${it.id}"><td>${esc(r.name)}</td><td>${esc(it.name)}</td><td>${esc(o.claim?.cat || '')}</td><td>${String(o.claim?.why || '').trim() ? esc(o.claim.why) : '<i>No reason given</i>'}${apportTxt(o.claim) ? `<br><small class="apport">${apportTxt(o.claim)}</small>` : ''}${o.claim?.photoId ? '<br><small>Quote or invoice photo kept</small>' : ''}</td><td class="n">${gbp(num(o.charge))}</td></tr>`).join('')}
-    <tr class="tot"><td colspan="4"><b>Total proposed</b></td><td class="n"><b>${gbp(tot)}</b></td></tr>${dep ? `<tr><td colspan="4">Deposit held</td><td class="n">${gbp(dep)}</td></tr><tr><td colspan="4">${tot > dep ? '<b>More than the deposit</b>: the scheme can pay out no more than the deposit' : 'To go back to the tenant if this is agreed'}</td><td class="n">${gbp(Math.max(0, dep - tot))}</td></tr>` : ''}</tbody></table>
+  return `<section class="pb" id="claimsum"><h2>Deposit claim summary</h2><table class="wt"><thead><tr><th>Area</th><th>Item</th><th>For</th><th>Why, and how it was worked out</th><th class="n">Claim</th></tr></thead><tbody>${rows.map(([r, it, o]) => `<tr data-claimrow="${it.id}"><td>${esc(r.name)}</td><td>${esc(it.name)}</td><td>${esc(o.claim?.cat || '')}</td><td>${String(o.claim?.why || '').trim() ? esc(o.claim.why) : '<i>No reason given</i>'}${apportTxt(o.claim) ? `<br><small class="apport">${apportTxt(o.claim)}</small>` : ''}${o.claim?.photoId ? (x => x?.blob ? `<figure class="claimph"><img ${hi(x)} alt="Quote or invoice for ${esc(it.name)}"><figcaption>Quote or invoice${x.created ? ' · ' + dmy(photoDay(x)) : ''}</figcaption></figure>` : '<br><small>Quote or invoice photo: not on this phone</small>')(P.photos.find(p => p.id === o.claim.photoId)) : ''}</td><td class="n">${gbpp(num(o.charge))}</td></tr>`).join('')}
+    <tr class="tot"><td colspan="4"><b>Total proposed</b></td><td class="n"><b>${gbpp(tot)}</b></td></tr>${dep ? `<tr><td colspan="4">Deposit held</td><td class="n">${gbpp(dep)}</td></tr><tr><td colspan="4">${tot > dep ? '<b>More than the deposit</b>: the scheme can pay out no more than the deposit' : 'To go back to the tenant if this is agreed'}</td><td class="n">${gbpp(Math.max(0, dep - tot))}</td></tr>` : ''}</tbody></table>
     <p class="small">Where an item is replaced, the claim allows for its age: the cost new, times the years of life it had left over its expected life. A proposal for agreement with the tenant, or for the deposit scheme if not agreed.</p></section>`;
 }
 async function renderCheckout(P, prefs) {
   const inv = P.p.inv || { rooms: {} }, out = inv.out || { items: {} }, tn = P.p.tenancy || {};
   const meters = UTILITY_TYPES.filter(t => t.meter);
-  const rd = (u, l) => tenReadings(P, u).filter(x => x.label === l).pop(), L = lockOf(P), at = lockAt(inv), inDate = nowDate(inv, L), rec = signsOf(out).length ? out.rec : null, live = new Map(P.photos.map(p => [p.id, p])), outPh = rec ? rec.photos.map(m => ({ ...live.get(m.id), ...m })) : tenPhotos(P, 'checkout'), hadPh = new Set(outPh.map(p => p.id)), latePh = tenPhotos(P, 'checkout').filter(p => !hadPh.has(p.id)), fixes = corrOf(inv).length, now = outNow(P), later = outLater(P), S = sealed(P, prefs, now.rec), again = sealNote(P, prefs, now.rec, 'signed'), alts = rec ? (out.recAlt || []).filter(x => x?.at) : []; prefs = S.prefs;
+  const rd = (u, l) => tenReadings(P, u).filter(x => x.label === l).pop(), L = lockOf(P), at = lockAt(inv), inDate = nowDate(inv, L), rec = signsOf(out).length ? out.rec : null, live = new Map(P.photos.map(p => [p.id, p])), outPh = rec ? rec.photos.filter(m => m.stage !== 'quote').map(m => ({ ...live.get(m.id), ...m })) : tenPhotos(P, 'checkout'), hadPh = new Set(outPh.map(p => p.id)), latePh = tenPhotos(P, 'checkout').filter(p => !hadPh.has(p.id)), fixes = corrOf(inv).length, now = outNow(P), later = outLater(P), S = sealed(P, prefs, now.rec), again = sealNote(P, prefs, now.rec, 'signed'), alts = rec ? (out.recAlt || []).filter(x => x?.at) : []; prefs = S.prefs;
   const met = (t, u, i) => { const [r, d] = (rec ? rec.met?.[t.key]?.[i] || '' : readKey(rd(u, ['Check-in', 'Check-out'][i]))).split('\n'); return r ? `${esc(r)} <small>${dmy(d)}</small>` : ''; };
   const mchg = t => recCorr(inv, 'm.' + t.key).map(x => `<br><small>changed ${dmy(x.at)}${rec && x.at > rec.at ? ` to ${esc(recVal(P, x.k, x.to) || 'blank')}, after this was signed` : `, was ${esc(recVal(P, x.k, x.from) || 'blank')}`}</small>`).join('');
   const outDate = now.date ? dmy(now.date) : P.past ? 'date not recorded' : dmy(today()), dfix = corrOf(inv).filter(x => x.f === 'date').pop();
@@ -3608,20 +3639,20 @@ async function renderCheckout(P, prefs) {
   const rooms = lockRooms(P).map(r => {
     const items = r.items, pairs = items.filter(it => outChanged(it, now.items[it.id]) || num(now.items[it.id]?.charge)).map(pairOf).join(''), ph = outPh.filter(p => p.roomId === r.id && !paired.has(p.id));
     const rows = items.map(it => { const o = now.items[it.id], worse = outChanged(it, o); total += num(o?.charge);
-      return `<tr class="${worse ? 'worse' : ''}"><td>${esc(it.name)}</td><td>${esc([it.c, it.cl].filter(Boolean).join(', '))}${it.n ? `<br><small>${esc(it.n)}</small>` : ''}${it.fixed ? `<br><small>corrected ${dmy(it.fixed)}</small>` : ''}</td><td>${outDone(o) ? esc([o.c, o.cl].filter(Boolean).join(', ')) : 'Not checked'}${o?.n ? `<br><small>${esc(o.n)}</small>` : ''}</td><td class="n">${num(o?.charge) ? gbp(num(o.charge)) : ''}</td></tr>`; }).join('');
+      return `<tr class="${worse ? 'worse' : ''}"><td>${esc(it.name)}</td><td>${esc([it.c, it.cl].filter(Boolean).join(', '))}${it.n ? `<br><small>${esc(it.n)}</small>` : ''}${it.fixed ? `<br><small>corrected ${dmy(it.fixed)}</small>` : ''}</td><td>${outDone(o) ? esc([o.c, o.cl].filter(Boolean).join(', ')) : 'Not checked'}${o?.n ? `<br><small>${esc(o.n)}</small>` : ''}</td><td class="n">${num(o?.charge) ? gbpp(num(o.charge)) : ''}</td></tr>`; }).join('');
     return `<section class="pb inv-room"><h2>${esc(r.name)}</h2>${pairs}${items.length ? `<table class="wt inv"><thead><tr><th>Item</th><th>At check-in ${dmy(inDate)}</th><th>At check-out</th><th class="n">Charge</th></tr></thead><tbody>${rows}</tbody></table>` : '<p class="small">No check-in record for this area.</p>'}
     ${ph.length ? `<div class="pgrid">${withoutMarkedOriginals(ph).slice(0, 12).map(photoFig).join('')}</div>` : ''}</section>`;
   }).join('');
   const body = `
   ${pastNote(P)}
   <div class="pstats"><div><b>${dmy(inDate)}</b>check-in${dfix ? `<br><small>date corrected ${dmy(dfix.at)}${L.date ? `, was ${dmy(L.date)}` : ''}</small>` : ''}${at ? `<br><small>locked ${dmy(at)}</small>` : ''}</div><div><b>${outDate}</b>check-out</div><div><b>${gbp(total)}</b>proposed deductions</div></div>
-  <h2>Tenancy</h2><table class="wt inv" id="outten"><tbody><tr><td>Tenant(s)</td><td>${esc(tn.tenants || '')}${chg('tenants')}</td></tr><tr><td>Tenancy start</td><td>${dmy(tn.start)}${chg('start')}</td></tr><tr><td>Deposit</td><td>${tn.deposit ? gbp(num(tn.deposit)) : ''}${tn.scheme ? ' · ' + esc(tn.scheme) : ''}${tn.depRef ? ' · ref ' + esc(tn.depRef) : ''}${chg('deposit')}</td></tr>${tn.keysN || tn.keysWhat ? `<tr><td>Keys handed over at check-in</td><td>${esc([tn.keysN, tn.keysWhat].filter(Boolean).join(': '))}${chg('keysN')}${chg('keysWhat')}</td></tr>` : ''}${keysTxt(now.keys) ? `<tr id="keysback"><td>Keys returned</td><td>${esc(keysTxt(now.keys))}</td></tr>` : `<tr id="keysback"><td>Keys returned</td><td class="blank"></td></tr>`}${tn.fwdAddress || tn.fwdPhone || tn.fwdEmail ? `<tr id="outfwd"><td>Forwarding address</td><td>${esc([tn.fwdAddress, tn.fwdPhone, tn.fwdEmail].filter(Boolean).join(' · '))}</td></tr>` : ''}${typedNum(tn.depReturned) ? `<tr><td>Deposit returned</td><td>${rateTxt(num(tn.depReturned))}${tn.depReturnedOn ? ` on ${dmy(tn.depReturnedOn)}` : ''}</td></tr>` : ''}${typedNum(tn.depKept) ? `<tr><td>Kept from the deposit</td><td>${rateTxt(num(tn.depKept))}</td></tr>` : ''}</tbody></table>
+  <h2>Tenancy</h2><table class="wt inv" id="outten"><tbody><tr><td>Tenant(s)</td><td>${esc(tn.tenants || '')}${chg('tenants')}</td></tr><tr><td>Tenancy start</td><td>${dmy(tn.start)}${chg('start')}</td></tr><tr><td>Deposit</td><td>${tn.deposit ? gbpp(num(tn.deposit)) : ''}${tn.scheme ? ' · ' + esc(tn.scheme) : ''}${tn.depRef ? ' · ref ' + esc(tn.depRef) : ''}${chg('deposit')}</td></tr>${tn.keysN || tn.keysWhat ? `<tr><td>Keys handed over at check-in</td><td>${esc([tn.keysN, tn.keysWhat].filter(Boolean).join(': '))}${chg('keysN')}${chg('keysWhat')}</td></tr>` : ''}${keysTxt(now.keys) ? `<tr id="keysback"><td>Keys returned</td><td>${esc(keysTxt(now.keys))}</td></tr>` : `<tr id="keysback"><td>Keys returned</td><td class="blank"></td></tr>`}${tn.fwdAddress || tn.fwdPhone || tn.fwdEmail ? `<tr id="outfwd"><td>Forwarding address</td><td>${esc([tn.fwdAddress, tn.fwdPhone, tn.fwdEmail].filter(Boolean).join(' · '))}</td></tr>` : ''}${typedNum(tn.depReturned) ? `<tr><td>Deposit returned</td><td>${rateTxt(num(tn.depReturned))}${tn.depReturnedOn ? ` on ${dmy(tn.depReturnedOn)}` : ''}</td></tr>` : ''}${typedNum(tn.depKept) ? `<tr><td>Kept from the deposit</td><td>${rateTxt(num(tn.depKept))}</td></tr>` : ''}</tbody></table>
   <p class="small">This report compares the property at check-out with the check-in inventory${at ? `, locked on ${dmy(at)}` : ''}${fixes ? ' and corrected since where marked (the inventory lists each correction)' : ''}. Rows highlighted are worse than at check-in beyond fair wear and tear. Charges are proposals for agreement with the tenant, or for the deposit scheme's dispute service if not agreed.</p>
   <h2>Meter readings</h2><table class="wt"><thead><tr><th>Meter</th><th>Check-in</th><th>Check-out</th></tr></thead><tbody>
   ${meters.map(t => { const u = P.utils.find(x => x.type === t.key) || {}, b = met(t, u, 1); return `<tr data-met="${t.key}"><td>${t.label}</td><td>${met(t, u, 0)}${mchg(t)}</td><td class="${b ? '' : 'blank'}">${b}</td></tr>`; }).join('')}</tbody></table>
   ${rooms}
-  <section class="pb"><h2>Proposed deductions: ${gbp(total)}</h2>
-  ${outBlank(P) ? `<p class="small" id="outblank"><b>${outBlank(P)}.</b></p>` : ''}${signTable(signsOf(out), 1)}${signsOf(out).map(x => `<p class="small">${esc(x.name)} signed when the proposed deductions were ${gbp(num(x.ded))}${SIGN_SAY[x.say] ? `, and chose: <b class="signsay">“${SIGN_SAY[x.say]}”</b>` : ''}${alts.some(a => a.at === x.rec) ? ', on a second phone that held a different copy: see below' : ''}.${Array.isArray(x.gaps) && x.gaps.length ? ` <b class="signgaps">Signed with: ${esc(x.gaps.join('; '))}.</b>` : ''}</p>`).join('')}${oldSigns(out)}</section>
+  <section class="pb"><h2>Proposed deductions: ${gbpp(total)}</h2>
+  ${outBlank(P) ? `<p class="small" id="outblank"><b>${outBlank(P)}.</b></p>` : ''}${signTable(signsOf(out), 1)}${signsOf(out).map(x => `<p class="small">${esc(x.name)} signed when the proposed deductions were ${gbpp(num(x.ded))}${SIGN_SAY[x.say] ? `, and chose: <b class="signsay">“${SIGN_SAY[x.say]}”</b>` : ''}${alts.some(a => a.at === x.rec) ? ', on a second phone that held a different copy: see below' : ''}.${Array.isArray(x.gaps) && x.gaps.length ? ` <b class="signgaps">Signed with: ${esc(x.gaps.join('; '))}.</b>` : ''}</p>`).join('')}${oldSigns(out)}</section>
   ${claimPage(P, now)}
   ${later.length || again || alts.length ? `<section class="pb" id="outadd"><h2>Changed after signing</h2><p class="small">The report above is as it was signed. What follows is not part of what was signed.</p>${later.length ? diffTable(later, 'When signed', 'Entered on the app now', 'outlater') : ''}${again}${alts.map(x => { const d = outDiff(P, rec, x); return `<p class="small" data-alt="${esc(x.at)}">A copy signed on another phone on ${dmyt(x.at)}, before the two had synced, ${d.length ? 'differs here:' : 'holds the same entries.'}</p>${d.length ? diffTable(d, 'This report', 'The other copy') : ''}`; }).join('')}</section>` : ''}
   ${rec && latePh.length ? `<section class="pb" id="outlate"><h2>Photographs added after signing</h2><p class="small">These were not in the check-out when it was signed.</p><div class="pgrid">${withoutMarkedOriginals(latePh).map(photoFig).join('')}</div></section>` : ''}`;
@@ -3736,7 +3767,8 @@ async function renderSettings() {
       // A file this big can be read back a line at a time (restore streams it), however many photos it holds
       const parts = [], put = t => parts.push(new Blob([t + '\n']));
       const photos = (await db.all('photos')).filter(mine), voice = (await db.all('voice').catch(() => [])).filter(mine), scans = withScans ? (await db.all('scans').catch(() => [])).filter(mine) : [];
-      const rows = {}; for (const s of BK_STORES) rows[s] = (await db.all(s)).filter(x => s === 'settings' ? !only && ['rates', 'prefs'].includes(x.id) : s === 'properties' ? !only || x.id === only : mine(x));
+      // the price list and Settings (rates, prefs) go in every file, a one-property file too, so a set of them is a whole backup (CTO v55 check F2)
+      const rows = {}; for (const s of BK_STORES) rows[s] = (await db.all(s)).filter(x => s === 'settings' ? ['rates', 'prefs'].includes(x.id) : s === 'properties' ? !only || x.id === only : mine(x));
       const counts = { ...Object.fromEntries(BK_STORES.map(s => [s, rows[s].length])), photos: photos.length, voice: voice.length, scans: scans.length };
       put(JSON.stringify({ app: 'point-survey', version: 2, exported: new Date().toISOString(), release: RELEASE, ...(only ? { property: only } : {}), counts }));
       for (const s of BK_STORES) for (const r of rows[s]) put(JSON.stringify({ s, r }));
@@ -3759,7 +3791,7 @@ async function renderSettings() {
         // a file for every property, made one at a time, counts as a backup of the whole phone once the set is complete (v55)
         const was = await db.get('settings', 'lastBackup'); await db.put('settings', only ? { ...was, id: 'lastBackup', props: { ...was?.props, [only]: at } } : { id: 'lastBackup', at });
         const bk = await backupDue(); if (!bk.due) { document.getElementById('bkdue')?.remove(); document.querySelector('h3 .dot')?.remove(); } const l = document.getElementById('bklast'); if (l) l.innerHTML = lastBackupTxt(bk.last);
-        if (okb) { okb.innerHTML = `<div class="callout i">${ic('circle-check')}<span><b>Backed up.</b> ${esc(what)}, saved where you chose. ${only ? ((await backupDue()).set ? 'Every property now has a file of its own, so together they count as a backup of the whole phone.' : "Only that property is in the file: once every property has its own file, together they count as a backup of the whole phone.") : 'Anything you add from now on needs another backup.'}</span></div>`; okb.scrollIntoView({ block: 'nearest' }); }
+        if (okb) { okb.innerHTML = `<div class="callout i">${ic('circle-check')}<span><b>Backed up.</b> ${esc(what)}, saved where you chose. ${only ? ((await backupDue()).set ? 'Every property now has a file of its own, so together they count as a backup of the whole phone.' : "Only that property and your Settings are in the file: once every property has its own file, together they count as a backup of the whole phone.") : 'Anything you add from now on needs another backup.'}</span></div>`; okb.scrollIntoView({ block: 'nearest' }); }
         toast('Backed up'); }; // counts only once it has left the app
     } catch (err) {
       btn.textContent = 'Back up now'; btn.disabled = false;
@@ -3797,12 +3829,17 @@ async function renderSettings() {
           if (cur && s === 'properties') { const y = keepSealed(cur, x); if (y !== x) { kept.add(cur.address || 'a property'); x = y; } }
           if (cur?.blob && s === 'photos') { const p = await db.get('properties', cur.propertyId); if (p && heldPhoto(p, cur.id)) { kept.add(p.address || 'a property'); return; } }
           if (await db.put(s, files ? files(x) : x, how)) n++; else skipped++; };
+        // Settings (the price list, company details, deal targets): from a whole-phone backup as any other record. From a one-property file only when
+        // this phone has none of its own, and never over them, whichever way it is restored (F2)
+        const setting = async x => { if (!['rates', 'prefs'].includes(x?.id)) return; if (!data.property) return add('settings', x);
+          const cur = await db.get('settings', x.id); if (cur && Object.keys(cur.values || {}).length) return;
+          if (await db.put('settings', x, how)) n++; else skipped++; };
         // one damaged photo or voice note is counted and passed over. A phone out of space stops the lot, as the next would fail too
         const file = async (s, x, f) => { try { await add(s, x, f); } catch (e) { if (e?.psSave) throw e; skipped++; } };
         let short = '';
-        if (v2) short = await restoreLines(f, data, { add, file, skip: () => { skipped++; }, progress: t => { document.getElementById('imp').textContent = t; } }).finally(() => { const b = document.getElementById('imp'); if (b) b.textContent = 'Restore'; });
+        if (v2) short = await restoreLines(f, data, { add, file, setting, skip: () => { skipped++; }, progress: t => { document.getElementById('imp').textContent = t; } }).finally(() => { const b = document.getElementById('imp'); if (b) b.textContent = 'Restore'; });
         else {
-        for (const s of BK_STORES) for (const x of data[s] || []) if (s === 'settings' && data.property) continue; else if (s !== 'settings' || ['rates', 'prefs'].includes(x?.id)) await add(s, x);
+        for (const s of BK_STORES) for (const x of data[s] || []) if (s === 'settings') await setting(x); else await add(s, x);
         for (const p of data.photos || []) if (p?.blob) await file('photos', p, ({ uploaded, ...rest }) => ({ ...rest, blob: unb64(p.blob), thumb: p.thumb ? unb64(p.thumb) : null }));
         for (const v of data.voice || []) if (v?.blob) await file('voice', v, ({ uploaded, ...rest }) => ({ ...rest, blob: unb64(v.blob) }));
         }
@@ -3835,7 +3872,7 @@ async function bkBlob(b, key, put) {
 const b64bytes = d => { const bin = atob(d); const u = new Uint8Array(bin.length); for (let i = 0; i < bin.length; i++) u[i] = bin.charCodeAt(i); return u; };
 // Restore a version 2 backup, streaming it a line at a time. Each whole record is restored; a damaged line is skipped and counted; a file that stops
 // short restores what it holds and says what it didn't. Returns that message, or ''
-async function restoreLines(f, head, { add, file, skip, progress }) {
+async function restoreLines(f, head, { add, file, setting, skip, progress }) {
   const STORE_NAMES = { properties: 'properties', rooms: 'rooms', utilities: 'meters and services', works: 'works items', snags: 'snags', receipts: 'receipts and payments', photos: 'photos', voice: 'voice notes', scans: '3D scans' };
   const pieces = new Map(), got = {}; let ended = false, first = true, lines = 0;
   const blobOf = v => { if (typeof v === 'string') return /^data:/.test(v) ? unb64(v) : null; if (v && typeof v === 'object' && typeof v.$c === 'string') { const p = pieces.get(v.$c); pieces.delete(v.$c); return p && new Blob(p, { type: String(v.type || '') }).size === +v.size ? new Blob(p, { type: String(v.type || '') }) : null; } return null; };
@@ -3847,7 +3884,7 @@ async function restoreLines(f, head, { add, file, skip, progress }) {
     if (typeof o?.c === 'string' && typeof o.d === 'string') { try { const l = pieces.get(o.c) || []; l.push(new Blob([b64bytes(o.d)])); pieces.set(o.c, l); } catch { skip(); } return; }
     const s = o?.s, r = o?.r; if (!STORE_NAMES[s] && s !== 'settings' || !r || typeof r !== 'object') { skip(); return; }
     got[s] = (got[s] || 0) + 1;
-    if (s === 'settings') { if (head.property || !['rates', 'prefs'].includes(r.id)) return; return add(s, r); }
+    if (s === 'settings') return setting(r);
     if (s === 'photos' || s === 'voice' || s === 'scans') {
       if (r.blob == null) return; // a photo that hadn't downloaded to that phone: nothing to bring back
       const blob = blobOf(r.blob); if (!blob) { skip(); return; }
@@ -4361,7 +4398,7 @@ async function tabInventory(P, el) {
       <div class="row2" id="invsent"><label>Sent to the tenant on<input type="date" data-sent="date" value="${esc(inv.sent?.date || '')}"></label><label>How<select data-sent="how"><option value="">—</option>${DOC_HOW.map(([k, l]) => `<option value="${k}" ${inv.sent?.how === k ? 'selected' : ''}>${l}</option>`).join('')}</select></label></div>
       ${inv.sent?.date ? `<p class="hint">Comments asked for by ${dmy(addDays(inv.sent.date, 7))}. The tenant's comments go in each room below, dated, as an addendum.</p>` : ''}`
       : `<p class="hint">Record each item's condition and cleanliness on the day, with After photos. Take the meter readings too, on Utilities. Then lock it: the items, photos, readings and tenancy details are kept as they are, the PDF shows the lock date, and check-out compares against it. Once it is locked, the tenant and you can sign on this phone.</p><button type="button" class="btn primary block" id="invlock" ${inv.date ? '' : 'disabled'}>${ic('check')} Lock the check-in record${inv.date ? '' : ' (set the date first)'}</button>`}`
-    : `<div class="row2"><label>Check-out date<input type="date" data-oh="date" value="${esc(seen.date)}" ${oro ? 'disabled' : ''}></label><label>Proposed deductions<input value="${gbp(charges)}" disabled></label></div>
+    : `<div class="row2"><label>Check-out date<input type="date" data-oh="date" value="${esc(seen.date)}" ${oro ? 'disabled' : ''}></label><label>Proposed deductions<input value="${gbpp(charges)}" disabled></label></div>
     <div class="row2"><label>Keys returned<input data-ok="n" inputmode="numeric" value="${esc(seen.keys.n ?? '')}" placeholder="e.g. 4" ${oro ? 'disabled' : ''}></label><label>Which keys<input data-ok="what" value="${esc(seen.keys.what ?? '')}" placeholder="e.g. 2 front, 1 back, 1 window" ${oro ? 'disabled' : ''}></label></div>
     <p class="hint">Note what's worse than at check-in, allowing for fair wear and tear, then tap Same as check-in for the rest of the room. Put a figure against anything you'll claim from the deposit.</p>`}</div>
   ${stray.length ? `<div class="callout a" id="invstray"><b>${stray.length} item${stray.length === 1 ? ' was' : 's were'} changed on another phone after the lock:</b> ${esc(stray.map(x => x.name + (invRecorded(x) ? ` (${[x.c, x.cl, x.n].filter(Boolean).join(', ')})` : '')).join('; '))}. ${stray.length === 1 ? "It isn't" : "They aren't"} in the locked record. If ${stray.length === 1 ? "it's" : "they're"} right, add ${stray.length === 1 ? 'it' : 'them'} as corrections.</div>` : ''}
@@ -4464,7 +4501,7 @@ async function tabInventory(P, el) {
     const outG = old || mode !== 'out' ? [] : outGaps(P), gaps = old ? '' : mode === 'out' ? [outBlank(P), ...outG].filter(Boolean).join('; ') : inBlank(L); if (gaps && !confirm(`${cap1(gaps)}. ${mode === 'out' ? 'These are' : 'The count is'} printed beside the signature.\n\nSign anyway?`)) return;
     const isOut = mode === 'out', tn = P.p.tenancy?.tenants || '', prefs = await getPrefs(), one = !/[,&/]|\band\b/i.test(tn) && !signsOf(isOut ? out : L).some(x => x.role === 'tenant');
     const s = await signPad({ role, again: !!old, name: old ? old.name : role === 'tenant' ? one ? tn : '' : prefs.preparer || '', choice: isOut && role === 'tenant' && !old, read: () => readFirst(P, isOut),
-      what: isOut ? `I have seen this check-out report, with proposed deductions of <b>${gbp(charges)}</b>.` : `I agree that the check-in inventory, as locked on <b>${dmyt(L.at)}</b>, is a fair record of the property and its contents at the start of the tenancy.` });
+      what: isOut ? `I have seen this check-out report, with proposed deductions of <b>${gbpp(charges)}</b>.` : `I agree that the check-in inventory, as locked on <b>${dmyt(L.at)}</b>, is a fair record of the property and its contents at the start of the tenancy.` });
     if (!s) return; const F = await loadProp(P.p.id), i = F?.p.inv; if (!F) return;
     if (lockAt(i) !== L.at) return void modal('<h3>Not saved</h3><p>This inventory was changed on another phone while you were signing. Look at it again, then sign.</p>');
     if (isOut && !alike(outNow(F).items, outNow(P).items)) { render(); return void modal('<h3>Not saved</h3><p>The check-out was changed on another phone while you were signing. Look at it again, then sign.</p>'); }
@@ -4501,11 +4538,13 @@ const CERT_FOR = { gsc: ['gsc', 'gas safety certificate'], eicr: ['eicr', 'EICR'
 const SCHEMES = ['DPS', 'TDS', 'mydeposits'];
 const RTR_HOW = ['Online check (share code)', 'Manual check of original documents', 'Identity service provider (digital check)'];
 // v55: the deposit at the end. t.depEnd = { s: '' proposed | agreed | disputed, on, ref }. Agreed: back to the tenant within 10 days (check the scheme's rules on GOV.UK)
+// the current tenancy's, and any ended with the deposit agreed but not yet recorded as returned: the reminder outlives End tenancy (CTO v55 check F7)
+const depRets = p => [{ t: p.tenancy || {}, past: false }, ...(Array.isArray(p.pastTen) ? p.pastTen : []).filter(x => x?.id).map(t => ({ t, past: true }))].map(x => ({ ...x, by: depRetBy(x.t) })).filter(x => x.by);
 const depEndOf = t => t?.depEnd || {}, depRetBy = t => { const d = depEndOf(t); return d.s === 'agreed' && /^\d{4}-\d{2}-\d{2}$/.test(d.on || '') && !t.depReturnedOn ? addDays(d.on, 10) : ''; };
-const depOver = P => { const d = num(P.p.tenancy?.deposit), x = outDed(P); return d > 0 && x > d ? `The proposed deductions (${gbp(x)}) are more than the deposit (${gbp(d)}). The scheme can only pay out what it holds: anything over that would have to be asked of the tenant separately.` : ''; };
+const depOver = P => { const d = num(P.p.tenancy?.deposit), x = outDed(P); return d > 0 && x > d ? `The proposed deductions (${gbpp(x)}) are more than the deposit (${gbpp(d)}). The scheme can only pay out what it holds: anything over that would have to be asked of the tenant separately.` : ''; };
 function depEndHtml(P) {
   const t = P.p.tenancy || {}, d = depEndOf(t), ded = outDed(P), by = depRetBy(t);
-  return `<h3>Deposit at the end</h3><div class="card form" id="depend"><p>Proposed deductions <b>${gbp(ded)}</b>${num(t.deposit) ? ` from a <b>${gbp(num(t.deposit))}</b> deposit` : ''}.</p>${depOver(P) ? `<p class="hint warn" id="depover">${depOver(P)}</p>` : ''}
+  return `<h3>Deposit at the end</h3><div class="card form" id="depend"><p>Proposed deductions <b>${gbpp(ded)}</b>${num(t.deposit) ? ` from a <b>${gbpp(num(t.deposit))}</b> deposit` : ''}.</p>${depOver(P) ? `<p class="hint warn" id="depover">${depOver(P)}</p>` : ''}
     <div class="row2"><label>Where it stands<select data-de="s"><option value="">Proposed to the tenant</option><option value="agreed" ${d.s === 'agreed' ? 'selected' : ''}>Agreed</option><option value="disputed" ${d.s === 'disputed' ? 'selected' : ''}>Disputed</option></select></label>${d.s ? `<label>${d.s === 'agreed' ? 'Agreed on' : 'Disputed on'}<input type="date" data-de="on" value="${esc(d.on || '')}"></label>` : ''}</div>
     ${d.s === 'disputed' ? `<label>Scheme case reference<input data-de="ref" value="${esc(d.ref || '')}"></label><p class="hint">The scheme's dispute service decides. Send it the check-in, the check-out report and the claim summary.</p>` : ''}
     ${by ? `<p class="hint" id="retby">Return the deposit by <b>${dmy(by)}</b>: 10 days from agreement. It is on Home and in the calendar file. Check the scheme's rules on GOV.UK.</p>` : ''}</div>`;
@@ -4554,7 +4593,7 @@ function depSet(t, x) {
 function endDoubts(P) {
   const t = P.p.tenancy || {}, inv = P.p.inv, out = inv?.out || {}, ded = outDed(P), kept = num(t.depKept);
   return [lockAt(inv) && !signsOf(out).length && (hasOut({ inv }) ? "The check-out isn't signed." : 'No check-out has been recorded.'),
-    ded > 0 && (!typedNum(t.depKept) ? `${gbp(ded)} of proposed deductions is still open: no amount kept is recorded.` : Math.abs(kept - ded) >= .5 && `The proposed deductions are ${gbp(ded)}, but ${gbp(kept)} is down as kept.`),
+    ded > 0 && (!typedNum(t.depKept) ? `${gbpp(ded)} of proposed deductions is still open: no amount kept is recorded.` : Math.abs(kept - ded) >= .5 && `The proposed deductions are ${gbpp(ded)}, but ${gbpp(kept)} is down as kept.`),
     num(t.deposit) > 0 && !typedNum(t.depReturned) && Math.abs(kept - num(t.deposit)) >= .005 && `Nothing is recorded as returned from the ${rateTxt(num(t.deposit))} deposit.`, depOdd(t)].filter(Boolean);
 }
 const pastTen = P => (P.p.pastTen || []).filter(x => x && x.id);
@@ -5381,14 +5420,17 @@ function appraise(d, price, works) {
   const bridgeLoan = simple ? 0 : price * v('bridgeLtv') / 100 + worksLoan, intMonths = Math.max(v('months'), v('bridgeMin'));
   const bridgeInterest = bridgeLoan * v('bridgeRate') / 100 * intMonths;
   const bridgeFee = bridgeLoan * v('bridgeFee') / 100, exitFee = simple ? 0 : bridgeLoan * Math.max(0, v('bridgeExit')) / 100;
-  // v55: a mortgage or cash buy with works over 10% of the price sits empty while they are done: the bills, and on a mortgage its interest, for those months
-  const big = simple && price > 0 && works > price * .1, refiCosts = simple ? 0 : v('refiCosts');
+  // v55: a mortgage or cash buy with big works sits empty while they are done: the bills, and on a mortgage its interest, for those months.
+  // v56 (CTO v55 check F10): not a step at 10% of the price, where £200 more works added about £4,200, but in proportion: none at 5% of the price or less,
+  // all the months at 15% or more, and a share of them between (works of 10% count half). holdShare is that share, holdMonths the months counted
+  const holdShare = simple && price > 0 ? Math.min(1, Math.max(0, (works / price - .05) / .1)) : simple ? 0 : 1, holdMonths = v('months') * holdShare;
+  const big = simple && holdShare > 0, refiCosts = simple ? 0 : v('refiCosts');
   // the lender lends the lower of LTV and what the rent covers at the stress rate
   const ltvLoan = d.fund === 'btl' ? price * Math.max(0, 100 - v('deposit')) / 100 : simple ? 0 : v('gdv') * v('refiLtv') / 100, sAt = stressAt(d), cover = (v('stressCover') > 0 ? v('stressCover') : 125) / 100;
   const rentLoan = v('rent') > 0 && sAt > 0 ? v('rent') * 12 / (cover * sAt / 100) : Infinity;
   const actualLoan = num(d._loan) > 0; // refinance done: the loan you got, not a forecast
   const refiLoan = actualLoan ? num(d._loan) : Math.min(ltvLoan, rentLoan), loanBy = actualLoan ? 'actual' : rentLoan < ltvLoan ? 'rent' : 'ltv';
-  const holdBills = !simple || big ? v('holdMonth') * v('months') : 0, holdInt = big && d.fund === 'btl' ? refiLoan * v('refiRate') / 100 / 12 * v('months') : 0, holding = holdBills + holdInt;
+  const holdBills = v('holdMonth') * holdMonths, holdInt = big && d.fund === 'btl' ? refiLoan * v('refiRate') / 100 / 12 * holdMonths : 0, holding = holdBills + holdInt;
   // product fee: paid in cash, or added to the loan (no cash now, but interest on it for ever)
   const productFee = refiLoan * Math.max(0, v('productFee')) / 100, feeAdded = !!d.productFeeAdd && d.productFeeAdd !== 'false', feeCash = feeAdded ? 0 : productFee;
   // costs you've recorded can replace the estimates, group by group (purchase, holding, finance). Until a group is marked
@@ -5402,10 +5444,11 @@ function appraise(d, price, works) {
   const peak = simple ? leftIn : allIn - (retained || useAct('finance') ? 0 : bridgeInterest) - (useAct('finance') ? 0 : exitFee) - refiCosts - feeCash - bridgeLoan; // interest and the exit fee are paid from the refinance
   const rentY = v('rent') * 12, interest = (refiLoan + (feeAdded ? productFee : 0)) * v('refiRate') / 100;
   const net = rentY - interest - rentY * (v('running') + Math.max(0, v('voids'))) / 100 - v('insurance') - v('licence');
-  return { big, holdBills, holdInt, equity: v('gdv') > 0 ? v('gdv') - allIn : null, sdlt, sdltBase, bridgeLoan, worksLoan, intMonths, exitFee, bridgeInterest, bridgeFee, holding, allIn, refiLoan, peak, leftIn, rentY, interest, net, roi: leftIn > 0 ? net / leftIn : Infinity, gross: allIn ? rentY / allIn : 0, stressAt: sAt, stress: refiLoan * sAt / 100 * cover / 12, ltvLoan, loanBy, productFee, feeAdded, retained, est, act, useAct };
+  return { big, holdShare, holdMonths, holdBills, holdInt, equity: v('gdv') > 0 ? v('gdv') - allIn : null, sdlt, sdltBase, bridgeLoan, worksLoan, intMonths, exitFee, bridgeInterest, bridgeFee, holding, allIn, refiLoan, peak, leftIn, rentY, interest, net, roi: leftIn > 0 ? net / leftIn : Infinity, gross: allIn ? rentY / allIn : 0, stressAt: sAt, stress: refiLoan * sAt / 100 * cover / 12, ltvLoan, loanBy, productFee, feeAdded, retained, est, act, useAct };
 }
 // One works number: say how the figure the deal uses compares with the budget and the schedule.
 // Which of the two is used when there's a budget and a schedule, with one tap to use the other
+const monthsTxt = a => { const m = Math.round(a.holdMonths * 10) / 10; return `${m} month${m === 1 ? '' : 's'}`; };
 const worksBtn = (to, label) => `<button type="button" class="linkb" data-usework="${to}">${label}</button>`;
 // "Type my own" with nothing typed is not £0: the deal goes on using the figure it would have used. A typed 0 is used, and said out loud
 const worksSay = ({ worksBlank, worksZero, noWorks, onBudget, works, sched, d, budget }) => worksBlank ? noWorks ? 'No works figure typed, and nothing is priced yet.' : `No works figure typed, so this uses ${onBudget ? `your ${gbp(budget)} budget` : d.worksSource === 'contract' ? `your builder's price with contingency, ${gbp(works)}` : `the schedule total, ${gbp(works)}`}.`
@@ -5422,7 +5465,7 @@ function capSay({ meets, low, d, simple, hasGdv, hasRent, noWorks }) {
   const m = Math.round(low.net / 12), short = low.net < num(d.minNet) * 12 || low.net <= 0, out = [];
   if (!simple && low.leftIn > num(d.target)) out.push(`the money left in would be ${gbp(low.leftIn)}, against ${gbp(num(d.target))} or less`);
   if (short) out.push(`the profit ${simple ? 'would be' : 'is'} ${gbp(m)} a month, against ${gbp(num(d.minNet))} or more${simple ? '' : ', and on a bridge deal a lower price doesn\'t change it'}`);
-  if (simple && low.roi * 100 < num(d.minRoi)) out.push(`the return would be ${pc1(low.roi)}, against ${pc1(num(d.minRoi) / 100)} or more`);
+  if (simple && low.roi * 100 < num(d.minRoi)) out.push(`the return would be ${pcR(low.roi, num(d.minRoi) / 100)}, against ${pcR(num(d.minRoi) / 100)} or more`);
   return `No price meets ${out.length > 1 ? 'these targets' : 'every target'}: ${andList(out)}.`;
 }
 function budgetTxt({ d, onBudget, budget, sched, src, past, worksBlank }) {
@@ -5473,14 +5516,14 @@ function misses(d, a) {
   const out = [], minY = num(d.minNet) * 12, tgt = num(d.target), min = num(d.minRoi), roi = a.roi * 100, R = Math.round, pounds = v => gbp(Math.max(1, v)), eps = 1e-9, s = isSimple(d);
   if (!s && a.leftIn > tgt) out.push([`${pounds(R(a.leftIn) - tgt)} too much left in`, a.leftIn <= tgt * (1 + CLOSE_BY) + eps]);
   if (a.net < minY || a.net <= 0) out.push([s ? `${pounds(R(minY / 12) - R(a.net / 12))} a month short on profit` : `${pounds(minY - R(a.net))} a year short on profit`, a.net > 0 && a.net >= minY * (1 - CLOSE_BY) - eps]);
-  if (s && roi < min) { const by = Math.max(.1, Math.round((min - roi) * 10) / 10); out.push([`${by} percentage point${by === 1 ? '' : 's'} short on return`, roi >= min * (1 - CLOSE_BY) - eps]); }
+  if (s && roi < min) { const gap = min - roi, by = gap >= .05 ? (Math.round(gap * 10) / 10).toFixed(1) : Math.max(.01, Math.round(gap * 100) / 100).toFixed(2); out.push([`${by} percentage points short on return`, roi >= min * (1 - CLOSE_BY) - eps]); }
   return { txt: andList(out.map(x => x[0])), close: out.length > 0 && out.every(x => x[1]) };
 }
 // Go, maybe or no, before unknown costs are allowed for. Bridge: money left in, then the monthly profit. Mortgage or cash: the monthly profit and the return
 // v55: the same house on a bridge, when that gives another verdict: say so, and why the two differ, so the funding picked isn't the one that gives the answer wanted
 function fundWhy({ d, a, rag, works, hasRent }, price) {
   if (!rag || !hasRent || num(d._loan) > 0 || !num(d.gdv)) return ''; const bd = { ...d, fund: 'bridge' }, b = appraise(bd, price, works), r = ragOf(bd, b); if (r === rag) return '';
-  return `<p class="hint" id="fundwhy">On a bridge, then a refinance, the same house says <b>${VERDICT[r]}</b>: ${b.leftIn < 0 ? `${gbp(-b.leftIn)} cash out` : `${gbp(b.leftIn)} left in`} against a ${gbp(num(d.target))} target, ${gbp(b.net / 12)} a month. They judge different things: ${d.fund === 'btl' ? 'a mortgage from day one' : 'cash'} is judged on the return on the ${gbp(a.leftIn)} you put in (${pc1(a.roi)} against ${num(d.minRoi)}%), a bridge on the money left in after the refinance and the profit on the bigger loan.</p>`;
+  return `<p class="hint" id="fundwhy">On a bridge, then a refinance, the same house says <b>${VERDICT[r]}</b>: ${b.leftIn < 0 ? `${gbp(-b.leftIn)} cash out` : `${gbp(b.leftIn)} left in`} against a ${gbp(num(d.target))} target, ${gbp(b.net / 12)} a month. They judge different things: ${d.fund === 'btl' ? 'a mortgage from day one' : 'cash'} is judged on the return on the ${gbp(a.leftIn)} you put in (${pcR(a.roi, num(d.minRoi) / 100)} against ${pcR(num(d.minRoi) / 100)}), a bridge on the money left in after the refinance and the profit on the bigger loan.</p>`;
 }
 function ragOf(d, a) {
   const minY = num(d.minNet) * 12, tgt = num(d.target), min = num(d.minRoi) / 100;
@@ -5558,7 +5601,7 @@ function costRows(P, { works, gap, a, d, simple }) {
   const L = [simple && a.refiLoan ? ['Deposit', price - a.refiLoan, `(price less the ${gbp(a.refiLoan)} mortgage)`, 1] : [onAsking(P.p) ? 'Asking price' : 'Price', price, '', 1],
     ...(a.useAct('purchase') ? [rec('purchase')] : [[`Stamp duty, ${isWales(d) ? 'LTT' : 'SDLT'} (higher rates on ${gbp(a.sdltBase)})`, a.sdlt, '', 1], ['Reservation fee', num(d.reservation)], ['Pack / other fees', num(d.pack)], ['Legal and searches', num(d.legal)], ['Survey', num(d.survey)]]),
     ['Works', works, gap ? `(includes ${gbp(gap)} your builder hasn't priced)` : '', 1],
-    ...(a.useAct('holding') ? [rec('holding')] : simple ? [[`Bills while it's empty (${num(d.months)} months)`, a.holdBills], ...(a.holdInt ? [[`Mortgage interest while it's empty (${num(d.months)} months)`, a.holdInt]] : [])] : [['Holding', a.holding]]),
+    ...(a.useAct('holding') ? [rec('holding')] : simple ? [[`Bills while it's empty (${monthsTxt(a)})`, a.holdBills], ...(a.holdInt ? [[`Mortgage interest while it's empty (${monthsTxt(a)})`, a.holdInt]] : [])] : [['Holding', a.holding]]),
     ...(a.useAct('finance') ? [rec('finance')] : simple ? [['Mortgage product fee', a.est.finance]] : [['Bridge fee', a.bridgeFee], [`Bridge interest${a.intMonths > num(d.months) ? ` (minimum ${a.intMonths} months)` : ''}`, a.bridgeInterest, a.worksLoan ? `(includes interest on ${gbp(a.worksLoan)} lent for the works)` : ''], ['Bridge exit fee', a.exitFee], ['Bridge valuation, legal, admin', num(d.bridgeCosts)]]),
     ...(simple ? [] : [['Refinance costs', num(d.refiCosts)], ['Mortgage product fee', a.feeAdded ? 0 : a.productFee]])].filter(([, v, , keep]) => keep || Math.round(v));
   return simple ? { L: withOdd(L, a.leftIn), total: a.leftIn, id: 'allin', label: 'Cash you need' } : { L: withOdd(L, a.allIn), total: a.allIn, id: 'allin', label: 'All-in cost' };
@@ -5611,7 +5654,7 @@ async function tabDeal(P, el) {
   const calc = () => dealCalc(P, prefs, spentW, actualsOf(Rnon));
   // what the verdict is judged against, and whether anyone chose it
   const targetHtml = d => { const own = [isSimple(d) ? 'minRoi' : 'target', 'minNet'].filter(k => (P.p.deal?.[k] ?? prefs.deal[k]) !== undefined).length;
-    return `<p id="vtarget">${own ? 'Your targets' : "The app's starting targets, until you set your own"}: <b>${isSimple(d) ? `${pc1(num(d.minRoi) / 100)} or more return` : `${gbp(num(d.target))} or less left in`}</b> and <b>${gbp(num(d.minNet))} or more a month</b>. <button type="button" class="linkb" data-goto="${isSimple(d) ? 'minRoi' : 'target'}">Change targets</button></p>`; };
+    return `<p id="vtarget">${own ? 'Your targets' : "The app's starting targets, until you set your own"}: <b>${isSimple(d) ? `${pcR(num(d.minRoi) / 100)} or more return` : `${gbp(num(d.target))} or less left in`}</b> and <b>${gbp(num(d.minNet))} or more a month</b>. <button type="button" class="linkb" data-goto="${isSimple(d) ? 'minRoi' : 'target'}">Change targets</button></p>`; };
   const covHtml = c => { const left = c.of - c.n; return `<p id="vcover">${c.of ? `Based on ${c.n} of ${c.of} rooms and ${c.answered} of ${c.checks} viewing checks.${left ? ` <a class="linkb" href="#/p/${P.p.id}/rooms/todo">See the ${left} room${left === 1 ? '' : 's'} not looked at yet</a>` : ''}${c.few || c.flags.length ? ` <a class="linkb" href="#/p/${P.p.id}/checks">Open the viewing checks</a>` : ''}` : `Based on no rooms. <a class="linkb" href="#/p/${P.p.id}/rooms">Add the rooms</a>`}</p>`; };
   const prov = ({ cov, unsized, gap }) => unsized ? `<br><small>provisional: ${unsized} works line${unsized === 1 ? ' has' : 's have'} no size yet</small>` : gap ? `<br><small>provisional: ${gbp(gap)} of work is our estimate</small>` : cov.low ? `<br><small>provisional: ${cov.of ? `${cov.n} of ${cov.of} rooms looked at` : 'no rooms added yet'}</small>` : cov.few ? `<br><small>provisional: ${cov.answered} of ${cov.checks} viewing checks answered</small>` : '';
   // over the asking price: that price is the headline, and the ceiling comes second, as a limit
@@ -5623,12 +5666,12 @@ async function tabDeal(P, el) {
     return `<div class="stats">
     <div class="stat"><span>${price ? gbp(a.leftIn) : dash}</span>cash you need${gl('cashneeded')}</div>
     <div class="stat ${netOk ? (a.net < c.minNetY || a.net <= 0 ? 'bad' : 'good') : ''}"><span>${netOk ? gbp(m(a.net)) : dash}</span>profit a month${gl('profit')}</div>
-    <div class="stat ${hasRent && price ? (a.roi * 100 < num(d.minRoi) ? 'bad' : 'good') : ''}"><span>${hasRent && price ? pc1(a.roi) : dash}</span>return on your cash${gl('roi')}</div>
+    <div class="stat ${hasRent && price ? (a.roi * 100 < num(d.minRoi) ? 'bad' : 'good') : ''}"><span>${hasRent && price ? pcR(a.roi, num(d.minRoi) / 100) : dash}</span>return on your cash${gl('roi')}</div>
     <div class="stat"><span>${hasRent && price ? pc1(a.gross) : dash}</span>yield on cost${gl('yield')}</div>
     ${hasRent && works && !c.plan ? c.over ? ceilStat(c, ' id="maxoffer"') : `<div class="stat ${price ? bad ? 'bad' : 'good' : ''}" id="maxoffer"><span>${maxOffer ? gbp(maxOffer) : dash}</span>${maxOffer ? 'offer up to' : c.noCap ? 'no limit from these targets' : 'no price meets your targets'}${maxOffer ? prov(c) + (bad ? `<br><small>${gbp(price - maxOffer)} under ${asking ? 'the asking' : 'your'} price</small>` : '') : ''}</div>` : ''}</div>
   ${price && capSay(c) && !c.plan ? `<p class="hint warn" id="capnote">${capSay(c)}</p>` : planHtml(c)}
   ${a.loanBy === 'actual' ? doneHtml(a, 'Mortgage in place') : d.fund !== 'btl' || !hasRent || !price ? '' : a.loanBy === 'rent' ? `<div class="callout r" id="stress"><b>The rent doesn't cover this mortgage.</b>${gl('stress')} At ${a.stressAt}% (${num(d.stressRate) ? 'the stress rate' : 'the pay rate'}) and ${num(d.stressCover) || 125}% rent cover, ${gbp(num(d.rent))} a month supports a ${gbp(a.refiLoan)} loan, not ${gbp(a.ltvLoan)}. So these figures use a ${gbp(price - a.refiLoan)} deposit (${pc1(1 - a.refiLoan / price)}), not ${num(d.deposit)}%.</div>` : `<div class="callout i" id="stress"><b>The rent covers the mortgage.</b>${gl('stress')} The lender needs at least ${gbp(a.stress)} a month (${num(d.stressCover) || 125}% of the interest at ${a.stressAt}%${num(d.stressRate) ? ', the stress rate' : ', the pay rate'}).</div>`}
-  ${price ? `<h3>Cash you need</h3><div class="kv" id="cashin">${sumHtml(costRows(P, c))}</div>${a.big ? `<p class="hint" id="holdnote">The works are more than 10% of the price, so this counts ${num(d.months)} months empty while they are done: ${gbp(a.holding)} of bills${a.holdInt ? ' and mortgage interest' : ''}.</p>${num(d.gdv) ? `<div class="kv" id="equity"><div><span>Value after works</span>${gbp(num(d.gdv))}</div><div><span><b>Equity created</b></span><b>${gbp(num(d.gdv) - a.allIn)}</b></div></div>` : ''}${d.fund === 'btl' ? '<p class="hint warn" id="habitable">Most buy-to-let lenders need the house habitable when the purchase completes: a working kitchen and bathroom. A house that needs this much work may need a bridge or cash first.</p>' : ''}` : `<p class="hint">Bills and lost rent while the works are done aren't included.</p>`}${fundWhy(c, price)}` : ''}
+  ${price ? `<h3>Cash you need</h3><div class="kv" id="cashin">${sumHtml(costRows(P, c))}</div>${a.big ? `<p class="hint" id="holdnote">${a.holdShare >= 1 ? `The works are more than 15% of the price, so this counts all ${num(d.months)} months empty while they are done` : `The works are ${pc1(works / price)} of the price, so this counts ${Math.round(a.holdMonths * 10) / 10} of the ${num(d.months)} months empty while they are done (none at 5% of the price or less, all of them at 15% or more, in proportion between)`}: ${gbp(a.holding)} of bills${a.holdInt ? ' and mortgage interest' : ''}.</p>${num(d.gdv) ? `<div class="kv" id="equity"><div><span>Value after works</span>${gbp(num(d.gdv))}</div><div><span><b>Equity created</b></span><b>${gbp(num(d.gdv) - a.allIn)}</b></div></div>` : ''}${d.fund === 'btl' ? '<p class="hint warn" id="habitable">Most buy-to-let lenders need the house habitable when the purchase completes: a working kitchen and bathroom. A house that needs this much work may need a bridge or cash first.</p>' : ''}` : `<p class="hint">Bills and lost rent while the works are done aren't included.</p>`}${fundWhy(c, price)}` : ''}
   ${netOk ? `<h3>Each month</h3><div class="kv" id="monthly">${sumHtml(monthRows(c))}</div>` : ''}`; };
   // a house you already owned, with no price typed: nothing is being bought, so there is no verdict and no price to ask for. What it's worth, owes and makes
   const own0 = () => !!P.p.owned && !price;
@@ -5642,14 +5685,14 @@ async function tabDeal(P, el) {
     return `<p class="hint ${diff > 0 ? 'warn' : ''}" id="planvs"><b>${simple ? 'Put in' : 'Left in'} ${gbp(a.leftIn)} against ${gbp(plan.a.leftIn)} planned.</b> ${diff ? `That is ${gbp(Math.abs(diff))} ${diff > 0 ? 'more' : 'less'} than planned${why.length ? ` because ${andList(why)}` : ''}.` : 'As planned.'} The highest price and the what-ifs are for before you buy, so they're not shown now.</p>`; };
   const doneHtml = (a, what) => `<div class="callout i"><b>${what}${P.p.refi?.lender ? ' with ' + esc(P.p.refi.lender) : ''}${P.p.refi?.date ? ' on ' + dmy(P.p.refi.date) : ''}.</b> These figures use the actual loan of ${gbp(a.refiLoan)}${num(P.p.refi?.rate) ? ` at ${num(P.p.refi.rate)}%` : ''}${num(P.p.refi?.valuation) ? ` and the ${gbp(num(P.p.refi.valuation))} valuation` : ''}.</div>`;
   const VB = { g: 'GO', a: 'MAYBE', r: 'NO' };
-  const stickHtml = ({ rag, a, simple, hasRent }) => own0() || P.p.owned && !rag ? `<b class="vb">Owned</b><span>${hasRent ? `${gbp(a.net / 12)} a month` : 'No rent typed'}</span>` : `<b class="vb ${rag}">${VB[rag] || '—'}</b><span>${!rag ? 'No verdict yet' : simple ? `${gbp(a.net / 12)} a month · ${pc1(a.roi)} return` : `${a.leftIn < 0 ? gbp(-a.leftIn) + ' cash out' : gbp(a.leftIn) + ' left in'} · ${gbp(a.net)} a year`}</span>`;
+  const stickHtml = ({ d, rag, a, simple, hasRent }) => own0() || P.p.owned && !rag ? `<b class="vb">Owned</b><span>${hasRent ? `${gbp(a.net / 12)} a month` : 'No rent typed'}</span>` : `<b class="vb ${rag}">${VB[rag] || '—'}</b><span>${!rag ? 'No verdict yet' : simple ? `${gbp(a.net / 12)} a month · ${pcR(a.roi, num(d.minRoi) / 100)} return` : `${a.leftIn < 0 ? gbp(-a.leftIn) + ' cash out' : gbp(a.leftIn) + ' left in'} · ${gbp(a.net)} a year`}</span>`;
   const outHtml = c => { const { d, a, gap, maxOffer, hasGdv, hasRent, rag, noWorks, held, costs, flags, capped, unsized, cashOk, minNetY, onBudget, works, cov, simple } = c;
     if (own0()) return ownedHtml(c);
     const missing = [!price && 'the price', !hasGdv && 'the end value', !hasRent && 'the rent', noWorks && 'a works cost'].filter(Boolean);
     const dash = '—', est = d.worksSource === 'estimate' && !onBudget, un = rag && unsized ? unsizedWorks(P) : [], r0 = P.rooms.find(r => un.some(w => w.roomId === r.id));
     const more = rag && !capped.length ? andList(costs) : '', off = rag && !capped.length && rag !== 'g' ? misses(d, a) : null, also = rag && !capped.length && flags.length ? ` Also, ${esc(andList(flags))}.` : '';
     const unknown = more ? ` ${more[0].toUpperCase() + more.slice(1)}, so ${est ? 'the real cost is higher' : 'check the works figure covers it'}.` : '';
-    const made = `At ${gbp(price)} this ${a.net < 0 ? `loses about ${gbp(-a.net / 12)}` : `makes about ${gbp(a.net / 12)}`} a month after costs${a.leftIn > 0 ? `, ${/^-?(8|11\.|18\.)/.test(pc1(a.roi)) ? 'an' : 'a'} ${pc1(a.roi)} return on the ${gbp(a.leftIn)} you put in` : ''}.${!maxOffer || cov.mine || c.plan ? '' : c.over ? ceilTxt(c) : ` Offer up to ${gbp(maxOffer)} to meet your targets.`}`;
+    const made = `At ${gbp(price)} this ${a.net < 0 ? `loses about ${gbp(-a.net / 12)}` : `makes about ${gbp(a.net / 12)}`} a month after costs${a.leftIn > 0 ? `, ${/^-?(8|11\.|18\.)/.test(pcR(a.roi, num(d.minRoi) / 100)) ? 'an' : 'a'} ${pcR(a.roi, num(d.minRoi) / 100)} return on the ${gbp(a.leftIn)} you put in` : ''}.${!maxOffer || cov.mine || c.plan ? '' : c.over ? ceilTxt(c) : ` Offer up to ${gbp(maxOffer)} to meet your targets.`}`;
     return `${P.p.owned && !rag ? ownedCard(c) : `<div class="verdict ${rag}"><span class="vbadge">${VB[rag] || dash}</span><div>
     <b>${!rag ? `Add ${missing.join(', ').replace(/, ([^,]*)$/, ' and $1')} to get a verdict` : rag === 'g' ? simple ? 'Meets your targets' : 'Works against your target' : rag === 'a' ? (capped.length ? flags.length ? cov.unknown.length && flags.length === 1 ? 'Could work, once you know what the problem is' : 'Could work, but there are red flags' : cov.low ? 'Could work, once the rest of the house is looked at' : cov.few ? 'Could work, once the viewing checks are done' : c.contractLow ? 'Could work, but your builder\'s price is higher than the works figure' : c.worksBlank ? 'Could work, once you type the works figure' : unsized ? 'Could work, once everything is measured and priced' : 'Could work, once everything is priced' : off.close ? 'Close: check the numbers' : 'Not there yet: check how far short it is') : simple ? 'Misses your targets' : 'Misses your target'}${gl('verdict')}</b>
     <p>${rag ? `${simple ? made : `${a.leftIn < 0 ? gbp(-a.leftIn) + ' cash out' : gbp(a.leftIn) + ' left in'} after refinance against a ${gbp(num(d.target))} target, ${gbp(a.net)} net cash a year${!cashOk && a.net > 0 ? ` (under your ${gbp(minNetY)} minimum)` : ''}.${num(d.gdv) && a.allIn / num(d.gdv) > .85 ? ` All-in is <span id="allinpc">${Math.round(a.allIn / num(d.gdv) * 100)}% of end value</span>, so there is little room if the valuation comes in low.` : ''}`}${off?.txt ? ` Against your targets: ${off.txt}.` : ''}${capped.length ? ` Held at MAYBE: ${esc(andList(capped))}.` : ''}${also}${(t => t && ` ${t}`)(worksSay(c))}${(t => t && ` ${t}`)(budgetTxt(c))}${unknown}${r0 ? ` <a href="#/p/${P.p.id}/r/${r0.id}">Measure rooms</a>` : ''}` : noWorks ? `${c.worksBlank ? 'No works figure has been typed. ' : ''}Nothing is priced yet, so a £0 refurb would make any deal look good. Add works, set a works budget on the property, or type your own figure below.` : simple ? 'The verdict compares the monthly profit and the return on your cash with your targets.' : 'The verdict compares cash left in after refinance with your target, and needs the rent to check the cash flow.'}</p></div><div class="vfoot">${rag ? covHtml(cov) : ''}${targetHtml(d)}</div></div>`}

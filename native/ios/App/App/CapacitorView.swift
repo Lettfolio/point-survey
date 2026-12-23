@@ -125,7 +125,12 @@ public class PrintSharePlugin: CAPPlugin, CAPBridgedPlugin {
         var top = bridge?.viewController
         while let next = top?.presentedViewController, !next.isBeingDismissed { top = next }
         // no window to show it on: say so now, or the call would never finish and Save PDF would wait for ever
-        guard let host = top, host.view.window != nil else { call.reject("The share sheet couldn't open. Try again."); return }
+        // the file printPage or writeChunk wrote goes too: the sheet that would have removed it on closing never opens (PR 54 review)
+        guard let host = top, host.view.window != nil else {
+            try? FileManager.default.removeItem(at: url)
+            call.reject("The share sheet couldn't open. Try again.")
+            return
+        }
         let sheet = UIActivityViewController(activityItems: [url], applicationActivities: nil)
         var done = false
         sheet.completionWithItemsHandler = { _, completed, _, _ in
@@ -273,6 +278,17 @@ final class ShotCameraViewController: UIViewController, AVCapturePhotoCaptureDel
 
     override func viewDidLayoutSubviews() { super.viewDidLayoutSubviews(); preview.frame = view.bounds }
     override func viewWillAppear(_ animated: Bool) { super.viewWillAppear(animated); queue.async { self.session.startRunning() } }
+    /// Taken away by anything other than Done, Finish or the last shot (the app sent away, another screen over it): the same
+    /// clean-up as close, so the camera stops, the orientation notices end and the call still answers with the shots taken.
+    /// The camera writes no files (shots are kept in memory as JPEG text), so there is nothing on disk to remove.
+    override func viewDidDisappear(_ animated: Bool) {
+        super.viewDidDisappear(animated)
+        guard !ended, isBeingDismissed || presentingViewController == nil else { return }
+        ended = true
+        queue.async { self.session.stopRunning() }
+        UIDevice.current.endGeneratingDeviceOrientationNotifications()
+        finish?(shots, at, true); finish = nil
+    }
 
     private func show() {
         let p = prompts[at]

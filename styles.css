@@ -614,6 +614,7 @@ h3 > .ic.s { color: var(--muted); }
 
 /* v13.1 */
 .print img.sthumb { width: 90px; height: auto; border-radius: 4px; }
+.claimph { margin: 6px 0 0; } .claimph img { width: 150px; max-width: 100%; height: auto; border-radius: 4px; display: block; } .claimph figcaption { font-size: .8em; color: #555; }
 .print .pgrid figcaption.pcap { font-size: 9px; color: #555; margin: 2px 0 0; line-height: 1.3; }
 .pgrid figure { margin: 0; }
 .cert-due { font-size: 13px; margin: 2px 0 0; }
