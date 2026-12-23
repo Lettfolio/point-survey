@@ -33,9 +33,9 @@ const pick = async (A, sel, files = png) => { const [f] = await Promise.all([A.p
     ok('whole house says you walk room to room and get every size', /walk room to room/i.test(t.house) && /sizes for every room/i.test(t.house), t.house);
     ok('one room says it gives that room', /sizes for that room/i.test(t.one), t.one);
     ok('3D model says it is a photo-real model that reads sizes too', /photo-real model/i.test(t.model) && /reads the room sizes/i.test(t.model), t.model);
-    const at = await Promise.all(['#lidarhouse', '#lidarscan', '#capmodel', '.polyc'].map(s => y(A, s))), an = await A.pg.locator('h3', { hasText: 'Analysis' }).evaluate(e => e.getBoundingClientRect().top + scrollY);
-    ok('the scan buttons come first, then Polycam, then the analysis', at.every((v, i) => !i || v > at[i - 1]) && an > at[3], [at, an]);
-    ok('Polycam upload is folded away', !await A.pg.locator('#addscan').isVisible());
+    const at = await Promise.all(['#lidarhouse', '#lidarscan', '#capmodel', '.scanup'].map(s => y(A, s))), an = await A.pg.locator('h3', { hasText: 'Analysis' }).evaluate(e => e.getBoundingClientRect().top + scrollY);
+    ok('the scan buttons come first, then the file upload, then the analysis', at.every((v, i) => !i || v > at[i - 1]) && an > at[3], [at, an]);
+    ok('the scan file upload is folded away', !await A.pg.locator('#addscan').isVisible());
     ok('it says scans do not add photos, before you scan', /don't add photos to your rooms/.test(await text(A, '#scans')));
     await A.pg.click('#lidarhouse'); await use(A);
     const next = A.pg.locator('.toast.next'), said = await next.innerText();
@@ -56,7 +56,7 @@ const pick = async (A, sel, files = png) => { const [f] = await Promise.all([A.p
 
   { const A = await make({ p: { status: 'viewing' } }); await A.go(''); ok('the web app still does', /Add to Home Screen/.test(await text(A, 'main')));
     await A.go('p/p1/walk/r1/size'); await nap(300); ok('no scan button without the plugin', await A.pg.locator('#wscan, #lidarhouse').count() === 0);
-    await A.go('p/p1/plan'); await nap(300); ok('the web app shows the Polycam upload', await A.pg.locator('#addscan').isVisible() && await A.pg.locator('#lidarhouse').count() === 0);
+    await A.go('p/p1/plan'); await nap(300); ok('the web app shows the scan file upload', await A.pg.locator('#addscan').isVisible() && await A.pg.locator('#lidarhouse').count() === 0);
     ok('the plan drawing is named', /Kitchen/.test(await A.pg.locator('svg.plan').getAttribute('aria-label')) && await A.pg.locator('svg.plan').getAttribute('role') === 'img');
 
     // ---- UX2-7: add and move
@@ -118,7 +118,7 @@ const pick = async (A, sel, files = png) => { const [f] = await Promise.all([A.p
   // ---- 320px: nothing sideways, 44px targets
   { const A = await make({ native: true, p: { status: 'viewing' } }); await A.pg.setViewportSize({ width: 320, height: 568 });
     const wide = [], small = []; const look = async scr => { const w = await A.pg.evaluate(() => document.documentElement.scrollWidth); if (w > 320) wide.push([scr, w]);
-      small.push(...await A.pg.$$eval('.scanopt, .toast a, .toast button, #wscan, #phadd button, #phadd a, #phadd select, #phmove, #scanphotos, .polyc > summary, .tools > summary, .card.scan .btn, dialog.askleave .btn, #lidarroom, .seg button', a => a.filter(e => e.offsetParent).map(e => [e.innerText.slice(0, 20), e.getBoundingClientRect()]).filter(([, r]) => r.height < 43.9 || r.width < 43.9).map(([t, r]) => [t, r.width, r.height]))); };
+      small.push(...await A.pg.$$eval('.scanopt, .toast a, .toast button, #wscan, #phadd button, #phadd a, #phadd select, #phmove, #scanphotos, .scanup > summary, .tools > summary, .card.scan .btn, dialog.askleave .btn, #lidarroom, .seg button', a => a.filter(e => e.offsetParent).map(e => [e.innerText.slice(0, 20), e.getBoundingClientRect()]).filter(([, r]) => r.height < 43.9 || r.width < 43.9).map(([t, r]) => [t, r.width, r.height]))); };
     for (const s of ['plan', 'walk/r1/size', 'r/r1', 'photos', 'edit', 'deal', 'buy', 'defects', 'snags', 'builders', 'checks']) { await A.go('p/p1/' + s); await nap(400); await look(s); }
     await A.go('p/p1/plan'); await nap(300); await A.pg.click('#lidarhouse'); await use(A); await look('next step');
     const box = await A.pg.locator('.toast.next').boundingBox(), nav = await A.pg.locator('.bnav').boundingBox(); ok('the next-step card fits above the menu at 320', box.x >= 0 && box.x + box.width <= 320 && box.y >= 0 && box.y + box.height <= nav.y, [box, nav]);

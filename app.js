@@ -68,7 +68,7 @@ const ICONS = {
 const ic = (name, cls = '') => `<svg class="ic ${cls}" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${ICONS[name] || ''}</svg>`;
 
 const $app = document.getElementById('app');
-const APP_VERSION = '50'; // fallback only: the version shown comes from sw.js (VERSION), the one place to bump
+const APP_VERSION = '51'; // fallback only: the version shown comes from sw.js (VERSION), the one place to bump
 // Ask the running service worker for its VERSION ('ps-v19' -> '19'); falls back when there is none
 function swVersion() {
   const c = navigator.serviceWorker?.controller; if (!c) return Promise.resolve(APP_VERSION);
@@ -1267,7 +1267,7 @@ async function renderRoom(P, rid) {
         <label>Condition notes<textarea name="notes" rows="2" placeholder="e.g. damp on chimney breast, artex ceiling, single glazed">${esc(r.notes || '')}</textarea></label>
       </form>
       ${RoomScan() && r.type !== 'external' ? `<button class="btn primary block" id="lidarroom">${ic('box')} Scan this room</button><p class="hint">Fills in the sizes. It doesn't add photos: take those below.</p>` : ''}
-      <details class="tools"><summary>More ways to measure</summary><div class="toolrow"><button class="btn small" id="polyroom">${ic('box')} Sizes from Polycam</button><button class="btn small" id="ruler">${ic('ruler')} Measure from a photo</button><button class="btn small" id="howto">${ic('info')} How to measure fast</button></div></details>
+      <details class="tools"><summary>More ways to measure</summary><div class="toolrow"><button class="btn small" id="scanroom">${ic('box')} Sizes from a scan file</button><button class="btn small" id="ruler">${ic('ruler')} Measure from a photo</button><button class="btn small" id="howto">${ic('info')} How to measure fast</button></div></details>
     </section>
     <section>
       <h3>Photos</h3>
@@ -1373,7 +1373,7 @@ async function renderRoom(P, rid) {
     const wid = await addWork(P, e.target.value, r.id, rates); toast(`Added ${ITEM[e.target.value]?.desc || "item"}`); pulseAfter(`[data-wid="${wid}"]`); render();
   });
   document.getElementById('stdpack').onclick = async () => { const was = new Set(P.works.map(w => w.id)), n = await addStandardPack(P, r, rates); render(); if (n) await undoAdded(P, was, `${n} item${n === 1 ? '' : 's'} added`); else toast('Nothing to add: the standard items are already in'); };
-  document.getElementById('polyroom').onclick = () => uploadScan(P, r.id);
+  document.getElementById('scanroom').onclick = () => uploadScan(P, r.id);
   const lr = document.getElementById('lidarroom'); if (lr) lr.onclick = () => lidarScan(P, r.id);
   document.getElementById('ruler').onclick = () => photoRuler(sp.length ? sp : rp, r, form);
   document.getElementById('aisug').onclick = () => { const pool = sp.length ? sp : rp.filter(p => p.stage === 'viewing' || p.stage === 'before'); aiSuggestRoom(P, r, pool.length ? pool : rp); };
@@ -1381,7 +1381,7 @@ async function renderRoom(P, rid) {
     ${RoomScan() ? '<p><b>Scan this room:</b> walk slowly round it with the phone and the sizes, doors and windows fill in for you.</p>' : ''}
     <p><b>Laser measure (best):</b> a £20–£40 Bluetooth-free laser gives ±2 mm. Wall to wall, type it in. About 15 seconds a room.</p>
     <p><b>iPhone with LiDAR (Pro models):</b> open Apple's <b>Measure</b> app, point at one wall and drag to the other. It's accurate to a few cm in a clear room. Type the result in here.</p>
-    <p><b>Polycam scan (iPhone Pro):</b> scan the room in Polycam's <b>Room</b> or <b>LiDAR</b> mode, export it as <b>GLB</b>, then tap <b>Sizes from Polycam</b> here. Length, width and height fill in for you.</p>
+    <p><b>A 3D scan you already have:</b> tap <b>Sizes from a scan file</b> and pick the <b>GLB</b> file. Length, width and height fill in for you.</p>
     <p><b>From a photo:</b> use <b>Measure from a photo</b> and tap the edges of a door (a standard UK internal door is 762 × 1981 mm). It's a rough check, ±10%, best for things on the same wall as the door.</p>`);
 }
 
@@ -2573,7 +2573,7 @@ async function renderPrint(P, mode, arg) {
   let body = '';
   if (mode === 'plan') {
     const inside = P.rooms.filter(r => r.type !== 'external'), scanned = inside.filter(r => r.sizeSrc === 'scan' && dims(r).has).length;
-    // a scan by named parts (RoomPlan, Polycam's Room mode) is good to a couple of cm; a raw mesh is read on a 5 cm grid
+    // a scan by named parts (RoomPlan, or a file with named walls) is good to a couple of cm; a raw mesh is read on a 5 cm grid
     const fine = r => { const S = scanOf(r); return !!S && !S.raw; }, scans = inside.filter(r => r.sizeSrc === 'scan' && dims(r).has);
     const src = r => !dims(r).has ? '—' : r.sizeSrc === 'scan' ? (fine(r) ? 'Scan' : 'Scan (5 cm grid)') : sizeFromPlan(r) ? "Agent's plan (estimate)" : 'Tape';
     const sizes = (rs, title) => rs.length ? `<h3>${title}</h3><table class="wt"><thead><tr><th>Room</th><th>L × W × H (m)</th><th>Floor m²</th><th>ft²</th><th>Measured by</th></tr></thead><tbody>
@@ -5429,7 +5429,7 @@ function scanWalls(T, S, outline, h, H, wm) {
   return out;
 }
 
-// ---------- Polycam / LiDAR scans ----------
+// ---------- LiDAR scans and scan files ----------
 const scanUrls = new Map();
 const scanUrl = s => { if (!scanUrls.has(s.id)) scanUrls.set(s.id, URL.createObjectURL(s.blob)); return scanUrls.get(s.id); };
 const isUsdz = s => /\.usdz$/i.test(s.name);
@@ -5448,11 +5448,11 @@ async function scansHtml(P, floor) {
   const scans = (await db.byProp('scans', P.p.id)).sort((a, b) => String(a.created).localeCompare(String(b.created))), newest = {};
   for (const s of scans) for (const id of [...(s.links || []), s.roomId]) if (id) newest[id] = s.id;
   const cards = scans.map(s => scanCard(P, s, newest)).join('');
-  const poly = `<p class="hint">In Polycam, scan one room, or walk the whole floor in one go, in <b>Room</b> or <b>LiDAR</b> mode. Tap <b>Share</b>, <b>Export</b>, choose <b>GLB</b> (or glTF) and <b>Save to Files</b>. Then upload it here. You see its sizes next to yours and pick which to use before anything is saved.</p>
-    <button class="btn block" id="addscan">${ic('box')} Upload Polycam scan${floor ? ` for ${esc(floorTxt(floor))}` : ''}</button>`;
+  const poly = `<p class="hint">Have a 3D scan of a room or a whole floor? Save it to Files as <b>GLB</b> (or glTF), then upload it here. You see its sizes next to yours and pick which to use before anything is saved.</p>
+    <button class="btn block" id="addscan">${ic('box')} Upload a scan file${floor ? ` for ${esc(floorTxt(floor))}` : ''}</button>`;
   const photos = `<div class="callout i"><b>Scans don't add photos to your rooms.</b> They give you sizes and a 3D model. Room photos are taken separately.${P.rooms.length ? `<a class="btn block" id="scanphotos" href="#/p/${P.p.id}/walk">${ic('camera')} Add photos room by room</a>` : ''}</div>`;
   const keep = '<p class="hint">Scans stay on this phone. They\'re too big to sync and aren\'t in backups.</p>';
-  if (!RoomScan()) return `<h3>Polycam scans</h3>${poly}${photos}${cards}${keep}`;
+  if (!RoomScan()) return `<h3>3D scans</h3>${poly}${photos}${cards}${keep}`;
   const opt = (id, icon, title, text, cls = '') => `<button class="btn block scanopt ${cls}" id="${id}">${ic(icon)}<span><b>${title}</b><small>${text}</small></span></button>`;
   return `<h3>Scan this property</h3>
   ${opt('lidarhouse', 'house', 'Scan the whole house', 'Walk room to room. You get sizes for every room, laid out on the plan. Best for exact sizes.', 'primary')}
@@ -5461,7 +5461,7 @@ async function scansHtml(P, floor) {
   <p class="hint">${floor ? `Scans start on the ${esc(floorTxt(floor))}, picked above. ` : ''}You check the sizes before anything changes.</p>
   ${photos}
   ${cards ? `<h3>Saved scans</h3>${cards}` : ''}
-  <details class="card polyc"><summary>Already scanned in Polycam?</summary>${poly}</details>${keep}`;
+  <details class="card scanup"><summary>Already have a scan file?</summary>${poly}</details>${keep}`;
 }
 function bindScans(P, floor) {
   const b = document.getElementById('addscan'); if (!b) return;
@@ -5476,7 +5476,7 @@ function bindScans(P, floor) {
   document.querySelectorAll('[data-scdel]').forEach(x => x.onclick = async () => { if (confirm("Remove this scan? The room sizes stay. The scan file can't be recovered.")) { const u = scanUrls.get(x.dataset.scdel); if (u) { URL.revokeObjectURL(u); scanUrls.delete(x.dataset.scdel); } await db.del('scans', x.dataset.scdel); render(); } });
 }
 
-// Scan files: GLB, Polycam's zipped glTF export, or a .gltf with its data built in
+// Scan files: GLB, a zipped glTF export, or a .gltf with its data built in
 const scanHead = async b => new Uint8Array(await b.slice(0, 4).arrayBuffer());
 const isGlb = h => h[0] === 0x67 && h[1] === 0x6c && h[2] === 0x54 && h[3] === 0x46, isZip = h => h[0] === 0x50 && h[1] === 0x4b, isJson = h => h[0] === 0x7b;
 // a scan from outside can be made to unpack to far more than a phone can hold, so only the parts of a model are unpacked, up to a limit
@@ -5592,10 +5592,10 @@ async function loadScanGltf(T, s, { bare = false, lean = false } = {}) {
 }
 const scanErr = e => { const m = String(e?.message || e || '');
   if (m === 'too big') return 'This scan is too big or too detailed for the phone to read. Export a lower-detail version and try again.';
-  if (/draco|meshopt|basisu|KHR_|EXT_/i.test(m)) return 'This scan was exported compressed. In Polycam, export it again as GLB with compression turned off.';
-  if (/usdz/.test(m)) return 'USDZ files can only be viewed in AR. Export the scan from Polycam as GLB (or glTF) to read its sizes.';
+  if (/draco|meshopt|basisu|KHR_|EXT_/i.test(m)) return 'This scan was exported compressed. Export it again as GLB with compression turned off.';
+  if (/usdz/.test(m)) return 'USDZ files can only be viewed in AR. Export the scan as GLB (or glTF) to read its sizes.';
   if (/import|module|dynamically/i.test(m)) return "The 3D engine isn't saved on this phone yet. Open the app once with signal, then try again.";
-  return "This file isn't a 3D scan Point Survey can open. In Polycam, tap Share, Export, then GLB."; };
+  return "This file isn't a 3D scan Point Survey can open. Export it as GLB and try again."; };
 
 // pick a scan file, keep it with the property, then read it and link it to rooms
 function uploadScan(P, roomId, floor) {
@@ -5605,12 +5605,12 @@ function uploadScan(P, roomId, floor) {
   i.onchange = async () => {
     const f = i.files[0]; i.remove(); if (!f) return;
     const h = await scanHead(f), usdz = /\.usdz$/i.test(f.name);
-    if (!usdz && !isGlb(h) && !isZip(h) && !isJson(h)) { alert("That file isn't a 3D scan. In Polycam, tap Share, Export, choose GLB, then Save to Files, and pick that file here."); return; }
+    if (!usdz && !isGlb(h) && !isZip(h) && !isJson(h)) { alert("That file isn't a 3D scan. Export the scan as GLB, save it to Files, and pick that file here."); return; }
     const mb = f.size / 1048576;
-    if (!usdz && mb > 80 && !confirm(`This scan is ${mb.toFixed(0)} MB. Big files can make the phone close the app. Export a lower-detail version from Polycam if you can. Upload anyway?`)) return;
+    if (!usdz && mb > 80 && !confirm(`This scan is ${mb.toFixed(0)} MB. Big files can make the phone close the app. Export a lower-detail version if you can. Upload anyway?`)) return;
     const s = { id: uid(), propertyId: P.p.id, roomId: roomId || null, floor: floor || null, name: f.name, blob: new Blob([f], { type: usdz ? 'model/vnd.usdz+zip' : isGlb(h) ? 'model/gltf-binary' : (f.type || 'application/octet-stream') }), created: new Date().toISOString() };
     try { await db.put('scans', s); } catch (e) { alert('Could not save the scan: ' + e.message); return; }
-    if (usdz) { toast('Scan saved. Export it as GLB from Polycam to read its sizes.'); render(); return; }
+    if (usdz) { toast('Scan saved. Export it as GLB to read its sizes.'); render(); return; }
     linkScan(P, s, { roomId, floor });
   };
   i.click();
@@ -5711,7 +5711,7 @@ function resFromHouse(h) {
 const photosNext = (P, s) => location.hash.split('/')[3] === 'walk' ? undefined : { href: `#/p/${P.p.id}/walk`, label: 'Add photos room by room',
   text: s?.capture ? "Next: room photos. The pictures in a 3D model stay in the model and don't go into your rooms." : "Next: room photos. Scans don't add photos to your rooms." };
 const lidarOk = async RS => {
-  try { const r = await RS.isSupported(); if (!r.supported) { alert('LiDAR scanning needs an iPhone or iPad Pro with a LiDAR sensor. You can still upload a Polycam scan.'); return null; } return r; } catch { return {}; }
+  try { const r = await RS.isSupported(); if (!r.supported) { alert('LiDAR scanning needs an iPhone or iPad Pro with a LiDAR sensor. You can still upload a scan file.'); return null; } return r; } catch { return {}; }
 };
 const fileBlob = async path => { try { return await (await fetch(window.Capacitor.convertFileSrc(path))).blob(); } catch { return null; } };
 async function lidarScan(P, roomId, floor) {
@@ -5737,7 +5737,7 @@ async function captureModel(P, floor) {
   if (!blob?.size) { alert("The 3D model couldn't be saved. Try again."); return; }
   const s = { id: uid(), propertyId: P.p.id, roomId: null, floor: floor || null, capture: true, name: `3D model ${dmy(new Date().toISOString())}${floor ? ` (${floor.toLowerCase()} floor)` : ''}.glb`, blob: new Blob([blob], { type: 'model/gltf-binary' }), created: new Date().toISOString(), meta: { triangles: +d.triangles || 0, photos: +d.photos || 0 } };
   try { await db.put('scans', s); } catch (e) { alert('Could not save the 3D model: ' + e.message); return; }
-  // The model is the same kind of mesh as a Polycam file, so read the rooms and sizes it shows and offer them for review.
+  // The model is the same kind of mesh as an uploaded scan file, so read the rooms and sizes it shows and offer them for review.
   // If it shows no whole room (one wall, a detail), just open it in 3D as before.
   const busy = modal(`<h3>Measuring the rooms…</h3><p class="hint">This takes a few seconds for a big model.</p>`);
   let res = null;
@@ -5788,7 +5788,7 @@ async function linkScan(P, s, { roomId = null, floor = null } = {}) {
   try { const T = await import('./vendor/three-bundle.js'); res = analyseScan(T, (await loadScanGltf(T, s, { bare: true })).scene); } catch (e) { err = e; }
   if (!busy.open) return;
   busy.close();
-  if (!res) { modal(`<h3>Couldn't read sizes</h3><p>${err ? scanErr(err) : "No floor or walls were found in this scan. Scan in Polycam's Room or LiDAR mode and include the floor."}</p><p class="hint">The scan is still saved${err ? '' : ' and you can view it in 3D'}.</p>`); render(); return; }
+  if (!res) { modal(`<h3>Couldn't read sizes</h3><p>${err ? scanErr(err) : "No floor or walls were found in this scan. Scan again and include the floor and the walls."}</p><p class="hint">The scan is still saved${err ? '' : ' and you can view it in 3D'}.</p>`); render(); return; }
   if (res.storeys && !roomId) return applyStoreys(P, s, res.storeys, floor);
   return reviewAndApply(P, s, res, { roomId, floor });
 }
@@ -5950,9 +5950,9 @@ async function applyScanResult(P, s, plan, { silent = false } = {}) {
 // under furniture filled in, and anything seen through a doorway (joined by a gap narrower than ~70 cm) is cut off.
 // A whole-floor scan is split into rooms at the doorways. Length and width come from the tightest rectangle around
 // each room (all rooms share one orientation so they line up on the plan); area from the floor itself.
-// a storey group in a whole-house scan, such as Polycam's "Story 0" (three.js writes it "Story_0")
+// a storey group in a whole-house scan, such as "Story 0" (three.js writes it "Story_0")
 const isStoreyNode = o => !o.isMesh && /^(story|storey|floor|level)[\s_-]*\d+$/i.test((o.name || '').trim());
-// A whole-house Polycam scan comes as one group per storey ("Story 0", "Story 1"...): read each storey on its own.
+// A whole-house scan file can come as one group per storey ("Story 0", "Story 1"...): read each storey on its own.
 // Returns the lowest storey's result, with every storey in .storeys when there is more than one, or .unread: how many
 // more floor levels were seen but had no room that could be measured.
 function analyseScan(T, root) {
@@ -6047,7 +6047,7 @@ function analyseOne(T, root) {
     }
   }
   const pct = (arr, p) => { const s = Float64Array.from(arr).sort(); return s[Math.min(s.length - 1, Math.max(0, Math.round(p * (s.length - 1))))]; };
-  // units: Polycam exports metres; guard against centimetre or millimetre files
+  // units: scan files are normally in metres; guard against centimetre or millimetre files
   let unit = 1; const span = Math.max(pct(xs, .99) - pct(xs, .01), pct(zs, .99) - pct(zs, .01), pct(ys, .99) - pct(ys, .01));
   // ceiling height is the clearest clue (2-4 m), then plan size
   const ySpan = pct(ys, .99) - pct(ys, .01);
@@ -6056,7 +6056,7 @@ function analyseOne(T, root) {
   const cell = .05 * unit;
   let yLo = pct(ys, named ? 0 : .01); const band = yLo + .15 * unit;
   const flat = t => { const ux = t[3] - t[0], uy = t[4] - t[1], uz = t[5] - t[2], vx = t[6] - t[0], vy = t[7] - t[1], vz = t[8] - t[2]; const nx = uy * vz - uz * vy, ny = uz * vx - ux * vz, nz = ux * vy - uy * vx; return Math.abs(ny) > .8 * Math.hypot(nx, ny, nz); };
-  // A raw LiDAR mesh (Polycam's LiDAR or Space mode): read every triangle, since they're only a few cm across.
+  // A raw LiDAR mesh (no named walls): read every triangle, since they're only a few cm across.
   // The floor is the lowest level with a good spread of upward-facing surface, plus any level a step or two below it.
   // Rooms are cut apart by the wall surface above the door heads, where doorways and wide openings are closed. With too
   // little mesh that high, walls between knee and head height are used instead, and only narrow doorways come apart.
@@ -6273,7 +6273,7 @@ function rawGeo(r, lab, nu, nw, x0, z0, cell, ang, unit, wallAt) {
   const H = r.H > 1.8 && r.H < 5 ? r.H : 2.4;
   r.geo = { shape: pts, doors: [], windows: [], dsz: [], wsz: [], walls: Math.round(perim * H * .9 * 10) / 10, perim: Math.round(perim * 10) / 10, raw: true };
 }
-// Named parts (Polycam's Room mode, like Apple's RoomPlan) give each room its exact wall area less doors, windows and
+// Named parts (as Apple's RoomPlan gives) give each room its exact wall area less doors, windows and
 // openings, its skirting length, and where its doors and windows are. Each part is laid flat as a line along its
 // longest side; a wall counts for every room it bounds (both faces get painted), clipped to that room's length.
 function namedGeo(rooms, parts, ang, unit, yFloor = 0) {
@@ -6320,7 +6320,7 @@ async function readScanSizes(P, s, roomId) {
   } catch (e) { err = e; }
   if (!m.open) return;
   if (!res || !res.L || !res.W) {
-    m.innerHTML = `<button class="mclose" aria-label="Close">${ic('x')}</button><h3>Couldn't read sizes</h3><p>${err ? scanErr(err) : 'No floor or walls were found in this scan. Scan in Polycam\'s Room or LiDAR mode and include the floor.'}</p><p class="hint">The scan is still saved and you can view it in 3D.</p>`;
+    m.innerHTML = `<button class="mclose" aria-label="Close">${ic('x')}</button><h3>Couldn't read sizes</h3><p>${err ? scanErr(err) : 'No floor or walls were found in this scan. Scan again and include the floor and the walls.'}</p><p class="hint">The scan is still saved and you can view it in 3D.</p>`;
     m.querySelector('.mclose').onclick = () => { m.close(); render(); }; return;
   }
   const irregular = !!res.irregular;
@@ -6334,7 +6334,7 @@ async function readScanSizes(P, s, roomId) {
     <div><span>Floor area</span>${res.area.toFixed(1)} m²${irregular ? ` <small class="muted">(L × W is ${res.rect.toFixed(1)} m²)</small>` : ''}</div>
     ${res.named ? `<div><span>Doors</span>${res.doors}</div><div><span>Windows</span>${res.windows}</div>` : ''}
   </div>
-  ${big ? `<div class="callout a">This looks bigger than one room. For sizes, scan one room at a time in Polycam.</div>` : ''}
+  ${big ? `<div class="callout a">This looks bigger than one room. For sizes, scan one room at a time.</div>` : ''}
   ${res.unit !== 1 ? `<div class="callout a">The file wasn't in metres, so it was converted. Check the sizes look right.</div>` : ''}
   <p class="hint">${res.raw ? 'This is a plain 3D mesh, read in 5 cm steps.' : 'Scans are usually within a few centimetres.'} Check anything you'll order to size, such as a kitchen or windows, with a tape.</p>
   <form id="scform">
