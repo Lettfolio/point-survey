@@ -162,7 +162,7 @@ async function sendFile(store, x, me) {
   if (!FILES.includes(store) || x.uploaded || !(x.blob instanceof Blob)) return;
   await upload(me, store === 'photos' ? `${x.id}.jpg` : audioName(x), x.blob);
   if (store === 'photos' && x.thumb instanceof Blob) await upload(me, `${x.id}_t.jpg`, x.thumb);
-  await db.patch(store, x.id, { uploaded: true });
+  await db.patch(store, x.id, { uploaded: true }, { guard: true });
 }
 // what goes up for a queued item (undefined = nothing there any more). Photo and audio files go before their row
 async function rowFor(it, me) {

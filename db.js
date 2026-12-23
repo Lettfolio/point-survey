@@ -182,8 +182,8 @@ export const db = {
     return out;
   },
   del: async (s, id, opts = {}) => {
-    const q = !opts.sync && queued(s, id);
-    await tx(q ? [s, 'outbox'] : [s], 'readwrite', t => delIn(t, s, id, q, nowIso(), opts.with ? { with: opts.with } : {}));
+    const q = !opts.sync && queued(s, id), me = opts.sync || opts.with ? owner : null; // both only come from a sync
+    await tx(withSet(me, q ? [s, 'outbox'] : [s]), 'readwrite', async t => { await still(t, me); await delIn(t, s, id, q, nowIso(), opts.with ? { with: opts.with } : {}); });
     if (q) onChange();
   },
   // several saves and deletes that belong together: either all of them happen or none do. Lists of [store, record] and
@@ -207,7 +207,8 @@ export const db = {
     onChange();
   },
   // change a few fields without stamping or queueing (re-reads inside the transaction so concurrent edits survive)
-  patch: (s, id, fields) => tx([s], 'readwrite', async t => { const os = t.objectStore(s); const cur = await req(os.get(id)); if (cur) os.put({ ...cur, ...fields }); }),
+  // opts.guard = from a sync, for the account it began under
+  patch: (s, id, fields, opts = {}) => tx(withSet(opts.guard && owner, [s]), 'readwrite', async t => { await still(t, opts.guard && owner); const os = t.objectStore(s); const cur = await req(os.get(id)); if (cur) os.put({ ...cur, ...fields }); }),
   dropQueued: (key) => tx(['outbox'], 'readwrite', t => req(t.objectStore('outbox').delete(key))),
   clear: (s) => tx([s], 'readwrite', t => req(t.objectStore(s).clear())),
   pending: (key) => tx(['outbox'], 'readonly', t => req(t.objectStore('outbox').get(key))),

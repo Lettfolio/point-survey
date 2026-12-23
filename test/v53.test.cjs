@@ -51,6 +51,9 @@ const auth = async A => (await A.get('settings', 'auth'))?.value;
       const c = new Cloud(); fill(c, 'u-dan', 190, 'a'); const A = await app('A', c); await A.signIn(); await A.sync(); const T = await tab(A); await nap(1300); await empty(A); await A.run(async (_, { db }) => { await db.put('properties', { id: 'keep', address: 'x' }, { sync: true }); });
       await syncIn(T); await nap(wait); await A.run(async (_, { S }) => { await S.signOut(); await S.signIn('gareth@test.invalid', 'password1', async () => 'erase'); }); await nap(1200); await A.sync();
       res.push([[...c.rows.values()].filter(r => r.owner === 'u-gareth').length, (await A.all('properties')).length, (await auth(A)).user.id]); await A.ctx.close(); }
+    const L = await app('L', new Cloud()); await L.signIn(); await L.sync(); await L.put('photos', { id: 'ph9', propertyId: 'p1', roomId: 'r1', stage: 'before' }); await L.put('properties', prop({}));
+    const late = await L.run(async (_, { db }) => { const { setOwner } = await import('./db.js'), out = []; setOwner('u-somebody-else'); for (const f of [() => db.del('properties', 'p1', { sync: true }), () => db.del('photos', 'ph9', { with: 'p1' }), () => db.patch('photos', 'ph9', { uploaded: true }, { guard: true })]) out.push(await f().then(() => 'done', e => e.message)); out.push(!!await db.get('properties', 'p1'), (await db.get('photos', 'ph9'))?.uploaded === true); return out; });
+    ok("2 a sync for the last account can't delete here, or mark a file as sent", JSON.stringify(late) === JSON.stringify(['Sync stopped', 'Sync stopped', 'Sync stopped', true, false]), late); await L.ctx.close();
     ok("2 nothing of the first account's is left, or sent to the second's cloud", res.every(r => r[0] === 0 && r[1] === 0 && r[2] === 'u-gareth'), res);
   });
   await part('3 a late renewal', async () => {
