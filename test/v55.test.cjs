@@ -357,7 +357,7 @@ const barsOf = pg => pg.evaluate(() => { let h = 0; const seen = []; for (const 
 
   await part('13 release', async () => {
     const src = fs.readFileSync(path.join(__dirname, '..', 'app.js'), 'utf8'), sw = fs.readFileSync(path.join(__dirname, '..', 'sw.js'), 'utf8'), css = fs.readFileSync(path.join(__dirname, '..', 'styles.css'), 'utf8');
-    ok('13 RELEASE and VERSION are ps-v55', /const RELEASE = 'ps-v55'/.test(src) && /const VERSION = 'ps-v55'/.test(sw));
+    ok('13 RELEASE and VERSION are the same release together', (src.match(/const RELEASE = '(ps-v\d+)'/) || [])[1] === (sw.match(/const VERSION = '(ps-v\d+)'/) || [, 'none'])[1]); // v56: v56.test checks the number
     ok('13 no inline handlers or eval', !/\son(click|change|input|submit)=["']/.test(src.replace(/\/\/.*$/gm, '')) && !/\beval\(|new Function\(/.test(src));
     ok('13 inputs are 16 px or more', !/input[^{]*\{[^}]*font-size:\s*(1[0-5]|[0-9])px/.test(css));
   });

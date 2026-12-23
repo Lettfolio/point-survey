@@ -36,7 +36,7 @@ const ratio = (a, b) => { const [x, y] = [lum(over(a, b)), lum(b)].sort((p, q) =
     const full = prop({ status: 'let', notes: 'Keep me', tenancy: { tenants: 'Jane Tenant', docs: {} }, pastTen: [{ tenants: 'Old Tenant' }], inv: { signedBy: 'Jane Tenant', items: {} }, purchase: { contacts: [{ id: 'c1', name: 'Sol Icitor', phone: '0151' }], ms: {} } });
     await A.put('properties', full); await A.put('rooms', room()); await A.put('works', work()); await A.photo({ id: 'ph1', propertyId: 'p1', roomId: 'r1', stage: 'viewing' }); await A.sync();
     ok('before: the cloud copy is whole', /Jane Tenant/.test(JSON.stringify(c.row('properties', 'p1')?.data)), c.row('properties', 'p1'));
-    const del = async () => { await A.go('p/p1/edit'); await A.pg.evaluate(() => { window.__said = []; const o = window.prompt; window.confirm = m => { window.__said.push(m); return true; }; window.prompt = m => { window.__said.push(m); return o(m); }; window.__type = 'test'; }); await press(A, '#delp'); await nap(900); return A.pg.evaluate(() => window.__said.join(' ')); };
+    const del = async () => { await A.go('p/p1/edit'); A.dialogs.length = 0; A.word = 'test'; await press(A, '#delp'); await nap(900); A.word = ''; return A.dialogs.join(' '); }; // v56: asked in the app's own dialog, the word typed in its field
     const said = await del(); ok('the confirmation says tenant details leave the cloud', /tenant/i.test(said) && /cloud/i.test(said), said);
     ok('the property is gone from the phone', !(await A.get('properties', 'p1')) && !(await A.all('rooms')).length);
     await undo(A); const back = await A.get('properties', 'p1');
@@ -54,9 +54,9 @@ const ratio = (a, b) => { const [x, y] = [lum(over(a, b)), lum(b)].sort((p, q) =
     await A.pg.addInitScript(() => { window.Capacitor = { isNativePlatform: () => true, convertFileSrc: p => p, Plugins: { RoomScan: { deleteScans: async () => { sessionStorage.setItem('scans', 'deleted'); return {}; }, addListener: () => ({ remove() {} }), isSupported: async () => ({ supported: false }) } } }; });
     await A.pg.reload(); await nap(300); await A.put('properties', prop()); await A.put('rooms', room()); await A.go('settings');
     ok('signed out: Settings offers to erase the phone', await A.pg.locator('#erase').count() === 1);
-    await A.pg.evaluate(() => { window.__type = 'no'; }); await press(A, '#erase'); await nap(500);
+    A.word = 'no'; await press(A, '#erase'); await nap(500);
     ok('without the word typed nothing goes', (await A.all('properties')).length === 1 && !(await A.pg.evaluate(() => sessionStorage.getItem('scans'))));
-    await A.pg.evaluate(() => { window.__type = 'ERASE'; }); await press(A, '#erase'); await nap(4500);
+    A.word = 'ERASE'; await press(A, '#erase'); await nap(4500);
     ok('ERASE removes the properties and rooms', !(await A.all('properties')).length && !(await A.all('rooms')).length);
     ok('and the 3D scan files', await A.pg.evaluate(() => sessionStorage.getItem('scans')) === 'deleted'); await A.ctx.close(); }
 

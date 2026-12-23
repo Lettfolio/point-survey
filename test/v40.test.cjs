@@ -14,7 +14,7 @@ async function pair(o = {}) {
 }
 const del = x => x.run(async (_, { db }) => db.delProp('p1'));
 const ids = async (x, ...ss) => { const o = {}; for (const s of ss) o[s] = (await x.all(s)).map(y => y.id).sort().join(); return o; };
-const answers = (A, word) => { A.pg.removeAllListeners('dialog'); A.pg.on('dialog', d => { A.dialogs.push(d.message()); return d.accept(d.type() === 'prompt' ? word : undefined); }); };
+const answers = (A, word) => { A.word = word; /* v56: the app's own dialogs take the word too */ A.pg.removeAllListeners('dialog'); A.pg.on('dialog', d => { A.dialogs.push(d.message()); return d.accept(d.type() === 'prompt' ? word : undefined); }); };
 const press = (A, s) => A.pg.locator(s).first().evaluate(e => e.click());
 const put = (A, js) => A.pg.evaluate(js); // breaks or mends IndexedDB's put
 const failPut = when => `(() => { const p = window.__put ||= IDBObjectStore.prototype.put; IDBObjectStore.prototype.put = function (v, ...a) { if (${when}) throw new DOMException('full', 'QuotaExceededError'); return p.call(this, v, ...a); }; })()`;

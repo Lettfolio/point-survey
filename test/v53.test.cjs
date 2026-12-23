@@ -41,7 +41,7 @@ const auth = async A => (await A.get('settings', 'auth'))?.value;
   await part('1 erase with a second window syncing', async () => {
     const left = []; for (const wait of [60, 140, 260]) {
       const c = new Cloud(); fill(c, 'u-dan', 190, 'a'); const A = await app('A', c); await A.signIn(); const T = await tab(A); await nap(1300); await empty(A);
-      await A.open('settings', '#syncbox'); await A.pg.waitForSelector('#erase', { state: 'attached' }); await A.pg.evaluate(() => { window.prompt = () => 'ERASE'; window.confirm = () => true; localStorage.setItem('other-site', '1'); });
+      await A.open('settings', '#syncbox'); await A.pg.waitForSelector('#erase', { state: 'attached' }); A.word = 'ERASE'; await A.pg.evaluate(() => { window.prompt = () => 'ERASE'; window.confirm = () => true; localStorage.setItem('other-site', '1'); });
       await syncIn(T); await nap(wait); await A.pg.evaluate(() => document.getElementById('erase').click()); await T.waitForSelector('#erased'); await A.pg.waitForSelector('#authf, .hello'); await nap(1500);
       left.push([await A.run(async (_, { db }) => (await db.all('properties')).length + (await db.outbox()).length), await A.pg.evaluate(() => localStorage.getItem('other-site'))]); await A.ctx.close(); }
     ok('1 nothing is left, however far the other window had got', left.every(x => x[0] === 0), left); ok('1 and another site on the same address keeps its settings', left.every(x => x[1] === '1'), left);
