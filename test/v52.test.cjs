@@ -31,7 +31,7 @@ const letP = o => prop({ status: 'let', tenancy: TEN, inv: inv(), ...o });
 
 const lock = async A => { await A.open('p/p1/inventory', '#invlock'); await A.pg.click('#invlock'); await A.pg.waitForSelector('#invfix'); };
 const pdf = async (A, w) => { await A.open('p/p1/print/' + w); return A.text('article.print'); };
-const put1 = async (A, o) => { await A.put('properties', letP(o)); await A.put('rooms', room()); await A.photo({ id: 'ph1', propertyId: 'p1', roomId: 'r1', stage: 'after', caption: 'clean wall' }); };
+const put1 = async (A, o) => { await A.put('properties', letP(o)); await A.put('rooms', room()); await A.photo({ id: 'ph1', propertyId: 'p1', roomId: 'r1', stage: 'after', caption: 'clean wall', created: new Date(Date.now() - 20 * 864e5).toISOString() }); }; // v54: taken on the check-in day, so locking doesn't ask about late photos
 const two = async o => { const c = new Cloud(), A = await app('A', c), B = await app('B', c); await put1(A, o); await A.signIn(); await A.sync(); await B.signIn(); await B.sync(); return { c, A, B }; };
 const settle = async (A, B) => { for (let i = 0; i < 3; i++) { await A.sync(); await B.sync(); } };
 const shut = async (...L) => { for (const A of L) await A.ctx.close(); };

@@ -67,7 +67,7 @@ const ratio = (a, b) => { const [x, y] = [lum(over(a, b)), lum(b)].sort((p, q) =
   await A.pg.evaluate(() => localStorage.setItem('ps-alltabs', JSON.stringify(['p1']))); await A.pg.reload();
   const spills = sel => A.pg.evaluate(sel => { const out = [...document.querySelectorAll(sel)].filter(e => e.offsetParent).filter(e => { const r = e.getBoundingClientRect(); return e.scrollWidth > e.clientWidth + 1 || r.right > innerWidth + .5 || r.left < -.5; }).map(e => e.textContent.trim().slice(0, 30)); if (document.documentElement.scrollWidth > innerWidth) out.push('page'); return out; }, sel);
   await A.go('p/p1/deal'); const wi = await A.pg.locator('.whatif > div').allInnerTexts();
-  ok('What if: three rows, each a label then its figures', wi.length === 3 && wi.every(t => /(GO|MAYBE|NO)/.test(t) && /£[\d,]+ (left in|cash out).*£[\d,]+ a year/.test(t.replace(/\s+/g, ' '))), wi);
+  ok('What if: six rows on a bridge (v54 added rate, rent and all at once), each a label then its figures', wi.length === 6 && wi.every(t => /(GO|MAYBE|NO)/.test(t) && /£[\d,]+ (left in|cash out).*£[\d,]+ a year/.test(t.replace(/\s+/g, ' '))), wi);
   let s = await spills('.whatif, .whatif > div, .whatif p, .whatif b'); ok('What if fits 320px', !s.length, s);
   for (const t of ['plan', 'snags', 'defects', 'costs']) { await A.go('p/p1/' + t); s = await spills('.btn'); ok(`${t}: button labels stay inside their buttons at 320px`, !s.length, s); }
 
