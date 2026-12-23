@@ -4607,7 +4607,7 @@ function worksNote(P, c) {
 const dealPrice = p => num(p.price) || num(p.asking), onAsking = p => !num(p.price) && num(p.asking) > 0;
 const acceptedOf = p => (p.offers || []).filter(o => o.status === 'accepted').pop(), madeOf = p => (p.offers || []).filter(o => o.status === 'made').pop();
 // What the price is: '' none, asking, paid (it's yours), agreed (an offer was accepted), offer (one you've made, no more than that) or mine (a figure of your own)
-const priceIs = p => !dealPrice(p) ? '' : onAsking(p) ? 'asking' : isOwned(p) || p.owned ? 'paid' : (acceptedOf(p) ? num(acceptedOf(p).amount) === num(dealPrice(p)) : p.status === 'accepted') ? 'agreed' : (p.offers || []).some(o => o.status === 'made' && num(o.amount) === num(p.price)) ? 'offer' : 'mine';
+const priceIs = p => !dealPrice(p) ? '' : onAsking(p) ? 'asking' : isOwned(p) || p.owned ? 'paid' : (acceptedOf(p) ? (p.offers || []).some(o => o.status === 'accepted' && num(o.amount) === num(dealPrice(p))) : p.status === 'accepted') ? 'agreed' : (p.offers || []).some(o => o.status === 'made' && num(o.amount) === num(p.price)) ? 'offer' : 'mine';
 // The deal's figures, with what has really happened over the estimates: the tenancy rent once let, and the refinance once it's done
 const isLetAt = p => p.status === 'let' && num(p.tenancy?.rent) > 0;
 function dealFacts(P, prefs) {
