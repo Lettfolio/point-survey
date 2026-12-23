@@ -1,5 +1,5 @@
 import { db, onPlan, uid, setOnChange, STORES } from './db.js';
-import { syncConfigured, onSyncState, state as syncState, signIn, signOut, syncNow, scheduleSync, stopSync, resumeSync, initSync, merge3, same as alike } from './sync.js';
+import { syncConfigured, onSyncState, state as syncState, signIn, signOut, syncNow, scheduleSync, stopSync, resumeSync, initSync, merge3, same as alike, heldPhoto, secondStep } from './sync.js';
 import { CONFIG } from './config.js';
 import { ROOM_TYPES, TERRACE_PRESET, WORK_ITEMS, UTILITY_TYPES, VIEWING_CHECKS, COMPLIANCE, ROOM_MIN } from './data.js';
 
@@ -68,7 +68,7 @@ const ICONS = {
 const ic = (name, cls = '') => `<svg class="ic ${cls}" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${ICONS[name] || ''}</svg>`;
 
 const $app = document.getElementById('app');
-const APP_VERSION = '51'; // fallback only: the version shown comes from sw.js (VERSION), the one place to bump
+const APP_VERSION = '52'; // fallback only: the version shown comes from sw.js (VERSION), the one place to bump
 // Ask the running service worker for its VERSION ('ps-v19' -> '19'); falls back when there is none
 function swVersion() {
   const c = navigator.serviceWorker?.controller; if (!c) return Promise.resolve(APP_VERSION);
@@ -710,7 +710,7 @@ async function route() {
       return await renderProp(P, parts[2] || 'overview');
     }
     renderHome();
-  } catch (e) { console.error(e); $app.innerHTML = `<div class="pad"><h2>This screen couldn't open</h2><p class="muted">${e?.name === 'VersionError' ? 'The app has updated in another window. Close this one and open the app again to finish the update.' : saveFailed ? 'Your last change was not saved, so make it again once the app opens. Everything saved before it is still on this phone.' : 'Your data is safe.'} Go back and try again; if it keeps happening, send Claude a screenshot of the details.</p><a class="btn primary" href="#/">Home</a><details style="margin-top:16px"><summary>Details</summary><pre>${esc(e.stack || e)}</pre></details></div>`; }
+  } catch (e) { console.error(e); $app.innerHTML = `<div class="pad"><h2>This screen couldn't open</h2><p class="muted">${e?.name === 'VersionError' ? 'The app has updated in another window. Close this one and open the app again to finish the update.' : saveFailed ? 'Your last change was not saved, so make it again once the app opens. Everything saved before it is still on this phone.' : 'Your data is safe.'} Go back and try again; if it keeps happening, send Claude a screenshot of the details.</p><div class="btnrow"><a class="btn primary" href="#/">Home</a><a class="btn" href="#/settings">Settings and backup</a>${parts[0] === 'p' && parts[1] && parts[2] !== 'edit' ? `<a class="btn" href="#/p/${esc(parts[1])}/edit">Edit this property</a>` : ''}</div><details style="margin-top:16px"><summary>Details</summary><pre>${esc(e.stack || e)}</pre></details></div>`; }
 }
 
 function topbar(title, back, right = '', sub = '') {
@@ -726,19 +726,23 @@ async function backupDue() {
   return { last, due: !!(any && !synced && (!last || Date.now() - new Date(last) > 3 * 864e5)) };
 }
 // ---------- home ----------
+// One property whose record is damaged must not take the others down with it: each is worked out on its own, and one that can't be is set aside
+const tryProp = (p, fn, or) => { try { return fn(p); } catch (e) { console.error('Property', p?.id, e); return or; } };
+const byNew = (a, b) => String(b.created || '').localeCompare(String(a.created || ''));
+const badCard = p => `<div class="card prop-bad" data-bad="${esc(p.id)}" data-q="${esc(String(p.address || '').slice(0, 300).toLowerCase())}"><b>${esc(String(p.address || 'A property').slice(0, 120))}</b><p class="muted">This property can't be shown: its record is damaged. The others are not affected. Back up in Settings before you delete it, in case it can be put right.</p><button type="button" class="btn danger small" data-baddel="${esc(p.id)}">${ic('trash-2', 's')} Delete this property</button></div>`;
 async function renderHome() {
-  const props = (await db.all('properties')).filter(p => !p.deleted).sort((a, b) => (b.created || '').localeCompare(a.created || ''));
+  const props = (await db.all('properties')).filter(p => !p.deleted).sort(byNew);
   const photos = await db.all('photos');
   const stale = (await backupDue()).due;
   const groups = [['Pipeline', ['viewing', 'offer', 'accepted']], ['In works', ['bought', 'works']], ['Let', ['let']]];
   const view = props.length > 1 && localStorage.getItem('ps-homeview') === 'numbers' ? 'numbers' : 'cards';
   const pf = view === 'numbers' ? await portfolioHtml(props) : '';
   const hour = new Date().getHours();
-  $app.innerHTML = topbar('Point Survey', null, `${syncBadge()}<a class="icon-btn${stale ? ' todo' : ''}" href="#/settings" aria-label="${stale ? 'Settings: a backup is due' : 'Settings'}">${ic('settings')}</a>`) + `
+  $app.innerHTML = topbar('Point Survey', null, `${syncBadge()}<a class="icon-btn${stale || syncState.second ? ' todo' : ''}" href="#/settings" aria-label="${stale ? 'Settings: a backup is due' : syncState.second ? 'Settings: finish signing in' : 'Settings'}">${ic('settings')}</a>`) + `
   <main class="pad">
     <div class="hello"><h2>Good ${hour < 12 ? 'morning' : hour < 18 ? 'afternoon' : 'evening'}</h2><p>${props.length ? `${props.length} propert${props.length === 1 ? 'y' : 'ies'} on this phone` : 'Viewings, refurbs and reports in one place'}</p></div>
     ${props.length > 1 ? `<div class="summary">${groups.map(([l, ss]) => `<div><b>${props.filter(p => ss.includes(p.status)).length}</b>${l}</div>`).join('')}</div>` : ''}
-    ${(() => { const due = props.flatMap(p => dueOf(p).map(d => ({ ...d, p }))).sort((a, b) => a.due.localeCompare(b.due)), now = due.filter(d => d.over), later = due.filter(d => !d.over), keep = later.length > 4 ? 3 : 4;
+    ${(() => { const due = props.flatMap(p => tryProp(p, () => dueOf(p).map(d => ({ ...d, p })), [])).sort((a, b) => String(a.due).localeCompare(String(b.due))), now = due.filter(d => d.over), later = due.filter(d => !d.over), keep = later.length > 4 ? 3 : 4;
       const row = ({ p, over, to, what, sub }) => `<a class="todo-row ${over ? 'bad' : ''}" href="#/p/${p.id}/${to}"><b>${ic(over ? 'triangle-alert' : 'calendar-plus')}</b><span>${esc(what)} · ${esc(p.address)}<br><small>${esc(sub)}</small></span>${ic('chevron-right')}</a>`;
       setTimeout(() => { const b = document.getElementById('duemore'); if (b) b.onclick = () => { b.insertAdjacentHTML('beforebegin', later.slice(keep).map(row).join('')); b.previousElementSibling.focus(); b.remove(); }; });
       return due.length ? `<h3>Certificates and deposits due</h3><div class="todo-list" id="due">${[...now, ...later.slice(0, keep)].map(row).join('')}${later.length > keep ? `<button class="todo-row more" id="duemore"><span>Show ${later.length - keep} more, not due yet</span>${ic('chevron-down')}</button>` : ''}</div>` : ''; })()}
@@ -747,7 +751,7 @@ async function renderHome() {
     ${view === 'numbers' ? '' : `${props.length > 4 ? `<label class="search">${ic('search', 's')}<input id="q" type="search" placeholder="Search address or postcode" aria-label="Search properties"></label>` : ''}
     ${props.length ? '' : `<div class="empty">${ic('house')}<b>No properties yet</b><p>Add one before a viewing. Everything saves on this phone as you go and works without signal.</p></div>`}
     <div class="cards">
-    ${props.map(p => {
+    ${props.map(q => tryProp(q, p => {
       const pp = photos.filter(x => x.propertyId === p.id), pc = pp.length;
       const cover = pp.find(x => x.stage === 'viewing' && x.thumb) || pp.find(x => x.thumb);
       const soon = p.viewDate && p.viewDate >= today() ? `Viewing ${dmy(p.viewDate)}` : '';
@@ -756,7 +760,7 @@ async function renderHome() {
         <div class="prop-b"><div class="prop-top"><b>${esc(p.address)}</b><span class="pill ${p.status}">${esc(statusLabel(p.status))}</span></div>
         <div class="prop-meta">${[esc(p.postcode || ''), p.price ? gbp(p.price) : '', `${pc} photo${pc === 1 ? '' : 's'}`].filter(Boolean).join(' · ')}</div>
         ${soon || dsa !== null ? `<div class="tags">${soon ? `<span class="tag warn">${ic('calendar-plus')}${soon}</span>` : ''}${dsa !== null ? `<span class="tag">${ic('handshake')}Day ${dsa} since accepted${nx ? ' · next: ' + esc(nx[1].split(',')[0]) : ''}</span>` : ''}</div>` : ''}</div></a>`;
-    }).join('')}
+    }, badCard(q))).join('')}
     <p class="muted" id="qnone" hidden>No property matches that search.</p>
     </div>`}
     <a class="btn primary block big" href="#/new">${ic('plus')} New property</a>
@@ -765,12 +769,13 @@ async function renderHome() {
     ${isStandalone() ? '' : `<div class="install">${ic('info')}<span><b>Install first:</b> in Safari tap Share, then <b>Add to Home Screen</b>, and only use it from the Home Screen icon. The installed app keeps its own data, separate from Safari, so anything entered here in Safari won't appear in it.</span></div>`}
   </main>`;
   const dm = document.getElementById('demo'); if (dm) dm.onclick = async () => { if (demoBusy) return; dm.disabled = true; dm.textContent = 'Building demo…'; try { const id = await loadDemo(); location.hash = `#/p/${id}`; } catch (e) { alert('Could not build the demo: ' + e.message); render(); } };
+  document.querySelectorAll('[data-baddel]').forEach(b => b.onclick = async () => { const p = props.find(x => x.id === b.dataset.baddel); if (p && confirm(`Delete ${String(p.address || 'this property').slice(0, 120)}, with its rooms and photos? It goes from this phone and from sync.`)) await deleteProperty(p); });
   document.querySelectorAll('[data-hv]').forEach(b => b.onclick = () => { localStorage.setItem('ps-homeview', b.dataset.hv); render(); });
   document.querySelectorAll('[data-pfst]').forEach(b => b.onclick = () => { routeState.pfSt = b.dataset.pfst; render(); });
   const px = document.getElementById('pfcsv'); if (px) px.onclick = () => portfolioCsv();
   const ps = document.getElementById('pfsort'); if (ps) ps.onchange = () => { routeState.pfSort = ps.value; render(); };
   const qi = document.getElementById('q');
-  if (qi) qi.oninput = () => { const v = qi.value.trim().toLowerCase(); let n = 0; document.querySelectorAll('.card.prop').forEach(c => { const hit = !v || c.dataset.q.includes(v); c.hidden = !hit; n += hit; }); document.getElementById('qnone').hidden = n > 0; };
+  if (qi) qi.oninput = () => { const v = qi.value.trim().toLowerCase(); let n = 0; document.querySelectorAll('.card.prop, .card.prop-bad').forEach(c => { const hit = !v || c.dataset.q.includes(v); c.hidden = !hit; n += hit; }); document.getElementById('qnone').hidden = n > 0; };
 }
 // Portfolio numbers: every property's deal figures side by side, and the cash tied up in the ones you own
 const PF_GROUPS = [['all', 'All', null], ['pipe', 'Pipeline', ['viewing', 'offer', 'accepted']], ['works', 'In works', ['bought', 'works']], ['let', 'Let', ['let']], ['passed', 'Passed', ['passed']]];
@@ -787,12 +792,14 @@ function pfRow(p, c, spent, owed = 0) {
 }
 async function portfolioRows(props, prefs) {
   const [rooms, works, receipts] = await Promise.all([db.all('rooms'), db.all('works'), db.all('receipts').catch(() => [])]);
-  return props.map(p => {
+  const rows = props.map(q => tryProp(q, p => {
     const P = { p, rooms: rooms.filter(r => r.propertyId === p.id), works: works.filter(w => w.propertyId === p.id), photos: [], utils: [] };
     const spent = spentOf(P, receipts.filter(x => x.propertyId === p.id));
     const c = dealCalc(P, prefs, spent, actualsOf(receipts.filter(x => x.propertyId === p.id && !isWorksCost(x)))), owed = Math.max(0, contractSum(P) - sumAmt(paidPays(p).filter(x => !x.builderId || x.builderId === p.contractor)));
     return pfRow(p, c, spent, owed);
-  });
+  }, null)), good = rows.filter(Boolean);
+  good.bad = props.filter((p, i) => !rows[i]); // left out of every total, and named
+  return good;
 }
 // What you own, added up. Every house whose debt is counted has its costs in the profit too; a house with no value is left out of both.
 // The profit is added up in pence and rounded once, here, so every screen and the spreadsheet give the same figure
@@ -816,7 +823,7 @@ function pfTotalsHtml(rows, props) {
 }
 // The whole portfolio as a spreadsheet: the same rows as the screen, in whole pounds. No tenant, agent, builder or lender names
 async function portfolioCsv() {
-  const prefs = await getPrefs(), props = (await db.all('properties')).filter(p => !p.deleted).sort((a, b) => (b.created || '').localeCompare(a.created || '')), rows = await portfolioRows(props, prefs), T = pfTotals(rows), certs = COMPLIANCE.filter(c => c.months), r0 = (ok, v) => ok ? Math.round(v) : '';
+  const prefs = await getPrefs(), props = (await db.all('properties')).filter(p => !p.deleted).sort(byNew), rows = await portfolioRows(props, prefs), T = pfTotals(rows), certs = COMPLIANCE.filter(c => c.months), r0 = (ok, v) => ok ? Math.round(v) : '';
   const day = v => /^\d{4}-\d{2}-\d{2}$/.test(v || '') ? v : '';
   if (!rows.length) return toast('No properties to export yet');
   const dep = p => { const t = p.tenancy || {}, x = depositCheck(t); return !(num(t.deposit) > 0) ? '' : x ? x.what === 'Deposit not protected' && day(x.due) && x.due < '9000' ? `Not protected: ${x.tone === 'bad' ? 'was due' : 'due by'} ${x.due}` : x.what : `Protected ${day(t.depProtected)}`.trim(); };
@@ -833,7 +840,7 @@ async function portfolioHtml(props) {
   const st = routeState.pfSt || 'all', sort = routeState.pfSort || 'new', grp = PF_GROUPS.find(g => g[0] === st) || PF_GROUPS[0];
   const shown = rows.filter(r => !grp[2] || grp[2].includes(r.p.status));
   const vOrd = { g: 0, a: 1, r: 2, '': 3 }, big = Number.MAX_SAFE_INTEGER;
-  const by = { new: (a, b) => b.p.created.localeCompare(a.p.created), verdict: (a, b) => vOrd[a.c.rag] - vOrd[b.c.rag], leftin: (a, b) => (a.ready ? a.c.a.leftIn : big) - (b.ready ? b.c.a.leftIn : big), roi: (a, b) => (b.ready && b.c.hasRent ? b.c.a.roi : -big) - (a.ready && a.c.hasRent ? a.c.a.roi : -big), maxbid: (a, b) => (isOwned(b.p) || !b.c.meets ? -1 : b.c.maxOffer) - (isOwned(a.p) || !a.c.meets ? -1 : a.c.maxOffer), net: (a, b) => (b.profitOk ? b.profit : -big) - (a.profitOk ? a.profit : -big) }[sort] || (() => 0);
+  const by = { new: (a, b) => byNew(a.p, b.p), verdict: (a, b) => vOrd[a.c.rag] - vOrd[b.c.rag], leftin: (a, b) => (a.ready ? a.c.a.leftIn : big) - (b.ready ? b.c.a.leftIn : big), roi: (a, b) => (b.ready && b.c.hasRent ? b.c.a.roi : -big) - (a.ready && a.c.hasRent ? a.c.a.roi : -big), maxbid: (a, b) => (isOwned(b.p) || !b.c.meets ? -1 : b.c.maxOffer) - (isOwned(a.p) || !a.c.meets ? -1 : a.c.maxOffer), net: (a, b) => (b.profitOk ? b.profit : -big) - (a.profitOk ? a.profit : -big) }[sort] || (() => 0);
   shown.sort(by);
   const owned = rows.filter(r => isOwned(r.p));
   const leftIn = owned.filter(r => r.ready).reduce((t, r) => t + r.c.a.leftIn, 0), unpaid = r => !r.ready && !!r.value && !dealPrice(r.p), noGdv = owned.filter(r => !r.ready && !unpaid(r)).length, noPaid = owned.filter(unpaid).length; // a value but no price paid: nothing to work the cash left in out from
@@ -841,7 +848,7 @@ async function portfolioHtml(props) {
   const rentY = lets.reduce((t, r) => t + num(r.c.d.rent) * 12, 0), T = pfTotals(rows), netIn = T.H, noNet = T.lets.length - T.net.length; // a let with no rent typed has no net to miss
   const owedAll = owned.reduce((t, r) => t + r.owed, 0);
   const roiTxt = r => r.roi === '' ? '—' : typeof r.roi === 'number' ? r.roi.toFixed(1) + '%' : r.roi;
-  return `${pfTotalsHtml(rows, props)}<div class="stats">
+  return `${rows.bad.length ? `<p class="hint warn" id="pfbad">Left out of these figures, as the record is damaged: ${rows.bad.map(p => esc(String(p.address || 'a property').slice(0, 120))).join('; ')}. See Properties.</p>` : ''}${pfTotalsHtml(rows, props.filter(p => !rows.bad.includes(p)))}<div class="stats">
     <div class="stat"><span>${gbp(leftIn)}</span>cash left in owned properties${noGdv ? `<br><small>${noGdv} without an end value</small>` : ''}${noPaid ? `<br><small>leaving out ${noPaid} with no purchase price</small>` : ''}</div>
     <div class="stat"><span>${gbp(rentY)}</span>rent a year (let)${lets.length ? `<br><small>${netIn.length ? gbp(T.profit) + ' net cash a month' : ''}${noNet ? `${netIn.length ? ', leaving out ' : 'Net cash needs an end value: '}${noNet}${netIn.length ? ' without an end value' : ' missing'}` : ''}</small>` : ''}</div>
     <div class="stat ${owedAll ? '' : 'good'}"><span>${gbp(owedAll)}</span>still to pay builders</div></div>
@@ -1048,10 +1055,12 @@ async function deleteProperty(p) {
   if (undo) for (const [, x] of parts) for (const k of ['blob', 'thumb']) if (x[k] instanceof Blob) x[k] = new Blob([await x[k].arrayBuffer()], { type: x[k].type });
   clearCal(); dropDrafts(k => k.split(':')[1] === p.id);
   await db.delProp(p.id, undo ? UNDO_MS + 3000 : 0); // the delete can't upload while Undo is on screen, whatever else syncs
-  addEventListener('hashchange', () => setTimeout(() => toast('Property deleted', undo ? { label: 'Undo', ms: UNDO_MS, fn: async () => {
+  const said = () => setTimeout(() => toast('Property deleted', undo ? { label: 'Undo', ms: UNDO_MS, fn: async () => {
     await db.batch([['properties', whole], ...parts.map(([s, { uploaded, ...x }]) => [s, x])]);
     render();
-  } } : undefined)), { once: true });
+  } } : undefined));
+  if (/^#?\/?$/.test(location.hash)) { await render(); said(); return; } // deleted from Home itself
+  addEventListener('hashchange', said, { once: true });
   location.hash = '#/';
 }
 
@@ -2882,12 +2891,14 @@ async function renderDealSum(P, prefs) {
 // v48 has none, so it prints today's until one is changed: then what was there before the change is kept (tenAt says when).
 const lockAt = inv => inv?.lock?.at || inv?.lockedAt || '';
 const keepOf = (o, ks) => Object.fromEntries(ks.filter(k => o[k] !== undefined).map(k => [k, structuredClone(o[k])]));
+const whoOf = prefs => keepOf(prefs, ['company', 'preparer', 'contact']); // whose name and contact details a report carries
 const roomMeta = r => keepOf(r, ['id', 'name', 'type', 'floor', 'length', 'width', 'height', 'areaOverride']), photoMeta = p => keepOf(p, ['id', 'roomId', 'stage', 'prompt', 'caption', 'created', 'taken', 'takenSrc', 'markedFrom']);
 const TEN_LOCK = { tenants: 'Tenant name', start: 'Tenancy start date', deposit: 'Deposit', scheme: 'Deposit scheme', depRef: 'Deposit reference', keysN: 'Number of keys handed over', keysWhat: 'Which keys' };
 const tenKeep = P => keepOf(P.p.tenancy || {}, Object.keys(TEN_LOCK)), tenVal = (k, v) => !v ? '' : k === 'start' ? dmy(v) : k === 'deposit' ? gbp(num(v)) : String(v);
-function mkLock(P, at, had = () => true) {
+// prefs: the landlord or agent it is locked for. Left out where a copy is worked out for an old lock, which never held them
+function mkLock(P, at, had = () => true, prefs) {
   const inv = P.p.inv;
-  return { at, ten: tenKeep(P), date: inv.date || '', rooms: P.rooms.filter(x => inv.rooms?.[x.id]).map(x => ({ ...roomMeta(x), items: structuredClone(inv.rooms[x.id]) })), photos: tenPhotos(P, 'after').filter(had).map(photoMeta) };
+  return { at, ...(prefs ? { address: P.p.address || '', postcode: P.p.postcode || '', who: whoOf(prefs) } : {}), ten: tenKeep(P), date: inv.date || '', rooms: P.rooms.filter(x => inv.rooms?.[x.id]).map(x => ({ ...roomMeta(x), items: structuredClone(inv.rooms[x.id]) })), photos: tenPhotos(P, 'after').filter(had).map(photoMeta) };
 }
 const lockOf = P => !lockAt(P.p.inv) ? null : P.p.inv.lock || mkLock(P, P.p.inv.lockedAt, p => p.created <= P.p.inv.lockedAt);
 const corrOf = inv => (inv?.corr || []).filter(x => x?.id).sort((a, b) => String(a.at).localeCompare(String(b.at)));
@@ -2942,14 +2953,35 @@ function recChange(P, was) {
   for (const k of ks) corrLog(P, 'rec', k, was[k] || '', now[k] || '');
   return true;
 }
-// A signed check-out keeps the photos and readings it had, in inv.out.rec, until somebody taps Change the check-out
+// A signed check-out keeps what it was signed for in inv.out.rec, until somebody taps Change the check-out: photos and readings, and from v52 the items, date, address
+// and landlord too. Reports print from that copy. What inv.out holds can still move (a phone that hadn't heard of the signature), and is listed as changed after signing
 const outSigned = P => !!P.p.inv?.out?.signs?.some(x => x?.id && !x.off);
-const outRec = P => ({ at: new Date().toISOString(), photos: tenPhotos(P, 'checkout').map(photoMeta), met: Object.fromEntries(P.utils.map(u => [u.type, ['Check-in', 'Check-out'].map(l => readKey(tenReadings(P, u).filter(x => x.label === l).pop()))]).filter(([, v]) => v.some(Boolean))) });
+const outRec = (P, prefs) => ({ at: new Date().toISOString(), date: P.p.inv?.out?.date || '', items: structuredClone(P.p.inv?.out?.items || {}), ...(prefs ? { address: P.p.address || '', postcode: P.p.postcode || '', who: whoOf(prefs) } : {}), photos: tenPhotos(P, 'checkout').map(photoMeta), met: Object.fromEntries(P.utils.map(u => [u.type, ['Check-in', 'Check-out'].map(l => readKey(tenReadings(P, u).filter(x => x.label === l).pop()))]).filter(([, v]) => v.some(Boolean))) });
+// the check-out as it counts: what was signed for while a signature stands, else as it is now. One signed before v52 kept no items, so it goes by today's
+const outNow = P => { const o = P.p.inv?.out || {}, R = outSigned(P) && o.rec?.items ? o.rec : null; return { items: (R || o).items || {}, date: (R || o).date || '', rec: R }; };
+const outDed = P => Object.values(outNow(P).items).reduce((t, o) => t + num(o?.charge), 0);
+const outTxt = o => [o?.c, o?.cl, o?.n].filter(Boolean).join(', ') + (num(o?.charge) ? `${o.c || o.cl || o.n ? ', ' : ''}charge ${gbp(num(o.charge))}` : '');
+// what differs between two copies of a check-out, a and b, as [area, item, a, b]
+function outDiff(P, a, b) {
+  const L = lockRooms(P), all = L.flatMap(r => r.items.map(it => [r.name, it.name, it.id])), known = new Set(all.map(x => x[2])), A = a.items || {}, B = b.items || {};
+  for (const id of new Set([...Object.keys(A), ...Object.keys(B)])) if (!known.has(id)) all.push(['', 'An item since removed', id]);
+  return [...((a.date || '') !== (b.date || '') ? [['', 'Check-out date', dmy(a.date), dmy(b.date)]] : []), ...all.map(([r, n, id]) => [r, n, outTxt(A[id]), outTxt(B[id])]).filter(x => x[2] !== x[3])];
+}
+const outLater = P => { const R = outNow(P).rec; return R ? outDiff(P, R, P.p.inv.out) : []; };
+const diffTable = (rows, a, b, id) => `<table class="wt"${id ? ` id="${id}"` : ''}><thead><tr><th>Area</th><th>What</th><th>${a}</th><th>${b}</th></tr></thead><tbody>${rows.map(([r, n, x, y]) => `<tr><td>${esc(r)}</td><td>${esc(n)}</td><td>${esc(x || 'blank')}</td><td>${esc(y || 'blank')}</td></tr>`).join('')}</tbody></table>`;
+// The address and landlord a sealed record carries, and a note if the property or Settings say something else today
+const sealed = (P, prefs, S) => S?.who ? { address: S.address || '', postcode: S.postcode || '', prefs: { ...prefs, company: '', preparer: '', contact: '', ...S.who } } : { address: P.p.address || '', postcode: P.p.postcode || '', prefs };
+function sealNote(P, prefs, S, when) {
+  if (!S?.who || P.past) return ''; const full = x => [x.address, x.postcode].filter(Boolean).join(', '), name = x => [x.company || x.preparer, x.contact].filter(Boolean).join(' · '), out = [];
+  if (full(S) !== full(P.p)) out.push(`The address on the property now reads ${esc(full(P.p) || 'blank')}.`);
+  if (name(S.who) !== name(prefs)) out.push(`The landlord or agent now reads ${esc(name(prefs) || 'blank')}.`);
+  return out.length ? `<p class="small sealnote">${out.join(' ')} This record keeps what it held when it was ${when}.</p>` : '';
+}
 const SIGNED_OUT = 'The check-out has been signed. To change it, open the Inventory, then Check-out, and tap Change the check-out.';
 const outDone = o => !!o && !!(o.c || o.cl || o.n || num(o.charge));
 const blankTxt = (n, of, what) => n ? `${n} of ${of} item${of === 1 ? '' : 's'} ${n === 1 ? 'has' : 'have'} ${what}` : '';
 const inBlank = L => { const all = (L?.rooms || []).flatMap(r => r.items || []); return blankTxt(all.filter(x => !invRecorded(x)).length, all.length, 'nothing recorded at check-in'); };
-const outBlank = P => { const O = P.p.inv?.out?.items || {}, all = lockRooms(P).flatMap(r => r.items); return blankTxt(all.filter(x => !outDone(O[x.id])).length, all.length, 'no condition recorded at check-out'); };
+const outBlank = P => { const O = outNow(P).items, all = lockRooms(P).flatMap(r => r.items); return blankTxt(all.filter(x => !outDone(O[x.id])).length, all.length, 'no condition recorded at check-out'); };
 // a locked room's items with the corrections made, then any items added since
 function nowItems(inv, room) {
   const C = corrOf(inv), list = [...(room.items || []), ...C.filter(x => x.f === 'item' && x.roomId === room.id).map(x => ({ id: x.itemId, name: x.to }))].map(x => ({ ...x }));
@@ -2968,6 +3000,7 @@ const lateOf = (P, L) => { const had = new Set(L.photos.map(x => x.id)); return 
 function photoHeld(P, id) {
   if (lockOf(P)?.photos.some(x => x.id === id)) return 'the locked check-in record';
   if (outSigned(P) && (P.p.inv.out.rec?.photos || tenPhotos(P, 'checkout')).some(x => x.id === id)) return 'the signed check-out';
+  if (heldPhoto({ inv: P.p.inv }, id)) return 'a check-in or check-out record from another phone';
   const t = pastTen(P).find(x => [...(x.snap?.photos || []), ...(x.inv?.lock?.photos || [])].some(y => y.id === id));
   return t ? `the record of a past tenancy (${t.tenants || 'tenant'}, ended ${dmy(t.endedAt)})` : '';
 }
@@ -2975,7 +3008,7 @@ const heldNow = async (pid, id) => { const F = await loadProp(pid); return F ? p
 // Everything a past tenancy's papers print that isn't in the tenancy or the inventory. It lives in pastTen, so it goes with Delete record
 function tenSnap(P, prefs) {
   const L = lockOf(P), had = [...(L ? L.photos : []), ...(outSigned(P) && P.p.inv.out.rec?.photos || [])], ids = new Set(had.map(x => x.id));
-  return { address: P.p.address || '', postcode: P.p.postcode || '', who: keepOf(prefs, ['company', 'preparer', 'contact']), rooms: P.rooms.map(roomMeta),
+  return { address: P.p.address || '', postcode: P.p.postcode || '', who: whoOf(prefs), rooms: P.rooms.map(roomMeta),
     photos: [...had, ...[...tenPhotos(P, 'after'), ...tenPhotos(P, 'checkout')].filter(p => !ids.has(p.id)).map(photoMeta)],
     utils: P.utils.map(u => ({ ...keepOf(u, ['id', 'type', 'roomId', 'location', 'serial', 'supplyNo']), readings: structuredClone(tenReadings(P, u)) })),
     compliance: Object.fromEntries(Object.entries(P.p.compliance || {}).filter(([, v]) => v?.date).map(([k, v]) => [k, { date: v.date }])) };
@@ -3032,8 +3065,14 @@ function signPad({ role, name = '', what, again }) {
 const pastNote = P => !P.past ? '' : `<p class="small" id="pastnote"><b>Past tenancy, ended ${dmy(P.past.endedAt)}.</b> ${P.past.snap ? 'Printed from the record kept when it was ended.' : 'It was ended before version 44 of the app, so its photographs, meter readings and certificate dates were not kept with it. The items are as recorded.'}</p>`;
 const invBack = P => `<a class="btn small" href="#/p/${P.p.id}/${P.past ? 'let' : /\/inventory$/.test(cameFrom) ? 'inventory' : 'report'}">${ic('chevron-left', 's')} Back</a>`;
 
+// The same check-in locked on a second phone before the two had synced. The one that stands is printed in full; this says what the other held that differs
+function altHtml(P, L, x) {
+  const map = l => new Map((l.rooms || []).flatMap(r => (r.items || []).map(it => [it.id, { r: r.name, n: it.name, t: [it.c, it.cl, it.n].filter(Boolean).join(', ') }]))), A = map(L), B = map(x), S = signsOf(x);
+  const rows = [...new Set([...A.keys(), ...B.keys()])].map(id => { const a = A.get(id), b = B.get(id); return [(a || b).r, (a || b).n, a?.t || '', b?.t || '']; }).filter(r => r[2] !== r[3]); if ((L.date || '') !== (x.date || '')) rows.unshift(['', 'Check-in date', dmy(L.date), dmy(x.date)]);
+  return `<h3>Also locked on another phone</h3><p class="small" data-alt="${esc(x.at)}">A second phone locked this check-in on ${dmyt(x.at)}, before the two had synced. The record above is the one that stands. The other is kept, with ${(x.photos || []).length} photo${(x.photos || []).length === 1 ? '' : 's'}${rows.length ? '. Where it differs:' : ', and holds the same entries.'}</p>${rows.length ? diffTable(rows, 'This record', 'The other') : ''}${S.length ? `<table class="wt sign"><tbody>${S.map(s => `<tr><td>${SIGN_ROLE[s.role] || 'Signed'}<br><small>${esc(s.name)}</small></td><td>${signImg(s)}</td><td>signed the other one ${dmyt(s.at)}</td></tr>`).join('')}</tbody></table>` : ''}`;
+}
 async function renderInventory(P, prefs) {
-  const comp = P.p.compliance || {}, inv = P.p.inv || {}, tn = P.p.tenancy || {}, docs = tn.docs || {}, L = lockOf(P), at = lockAt(inv), T = L?.ten || tn, drift = L ? tenDrift(P) : [], R = L?.rec || recNow(P), rdrift = L ? recDrift(P) : [];
+  const comp = P.p.compliance || {}, inv = P.p.inv || {}, tn = P.p.tenancy || {}, docs = tn.docs || {}, L = lockOf(P), at = lockAt(inv), T = L?.ten || tn, drift = L ? tenDrift(P) : [], R = L?.rec || recNow(P), rdrift = L ? recDrift(P) : [], S = sealed(P, prefs, L), again = sealNote(P, prefs, L, 'locked'), alts = (inv.lockAlt || []).filter(x => x?.at); prefs = S.prefs;
   const rooms = L ? L.rooms : P.rooms.map(r => ({ ...r, items: inv.rooms?.[r.id] || invEls(r).map(n => ({ name: n })) })), roomName = id => (rooms.find(r => r.id === id) || P.rooms.find(r => r.id === id))?.name || '';
   const live = new Map(P.photos.map(p => [p.id, p])), shots = L ? L.photos.map(m => ({ ...live.get(m.id), ...m })) : tenPhotos(P, 'after').filter(p => rooms.some(r => r.id === p.roomId)), late = L ? lateOf(P, L) : [], C = L ? corrOf(inv) : [];
   const invDate = (L || inv).date, dateTxt = invDate ? dmy(invDate) : P.past ? 'date not recorded' : dmy(today());
@@ -3049,7 +3088,7 @@ async function renderInventory(P, prefs) {
   <p class="small"><b>Condition terms:</b> New: unused. Good: clean, no marks or damage. Fair: minor marks or wear. Poor: worn, damaged or needs attention.</p>
   <div class="pstats"><div><b>${dateTxt}</b>check-in${at ? `<br><small>record locked ${dmy(at)}</small>` : ''}</div><div><b>${rooms.length}</b>areas</div><div><b>${shots.length}</b>photos at check-in${late.length ? `<br><small>${late.length} added since</small>` : ''}</div></div>
   ${C.length ? `<p class="small"><b>${C.length} correction${C.length === 1 ? ' has' : 's have'} been made since the record was locked.</b> Each is shown under the entry it corrects and listed in the addendum.</p>` : ''}
-  ${at ? `<p class="small" id="invfroz">The tenancy details, check-in date, items and photographs${L.rec && !L.recAt ? ', meter readings and documents given' : ''} are as they were when the record was locked.${L.rec ? L.recAt ? ` Meter readings and the documents given are as they stood on ${dmy(L.recAt)}: see the addendum.` : '' : ' It was locked by an earlier version of the app, so meter readings and the documents given print as they are now.'}</p>` : ''}
+  ${at ? `<p class="small" id="invfroz">The ${L.who ? 'address, landlord, ' : ''}tenancy details, check-in date, items and photographs${L.rec && !L.recAt ? ', meter readings and documents given' : ''} are as they were when the record was locked.${L.rec ? L.recAt ? ` Meter readings and the documents given are as they stood on ${dmy(L.recAt)}: see the addendum.` : '' : ' It was locked by an earlier version of the app, so meter readings and the documents given print as they are now.'}</p>` : ''}
   <h2>Tenancy</h2><table class="wt inv" id="invten"><tbody><tr><td>Tenant(s)</td><td class="${T.tenants ? '' : 'blank'}">${esc(T.tenants || '')}${since('tenants')}</td></tr><tr><td>Tenancy start date</td><td class="${T.start ? '' : 'blank'}">${dmy(T.start)}${since('start')}</td></tr>${T.deposit || since('deposit', 'scheme', 'depRef') ? `<tr><td>Deposit</td><td>${T.deposit ? gbp(num(T.deposit)) : ''}${T.scheme ? ' protected with ' + esc(T.scheme) : ''}${T.depRef ? ', ref ' + esc(T.depRef) : ''}${since('deposit', 'scheme', 'depRef')}</td></tr>` : ''}${(w => `<tr><td>Landlord / agent</td><td class="${w ? '' : 'blank'}">${w}</td></tr>`)([prefs.company || prefs.preparer, prefs.contact].filter(Boolean).map(esc).join(' · '))}</tbody></table>
   <h2>Meter readings at check-in</h2>
   <table class="wt"><thead><tr><th>Meter</th><th>Location</th><th>Serial</th><th>Reading</th><th>Date</th></tr></thead><tbody>
@@ -3069,22 +3108,23 @@ async function renderInventory(P, prefs) {
     ${use.length ? `<div class="pgrid">${(L ? use : use.slice(0, 12)).map(photoFig).join('')}</div>` : `<p class="small">${P.past && !P.past.snap && !L?.photos.length ? 'Photographs not kept.' : 'No photographs for this area.'}</p>`}</section>`; }).join('')}
   <section class="pb"><h2>Agreement</h2><p class="small">We agree that this inventory is a fair record of the property and its contents at the start of the tenancy, subject to any comments noted above.</p>
   ${L && inBlank(L) ? `<p class="small" id="invblank"><b>${inBlank(L)}.</b></p>` : ''}${signTable(signsOf(L), 2, C.filter(x => x.f === 'sign'))}</section>
-  ${C.length || late.length || drift.length || rdrift.length ? `<section class="pb" id="invadd"><h2>Addendum: added after the record was locked</h2><p class="small">The record above is as it was locked on ${dmyt(at)}. What follows was added afterwards and was not part of it.</p>
+  ${C.length || late.length || drift.length || rdrift.length || again || alts.length ? `<section class="pb" id="invadd"><h2>Addendum: added after the record was locked</h2><p class="small">The record above is as it was locked on ${dmyt(at)}. What follows was added afterwards and was not part of it.</p>
   ${C.length ? `<h3>Corrections</h3><table class="wt" id="invcorr"><thead><tr><th>Made on</th><th>Area</th><th>What</th><th>Was</th><th>Now</th>${C.some(x => x.why) ? '<th>Why</th>' : ''}</tr></thead><tbody>${C.map(x => `<tr><td>${dmyt(x.at)}</td><td>${esc(roomName(x.roomId))}</td>${corrCells(x, P)}${C.some(y => y.why) ? `<td>${esc(x.why || '')}</td>` : ''}</tr>`).join('')}</tbody></table>` : ''}
   ${L?.tenAt ? `<p class="small">The record was locked by an earlier version of the app, which did not keep a copy of the tenancy details. They are shown as they stood on ${dmy(L.tenAt)}, before the first change listed here.</p>` : ''}
   ${L?.recAt ? `<p class="small">Nor did it keep a copy of the meter readings and the documents given. They are shown as they stood on ${dmy(L.recAt)}, before the first change to them listed here.</p>` : ''}
   ${rdrift.map(k => `<p class="small" data-drift="${esc(k)}">${esc(recLabel(k))} now reads ${esc(recVal(P, k, recNow(P)[k]) || 'blank')}. The date of that change was not recorded.</p>`).join('')}
   ${drift.map(k => `<p class="small" data-drift="${k}">${TEN_LOCK[k]} now reads ${esc(tenVal(k, tn[k]) || 'blank')}. The date of that change was not recorded.</p>`).join('')}
+  ${again}${alts.map(x => altHtml(P, L, x)).join('')}
   ${late.length ? `<h3>Photographs added after check-in</h3><div class="pgrid" id="invlate">${withoutMarkedOriginals(late).map(p => photoFig({ ...p, late: p.created > at ? `added after check-in, ${dmy(p.created)}` : 'not in the record when it was locked', caption: [roomName(p.roomId), p.caption || p.prompt].filter(Boolean).join(': ') })).join('')}</div>` : ''}</section>` : ''}`;
   $app.innerHTML = `<div class="noprint printbar">${invBack(P)}<button class="btn primary small" id="doprint">${ic('download', 's')} Save PDF</button></div>
   <article class="print">
-    <header class="phead">${brandHtml(prefs)}<h1>Inventory and schedule of condition</h1><p class="addr">${esc(P.p.address)}${P.p.postcode ? ', ' + esc(P.p.postcode) : ''}</p><p>Check-in ${dateTxt}</p></header>
+    <header class="phead">${brandHtml(prefs)}<h1>Inventory and schedule of condition</h1><p class="addr">${esc(S.address)}${S.postcode ? ', ' + esc(S.postcode) : ''}</p><p>Check-in ${dateTxt}</p></header>
     ${body}
-    <footer class="pfoot">${footWho(prefs)}Inventory · ${esc(P.p.address)}</footer>
+    <footer class="pfoot">${footWho(prefs)}Inventory · ${esc(S.address)}</footer>
   </article>`;
   document.getElementById('doprint').onclick = async () => {
     await Promise.all([...document.querySelectorAll('.print img')].map(i => i.complete ? 0 : new Promise(r => { i.onload = i.onerror = r; })));
-    const old = document.title; document.title = `${P.p.address} - Inventory`;
+    const old = document.title; document.title = `${S.address} - Inventory`;
     window.print(); setTimeout(() => { document.title = old; }, 1000);
   };
 }
@@ -3112,15 +3152,15 @@ async function renderRepair(P, prefs, id) {
 async function renderCheckout(P, prefs) {
   const inv = P.p.inv || { rooms: {} }, out = inv.out || { items: {} }, tn = P.p.tenancy || {};
   const meters = UTILITY_TYPES.filter(t => t.meter);
-  const rd = (u, l) => tenReadings(P, u).filter(x => x.label === l).pop(), L = lockOf(P), at = lockAt(inv), inDate = nowDate(inv, L), rec = signsOf(out).length ? out.rec : null, live = new Map(P.photos.map(p => [p.id, p])), outPh = rec ? rec.photos.map(m => ({ ...live.get(m.id), ...m })) : tenPhotos(P, 'checkout'), hadPh = new Set(outPh.map(p => p.id)), latePh = tenPhotos(P, 'checkout').filter(p => !hadPh.has(p.id)), fixes = corrOf(inv).length;
+  const rd = (u, l) => tenReadings(P, u).filter(x => x.label === l).pop(), L = lockOf(P), at = lockAt(inv), inDate = nowDate(inv, L), rec = signsOf(out).length ? out.rec : null, live = new Map(P.photos.map(p => [p.id, p])), outPh = rec ? rec.photos.map(m => ({ ...live.get(m.id), ...m })) : tenPhotos(P, 'checkout'), hadPh = new Set(outPh.map(p => p.id)), latePh = tenPhotos(P, 'checkout').filter(p => !hadPh.has(p.id)), fixes = corrOf(inv).length, now = outNow(P), later = outLater(P), S = sealed(P, prefs, now.rec), again = sealNote(P, prefs, now.rec, 'signed'), alts = rec ? (out.recAlt || []).filter(x => x?.at) : []; prefs = S.prefs;
   const met = (t, u, i) => { const [r, d] = (rec ? rec.met?.[t.key]?.[i] || '' : readKey(rd(u, ['Check-in', 'Check-out'][i]))).split('\n'); return r ? `${esc(r)} <small>${dmy(d)}</small>` : ''; };
   const mchg = t => recCorr(inv, 'm.' + t.key).map(x => `<br><small>changed ${dmy(x.at)}${rec && x.at > rec.at ? ` to ${esc(recVal(P, x.k, x.to) || 'blank')}, after this was signed` : `, was ${esc(recVal(P, x.k, x.from) || 'blank')}`}</small>`).join('');
-  const outDate = out.date ? dmy(out.date) : P.past ? 'date not recorded' : dmy(today()), dfix = corrOf(inv).filter(x => x.f === 'date').pop();
+  const outDate = now.date ? dmy(now.date) : P.past ? 'date not recorded' : dmy(today()), dfix = corrOf(inv).filter(x => x.f === 'date').pop();
   const chg = k => { const c = tenCorr(inv, k); return c.length ? `<br><small>${TEN_LOCK[k].toLowerCase()} changed ${dmy(c[c.length - 1].at)}, was ${esc(tenVal(k, c[0].from) || 'blank')} at check-in</small>` : ''; };
   let total = 0;
   const rooms = lockRooms(P).map(r => {
     const items = r.items, ph = outPh.filter(p => p.roomId === r.id);
-    const rows = items.map(it => { const o = out.items?.[it.id], worse = outChanged(it, o); total += num(o?.charge);
+    const rows = items.map(it => { const o = now.items[it.id], worse = outChanged(it, o); total += num(o?.charge);
       return `<tr class="${worse ? 'worse' : ''}"><td>${esc(it.name)}</td><td>${esc([it.c, it.cl].filter(Boolean).join(', '))}${it.n ? `<br><small>${esc(it.n)}</small>` : ''}${it.fixed ? `<br><small>corrected ${dmy(it.fixed)}</small>` : ''}</td><td>${outDone(o) ? esc([o.c, o.cl].filter(Boolean).join(', ')) : 'Not checked'}${o?.n ? `<br><small>${esc(o.n)}</small>` : ''}</td><td class="n">${num(o?.charge) ? gbp(num(o.charge)) : ''}</td></tr>`; }).join('');
     return `<section class="pb inv-room"><h2>${esc(r.name)}</h2>${items.length ? `<table class="wt inv"><thead><tr><th>Item</th><th>At check-in ${dmy(inDate)}</th><th>At check-out</th><th class="n">Charge</th></tr></thead><tbody>${rows}</tbody></table>` : '<p class="small">No check-in record for this area.</p>'}
     ${ph.length ? `<div class="pgrid">${withoutMarkedOriginals(ph).slice(0, 12).map(photoFig).join('')}</div>` : ''}</section>`;
@@ -3134,17 +3174,18 @@ async function renderCheckout(P, prefs) {
   ${meters.map(t => { const u = P.utils.find(x => x.type === t.key) || {}, b = met(t, u, 1); return `<tr data-met="${t.key}"><td>${t.label}</td><td>${met(t, u, 0)}${mchg(t)}</td><td class="${b ? '' : 'blank'}">${b}</td></tr>`; }).join('')}</tbody></table>
   ${rooms}
   <section class="pb"><h2>Proposed deductions: ${gbp(total)}</h2>
-  ${outBlank(P) ? `<p class="small" id="outblank"><b>${outBlank(P)}.</b></p>` : ''}${signTable(signsOf(out), 1)}${signsOf(out).map(x => `<p class="small">${esc(x.name)} signed when the proposed deductions were ${gbp(num(x.ded))}.</p>`).join('')}${oldSigns(out)}</section>
+  ${outBlank(P) ? `<p class="small" id="outblank"><b>${outBlank(P)}.</b></p>` : ''}${signTable(signsOf(out), 1)}${signsOf(out).map(x => `<p class="small">${esc(x.name)} signed when the proposed deductions were ${gbp(num(x.ded))}${alts.some(a => a.at === x.rec) ? ', on a second phone that held a different copy: see below' : ''}.</p>`).join('')}${oldSigns(out)}</section>
+  ${later.length || again || alts.length ? `<section class="pb" id="outadd"><h2>Changed after signing</h2><p class="small">The report above is as it was signed. What follows is not part of what was signed.</p>${later.length ? diffTable(later, 'When signed', 'Entered on the app now', 'outlater') : ''}${again}${alts.map(x => { const d = outDiff(P, rec, x); return `<p class="small" data-alt="${esc(x.at)}">A copy signed on another phone on ${dmyt(x.at)}, before the two had synced, ${d.length ? 'differs here:' : 'holds the same entries.'}</p>${d.length ? diffTable(d, 'This report', 'The other copy') : ''}`; }).join('')}</section>` : ''}
   ${rec && latePh.length ? `<section class="pb" id="outlate"><h2>Photographs added after signing</h2><p class="small">These were not in the check-out when it was signed.</p><div class="pgrid">${withoutMarkedOriginals(latePh).map(photoFig).join('')}</div></section>` : ''}`;
   $app.innerHTML = `<div class="noprint printbar">${P.past ? invBack(P) : `<a class="btn small" href="#/p/${P.p.id}/inventory">${ic('chevron-left', 's')} Back</a>`}<button class="btn primary small" id="doprint">${ic('download', 's')} Save PDF</button></div>
   <article class="print">
-    <header class="phead">${brandHtml(prefs)}<h1>Check-out report</h1><p class="addr">${esc(P.p.address)}${P.p.postcode ? ', ' + esc(P.p.postcode) : ''}</p><p>Check-out ${outDate}</p></header>
+    <header class="phead">${brandHtml(prefs)}<h1>Check-out report</h1><p class="addr">${esc(S.address)}${S.postcode ? ', ' + esc(S.postcode) : ''}</p><p>Check-out ${outDate}</p></header>
     ${body}
-    <footer class="pfoot">${footWho(prefs)}Check-out · ${esc(P.p.address)}</footer>
+    <footer class="pfoot">${footWho(prefs)}Check-out · ${esc(S.address)}</footer>
   </article>`;
   document.getElementById('doprint').onclick = async () => {
     await Promise.all([...document.querySelectorAll('.print img')].map(i => i.complete ? 0 : new Promise(r => { i.onload = i.onerror = r; })));
-    const old = document.title; document.title = `${P.p.address} - Check-out`;
+    const old = document.title; document.title = `${S.address} - Check-out`;
     window.print(); setTimeout(() => { document.title = old; }, 1000);
   };
 }
@@ -3262,18 +3303,32 @@ async function renderSettings() {
           m.addEventListener('close', () => res(null));
         });
         if (!mode) return;
-        let n = 0, skipped = 0; const how = mode === 'all' ? { restore: true } : { keepStamp: true };
+        let n = 0, skipped = 0; const kept = new Set(), how = mode === 'all' ? { restore: true } : { keepStamp: true };
         // db.put refuses a record whose id isn't one the app could have made
-        const add = async (s, x, files) => { if (typeof x?.id !== 'string' || !x.id) { skipped++; return; } if (mode !== 'all' && await db.get(s, x.id)) return; if (await db.put(s, files ? files(x) : x, how)) n++; else skipped++; };
+        const add = async (s, x, files) => { if (typeof x?.id !== 'string' || !x.id) { skipped++; return; } const cur = s === 'properties' || s === 'photos' || mode !== 'all' ? await db.get(s, x.id) : null; if (cur && mode !== 'all') return;
+          if (cur && s === 'properties') { const y = keepSealed(cur, x); if (y !== x) { kept.add(cur.address || 'a property'); x = y; } }
+          if (cur?.blob && s === 'photos') { const p = await db.get('properties', cur.propertyId); if (p && heldPhoto(p, cur.id)) { kept.add(p.address || 'a property'); return; } }
+          if (await db.put(s, files ? files(x) : x, how)) n++; else skipped++; };
         for (const s of ['properties', 'rooms', 'utilities', 'works', 'snags', 'receipts', 'settings']) for (const x of data[s] || []) if (s !== 'settings' || ['rates', 'prefs'].includes(x?.id)) await add(s, x);
         for (const p of data.photos || []) if (p?.blob) await add('photos', p, ({ uploaded, ...rest }) => ({ ...rest, blob: unb64(p.blob), thumb: p.thumb ? unb64(p.thumb) : null }));
         for (const v of data.voice || []) if (v?.blob) await add('voice', v, ({ uploaded, ...rest }) => ({ ...rest, blob: unb64(v.blob) }));
         toast(n ? `Restored ${n} item${n === 1 ? '' : 's'}` : 'Nothing was missing'); location.hash = '#/';
+        if (kept.size) alert(`Locked or signed inventories, their photos and past tenancies were kept as they are on this phone, not replaced, for: ${[...kept].join('; ')}. Everything else came from the backup.`);
         if (skipped) alert(`${skipped} item${skipped === 1 ? ' was' : 's were'} skipped: ${skipped === 1 ? 'it is' : 'they are'} damaged or ${skipped === 1 ? 'was' : 'were'} not made by Point Survey.`);
       } catch (e) { alert('Restore failed: ' + e.message); }
     };
     i.click();
   };
+}
+// Replacing a property with a backup's copy never touches a locked or signed inventory, or a past tenancy's record: those stay as this phone has them.
+// Returns the copy to save, or x itself when there is nothing to protect
+function keepSealed(cur, x) {
+  const P = { p: cur }, was = pastTen(P), sealedInv = !!lockAt(cur.inv) || outSigned(P), ended = !!lockAt(x.inv) && was.some(t => lockAt(t.inv) === lockAt(x.inv)); // ended: the backup is from before that tenancy was archived
+  if (!sealedInv && !was.length) return x;
+  const y = { ...x }, stay = k => { if (cur[k] === undefined) delete y[k]; else y[k] = cur[k]; };
+  if (sealedInv || ended) { stay('inv'); stay('invFrom'); } if (ended) stay('tenancy');
+  if (was.length) y.pastTen = [...was, ...(Array.isArray(x.pastTen) ? x.pastTen : []).filter(t => t?.id && !was.some(w => w.id === t.id))];
+  return alike(y, x) ? x : y;
 }
 const b64 = blob => new Promise(r => { const f = new FileReader(); f.onload = () => r(f.result); f.readAsDataURL(blob); });
 function unb64(d) { const [h, b] = d.split(','); const bin = atob(b); const u = new Uint8Array(bin.length); for (let i = 0; i < bin.length; i++) u[i] = bin.charCodeAt(i); return new Blob([u], { type: h.match(/:(.*?);/)[1] }); }
@@ -3567,7 +3622,7 @@ window.addEventListener('pagehide', flush);
 function withoutMarkedOriginals(list) { const marked = new Set(list.map(p => p.markedFrom).filter(Boolean)); return list.filter(p => !marked.has(p.id)); }
 // photos saved before v44 have no taken field, so they keep the plain date they were added
 const photoWhen = p => p.taken ? `taken ${dmyt(p.taken)}${p.takenSrc === 'file' ? ' (file date)' : ''}` : 'taken' in p ? `added ${dmy(p.created)}` : dmy(p.created);
-const photoFig = p => `<figure>${p.blob ? `<img src="${photoUrl(p, true)}" alt="">` : '<p class="small nophoto">This photo is not on this phone.</p>'}<figcaption class="pcap">${esc(p.caption || p.prompt || '')}${p.caption || p.prompt ? ' · ' : ''}${photoWhen(p)}${p.late ? ' · ' + p.late : ''}</figcaption></figure>`;
+const photoFig = p => `<figure>${p.blob ? `<img src="${photoUrl(p, true)}" alt="">` : `<p class="small nophoto">${p.updatedAt ? 'This photo has not downloaded to this phone yet.' : 'This photo is not on this phone. It may have been deleted, or not have downloaded yet.'}</p>`}<figcaption class="pcap">${esc(p.caption || p.prompt || '')}${p.caption || p.prompt ? ' · ' : ''}${photoWhen(p)}${p.late ? ' · ' + p.late : ''}</figcaption></figure>`;
 
 // ---------- photo markup ----------
 function markupPhoto(P, p) {
@@ -3714,13 +3769,13 @@ const corrCells = (x, P) => { if (x.f === 'ten' || x.f === 'rec') return `<td co
 async function tabInventory(P, el) {
   const inv = invOf(P), L = lockOf(P), locked = !!L, late = L ? lateOf(P, L) : [];
   const mode = locked && routeState.invMode === 'out' ? 'out' : 'in', fix = locked && mode === 'in' && routeState.invFix === P.p.id, ro = locked && !fix;
-  const out = inv.out || (inv.out = { date: '', items: {} }), oSigns = signsOf(out), oro = mode === 'out' && oSigns.length > 0; // a signed check-out is read-only until somebody says it has to change
+  const out = inv.out || (inv.out = { date: '', items: {} }), oSigns = signsOf(out), oro = mode === 'out' && oSigns.length > 0, seen = outNow(P), later = mode === 'out' ? outLater(P) : []; // a signed check-out is read-only until somebody says it has to change
   const rooms = locked ? lockRooms(P) : P.rooms.map(r => ({ ...r, items: invItems(P, r) })), roomName = id => rooms.find(r => r.id === id)?.name || '';
   const inPh = L ? L.photos : tenPhotos(P, 'after'), outPh = tenPhotos(P, 'checkout');
   // typed on another phone after the lock: the merge kept it out of the locked copy, so say so rather than lose it quietly
   const stray = L ? Object.values(inv.rooms || {}).flat().filter(x => { const y = rooms.flatMap(r => r.items).find(z => z.id === x.id); return y ? ['c', 'cl', 'n'].some(k => (x[k] || '') !== (y[k] || '') && !corrOf(inv).some(c => c.itemId === x.id && c.f === k)) : invRecorded(x); }) : [];
   const sel = (attr, id, list, v, dis) => `<select data-${attr}="${id}" aria-label="${attr === 'c' || attr === 'oc' ? 'Condition' : 'Cleanliness'}" ${dis ? 'disabled' : ''}><option value="">${attr.endsWith('c') ? 'Condition' : 'Clean?'}</option>${list.map(x => `<option ${v === x ? 'selected' : ''}>${x}</option>`).join('')}</select>`;
-  const charges = Object.values(out.items || {}).reduce((t, o) => t + num(o.charge), 0);
+  const charges = outDed(P);
   const corrHtml = () => { const C = corrOf(inv); return C.length ? `<h3>Corrections since the lock</h3><div class="tablewrap"><table class="wt"><thead><tr><th>Made on</th><th>What</th><th>Was</th><th>Now</th></tr></thead><tbody>${C.map(x => `<tr><td>${dmyt(x.at)}<br><small>${esc(roomName(x.roomId))}</small></td>${corrCells(x, P)}</tr><tr class="why"><td colspan="4">${fix ? `<label>Why (optional)<input data-why="${x.id}" value="${esc(x.why || '')}" maxlength="200" placeholder="Printed beside the correction"></label>` : x.why ? `<small>Why: ${esc(x.why)}</small>` : ''}</td></tr>`).join('')}</tbody></table></div>` : ''; };
   // who has signed, and the buttons to sign. Only once it is locked: what they sign then can't change
   const signsHtml = () => { const S = mode === 'out' ? oSigns : signsOf(L), again = corrOf(inv).filter(x => x.f === 'sign'), has = r => S.some(x => x.role === r);
@@ -3737,17 +3792,19 @@ async function tabInventory(P, el) {
         : `<p class="hint">The app keeps the items and photos as they were when you locked them. A correction, a photo added now, or a change to the tenancy details, meter readings or documents given, is listed separately with its own date.</p>`}
       <button type="button" class="btn small" id="invfix">${fix ? 'Finish corrections' : 'Correct a mistake'}</button>`
       : `<p class="hint">Record each item's condition and cleanliness on the day, with After photos. Take the meter readings too, on Utilities. Then lock it: the items, photos, readings and tenancy details are kept as they are, the PDF shows the lock date, and check-out compares against it. Once it is locked, the tenant and you can sign on this phone.</p><button type="button" class="btn primary block" id="invlock" ${inv.date ? '' : 'disabled'}>${ic('check')} Lock the check-in record${inv.date ? '' : ' (set the date first)'}</button>`}`
-    : `<div class="row2"><label>Check-out date<input type="date" data-oh="date" value="${esc(out.date || '')}" ${oro ? 'disabled' : ''}></label><label>Proposed deductions<input value="${gbp(charges)}" disabled></label></div>
+    : `<div class="row2"><label>Check-out date<input type="date" data-oh="date" value="${esc(seen.date)}" ${oro ? 'disabled' : ''}></label><label>Proposed deductions<input value="${gbp(charges)}" disabled></label></div>
     <p class="hint">Note what's worse than at check-in, allowing for fair wear and tear, then tap Same as check-in for the rest of the room. Put a figure against anything you'll claim from the deposit.</p>`}</div>
   ${stray.length ? `<div class="callout a" id="invstray"><b>${stray.length} item${stray.length === 1 ? ' was' : 's were'} changed on another phone after the lock:</b> ${esc(stray.map(x => x.name + (invRecorded(x) ? ` (${[x.c, x.cl, x.n].filter(Boolean).join(', ')})` : '')).join('; '))}. ${stray.length === 1 ? "It isn't" : "They aren't"} in the locked record. If ${stray.length === 1 ? "it's" : "they're"} right, add ${stray.length === 1 ? 'it' : 'them'} as corrections.</div>` : ''}
+  ${mode === 'in' && (inv.lockAlt || []).length ? `<div class="callout a" id="invalt"><span><b>This check-in was locked on two phones before they synced.</b> The ${signsOf(L).length ? 'signed' : 'earlier'} one, locked ${dmyt(L.at)}, stands. The other is kept, and the inventory PDF lists what differs.</span></div>` : ''}
+  ${later.length ? `<div class="callout a" id="outstray"><span><b>${later.length} thing${later.length === 1 ? ' was' : 's were'} changed after this was signed:</b> ${esc(later.map(x => `${x[1]} (${x[3] || 'blank'})`).join('; '))}. What was signed is shown here and in the report, with the change${later.length === 1 ? '' : 's'} listed after it. To take ${later.length === 1 ? 'it' : 'them'} in, tap Change the check-out, then have it signed again.</span></div>` : ''}
   ${locked && mode === 'in' ? signsHtml() : ''}
   <div id="corrs">${mode === 'in' ? corrHtml() : ''}</div>
-  ${rooms.map(r => { const items = r.items, done = items.filter(mode === 'in' ? invRecorded : it => outDone(out.items[it.id])).length, nph = (mode === 'in' ? inPh : outPh).filter(p => p.roomId === r.id).length, nl = mode === 'in' ? late.filter(p => p.roomId === r.id).length : 0;
+  ${rooms.map(r => { const items = r.items, done = items.filter(mode === 'in' ? invRecorded : it => outDone(seen.items[it.id])).length, nph = (mode === 'in' ? inPh : outPh).filter(p => p.roomId === r.id).length, nl = mode === 'in' ? late.filter(p => p.roomId === r.id).length : 0;
     return `<details class="card invroom" data-rid="${r.id}" ${routeState.openInv === r.id ? 'open' : ''}><summary><b>${esc(r.name)}</b><small class="muted">${r.since ? 'not in the locked check-in' : `${done}/${items.length} ${mode === 'in' ? 'recorded' : 'checked'}`} · ${nph} ${mode === 'in' ? 'After' : 'check-out'} photo${nph === 1 ? '' : 's'}${nl ? `, ${nl} added since` : ''}</small></summary>
       ${mode === 'in' && !locked ? `<button type="button" class="btn small" data-iall="${r.id}">${ic('check', 's')} Fill blanks as Good and Clean</button>` : ''}
       ${mode === 'out' && !oro && items.some(it => invRecorded(it) && !outDone(out.items[it.id])) ? `<button type="button" class="btn small" data-osame="${r.id}">${ic('check', 's')} ${done ? 'The rest is' : 'All'} the same as check-in</button>` : ''}
-      <div class="invitems">${items.map(it => { const o = out.items[it.id] || {};
-        return `<div class="invit ${mode === 'out' && outChanged(it, out.items[it.id]) ? 'worse' : ''}" data-iid="${it.id}"><b>${esc(it.name)}</b>
+      <div class="invitems">${items.map(it => { const o = seen.items[it.id] || {};
+        return `<div class="invit ${mode === 'out' && outChanged(it, seen.items[it.id]) ? 'worse' : ''}" data-iid="${it.id}"><b>${esc(it.name)}</b>
         ${mode === 'in' ? `<div class="row2">${sel('c', it.id, COND, it.c, ro)}${sel('cl', it.id, CLEAN, it.cl, ro)}</div><input data-n="${it.id}" value="${esc(it.n || '')}" placeholder="Notes: marks, make, colour" aria-label="Notes" ${ro ? 'disabled' : ''}>`
           : `<small class="muted">In: ${esc([it.c, it.cl, it.n].filter(Boolean).join(', ') || 'not recorded')}${it.fixed ? ` (corrected ${dmy(it.fixed)})` : ''}</small><div class="row2">${sel('oc', it.id, COND, o.c, oro)}${sel('ocl', it.id, CLEAN, o.cl, oro)}</div><div class="row2"><input data-on="${it.id}" value="${esc(o.n || '')}" placeholder="What's changed" aria-label="Check-out notes" ${oro ? 'disabled' : ''}><input data-och="${it.id}" inputmode="decimal" value="${esc(o.charge || '')}" placeholder="Charge £" aria-label="Deduction £" ${oro ? 'disabled' : ''}></div>`}</div>`; }).join('')}</div>
       ${mode === 'in' && !ro ? `<form class="inline invadd" data-radd="${r.id}"><input name="name" placeholder="e.g. Curtain pole" aria-label="Add an item to ${esc(r.name)}" required><button class="btn small">${ic('plus', 's')} Add</button></form>` : ''}
@@ -3761,8 +3818,10 @@ async function tabInventory(P, el) {
   el.querySelectorAll('details.invroom').forEach(d => d.addEventListener('toggle', () => { if (d.open) routeState.openInv = d.dataset.rid; }));
   const item = id => { const all = locked ? lockRooms(P) : Object.values(invOf(P).rooms).map(items => ({ items })); for (const r of all) { const it = r.items.find(x => x.id === id); if (it) return { it, r }; } return {}; };
   el.addEventListener('focusin', e => { e.target._corr = null; });
+  // signed since this screen was drawn, here or on another phone? Then nothing more goes into it
+  const nowSigned = async () => { const p = await db.get('properties', P.p.id); if (!p || !outSigned({ p }) || outSigned(P)) return false; toast(SIGNED_OUT, undefined, undefined, FAIL_MS); render(); return true; };
   el.onchange = async e => {
-    if (oro) return;
+    if (oro || mode === 'out' && await nowSigned()) return;
     const t = e.target, ds = t.dataset, inv = invOf(P), out = inv.out || (inv.out = { date: '', items: {} }); out.items ||= {}; // read again: a save or a sync can replace them
     if (ds.ih && t.value && out.date && t.value > out.date && !sureOf(`Check-in on ${dmy(t.value)} is after check-out, on ${dmy(out.date)}.`)) { t.value = (L ? nowDate(inv, L) : inv.date) || ''; return; }
     if (ds.ih && !sureOf(dateDoubt('checkin', t.value))) { t.value = (L ? nowDate(inv, L) : inv.date) || ''; return; }
@@ -3781,7 +3840,7 @@ async function tabInventory(P, el) {
     if (ds.ih) inv.date = t.value;
     else if (ds.oh) { const d = nowDate(inv, L); if (t.value && d && t.value < d && !sureOf(`Check-out on ${dmy(t.value)} is before check-in, on ${dmy(d)}.`)) { t.value = out.date || ''; return; } out.date = t.value; }
     else if (ds.c) item(ds.c).it.c = t.value; else if (ds.cl) item(ds.cl).it.cl = t.value; else if (ds.n) item(ds.n).it.n = t.value;
-    else { const id = ds.oc || ds.ocl || ds.on || ds.och; if (!id) return; const o = out.items[id] || (out.items[id] = {});
+    else { const id = ds.oc || ds.ocl || ds.on || ds.och; if (!id) return; const o = Object.hasOwn(out.items, id) ? out.items[id] : out.items[id] = {};
       if (ds.oc) o.c = t.value; else if (ds.ocl) o.cl = t.value; else if (ds.on) o.n = t.value; else o.charge = decNum(t.value) || '';
       t.closest('.invit').classList.toggle('worse', outChanged(item(id).it, o)); }
     await save();
@@ -3789,7 +3848,7 @@ async function tabInventory(P, el) {
   };
   el.querySelectorAll('[data-iall]').forEach(b => b.onclick = async () => { for (const it of invOf(P).rooms[b.dataset.iall] || []) { it.c ||= 'Good'; it.cl ||= 'Clean'; } routeState.openInv = b.dataset.iall; await save(); render(); });
   // what's been noted already stays; an item with nothing recorded at check-in has nothing to be the same as
-  el.querySelectorAll('[data-osame]').forEach(b => b.onclick = async () => { const o = invOf(P).out.items;
+  el.querySelectorAll('[data-osame]').forEach(b => b.onclick = async () => { if (await nowSigned()) return; const o = invOf(P).out.items;
     for (const it of lockRooms(P).find(r => r.id === b.dataset.osame)?.items || []) if (invRecorded(it) && !outDone(o[it.id])) o[it.id] = { c: it.c || '', cl: it.cl || '', ...(it.c || it.cl ? {} : { n: 'Same as check-in' }) };
     routeState.openInv = b.dataset.osame; await save(); render(); });
   el.querySelectorAll('[data-radd]').forEach(f => f.onsubmit = async e => { e.preventDefault(); const n = new FormData(f).get('name').trim(), rid = f.dataset.radd; if (!n) return;
@@ -3803,7 +3862,7 @@ async function tabInventory(P, el) {
     const all = rooms.flatMap(r => r.items), blank = all.filter(x => !invRecorded(x)).length, soon = dateDoubt('checkin', invOf(P).date);
     if (!confirm(`${soon ? `${soon}\n\n` : ''}Lock the check-in record?${blank ? `\n\n${blank} of ${all.length} items have nothing recorded.` : ''}${Object.keys(recNow(P)).some(k => k[0] === 'm') ? '' : '\n\nNo check-in meter reading has been added on Utilities.'}\n\nIt can't be unlocked. After this a change is listed as a correction with its date, and the photos in it can't be deleted.`)) return;
     await save(); const F = await loadProp(P.p.id); if (!F) return; // what's stored now, so photos and rooms from another phone are in it
-    if (!lockAt(F.p.inv)) { for (const r of F.rooms) invItems(F, r); F.p.inv.lock = { ...mkLock(F, F.p.inv.lockedAt = new Date().toISOString()), rec: recNow(F) }; await saveProp(F, ['inv']); toast('Check-in record locked'); }
+    if (!lockAt(F.p.inv)) { for (const r of F.rooms) invItems(F, r); F.p.inv.lock = { ...mkLock(F, F.p.inv.lockedAt = new Date().toISOString(), undefined, await getPrefs()), rec: recNow(F) }; await saveProp(F, ['inv']); toast('Check-in record locked'); }
     render(); };
   // the record as stored now, not the screen's copy: the pad can be open while a sync brings something in, even the end of the tenancy
   const sign = async (role, old) => {
@@ -3813,19 +3872,20 @@ async function tabInventory(P, el) {
       what: isOut ? `I have seen this check-out report, with proposed deductions of <b>${gbp(charges)}</b>.` : `I agree that the check-in inventory, as locked on <b>${dmyt(L.at)}</b>, is a fair record of the property and its contents at the start of the tenancy.` });
     if (!s) return; const F = await loadProp(P.p.id), i = F?.p.inv; if (!F) return;
     if (lockAt(i) !== L.at) return void modal('<h3>Not saved</h3><p>This inventory was changed on another phone while you were signing. Look at it again, then sign.</p>');
+    if (isOut && !alike(outNow(F).items, outNow(P).items)) { render(); return void modal('<h3>Not saved</h3><p>The check-out was changed on another phone while you were signing. Look at it again, then sign.</p>'); }
     if (!i.lock) i.lock = lockOf(F); // one locked before v44 gets its own copy first
     const x = { id: uid(), at: new Date().toISOString() }, o = i.out ||= { date: '', items: {} };
-    if (isOut && !(outSigned(F) && o.rec)) o.rec = outRec(F); // what they are signing for: these photos and readings
+    if (isOut && !(outSigned(F) && o.rec)) o.rec = outRec(F, prefs); // what they are signing for: these entries, photos and readings
     if (!isOut && !i.lock.rec) Object.assign(i.lock, { rec: recNow(F), recAt: x.at });
     if (old) i.corr = [...(i.corr || []), { ...x, f: 'sign', signId: old.id, item: SIGN_ROLE[old.role] || '', from: `${old.name}, ${dmyt(old.at)}`, to: s.name, img: s.img, ...(s.why ? { why: s.why } : {}) }];
-    else { const to = isOut ? o : i.lock; to.signs = [...(to.signs || []), { ...x, role, name: s.name, img: s.img, ...(isOut ? { ded: Object.values(o.items || {}).reduce((t, y) => t + num(y.charge), 0) } : {}) }]; }
+    else { const to = isOut ? o : i.lock; to.signs = [...(to.signs || []), { ...x, role, name: s.name, img: s.img, ...(isOut ? { rec: o.rec.at, ded: Object.values((o.rec.items || o.items || {})).reduce((t, y) => t + num(y?.charge), 0) } : {}) }]; }
     if (!isOut && role === 'tenant') { F.p.tenancy ||= { docs: {} }; (F.p.tenancy.docs ||= {}).inv = true; }
     await saveProp(F, ['inv', 'tenancy']); toast('Signature saved'); render(); };
   el.querySelectorAll('[data-sign]').forEach(b => b.onclick = () => sign(b.dataset.sign));
   el.querySelectorAll('[data-resign]').forEach(b => b.onclick = () => { const x = signsOf(L).find(y => y.id === b.dataset.resign); if (x) sign(x.role, x); });
   const oc = document.getElementById('ochange'); if (oc) oc.onclick = async () => {
     if (!confirm('Change the check-out? It has been signed, so it will need signing again. The signatures it has stay in the report, marked as signed before the change.')) return;
-    const at = new Date().toISOString(); for (const x of invOf(P).out.signs || []) if (!x.off) x.off = at; invOf(P).out.rec = null; await save(); render(); };
+    const at = new Date().toISOString(); for (const x of invOf(P).out.signs || []) if (!x.off) x.off = at; invOf(P).out.rec = null; delete invOf(P).out.recAlt; await save(); render(); };
   const fx = document.getElementById('invfix'); if (fx) fx.onclick = () => { routeState.invFix = fix ? null : P.p.id; render(); };
 }
 
@@ -3866,7 +3926,7 @@ function depSet(t, x) {
 }
 // what is still open as a tenancy ends. Said, never refused
 function endDoubts(P) {
-  const t = P.p.tenancy || {}, inv = P.p.inv, out = inv?.out || {}, ded = Object.values(out.items || {}).reduce((s, o) => s + num(o?.charge), 0), kept = num(t.depKept);
+  const t = P.p.tenancy || {}, inv = P.p.inv, out = inv?.out || {}, ded = outDed(P), kept = num(t.depKept);
   return [lockAt(inv) && !signsOf(out).length && (hasOut({ inv }) ? "The check-out isn't signed." : 'No check-out has been recorded.'),
     ded > 0 && (!typedNum(t.depKept) ? `${gbp(ded)} of proposed deductions is still open: no amount kept is recorded.` : Math.abs(kept - ded) >= .5 && `The proposed deductions are ${gbp(ded)}, but ${gbp(kept)} is down as kept.`),
     num(t.deposit) > 0 && !typedNum(t.depReturned) && Math.abs(kept - num(t.deposit)) >= .005 && `Nothing is recorded as returned from the ${rateTxt(num(t.deposit))} deposit.`, depOdd(t)].filter(Boolean);
@@ -6913,13 +6973,25 @@ function askAccount({ email, pending }, now) {
     m.addEventListener('close', () => res(null));
   });
 }
+// The 6-digit code, for an account with an authenticator app. err: why the last one was refused. Resolves to what was typed, or null
+function askCode(err = '') {
+  return new Promise(res => {
+    const m = modal(`<h3>Enter your code</h3><p>Open your authenticator app and type the 6-digit code it shows for this account.</p>
+      <form class="form" id="codef"><label>6-digit code<input name="code" inputmode="numeric" autocomplete="one-time-code" pattern="[0-9 ]{6,8}" maxlength="8" title="The 6 digits your authenticator app shows" required></label>
+      <p class="bad small" id="codeerr" role="alert">${esc(err)}</p><button class="btn primary block">Confirm</button><button type="button" class="btn ghost block" id="codecan">Cancel</button></form>
+      <p class="hint">Any other phone or computer that signed in here with only the password is signed out. Nothing on it is lost: sign in there again with a code.</p>`);
+    let out = null; m.addEventListener('close', () => res(out)); m.querySelector('#codecan').onclick = () => m.close();
+    m.querySelector('#codef').onsubmit = e => { e.preventDefault(); out = new FormData(e.target).get('code'); m.close(); };
+    m.querySelector('input').focus();
+  });
+}
 const PRIVACY = '<a class="btn ghost block" id="privlink" href="./privacy.html">Privacy policy: what is kept, and where</a>';
 function renderSyncBox() {
   const box = document.getElementById('syncbox'); if (!box) return;
   if (!syncConfigured()) { box.innerHTML = `<p class="hint">Cloud sync isn't switched on in this version yet.</p>${PRIVACY}${eraseHtml()}`; bindErase(); return; }
   const s = syncState;
   if (!s.user) {
-    box.innerHTML = `<div class="formcard">${syncState.signedOut ? '<p class="bad"><b>You were signed out.</b> Sign in again to keep syncing. Changes made meanwhile are kept on this phone and will upload.</p>' : ''}<p class="hint">Sign in to back up every property and photo automatically and see them on other devices. The phone keeps working offline; changes upload when there's signal.</p>
+    box.innerHTML = `<div class="formcard">${syncState.signedOut ? '<p class="bad" id="wasout"><b>You were signed out.</b> Sign in again to keep syncing. Changes made meanwhile are kept on this phone and will upload.</p>' : ''}<p class="hint">Sign in to back up every property and photo automatically and see them on other devices. The phone keeps working offline; changes upload when there's signal.</p>
     <form id="authf" class="form"><label>Email<input name="email" type="email" autocomplete="username" required></label>
     <label>Password<input name="password" type="password" autocomplete="current-password" minlength="8" required></label>
     <button class="btn primary block" name="act" value="in">Sign in</button></form>
@@ -6932,14 +7004,14 @@ function renderSyncBox() {
       const fd = Object.fromEntries(new FormData(f));
       const err = document.getElementById('autherr'); err.textContent = '';
       try {
-        const how = await signIn(fd.email.trim(), fd.password, async x => { const a = await askAccount(x, fd.email.trim()); if (a === 'erase') await removeScanFiles(); return a; });
+        const how = await signIn(fd.email.trim(), fd.password, async x => { const a = await askAccount(x, fd.email.trim()); if (a === 'erase') await removeScanFiles(); return a; }, askCode);
         if (how === 'cancelled') { err.textContent = 'Not signed in. Nothing was uploaded.'; return; }
         render();
       } catch (x) { err.className = 'bad'; err.textContent = x.message; }
     };
     return;
   }
-  box.innerHTML = `<div class="kv">
+  box.innerHTML = `${s.second ? `<div class="callout a" id="second"><span><b>Finish signing in.</b> Your account uses an authenticator app, but this phone signed in with the password alone. Enter a code once and it is done.</span></div><button class="btn primary block" id="secondgo">Enter the code</button>` : ''}<div class="kv">
     <div><span>Signed in</span>${esc(s.user)}</div>
     <div><span>Status</span>${s.running ? 'Syncing…' : s.error ? `<span class="bad">${esc(s.error)}</span>` : s.pending ? `${s.pending} change(s) waiting to upload` : '<span class="okc">Up to date</span>'}</div>
     <div><span>Last sync</span>${s.lastSync ? new Date(s.lastSync).toLocaleString('en-GB', { dateStyle: 'medium', timeStyle: 'short' }) : 'Never'}</div>
@@ -6950,6 +7022,7 @@ function renderSyncBox() {
     <button class="btn block" id="signoutall">${ic('log-out', 's')} Sign out everywhere</button>
     ${eraseHtml()}</details>${PRIVACY}`;
   document.getElementById('syncnow').onclick = () => syncNow(true);
+  const sg = document.getElementById('secondgo'); if (sg) sg.onclick = async () => { sg.disabled = true; try { if (await secondStep(askCode)) toast('Sign-in confirmed'); } catch (e) { toast(e.message, undefined, undefined, FAIL_MS); } renderSyncBox(); };
   document.getElementById('signout').onclick = async () => { if (confirm('Sign out? Data stays on this phone; new changes upload when you sign in again.')) { await signOut(); clearCal(); renderSyncBox(); } };
   document.getElementById('signoutall').onclick = async () => { if (confirm('Sign out on every phone and computer signed in to this account? You will need to sign in again here too.')) { await signOut('global'); clearCal(); renderSyncBox(); toast('Signed out everywhere'); } };
   bindErase();
@@ -6984,7 +7057,8 @@ function bindErase() {
 }
 let wasSyncing = false, syncKind = '';
 onSyncState(() => {
-  renderSyncBox();
+  // a sign-in form on screen stays as it is, or coming back from a password manager would find it emptied
+  if (syncState.user || !document.getElementById('authf') || syncState.signedOut !== !!document.getElementById('wasout')) renderSyncBox();
   // crossfade with blur when the icon changes (cloud, spinner, tick, warning), not on every redraw
   const kind = syncState.running ? 'run' : syncState.error ? 'err' : syncState.pending ? 'pend' : 'ok';
   const b = document.querySelector('.icon-btn.sync'); if (b) { b.outerHTML = syncBadge(); if (kind !== syncKind) document.querySelector('.icon-btn.sync')?.classList.add('swap'); }

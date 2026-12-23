@@ -7,21 +7,44 @@ const URL_ = CONFIG.supabaseUrl, KEY = CONFIG.supabaseKey, BUCKET = 'ps-photos';
 export const syncConfigured = () => !!(URL_ && KEY);
 const listeners = new Set();
 export const onSyncState = fn => { listeners.add(fn); return () => listeners.delete(fn); };
-export const state = { running: false, pending: 0, lastSync: null, error: null, user: null, signedOut: false, missing: 0 }; // missing: photos and voice notes that wouldn't download yet; signedOut: the sign-in expired, not a sign-out the user chose
+export const state = { running: false, pending: 0, lastSync: null, error: null, user: null, signedOut: false, missing: 0, second: false }; // missing: photos and voice notes that wouldn't download yet; signedOut: the sign-in expired, not a sign-out the user chose; second: the account has an authenticator app, but this phone signed in with the password alone
 const emit = () => listeners.forEach(f => { try { f(state); } catch {} });
 
 // ---------- auth ----------
 async function getAuth() { return (await db.get('settings', 'auth'))?.value || null; }
 async function setAuth(v) { if (v) await db.put('settings', { id: 'auth', value: v }); else await db.del('settings', 'auth'); }
-async function authCall(path, body) {
-  const r = await fetch(`${URL_}/auth/v1/${path}`, { method: 'POST', headers: { apikey: KEY, 'Content-Type': 'application/json' }, body: JSON.stringify(body) });
+async function authCall(path, body, access) {
+  const r = await fetch(`${URL_}/auth/v1/${path}`, { method: 'POST', headers: { apikey: KEY, 'Content-Type': 'application/json', ...(access ? { Authorization: `Bearer ${access}` } : {}) }, body: JSON.stringify(body) });
   const j = await r.json().catch(() => ({}));
-  if (!r.ok) throw new Error(j.error_description || j.msg || j.message || `Sign-in failed (${r.status})`);
+  if (!r.ok) throw Object.assign(new Error(j.error_description || j.msg || j.message || `Sign-in failed (${r.status})`), { code: j.error_code || '' });
   return j;
 }
 // the server says when it issued the sign-in: enough to put right a phone whose clock is wrong before its first edits are compared
 const clockFrom = j => { const sk = (j.expires_at - j.expires_in) * 1000 - Date.now(); if (Math.abs(sk - (Date.parse(nowIso()) - Date.now())) > 5000) setClockSkew(sk); };
-const keep = j => (clockFrom(j), { access: j.access_token, refresh: j.refresh_token, exp: Date.now() + (j.expires_in || 3600) * 1000, user: { id: j.user?.id, email: j.user?.email } });
+// The account's authenticator apps, if this sign-in hasn't been confirmed with a code from one (the token itself says: aal1 is the password alone, aal2 is with a code)
+const aalOf = t => { try { return JSON.parse(atob(t.split('.')[1].replace(/-/g, '+').replace(/_/g, '/'))).aal || ''; } catch { return ''; } };
+const appsOf = j => aalOf(j.access_token) === 'aal2' ? [] : (Array.isArray(j.user?.factors) ? j.user.factors : []).filter(f => f?.status === 'verified' && f.factor_type === 'totp').map(f => f.id);
+const keep = j => (clockFrom(j), { access: j.access_token, refresh: j.refresh_token, exp: Date.now() + (j.expires_in || 3600) * 1000, user: { id: j.user?.id, email: j.user?.email }, apps: appsOf(j) });
+const endSession = access => { fetch(`${URL_}/auth/v1/logout?scope=local`, { method: 'POST', headers: { apikey: KEY, Authorization: `Bearer ${access}` } }).catch(() => {}); };
+// Ask for the 6-digit code until one is accepted. askCode(error) resolves to what was typed, or to nothing if they gave up. Returns the confirmed sign-in, or null.
+// The server then ends the account's sign-ins elsewhere that used the password alone; those phones keep their data and ask to sign in again
+async function confirmCode(access, apps, askCode) {
+  for (let err = ''; ;) {
+    const code = String(await askCode?.(err) || '').replace(/\D/g, ''); if (!code) return null;
+    for (const id of apps) {
+      try { const ch = await authCall(`factors/${encodeURIComponent(id)}/challenge`, {}, access); return await authCall(`factors/${encodeURIComponent(id)}/verify`, { challenge_id: ch.id, code }, access); }
+      catch (e) { err = /mfa_verification_failed|mfa_challenge_expired/.test(e.code) || /invalid totp/i.test(e.message) ? "That code isn't right, or it has run out. Type the one showing now." : e.message; }
+    }
+  }
+}
+// Confirm the sign-in this phone already has. True once done
+export async function secondStep(askCode) {
+  const a = await token(); if (!a?.apps?.length) { state.second = false; emit(); return true; }
+  const j = await confirmCode(a.access, a.apps, askCode); if (!j) return false;
+  if ((await getAuth())?.user?.id !== a.user.id) return false; // signed out, or in as somebody else, meanwhile
+  authEpoch++; await setAuth({ ...keep(j), user: a.user, apps: [] }); state.second = false; emit();
+  return true;
+}
 // Whose data is on this phone? Versions before v37 didn't note it, but left a marker per account.
 async function lastAccount(id) {
   const last = await db.get('settings', 'lastAccount'); if (last) return last.user;
@@ -34,16 +57,20 @@ async function enter(j, ask) {
   if (last && last.id !== a.user.id) {
     let has = 0; for (const s of [...SYNCED, 'scans']) has += await db.count(s);
     const how = has || await db.get('settings', 'rates') || await db.get('settings', 'prefs') ? await ask?.({ email: last.email, pending: (await db.outbox()).length }) : 'add';
-    if (how !== 'add' && how !== 'erase') { fetch(`${URL_}/auth/v1/logout?scope=local`, { method: 'POST', headers: { apikey: KEY, Authorization: `Bearer ${a.access}` } }).catch(() => {}); return 'cancelled'; }
+    if (how !== 'add' && how !== 'erase') { endSession(a.access); return 'cancelled'; }
     while (state.running) await new Promise(r => setTimeout(r, 100)); // a sync for the last account may still be stopping
     await (how === 'erase' ? db.wipe() : db.unlink());
   }
   await db.put('settings', { id: 'lastAccount', user: a.user });
-  authEpoch++; await setAuth(a); state.user = a.user.email; state.signedOut = false; emit(); // a refresh for an earlier session must not overwrite this one
+  authEpoch++; await setAuth(a); state.user = a.user.email; state.signedOut = false; state.second = a.apps.length > 0; emit(); // a refresh for an earlier session must not overwrite this one
   await seedOutbox();
   return syncNow();
 }
-export async function signIn(email, password, ask) { return enter(await authCall('token?grant_type=password', { email, password }), ask); }
+export async function signIn(email, password, ask, askCode) {
+  let j = await authCall('token?grant_type=password', { email, password }); const apps = appsOf(j);
+  if (apps.length) { const ok = await confirmCode(j.access_token, apps, askCode); if (!ok) { endSession(j.access_token); return 'cancelled'; } j = { ...ok, user: ok.user || j.user }; }
+  return enter(j, ask);
+}
 export async function signUp(email, password, ask) {
   const j = await authCall('signup', { email, password });
   return j.access_token ? enter(j, ask) : 'confirm'; // email confirmation needed
@@ -53,7 +80,7 @@ let authEpoch = 0; // bumped on sign out, so a refresh still in flight can't sav
 export async function signOut(scope = 'local') {
   // clear this device first, so signing out never waits on the network
   const a = await getAuth();
-  authEpoch++; await setAuth(null); state.user = null; emit();
+  authEpoch++; await setAuth(null); state.user = null; state.second = false; emit();
   if (!a) return;
   // then end the session on the server too (best effort): its refresh token stops working at once; an already-issued access token lasts until it expires (about an hour)
   (async () => {
@@ -70,7 +97,7 @@ async function token() {
   let a = await getAuth(); if (!a) return null;
   if (Date.now() > a.exp - 60000) {
     const ep = authEpoch;
-    try { a = keep(await authCall('token?grant_type=refresh_token', { refresh_token: a.refresh })); if (ep !== authEpoch || !(await getAuth()) || ep !== authEpoch) return null; await setAuth(a); }
+    try { a = keep(await authCall('token?grant_type=refresh_token', { refresh_token: a.refresh })); if (ep !== authEpoch || !(await getAuth()) || ep !== authEpoch) return null; await setAuth(a); if (state.second !== a.apps.length > 0) { state.second = a.apps.length > 0; emit(); } }
     catch (e) { if (/invalid|expired|not found/i.test(e.message)) { await setAuth(null); state.user = null; state.signedOut = true; emit(); } throw e; }
   }
   return a;
@@ -160,6 +187,8 @@ async function pushItem(key, c) {
     }
     const wait = it.deleted ? it.hold - Date.now() : 0;
     if (wait > 0 && wait < 120000) { c.wait = Math.max(c.wait || 0, wait); return; } // Undo is still on screen: not yet, whatever set this sync off
+    // deleted here before this phone heard it was in a signed record: the photo comes back instead
+    if (it.deleted && !it.with && it.store === 'photos' && heldPhoto(await db.get('properties', it.last?.propertyId || ''), it.id)) { const cur = await fetchRow(c.me, it.store, it.id); if (cur && !cur.deleted) { await db.unqueue(key, it.at); await applyRow(cur, c); return; } }
     if (!it.deleted && it.store !== 'properties') await needsProp(it, c);
     const row = await rowFor(it, c.me), base = await db.base(key);
     const at = row && await sendRow(row, base?.at);
@@ -198,10 +227,52 @@ export function merge3(b, l, r, localWins) {
   const out = { ...l };
   for (const k of new Set([...Object.keys(l), ...Object.keys(r), ...Object.keys(b || {})])) {
     if (LOCAL_ONLY.has(k)) continue;
-    const v = mergeVal(b ? b[k] : undefined, l[k], r[k], !!b, localWins);
+    if (k in {}) { delete out[k]; continue; } // a name every object already has (__proto__, constructor): never one of ours
+    const v = (k === 'inv' ? mergeInv : mergeVal)(b ? b[k] : undefined, l[k], r[k], !!b, localWins);
     if (v === undefined) delete out[k]; else out[k] = v;
   }
+  return fileInv(out, b, l, r, localWins);
+}
+// ---------- signed records in a merge ----------
+// A locked check-in and what a signed check-out was signed for are single documents. Merged field by field, two phones that each made one would
+// leave a third that nobody signed. So one is kept whole, and the other is kept beside it (inv.lockAlt, inv.out.recAlt) for the reports to mention
+const liveSigns = o => (Array.isArray(o?.signs) ? o.signs : []).filter(x => x?.id && !x.off), lockTime = inv => inv?.lock?.at || inv?.lockedAt || '';
+const first = (a, b) => String(a.at) <= String(b.at) ? a : b;
+const altId = x => 'at' + String(x.at).replace(/\W/g, ''); // an id the app accepts, the same on every phone
+const addAlt = (list, x) => { const { id, ...rest } = x; return [...(Array.isArray(list) ? list : []).filter(y => y?.id !== altId(x)), { id: altId(x), ...rest }]; };
+function mergeInv(b, l, r, hasBase, localWins) {
+  const m = mergeVal(b, l, r, hasBase, localWins);
+  if (m === l || m === r || !isObj(m) || !isObj(l) || !isObj(r)) return m;
+  const A = l.lock, B = r.lock;
+  if (A?.at && B?.at && A.at !== B.at) { // locked on two phones that hadn't seen each other: the signed one stands, else the earlier
+    const win = !liveSigns(A).length === !liveSigns(B).length ? first(A, B) : liveSigns(A).length ? A : B;
+    m.lock = win; m.lockAlt = addAlt(m.lockAlt, win === A ? B : A).filter(x => x.id !== altId(win));
+  }
+  if (m.lock?.at) m.lockedAt = m.lock.at;
+  if (isObj(m.out)) {
+    m.out = { ...m.out };
+    const on = liveSigns(m.out), all = new Map();
+    for (const x of [l.out?.rec, r.out?.rec, b?.out?.rec, ...(m.out.recAlt || [])]) if (x?.at && !all.has(x.at)) all.set(x.at, x);
+    // what the signatures still standing were given for. One made before v52 doesn't say, so it goes with whichever copy its own phone held
+    const want = [...all.values()].filter(x => on.some(s => s.rec ? s.rec === x.at : x === l.out?.rec || x === r.out?.rec)).sort((x, y) => String(x.at).localeCompare(String(y.at)));
+    if (want.length) { const { id, ...rec } = want[0]; m.out.rec = rec; } else if (!on.length && m.out.rec) m.out.rec = null;
+    if (want.length > 1) m.out.recAlt = want.slice(1).reduce(addAlt, []); else delete m.out.recAlt;
+  }
+  return m;
+}
+// One phone ended the tenancy while the other was still working on its inventory: the ended one stays ended, and what the other added goes into the past record
+function fileInv(out, b, l, r, localWins) {
+  const was = lockTime(b?.inv), past = p => was && Array.isArray(p.pastTen) && p.pastTen.some(t => lockTime(t?.inv) === was), L = past(l), R = past(r);
+  if (L === R || !Array.isArray(out.pastTen)) return out;
+  const [ended, other] = L ? [l, r] : [r, l];
+  if (ended.inv === undefined) delete out.inv; else out.inv = ended.inv;
+  if (isObj(other.inv) && lockTime(other.inv) === was) out.pastTen = out.pastTen.map(t => lockTime(t?.inv) === was ? { ...t, inv: mergeInv(b.inv, t.inv, other.inv, true, localWins) } : t);
   return out;
+}
+// Is this photo part of a locked check-in, a signed check-out or a past tenancy's record?
+export function heldPhoto(p, id) {
+  const has = l => Array.isArray(l) && l.some(x => x?.id === id), inv = i => !!i && (has(i.lock?.photos) || (i.lockAlt || []).some(x => has(x?.photos)) || liveSigns(i.out).length > 0 && (has(i.out.rec?.photos) || (i.out.recAlt || []).some(x => has(x?.photos))));
+  return inv(p?.inv) || (Array.isArray(p?.pastTen) ? p.pastTen : []).some(t => has(t?.snap?.photos) || inv(t?.inv));
 }
 function mergeVal(bv, lv, rv, hasBase, localWins) {
   if (same(lv, rv)) return lv;
@@ -279,6 +350,7 @@ async function applyRow(row, c) {
     const gone = data?.deletedAt, pid = data?.deletedWith, kept = pid && await db.get('properties', pid); // kept: the property it was deleted with is still here, so it was edited after
     await db.setBase(key, null, at);
     if (pend?.deleted) return; // deleted on both
+    if (local && store === 'photos' && !pid && heldPhoto(await db.get('properties', local.propertyId), id)) return bringBack(row, c); // deleted on a phone that didn't know it is in a signed record
     if (pend && (pid ? kept : !gone || pend.at > gone)) { // edited here after the delete (older versions didn't say when): ours goes back up
       if (FILES.includes(store)) await db.patch(store, id, { uploaded: false }); // its file may have been cleared out
       if (store === 'properties') c.back.add(id);
@@ -432,7 +504,7 @@ export async function initSync() {
   }
   state.lastSync = (await db.get('settings', 'lastSync'))?.at || null;
   setClockSkew((await db.get('settings', 'clockSkew'))?.ms || 0);
-  const a = await getAuth(); state.user = a?.user?.email || null;
+  const a = await getAuth(); state.user = a?.user?.email || null; state.second = !!a?.apps?.length;
   if (a?.user?.id && !await db.get('settings', 'lastAccount')) await db.put('settings', { id: 'lastAccount', user: a.user });
   state.missing = (await db.get('settings', 'fileRetry'))?.items?.length || 0;
   state.pending = (await db.outbox()).length; emit();
