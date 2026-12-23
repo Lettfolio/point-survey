@@ -27,6 +27,7 @@ node test/v45.test.cjs              # v45: mortgage and cash deals, rooms the ve
 node test/v46.test.cjs              # v46: builder price sheet out and back, spreadsheet formulas made harmless, signatures on the phone, portfolio and deal spreadsheets, one-page deal summary, portfolio totals, a house already owned
 node test/v47.test.cjs              # v47: red flags and unanswered checks hold the verdict, no offer above asking, how far short, a typed works budget kept, plain feet, half-typed forms kept, messages above a pop-up, sums to the pound, payments due later, old fuse boxes
 node test/v48.test.cjs              # v48: tenancy details kept by the inventory lock, EPC below E on Home, date and meter questions, 5 or 6 week deposit cap, only repairs ticked, privacy signed out, inspections, one retention wording, snags edited, assumed heights, quantities beside prices, Back and scroll, quick walkthrough, 0 m², due receipts, spec overlaps
+node test/v49.test.cjs              # v49: blank and £0 works figures, readings, documents and signed check-out frozen, unchecked items counted at signing, houses with no rent in the portfolio profit, one rounding, fuse box or rewire, rents by the week, ranges and minus figures refused, feet mode wording, six more drafts, Back after a link to the same screen
 ```
 
 Each prints PASS or FAIL per check and exits non-zero if anything fails. Nothing here talks to Supabase: `mock-supabase.cjs` stands in for it, answers its requests from memory and blocks every other request that isn't for localhost.
