@@ -9,6 +9,7 @@ import RealityKit
 import CoreImage
 import Metal
 import ImageIO
+import AVFoundation
 
 public struct CapacitorView: UIViewControllerRepresentable {
     public func makeUIViewController(context: Context) -> CAPBridgeViewController {
@@ -23,6 +24,8 @@ class PointSurveyViewController: CAPBridgeViewController {
     override open func capacitorDidLoad() {
         bridge?.registerPluginInstance(RoomScanPlugin())
         bridge?.registerPluginInstance(PrintSharePlugin())
+        bridge?.registerPluginInstance(CameraPlugin())
+        bridge?.registerPluginInstance(DevicePlugin())
     }
 }
 
@@ -137,6 +140,242 @@ public class PrintSharePlugin: CAPPlugin, CAPBridgedPlugin {
             pop.permittedArrowDirections = []
         }
         host.present(sheet, animated: true)
+    }
+}
+
+// MARK: - Camera with the walkthrough prompt on screen (v56)
+
+/// JavaScript: Capacitor.Plugins.PSCamera. The web app falls back to the file input (the system camera) when this is
+/// missing or rejects, so a mistake here costs speed, never a photo.
+///   capture({ shots: [{ title, tip, place }], start, maxSize, quality }) -> { shots: [{ i, data }], at, closed }
+///     One live viewfinder for a run of prompts, with the prompt over the picture. The shutter saves the shot and moves
+///     to the next prompt; Skip moves on with no photo; Back goes to the prompt before (a new shot there replaces the
+///     one taken); Done closes early. The last shot closes it. data is a base64 JPEG, longest side maxSize (default 2000).
+///     at is the prompt it stopped on, closed is true when Done was tapped before the end.
+///     Rejects only when the camera can't be used (no access, no camera).
+@objc(CameraPlugin)
+public class CameraPlugin: CAPPlugin, CAPBridgedPlugin {
+    public let identifier = "CameraPlugin"
+    public let jsName = "PSCamera"
+    public let pluginMethods: [CAPPluginMethod] = [CAPPluginMethod(name: "capture", returnType: CAPPluginReturnPromise)]
+
+    @objc func capture(_ call: CAPPluginCall) {
+        let prompts: [ShotCameraViewController.Prompt] = (call.getArray("shots") ?? []).compactMap { $0 as? JSObject }.map {
+            .init(title: ($0["title"] as? String) ?? "Photo", tip: ($0["tip"] as? String) ?? "", place: ($0["place"] as? String) ?? "")
+        }
+        guard !prompts.isEmpty else { call.reject("Nothing to photograph."); return }
+        let start = min(max(call.getInt("start") ?? 0, 0), prompts.count - 1)
+        let maxSize = CGFloat(min(max(call.getInt("maxSize") ?? 2000, 640), 4000))
+        let quality = CGFloat(min(max(call.getDouble("quality") ?? 0.8, 0.3), 0.95))
+        let open = {
+            DispatchQueue.main.async {
+                guard AVCaptureDevice.default(.builtInWideAngleCamera, for: .video, position: .back) != nil else { call.reject("No camera found."); return }
+                var top = self.bridge?.viewController
+                while let next = top?.presentedViewController, !next.isBeingDismissed { top = next }
+                guard let host = top, host.view.window != nil else { call.reject("The camera couldn't open. Try again."); return }
+                let cam = ShotCameraViewController()
+                cam.prompts = prompts; cam.at = start; cam.maxSize = maxSize; cam.quality = quality
+                cam.finish = { shots, at, closed in
+                    call.resolve(["shots": shots.keys.sorted().map { ["i": $0, "data": shots[$0]!] as [String: Any] }, "at": at, "closed": closed])
+                }
+                cam.modalPresentationStyle = .fullScreen
+                host.present(cam, animated: true)
+            }
+        }
+        switch AVCaptureDevice.authorizationStatus(for: .video) {
+        case .authorized: open()
+        case .notDetermined: AVCaptureDevice.requestAccess(for: .video) { ok in ok ? open() : call.reject("Camera access was not allowed.") }
+        default: call.reject("Camera access is off for Point Survey: turn it on in the iPhone's Settings, Privacy, Camera.")
+        }
+    }
+}
+
+/// The viewfinder: prompt card at the top, Back, shutter and Skip at thumb height, Done top right. Portrait screen;
+/// a photo taken with the phone on its side comes out landscape.
+final class ShotCameraViewController: UIViewController, AVCapturePhotoCaptureDelegate {
+    struct Prompt { let title: String; let tip: String; let place: String }
+    var prompts: [Prompt] = []
+    var at = 0
+    var maxSize: CGFloat = 2000
+    var quality: CGFloat = 0.8
+    var finish: (([Int: String], Int, Bool) -> Void)?
+    private var shots: [Int: String] = [:]
+    private let session = AVCaptureSession()
+    private let output = AVCapturePhotoOutput()
+    private let queue = DispatchQueue(label: "pointsurvey.camera")
+    private let preview = AVCaptureVideoPreviewLayer()
+    private let countL = UILabel(), titleL = UILabel(), tipL = UILabel(), statusL = UILabel()
+    private let shutter = UIButton(type: .custom), backB = UIButton(type: .system), skipB = UIButton(type: .system), doneB = UIButton(type: .system)
+    private let flash = UIView()
+    private let tap = UIImpactFeedbackGenerator(style: .light)
+    private var busy = false, ended = false
+
+    override var prefersStatusBarHidden: Bool { true }
+    override var supportedInterfaceOrientations: UIInterfaceOrientationMask { .portrait }
+
+    override func viewDidLoad() {
+        super.viewDidLoad()
+        view.backgroundColor = .black
+        preview.session = session
+        preview.videoGravity = .resizeAspect
+        view.layer.addSublayer(preview)
+        session.sessionPreset = .photo
+        if let cam = AVCaptureDevice.default(.builtInWideAngleCamera, for: .video, position: .back),
+           let input = try? AVCaptureDeviceInput(device: cam), session.canAddInput(input), session.canAddOutput(output) {
+            session.addInput(input); session.addOutput(output)
+        }
+        UIDevice.current.beginGeneratingDeviceOrientationNotifications()
+
+        let card = UIStackView(arrangedSubviews: [countL, titleL, tipL, statusL])
+        card.axis = .vertical; card.spacing = 4; card.isLayoutMarginsRelativeArrangement = true
+        card.layoutMargins = UIEdgeInsets(top: 10, left: 14, bottom: 12, right: 14)
+        card.backgroundColor = UIColor(white: 0, alpha: 0.6); card.layer.cornerRadius = 16
+        let styles: [(UILabel, UIFont.TextStyle)] = [(countL, .footnote), (titleL, .title2), (tipL, .subheadline), (statusL, .footnote)]
+        for (l, style) in styles {
+            l.font = .preferredFont(forTextStyle: style); l.adjustsFontForContentSizeCategory = true
+            l.textColor = .white; l.numberOfLines = 0
+        }
+        titleL.font = UIFontMetrics(forTextStyle: .title2).scaledFont(for: .boldSystemFont(ofSize: 22))
+        countL.textColor = UIColor(white: 1, alpha: 0.75); statusL.textColor = .systemYellow
+
+        shutter.layer.cornerRadius = 38; shutter.backgroundColor = .white
+        shutter.layer.borderWidth = 6; shutter.layer.borderColor = UIColor(white: 1, alpha: 0.45).cgColor
+        shutter.accessibilityLabel = "Take photo"
+        for (b, t) in [(backB, "Back"), (skipB, "Skip"), (doneB, "Done")] {
+            b.setTitle(t, for: .normal); b.setTitleColor(.white, for: .normal)
+            b.titleLabel?.font = .preferredFont(forTextStyle: .headline); b.titleLabel?.adjustsFontForContentSizeCategory = true
+            b.backgroundColor = UIColor(white: 0, alpha: 0.5); b.layer.cornerRadius = 22
+            b.contentEdgeInsets = UIEdgeInsets(top: 10, left: 18, bottom: 10, right: 18)
+        }
+        shutter.addTarget(self, action: #selector(shoot), for: .touchUpInside)
+        backB.addTarget(self, action: #selector(back), for: .touchUpInside)
+        skipB.addTarget(self, action: #selector(skip), for: .touchUpInside)
+        doneB.addTarget(self, action: #selector(done), for: .touchUpInside)
+        flash.backgroundColor = .white; flash.alpha = 0; flash.isUserInteractionEnabled = false
+
+        for v in [flash, card, shutter, backB, skipB, doneB] as [UIView] { v.translatesAutoresizingMaskIntoConstraints = false; view.addSubview(v) }
+        let g = view.safeAreaLayoutGuide
+        NSLayoutConstraint.activate([
+            flash.topAnchor.constraint(equalTo: view.topAnchor), flash.bottomAnchor.constraint(equalTo: view.bottomAnchor),
+            flash.leadingAnchor.constraint(equalTo: view.leadingAnchor), flash.trailingAnchor.constraint(equalTo: view.trailingAnchor),
+            doneB.topAnchor.constraint(equalTo: g.topAnchor, constant: 8), doneB.trailingAnchor.constraint(equalTo: g.trailingAnchor, constant: -12),
+            card.topAnchor.constraint(equalTo: doneB.bottomAnchor, constant: 8),
+            card.leadingAnchor.constraint(equalTo: g.leadingAnchor, constant: 12), card.trailingAnchor.constraint(equalTo: g.trailingAnchor, constant: -12),
+            shutter.widthAnchor.constraint(equalToConstant: 76), shutter.heightAnchor.constraint(equalToConstant: 76),
+            shutter.centerXAnchor.constraint(equalTo: g.centerXAnchor), shutter.bottomAnchor.constraint(equalTo: g.bottomAnchor, constant: -20),
+            backB.centerYAnchor.constraint(equalTo: shutter.centerYAnchor), backB.leadingAnchor.constraint(equalTo: g.leadingAnchor, constant: 16),
+            skipB.centerYAnchor.constraint(equalTo: shutter.centerYAnchor), skipB.trailingAnchor.constraint(equalTo: g.trailingAnchor, constant: -16),
+            backB.heightAnchor.constraint(greaterThanOrEqualToConstant: 44), skipB.heightAnchor.constraint(greaterThanOrEqualToConstant: 44),
+        ])
+        tap.prepare()
+        show()
+    }
+
+    override func viewDidLayoutSubviews() { super.viewDidLayoutSubviews(); preview.frame = view.bounds }
+    override func viewWillAppear(_ animated: Bool) { super.viewWillAppear(animated); queue.async { self.session.startRunning() } }
+
+    private func show() {
+        let p = prompts[at]
+        countL.text = [p.place, "\(at + 1) of \(prompts.count)"].filter { !$0.isEmpty }.joined(separator: " · ")
+        titleL.text = p.title
+        tipL.text = p.tip; tipL.isHidden = p.tip.isEmpty
+        statusL.text = shots[at] != nil ? "Taken. A new shot replaces it." : nil; statusL.isHidden = shots[at] == nil
+        backB.isEnabled = at > 0; backB.alpha = at > 0 ? 1 : 0.4
+        skipB.setTitle(at == prompts.count - 1 ? "Finish" : "Skip", for: .normal)
+        UIAccessibility.post(notification: .screenChanged, argument: titleL)
+    }
+
+    private func move(_ by: Int) {
+        if at + by >= prompts.count { close(false); return }
+        at = max(0, at + by); show()
+    }
+
+    @objc private func shoot() {
+        guard !busy, !ended, session.isRunning else { return }
+        busy = true; shutter.isEnabled = false
+        if let c = output.connection(with: .video), c.isVideoOrientationSupported {
+            switch UIDevice.current.orientation { // the picture turns with the phone, the screen doesn't
+            case .landscapeLeft: c.videoOrientation = .landscapeRight
+            case .landscapeRight: c.videoOrientation = .landscapeLeft
+            case .portraitUpsideDown: c.videoOrientation = .portraitUpsideDown
+            default: c.videoOrientation = .portrait
+            }
+        }
+        let settings = AVCapturePhotoSettings(format: [AVVideoCodecKey: AVVideoCodecType.jpeg])
+        if output.supportedFlashModes.contains(.auto) { settings.flashMode = .auto } // dark rooms
+        output.capturePhoto(with: settings, delegate: self)
+        tap.impactOccurred()
+        flash.alpha = 0.7
+        UIView.animate(withDuration: 0.25) { self.flash.alpha = 0 }
+    }
+
+    func photoOutput(_ output: AVCapturePhotoOutput, didFinishProcessingPhoto photo: AVCapturePhoto, error: Error?) {
+        let jpeg = error == nil ? photo.fileDataRepresentation().flatMap { Self.shrink($0, self.maxSize, self.quality) } : nil
+        DispatchQueue.main.async {
+            self.busy = false; self.shutter.isEnabled = true
+            guard !self.ended else { return }
+            guard let jpeg = jpeg else { self.statusL.text = "That photo didn't save. Try again."; self.statusL.isHidden = false; return }
+            self.shots[self.at] = jpeg.base64EncodedString()
+            self.move(1)
+        }
+    }
+
+    /// longest side no more than maxSize, upright, as JPEG
+    static func shrink(_ data: Data, _ maxSize: CGFloat, _ quality: CGFloat) -> Data? {
+        guard let img = UIImage(data: data), img.size.width > 0, img.size.height > 0 else { return nil }
+        let s = min(1, maxSize / max(img.size.width, img.size.height))
+        let size = CGSize(width: (img.size.width * s).rounded(), height: (img.size.height * s).rounded())
+        let f = UIGraphicsImageRendererFormat(); f.scale = 1; f.opaque = true
+        return UIGraphicsImageRenderer(size: size, format: f).jpegData(withCompressionQuality: quality) { _ in img.draw(in: CGRect(origin: .zero, size: size)) }
+    }
+
+    @objc private func back() { guard !busy else { return }; move(-1) }
+    @objc private func skip() { guard !busy else { return }; move(1) }
+    @objc private func done() { close(at < prompts.count - 1 || shots[at] == nil) }
+
+    private func close(_ early: Bool) {
+        guard !ended else { return }
+        ended = true
+        queue.async { self.session.stopRunning() }
+        UIDevice.current.endGeneratingDeviceOrientationNotifications()
+        let shots = self.shots, at = early ? self.at : prompts.count
+        dismiss(animated: true) { self.finish?(shots, at, early); self.finish = nil }
+    }
+}
+
+// MARK: - Light taps and the phone's text size (v56)
+
+/// JavaScript: Capacitor.Plugins.PSDevice
+///   haptic({ style })  style: "light" (default), "success" or "warning". A light tap in the hand for a choice, a save or an Undo
+///   textScale() -> { scale }  the phone's Larger Text setting as a multiple of the standard size (1 = standard)
+@objc(DevicePlugin)
+public class DevicePlugin: CAPPlugin, CAPBridgedPlugin {
+    public let identifier = "DevicePlugin"
+    public let jsName = "PSDevice"
+    public let pluginMethods: [CAPPluginMethod] = [
+        CAPPluginMethod(name: "haptic", returnType: CAPPluginReturnPromise),
+        CAPPluginMethod(name: "textScale", returnType: CAPPluginReturnPromise),
+    ]
+    private lazy var light = UIImpactFeedbackGenerator(style: .light)
+    private lazy var note = UINotificationFeedbackGenerator()
+
+    @objc func haptic(_ call: CAPPluginCall) {
+        let style = call.getString("style") ?? "light"
+        DispatchQueue.main.async {
+            switch style {
+            case "success": self.note.notificationOccurred(.success)
+            case "warning": self.note.notificationOccurred(.warning)
+            default: self.light.impactOccurred()
+            }
+            call.resolve()
+        }
+    }
+
+    @objc func textScale(_ call: CAPPluginCall) {
+        DispatchQueue.main.async {
+            let body = UIFont.preferredFont(forTextStyle: .body).pointSize // 17 at the standard size
+            call.resolve(["scale": Double(body / 17)])
+        }
     }
 }
 
