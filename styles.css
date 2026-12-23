@@ -962,7 +962,7 @@ label.tick { min-height: 48px; }
 
 /* v24 walkthrough: Problem here, camera at thumb height */
 .wfoot .btn.grow2 { flex: 2 1 0; }
-.wfoot .btn[aria-label=Skip] { flex: 0 0 52px; }
+.wfoot .btn.wskip { flex: 0 0 auto; }
 .btn.warnb { color: var(--warn); border-color: var(--warn-line); }
 .phthumb { width: 56px; height: 42px; object-fit: cover; border-radius: 8px; margin-left: auto; }
 ul.terms li { margin: 3px 0; }
@@ -1219,3 +1219,12 @@ main.pad .signimg { background: #fff; border-radius: 8px; padding: 4px 8px; max-
 .draftnote { display: flex; align-items: center; justify-content: space-between; gap: 12px; } .draftnote .btn { flex: none; min-height: 44px; }
 #dwf .dwp { flex: none; margin-left: auto; white-space: nowrap; }
 #vcover .linkb + .linkb { margin-top: 14px; } /* on a line of its own, clear of the link above */
+
+/* ---------- v48 ---------- */
+/* room bar: at large text the buttons go onto a second line rather than shrink, and "+ Work" is never cut short */
+.rbar { flex-wrap: wrap; } .rbar > span:first-child { flex: 1 1 auto; } .rbar .btn { min-width: 44px; min-height: 44px; } .rbar .btn.selbtn { flex: 1 0 auto; max-width: 100%; overflow: visible; text-overflow: clip; } .rbar a.btn { flex: 0 1 auto; } .has-rbar { padding-bottom: calc(var(--safe-b) + 8.5rem); }
+#wmode { margin: 4px 0 10px; } #wmode button { min-width: 0; flex: 1 1 0; }
+.wfoot .btn.wskip { padding: 8px 12px; }
+.snagedit { display: flex; align-items: center; gap: 8px; width: 100%; min-height: 44px; padding: 0; border: 0; background: none; color: inherit; font: inherit; text-align: left; cursor: pointer; } .snagedit b { flex: 1; min-width: 0; overflow-wrap: anywhere; } .snagedit .ic { flex: none; color: var(--faint); }
+.snagaf { display: flex; align-items: center; gap: 8px; margin: 6px 0; } .snagaf img { width: 64px; height: 48px; object-fit: cover; border-radius: 8px; }
+.lrow small .lqty { font-weight: 600; color: var(--text-2); }
