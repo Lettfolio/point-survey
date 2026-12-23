@@ -1,7 +1,7 @@
 // v43 "wrong or misleading": refinance pack figures, Deal workings that add up, whose name is on a PDF, lump sum against line prices, what a
 // builder is asked to price, words in number boxes, meter history, feet and inches on an iPhone, backup confirmation, and small ones
 const { chromium, devices } = require('playwright');
-const U = 'http://localhost:8123/', OLD = '2026-01-05T10:00:00.000Z', NEW = '2026-12-30T10:00:00.000Z', PX = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==', 'base64');
+const U = (process.env.PS_URL || process.env.URL || `http://localhost:${process.env.PORT || 8123}/`), OLD = '2026-01-05T10:00:00.000Z', NEW = '2026-12-30T10:00:00.000Z', PX = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==', 'base64');
 let fails = 0; const ok = (n, c, x) => { console.log((c ? 'PASS  ' : 'FAIL  ') + n + (c ? '' : '  ' + JSON.stringify(x ?? ''))); if (!c) fails++; };
 let b;
 (async () => {

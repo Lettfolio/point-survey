@@ -2,7 +2,7 @@
 // Undo for rooms, builders and Purchase items, and what is kept when a room or builder goes.
 //   cd point-survey && python3 -m http.server 8123 &   then   node test/v37.test.cjs
 const { Cloud, phone, prop, room, nap, close } = require('./mock-supabase.cjs');
-const U = process.env.URL || 'http://localhost:8123/';
+const U = (process.env.PS_URL || process.env.URL || `http://localhost:${process.env.PORT || 8123}/`);
 let fails = 0; const ok = (name, cond, got) => { console.log(`${cond ? 'PASS' : 'FAIL'}  ${name}${cond ? '' : '  got: ' + JSON.stringify(got)}`); if (!cond) fails++; };
 const seen = [], c = new Cloud(); // never signed in to: it only makes sure nothing leaves this machine
 async function solo(p = {}) {

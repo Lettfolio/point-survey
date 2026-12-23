@@ -1,6 +1,10 @@
 # Tests
 
-Run these before each release. They need Node and Playwright with Chromium (`require('playwright')`).
+Run these before each release. They need Node, Python 3 and Playwright with Chromium (`require('playwright')`; `cd test && npm ci` installs the version in `test/package-lock.json`, then `npx playwright install chromium`).
+
+The quick way, from the repo root: `test/run-all.sh`. It serves the repo itself on port 8123 (or `PORT=8456 test/run-all.sh` for another port), runs every suite, prints a table of passes, failures and times, and exits non-zero if anything failed. `test/run-all.sh v54 sync` runs only the suites whose names contain those words. Every suite reads `PS_URL` (or `URL`, or `PORT`) for where the app is served. The GitHub workflow `.github/workflows/tests.yml` runs it on each pull request.
+
+One at a time:
 
 ```
 python3 -m http.server 8123 &      # from the repo root
@@ -31,6 +35,7 @@ node test/v49.test.cjs              # v49: blank and £0 works figures, readings
 node test/v50.test.cjs              # v50: what the agreement covers, stages that add up with extras, money paid to a previous builder, like-for-like quotes, lines for a specialist, totals on a phone, the refinance pack beside the deal summary, part-measured areas, targets no price meets, a contract dearer than the deal, offers that are not agreed, unknown causes, deposits returned, odd dates, owned houses
 node test/v52.test.cjs              # v52: a check-in locked on two phones, a check-out changed after signing, the address and landlord on signed records, a record's photos deleted elsewhere, restoring over signed records, damaged properties on Home, ids named like built-ins, the 6-digit sign-in code
 node test/v53.test.cjs              # v53: erase and account changes with a second window open, late or odd sign-in answers, dates in the future, damaged backups, unknown codes, email links and calendar text, scans split into many storeys, a lost or half-arrived offline copy
+node test/v54.test.cjs              # v54: bridge what-ifs through the rent cover, plan against actual after a refinance, equity created, one tap for an accepted offer, one budget wording, refinance pack labels, asbestos, damp causes in the checklist, Replaster, floor plan honesty, rates date and a 6-month defects period, check-out gaps, dated "given" ticks, paperwork by start date and the landlord register, late check-in photos, forwarding address, accessibility, wording, a 400-photo backup under 250 MB of heap and a 600 MB file called too big, the PrintShare bridge, the runner and the error log
 ```
 
 Each prints PASS or FAIL per check and exits non-zero if anything fails. Nothing here talks to Supabase: `mock-supabase.cjs` stands in for it, answers its requests from memory and blocks every other request that isn't for localhost.

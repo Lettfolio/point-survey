@@ -2,7 +2,7 @@
 // the Deal button, flagged defects, problems from the room page, readable small print, a preview before standard items go in
 const { Cloud, phone, prop, room, nap, close } = require('./mock-supabase.cjs');
 let fails = 0; const ok = (n, c, x) => { console.log((c ? 'PASS  ' : 'FAIL  ') + n + (c ? '' : '  ' + JSON.stringify(x ?? ''))); if (!c) fails++; };
-const U0 = process.env.URL || 'http://localhost:8123/', seen = [];
+const U0 = (process.env.PS_URL || process.env.URL || `http://localhost:${process.env.PORT || 8123}/`), seen = [];
 async function app(name = 'A', cloud = new Cloud()) {
   const A = await phone(cloud, name); seen.push([cloud, A]); const pg = A.pg; pg.setDefaultTimeout(8000);
   A.open = async (h, sel) => { await pg.goto(U0 + '#/' + h); await pg.reload(); await pg.waitForSelector(sel || (/^p\//.test(h) ? '#tab > :not([hidden])' : 'main')); };

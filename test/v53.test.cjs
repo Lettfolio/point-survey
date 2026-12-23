@@ -2,7 +2,7 @@
 const { Cloud, phone, prop, room, nap, close } = require('./mock-supabase.cjs');
 const fs = require('fs'), os = require('os'), path = require('path'), http = require('http'), { chromium, devices } = require('playwright');
 let fails = 0; const ok = (n, c, x) => { console.log((c ? 'PASS  ' : 'FAIL  ') + n + (c ? '' : '  ' + JSON.stringify(x ?? ''))); if (!c) fails++; };
-const U0 = process.env.URL || 'http://localhost:8123/', seen = [];
+const U0 = (process.env.PS_URL || process.env.URL || `http://localhost:${process.env.PORT || 8123}/`), seen = [];
 const csv = t => { const R = [[]]; let c = '', q = false; for (let i = 0; i < t.length; i++) { const x = t[i]; if (q) { if (x !== '"') c += x; else if (t[i + 1] === '"') { c += '"'; i++; } else q = false; } else if (x === '"') q = true; else if (x === ',') { R.at(-1).push(c); c = ''; } else if (x === '\n') { R.at(-1).push(c.replace(/\r$/, '')); c = ''; R.push([]); } else c += x; } R.at(-1).push(c); return R; };
 async function app(name = 'A', cloud = new Cloud()) {
   const A = await phone(cloud, name); seen.push([cloud, A]); const pg = A.pg; pg.setDefaultTimeout(8000);

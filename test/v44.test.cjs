@@ -27,7 +27,7 @@ async function app(name = 'A', cloud = new Cloud()) {
   A.setup = async (p = {}, o = {}) => { await A.put('properties', let_(p)); for (const r of o.rooms || [room({ id: 'r1', name: 'Lounge' })]) await A.put('rooms', r); for (const u of o.utils || []) await A.put('utilities', { propertyId: 'p1', ...u }); for (const x of o.photos || []) await A.photo({ propertyId: 'p1', roomId: 'r1', stage: 'after', ...x }); for (const w of o.works || []) await A.put('works', w); };
   return A;
 }
-const U0 = process.env.URL || 'http://localhost:8123/';
+const U0 = (process.env.PS_URL || process.env.URL || `http://localhost:${process.env.PORT || 8123}/`);
 const shot = async (A, n) => { if (process.env.SHOT) await A.pg.screenshot({ path: `${process.env.SHOT}-${n}.png`, fullPage: true }); };
 // each part runs even if one before it stops short, so a crash can't hide the rest
 const part = async (n, f) => { try { await f(); } catch (e) { ok(`${n}: ran to the end`, false, e.message.slice(0, 400)); } };

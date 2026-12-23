@@ -1,6 +1,6 @@
 // v42: the backup reminder lives in Settings; the Settings icon on Home carries a red dot while a backup is due
 const { chromium, devices } = require('playwright');
-const U = 'http://localhost:8123/';
+const U = (process.env.PS_URL || process.env.URL || `http://localhost:${process.env.PORT || 8123}/`);
 let fails = 0; const ok = (n, c, x) => { console.log((c ? 'PASS  ' : 'FAIL  ') + n + (c ? '' : '  ' + JSON.stringify(x ?? ''))); if (!c) fails++; };
 let b;
 (async () => {

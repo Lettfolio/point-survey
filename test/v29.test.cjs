@@ -1,7 +1,7 @@
 // v29 checks: focus staging, blur crossfades, swiping between photos. Emulated iPhone 14, demo property.
 //   cd point-survey && python3 -m http.server 8123 &   then   node test/v29.test.cjs
 const { chromium, devices } = require('playwright');
-const U = process.env.URL || 'http://localhost:8123/';
+const U = (process.env.PS_URL || process.env.URL || `http://localhost:${process.env.PORT || 8123}/`);
 let fails = 0; const ok = (name, cond, got) => { console.log(`${cond ? 'PASS' : 'FAIL'}  ${name}${cond ? '' : '  got: ' + JSON.stringify(got)}`); if (!cond) fails++; };
 let b;
 (async () => {
