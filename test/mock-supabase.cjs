@@ -6,7 +6,7 @@ const U = process.env.URL || 'http://localhost:8123/';
 const HOST = /^https:\/\/[a-z0-9]+\.supabase\.co\//, LOCAL = /^(https?:\/\/(localhost|127\.0\.0\.1)(:\d+)?\/|data:|blob:)/;
 const nap = ms => new Promise(r => setTimeout(r, ms));
 class Cloud {
-  constructor() { this.rows = new Map(); this.files = new Map(); this.log = []; this.stray = []; this.last = 0; this.before = null; this.badFile = null; } // before(kind, what, phone): runs ahead of a write or upload; badFile: { re, status }
+  constructor() { this.rows = new Map(); this.files = new Map(); this.log = []; this.stray = []; this.last = 0; this.before = null; this.badFile = null; this.mfa = {}; } // before(kind, what, phone): runs ahead of a write or upload; badFile: { re, status }
   now() { this.last = Math.max(Date.now() * 1000, this.last + 1); return new Date(Math.floor(this.last / 1000)).toISOString().slice(0, -1) + String(this.last % 1000).padStart(3, '0') + '+00:00'; } // microseconds, like Postgres
   key(owner, store, id) { return [owner, store, id].join('|'); }
   row(store, id, owner = 'u-dan') { return this.rows.get(this.key(owner, store, id)); }
@@ -17,9 +17,16 @@ class Cloud {
     const send = (status, b) => route.fulfill({ status, headers: H, body: JSON.stringify(b) });
     if (m === 'OPTIONS') return route.fulfill({ status: 200, headers: H });
     if (ph.offline) return route.abort('internetdisconnected');
-    if (p === '/auth/v1/token') { const b = q.postDataJSON(), id = b.email ? 'u-' + b.email.split('@')[0] : b.refresh_token.slice(2); return send(200, { access_token: id, refresh_token: 'r-' + id, expires_in: 3600, expires_at: Math.round(Date.now() / 1000) + 3600, user: { id, email: id.slice(2) + '@test.invalid' } }); }
+    // an account in cloud.mfa ({ 'u-dan': '123456' }) has an authenticator app: the password gives an aal1 token, and the code an aal2 one
+    const session = (id, two) => { const app = this.mfa[id]; return { access_token: app ? `h.${Buffer.from(JSON.stringify({ aal: two ? 'aal2' : 'aal1' })).toString('base64url')}.${id}` : id, refresh_token: (two ? '2-' : 'r-') + id, expires_in: 3600, expires_at: Math.round(Date.now() / 1000) + 3600,
+      user: { id, email: id.slice(2) + '@test.invalid', ...(app ? { factors: [{ id: 'f-old', factor_type: 'totp', status: 'unverified' }, { id: 'f-' + id, factor_type: 'totp', status: 'verified' }] } : {}) } }; };
+    const me = (q.headers().authorization || '').replace('Bearer ', '').split('.').pop();
+    if (p === '/auth/v1/token') { const b = q.postDataJSON(); return send(200, b.email ? session('u-' + b.email.split('@')[0]) : session(b.refresh_token.slice(2), b.refresh_token[0] === '2')); }
+    const fac = p.match(/^\/auth\/v1\/factors\/([^/]+)\/(challenge|verify)$/);
+    if (fac) { const b = q.postDataJSON() || {}; this.log.push([ph.name, fac[2], fac[1], b.code || '']); if (fac[1] !== 'f-' + me) return send(404, { error_code: 'mfa_factor_not_found', msg: 'Factor not found' });
+      return fac[2] === 'challenge' ? send(200, { id: 'ch-1', type: 'totp', expires_at: 0 }) : b.challenge_id === 'ch-1' && b.code === this.mfa[me] ? send(200, session(me, true)) : send(422, { error_code: 'mfa_verification_failed', msg: 'Invalid TOTP code entered' }); }
+    if (p === '/auth/v1/logout') this.log.push([ph.name, 'logout', '', me]);
     if (p.startsWith('/auth/')) return send(200, {});
-    const me = (q.headers().authorization || '').replace('Bearer ', '');
     if (p === '/rest/v1/ps_records') {
       if (m === 'GET') {
         const pick = [...this.rows.values()].filter(r => r.owner === me && (!eq('id') || r.id === eq('id')) && (!u.searchParams.get('property_id') || r.property_id === eq('property_id'))

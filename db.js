@@ -76,25 +76,47 @@ export function setOnChange(fn) { onChange = fn; }
 const CODE_KEY = /^(id|key|type|status|stage|floor|priority|prio|phase|s|sev|c|cl|scope|unit|trade|mode|rag|cat|kind|tone|rating|epc)$|Ids?$/;
 const ID_KEY = /^id$|Ids?$/, BAD = /[<>"'`\\]/g;
 // Every id the app makes is uid(), a fixed word ('rates') or property:utility. Ids go into storage addresses, so nothing else gets in
-const SAFE_ID = /^[\w:-]{1,100}$/;
+const SAFE_ID = { test: v => /^[\w:-]{1,100}$/.test(v) && !(v in {}) }; // nor a name every object already has, such as __proto__ or constructor
 export const AUDIO_EXT = ['m4a', 'webm', 'ogg']; // what the app records in
 export const onPlan = v => v != null && v !== '' && Math.abs(+v) <= 200; // a sane place on the floor plan, in metres. Anything else counts as not placed
+const MAX_TEXT = 200000, MAX_LINE = 300; // far past anything typed or dictated; a line without end can hang the screen that draws it
+// The parts of a property every screen counts on being a list, or a set of fields. One that is something else would stop the screen, Home included
+const LISTS = ['builders', 'payments', 'defects', 'offers', 'comps', 'pastTen'], SETS = ['tenancy', 'refi', 'compliance', 'checks', 'deal', 'contract', 'inv', 'purchase'], isSet = v => v && typeof v === 'object' && !Array.isArray(v);
+function shape(p) {
+  const list = (o, k, need) => { if (!Array.isArray(o[k])) { if (o[k] != null || need && k in o) delete o[k]; } else if (o[k].some(x => !isSet(x))) o[k] = o[k].filter(isSet); };
+  for (const k of LISTS) list(p, k);
+  for (const k of SETS) if (p[k] != null && !isSet(p[k])) delete p[k];
+  for (const k of ['compliance', 'checks']) for (const [n, v] of Object.entries(p[k] || {})) if (v != null && !isSet(v)) delete p[k][n];
+  if (p.purchase) { for (const k of ['contacts', 'before', 'qs']) list(p.purchase, k, true); if ('ms' in p.purchase && !isSet(p.purchase.ms)) delete p.purchase.ms; }
+  if (p.contract) for (const k of ['variations', 'stages']) list(p.contract, k);
+  if (p.tenancy?.docs != null && !isSet(p.tenancy.docs)) delete p.tenancy.docs;
+  for (const i of [p.inv, ...(p.pastTen || []).map(t => t.inv)]) if (i) {
+    if ('rooms' in i && !isSet(i.rooms)) i.rooms = {}; for (const k of Object.keys(i.rooms || {})) list(i.rooms, k, true);
+    list(i, 'corr'); list(i, 'lockAlt'); if (i.lock != null && !isSet(i.lock)) delete i.lock;
+    for (const L of [i.lock, ...(i.lockAlt || [])]) if (L) { for (const k of ['rooms', 'photos']) { list(L, k); L[k] ||= []; } for (const r of L.rooms) { list(r, 'items'); r.items ||= []; } list(L, 'signs'); }
+    if (i.out != null && !isSet(i.out)) delete i.out;
+    if (i.out) { if (!isSet(i.out.items)) i.out.items = {}; for (const [n, v] of Object.entries(i.out.items)) if (!isSet(v)) delete i.out.items[n]; list(i.out, 'signs'); list(i.out, 'recAlt'); if (i.out.rec != null && !isSet(i.out.rec)) delete i.out.rec; for (const R of [i.out.rec, ...(i.out.recAlt || [])]) if (R) { list(R, 'photos'); R.photos ||= []; } }
+  }
+  for (const k of ['address', 'postcode', 'agent']) if (p[k] != null && typeof p[k] !== 'string') p[k] = String(typeof p[k] === 'number' ? p[k] : ''); else if (p[k]?.length > MAX_LINE) p[k] = p[k].slice(0, MAX_LINE);
+}
 let badId = false;
 function clean(o, k) {
   if (k === 'px' || k === 'py') return onPlan(o) ? +o : null;
   if (typeof o === 'string') {
     if (k && o && ID_KEY.test(k) && !SAFE_ID.test(o)) badId = true; // never rewrite an id: that could land on another record
-    if (!k || !CODE_KEY.test(k) || !BAD.test(o)) { BAD.lastIndex = 0; return o; }
+    if (k && CODE_KEY.test(k) && o in {}) return ''; // it would be looked up in a list and found
+    if (!k || !CODE_KEY.test(k) || !BAD.test(o)) { BAD.lastIndex = 0; return o.length > MAX_TEXT && !/^data:/.test(o) ? o.slice(0, MAX_TEXT) : o; }
     BAD.lastIndex = 0;
     return o.replace(BAD, '');
   }
   if (Array.isArray(o)) return o.map(x => clean(x, k));
-  if (o && typeof o === 'object' && !(o instanceof Blob)) { for (const kk of Object.keys(o)) o[kk] = clean(o[kk], kk); }
+  if (o && typeof o === 'object' && !(o instanceof Blob)) { for (const kk of Object.keys(o)) if (kk in {}) delete o[kk]; else o[kk] = clean(o[kk], kk); }
   return o;
 }
 // A record from a backup or the cloud: tidy it, or refuse it if its id (or a voice note's file type) isn't safe
 function tidy(s, obj) {
   badId = false; clean(obj); if (badId || typeof obj.id !== 'string' || !obj.id || (s === 'voice' && obj.ext != null && !AUDIO_EXT.includes(obj.ext))) { console.warn('Skipped a record with an invalid id', s); return false; }
+  if (s === 'properties') shape(obj);
   if (s !== 'settings' && typeof obj.created !== 'string') obj.created = typeof obj.updatedAt === 'string' && !Number.isNaN(Date.parse(obj.updatedAt)) ? obj.updatedAt : nowIso(); // lists sort by it
   return true;
 }
