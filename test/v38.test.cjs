@@ -90,7 +90,9 @@ const ratio = (a, b) => { const [x, y] = [lum(over(a, b)), lum(b)].sort((p, q) =
   await A.go('p/p1/edit'); ok('drop-downs show an arrow', await A.pg.evaluate(() => /svg/.test(getComputedStyle(document.querySelector('.form select')).backgroundImage)));
   await A.go('p/p1/overview'); const tile = await A.pg.evaluate(() => [...document.querySelectorAll('.tile')].map(t => { const i = t.querySelector('.tile-ic').getBoundingClientRect(), b = t.querySelector('b').getBoundingClientRect(); return b.top >= i.bottom - 1 || b.right <= i.left || b.left >= i.right; })); ok('Overview tile titles are clear of their icons', tile.length > 0 && tile.every(Boolean), tile);
 
-  await A.put('properties', prop({ status: 'viewing', price: 92000, deal })); await A.go(''); await A.go('p/p1/overview'); const lines = await A.pg.evaluate(() => [...document.querySelectorAll('.tile b')].map(b => [b.textContent, b.getBoundingClientRect().height / parseFloat(getComputedStyle(b).lineHeight)])); ok('Walkthrough stays on one line at 320px', lines.some(l => l[0] === 'Walkthrough') && lines.every(l => l[1] < 1.5), lines);
+  await A.put('properties', prop({ status: 'viewing', price: 92000, deal })); await A.go(''); await A.go('p/p1/overview'); const lines = await A.pg.evaluate(() => [...document.querySelectorAll('.tile b')].map(b => [b.textContent, b.getBoundingClientRect().height / parseFloat(getComputedStyle(b).lineHeight)])), walkRow = await A.pg.locator('#todo a[href$="/walk"]').count();
+  // v55: when Still to do already links to the walkthrough, its tile isn't shown twice; the tiles that are shown still stay on one line
+  ok('Walkthrough stays on one line at 320px', (lines.some(l => l[0] === 'Walkthrough') || walkRow === 1) && lines.length >= 1 && lines.every(l => l[1] < 1.5), { lines, walkRow });
   await A.put('properties', prop({ status: 'bought', price: 92000, deal }));
 
   // ---- report previews scroll across on the phone

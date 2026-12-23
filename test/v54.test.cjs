@@ -157,9 +157,9 @@ const letP = o => prop({ status: 'let', tenancy: TEN, inv: { date: day(-20), roo
     const A = await demo(), pg = A.pg, id = (await A.all('properties'))[0].id;
     await A.open('settings', '#ratesat'); ok('11 Settings: rates as at Dec 2026', /Rates as at Dec 2026/.test(await A.text('#ratesat')), await A.text('#ratesat'));
     await A.open(`p/${id}/print/sow`); ok('11 the schedule says the same', /Rates as at Dec 2026/.test(await A.text('#sowrates')));
-    const p = await A.prop(id), was = p.contract; await A.put('properties', { ...p, contract: { stages: [], retentionPct: 5, variations: [], handover: {} } }); await A.open(`p/${id}/builders`, '[data-cf=retentionMonths]');
+    const p = await A.prop(id), was = p.contract; await A.put('properties', { ...p, contract: { stages: [], retentionPct: 5, variations: [], handover: {} } }); await A.open(`p/${id}/builders`, '#tab > :not([hidden])'); await pg.evaluate(() => { const d = document.querySelector('details[data-fold=ret]'); if (d) d.open = true; }); // v55: a row that opens
     ok('11 a contract saved before v54 keeps its 3 months', await pg.locator('[data-cf=retentionMonths]').inputValue() === '3');
-    const q = await A.prop(id); delete q.contract; await A.put('properties', q); await A.open(`p/${id}/builders`, '[data-cf=retentionMonths]');
+    const q = await A.prop(id); delete q.contract; await A.put('properties', q); await A.open(`p/${id}/builders`, '#tab > :not([hidden])'); await pg.evaluate(() => { const d = document.querySelector('details[data-fold=ret]'); if (d) d.open = true; });
     ok('11 a new contract starts at 6 months, with the JCT hint', await pg.locator('[data-cf=retentionMonths]').inputValue() === '6' && /12 months is standard in JCT Minor Works/.test(await A.text('#dlphint')));
     const r = await A.prop(id); if (was) r.contract = was; else delete r.contract; await A.put('properties', r);
   });
@@ -271,7 +271,7 @@ const letP = o => prop({ status: 'let', tenancy: TEN, inv: { date: day(-20), roo
     await A.open('settings', 'main'); const st = await A.text('main'); ok('18 Settings: 3D scans are only on this phone until backed up, and no other app is named', /3D scans made here are only on this phone until you back them up/.test(st) && !/scanning app/i.test(st), st.match(/3D scans.{0,160}/)?.[0]);
     await pg.evaluate(async () => { const { db } = await import('/db.js'); window.__get = db.get; db.get = async () => { throw new Error('test failure'); }; }); await pg.evaluate(id => { location.hash = `#/p/${id}/deal`; }, id); await pg.waitForSelector('#errcopy');
     const e = await A.text('#app'); ok('18 error screen: "send us the details" with Copy details', /send us the details/.test(e) && /Copy details/.test(await A.text('#errcopy')), e);
-    const et = await pg.locator('#errtxt').textContent(); ok('18 and the details hold the release and screen, not the address', /ps-v54/.test(et) && /#\/p\/…\/deal/.test(et) && !/Example|Street|Road/.test(et), et);
+    const et = await pg.locator('#errtxt').textContent(); ok('18 and the details hold the release and screen, not the address', /ps-v\d+/.test(et) /* v55: any release, not only v54 */ && /#\/p\/…\/deal/.test(et) && !/Example|Street|Road/.test(et), et);
     await pg.evaluate(async () => { const { db } = await import('/db.js'); db.get = window.__get; });
   });
 
@@ -284,7 +284,7 @@ const letP = o => prop({ status: 'let', tenancy: TEN, inv: { date: day(-20), roo
     await A.open('settings', '#exp'); await pg.click('#exp'); await pg.waitForSelector('#shareb', { timeout: 120000 }); const [dl] = await Promise.all([pg.waitForEvent('download', { timeout: 120000 }), pg.click('#shareb')]); run = false; await poll;
     const file = path.join(os.tmpdir(), `ps-v54-${process.pid}-point-survey-backup.json`); await dl.saveAs(file); const size = fs.statSync(file).size;
     ok('19 the backup completes with the heap under 250 MB', size > 400 * 280 * 1024 && peak < 250 * 1048576, { peakMB: Math.round(peak / 1048576), sizeMB: Math.round(size / 1048576) });
-    const head = fs.readFileSync(file, { encoding: 'utf8' }).slice(0, 200); ok('19 same file format, version 1', /^\{"app":"point-survey","version":1,/.test(head), head.slice(0, 80));
+    const head = fs.readFileSync(file, { encoding: 'utf8' }).slice(0, 200); ok('19 a Point Survey backup file (version 2 from v55: one record a line)', /^\{"app":"point-survey","version":[12],/.test(head), head.slice(0, 80));
     const B = await app('B'); await B.open('settings', '#imp'); const fc = B.pg.waitForEvent('filechooser'); await B.pg.click('#imp'); await (await fc).setFiles(file); await B.pg.waitForSelector('#rsmiss', { timeout: 120000 }); await B.pg.click('#rsmiss');
     const n = await B.until(async () => { const c = await B.pg.evaluate(async () => { const { db } = await import('/db.js'); return [(await db.all('photos')).length, (await db.all('properties')).length, (await db.all('rooms')).length]; }); return c[0] === 400 && c; }, 120000);
     ok('19 it restores into a clean profile with the same counts', n && n[0] === 400 && n[1] === 1 && n[2] === 1, n);
@@ -327,14 +327,14 @@ const letP = o => prop({ status: 'let', tenancy: TEN, inv: { date: day(-20), roo
     await A.open(`p/${id}/deal`, '#tab'); await pg.evaluate(() => { setTimeout(() => { throw new Error('v54 thrown on purpose'); }); Promise.reject(new Error('v54 rejected on purpose')); }); await nap(300);
     await pg.evaluate(() => localStorage.setItem('ps-busy', JSON.stringify({ task: 'making a backup', at: new Date().toISOString(), screen: '#/settings' }))); await pg.reload(); await nap(500);
     await A.open('settings', '#errlog'); await pg.locator('#errlog summary').click(); const t = await A.text('#errlog'), addr = (await A.prop(id)).address;
-    ok('21 a thrown error is in Settings > Details with the release and the screen', /v54 thrown on purpose/.test(t) && /ps-v54/.test(t) && /#\/p\/…\/deal/.test(t), t.slice(0, 600));
+    ok('21 a thrown error is in Settings > Details with the release and the screen', /v54 thrown on purpose/.test(t) && /ps-v\d+/.test(t) && /#\/p\/…\/deal/.test(t), t.slice(0, 600));
     ok('21 an unhandled rejection too, and the restart mid-task', /v54 rejected on purpose/.test(t) && /restarted while it was making a backup/.test(t), t.slice(0, 600));
     ok('21 and no property text', !t.includes(addr) && !t.includes(id), addr);
     await pg.evaluate(() => { const L = []; for (let i = 0; i < 30; i++) L.push({ at: new Date().toISOString(), release: 'x', screen: '#/', kind: 'error', name: 'E', msg: 'm' + i, stack: '' }); localStorage.setItem('ps-errors', JSON.stringify(L)); });
     await pg.evaluate(() => { setTimeout(() => { throw new Error('newest'); }); }); await nap(200);
     ok('21 only the last 20 are kept', await pg.evaluate(() => { const L = JSON.parse(localStorage.getItem('ps-errors')); return L.length === 20 && L.at(-1).msg === 'newest'; }));
     await A.open('settings', '#errlog'); await pg.locator('#errlog summary').click(); A.dialogs.length = 0; await pg.click('#errclear'); await nap(300); ok('21 and they can be cleared', await pg.evaluate(() => !JSON.parse(localStorage.getItem('ps-errors') || '[]').length));
-    ok('21 RELEASE and VERSION are ps-v54 together', /const RELEASE = 'ps-v54'/.test(src) && /const VERSION = 'ps-v54'/.test(fs.readFileSync(path.join(root, 'sw.js'), 'utf8')));
+    ok('21 RELEASE and VERSION are the same release together', (src.match(/const RELEASE = '(ps-v\d+)'/) || [])[1] === (fs.readFileSync(path.join(root, 'sw.js'), 'utf8').match(/const VERSION = '(ps-v\d+)'/) || [, 'none'])[1]); // v55: v55.test checks the number
     ok('21 no page errors on the demo phone', !A.errs.filter(e => !/on purpose|newest|test failure/.test(e)).length, A.errs);
     await A.ctx.close();
   });
