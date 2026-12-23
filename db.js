@@ -90,6 +90,10 @@ function shape(p) {
   if (p.purchase) { for (const k of ['contacts', 'before', 'qs']) list(p.purchase, k, true); if ('ms' in p.purchase && !isSet(p.purchase.ms)) delete p.purchase.ms; }
   if (p.contract) for (const k of ['variations', 'stages']) list(p.contract, k);
   if (p.tenancy?.docs != null && !isSet(p.tenancy.docs)) delete p.tenancy.docs;
+  for (const t of p.pastTen || []) {
+    for (const k of ['inv', 'snap', 'docs']) if (t[k] != null && !isSet(t[k])) delete t[k];
+    if (t.snap) { for (const k of ['rooms', 'utils', 'photos']) list(t.snap, k); for (const k of ['who', 'compliance']) if (t.snap[k] != null && !isSet(t.snap[k])) delete t.snap[k]; }
+  }
   for (const i of [p.inv, ...(p.pastTen || []).map(t => t.inv)]) if (i) {
     if ('rooms' in i && !isSet(i.rooms)) i.rooms = {}; for (const k of Object.keys(i.rooms || {})) list(i.rooms, k, true);
     list(i, 'corr'); list(i, 'lockAlt'); if (i.lock != null && !isSet(i.lock)) delete i.lock;

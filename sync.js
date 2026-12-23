@@ -39,7 +39,8 @@ async function confirmCode(access, apps, askCode) {
 }
 // Confirm the sign-in this phone already has. True once done
 export async function secondStep(askCode) {
-  const a = await token(); if (!a?.apps?.length) { state.second = false; emit(); return true; }
+  const a = await token(); if (!a) return false; // signed out meanwhile: nothing was confirmed
+  if (!a.apps?.length) { state.second = false; emit(); return true; }
   const j = await confirmCode(a.access, a.apps, askCode); if (!j) return false;
   if ((await getAuth())?.user?.id !== a.user.id) return false; // signed out, or in as somebody else, meanwhile
   authEpoch++; await setAuth({ ...keep(j), user: a.user, apps: [] }); state.second = false; emit();
