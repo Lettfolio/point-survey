@@ -315,7 +315,7 @@ const letP = o => prop({ status: 'let', tenancy: TEN, inv: { date: day(-20), roo
 
   await part('21 runner, inline handlers and the error log', async () => {
     const root = path.join(__dirname, '..'), run = fs.readFileSync(path.join(root, 'test/run-all.sh'), 'utf8'), wf = fs.readFileSync(path.join(root, '.github/workflows/tests.yml'), 'utf8');
-    ok('21 run-all.sh takes PORT, serves the repo itself and runs v54', /PORT="\$\{PORT:-8123\}"/.test(run) && /http\.server "\$PORT"/.test(run) && /\bv54\b/.test(run));
+    ok('21 run-all.sh takes PORT, serves the repo itself and runs v54', /PORT="\$\{PORT:-8123\}"/.test(run) && /http\.server (--bind 127\.0\.0\.1 )?"\$PORT"/.test(run) && /\bv54\b/.test(run));
     ok('21 every suite reads PS_URL or PORT', fs.readdirSync(__dirname).filter(f => /\.cjs$/.test(f)).every(f => { const s = fs.readFileSync(path.join(__dirname, f), 'utf8'); return !/'http:\/\/localhost:8123\/'/.test(s.replace(/process\.env\.PORT \|\| 8123/g, '')); }));
     ok('21 the workflow runs it on pull requests', /pull_request/.test(wf) && /test\/run-all\.sh/.test(wf) && /playwright install --with-deps chromium/.test(wf));
     const A = await demo(), pg = A.pg, id = (await A.all('properties'))[0].id; const found = [];

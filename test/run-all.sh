@@ -7,7 +7,7 @@
 set -u
 cd "$(dirname "$0")/.."
 PORT="${PORT:-8123}"
-export PORT URL="http://localhost:${PORT}/" PS_URL="http://localhost:${PORT}/"
+export PORT URL="http://127.0.0.1:${PORT}/" PS_URL="http://127.0.0.1:${PORT}/"
 
 SUITES=(app sw-release release-c v27 v28 v29 lidar scan-file raw-scan v36 sync v37 v38 v39 v40 v41 v42 v43 v44 v45 v46 v47 v48 v49 v50 v52 v53 v54 v55)
 if [ "$#" -gt 0 ]; then
@@ -15,13 +15,13 @@ if [ "$#" -gt 0 ]; then
   SUITES=("${pick[@]}")
 fi
 
-if curl -s -o /dev/null "http://localhost:${PORT}/" 2>/dev/null; then
+if curl -s -o /dev/null "http://127.0.0.1:${PORT}/" 2>/dev/null; then
   echo "Port ${PORT} is already in use. Stop what is on it, or run with PORT=<another port>." >&2; exit 2
 fi
-python3 -m http.server "$PORT" >/dev/null 2>&1 &
+python3 -m http.server --bind 127.0.0.1 "$PORT" >/dev/null 2>&1 & # this machine only: the checkout is never served to the network
 SERVER=$!
 trap 'kill $SERVER 2>/dev/null' EXIT
-for _ in $(seq 1 50); do curl -s -o /dev/null "http://localhost:${PORT}/" && break; sleep 0.2; done
+for _ in $(seq 1 50); do curl -s -o /dev/null "http://127.0.0.1:${PORT}/" && break; sleep 0.2; done
 
 LOGS="$(mktemp -d)"
 rows=(); failed=0; total_pass=0; total_fail=0; t0=$(date +%s)

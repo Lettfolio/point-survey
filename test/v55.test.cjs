@@ -274,6 +274,87 @@ const barsOf = pg => pg.evaluate(() => { let h = 0; const seen = []; for (const 
     await A.ctx.close();
   });
 
+  // the CTO's v54 check (D1 to D10) and the review comments on PR 53, folded into v55
+  await part('14 v54 fixes', async () => {
+    const A = await app(), pg = A.pg, LET = t => prop({ status: 'let', tenancy: { ...TEN, docs: {}, ...t } });
+    // D1: the prescribed information tick takes the day the deposit was protected, else no date: never today
+    await A.put('properties', LET({ depReceived: day(-70), depProtected: day(-60) })); await A.open('p/p1/let', '[data-doc=pi]');
+    await pg.locator('[data-doc=pi]').check(); let p = await A.until(async () => { const x = await A.prop(); return x.tenancy.docs?.pi && x; });
+    ok('14 D1 ticking "prescribed information served" dates it the day the deposit was protected', p?.tenancy.docsAt?.pi?.date === day(-60), p?.tenancy.docsAt);
+    await A.open('', 'main'); ok('14 D1 and a running tenancy back-filled today shows no "served late"', !/served late/i.test(await A.text('main')), (await A.text('main')).match(/.{0,80}late.{0,80}/i)?.[0]);
+    await A.put('properties', LET({ depReceived: day(-5), depProtected: '' })); await A.open('p/p1/let', '[data-doc=pi]');
+    await pg.locator('[data-doc=pi]').check(); p = await A.until(async () => { const x = await A.prop(); return x.tenancy.docs?.pi && x; });
+    ok('14 D1 with no protected date the served date is left empty', p?.tenancy.docsAt?.pi?.date === '', p?.tenancy.docsAt);
+    await A.open('p/p1/let', '#tenf'); ok('14 D1 and nothing says served late', !/served late/i.test(await A.text('#tab')));
+    // a backup cut short while saving is "damaged", not "too big" or "not a backup"
+    await A.open('settings', '#imp'); A.dialogs.length = 0; const fc = pg.waitForEvent('filechooser'); await pg.click('#imp');
+    await (await fc).setFiles({ name: 'point-survey-backup-2026-12-23.json', mimeType: 'application/json', buffer: Buffer.from('{"app":"point-survey","version":1,"properties":[{"id":"p1","addr') });
+    await A.until(async () => A.dialogs.length); ok('14 a cut-short backup is called damaged', /backup file is damaged/.test(A.dialogs[0] || ''), A.dialogs);
+    // D2: a priced rewire with the asbestos check marked N/A, and nothing naming the materials: no red line
+    const K = 'Legal and other|Asbestos suspects (artex, tiles, boards)';
+    await A.put('properties', HOUSE({ checks: { [K]: { s: 'na' } } })); await A.put('rooms', room()); await A.put('works', { id: 'w1', propertyId: 'p1', roomId: null, key: 'rewire', desc: 'Rewire', unit: 'item', qtyMode: 'manual', qty: 1, rate: 4000, status: 'planned', trade: 'Electrician', created: '2026-12-01T00:00:00.000Z' });
+    await A.open('p/p1/report', '#tab'); ok('14 D2 asbestos check N/A: no red asbestos line', !/Asbestos test not in the schedule/.test(await A.text('#tab')));
+    await A.put('properties', HOUSE({ checks: { [K]: { s: 'ok' } } })); await A.open('p/p1/report', '#tab'); ok('14 D2 answered Fine on an older house: the line stays', /Asbestos test not in the schedule/.test(await A.text('#tab')));
+    await A.put('rooms', room({ notes: 'Artex ceiling' })); await A.put('properties', HOUSE({ checks: { [K]: { s: 'na' } } })); await A.open('p/p1/report', '#tab');
+    ok('14 D2 N/A but a note names Artex: the line stays', /Asbestos test not in the schedule/.test(await A.text('#tab')));
+    // D3: the accepted offer rejected, or deleted: offer to put the status and tracker step 1 back
+    const ACC = () => HOUSE({ status: 'accepted', price: 92000, offers: [{ id: 'o1', amount: 92000, date: day(-4), note: '', status: 'accepted' }], purchase: { ms: { accepted: { date: day(-4), done: true } } } });
+    await A.put('properties', ACC()); await A.open('p/p1/deal', '#offers'); A.dialogs.length = 0; await pg.locator('#offers select').first().selectOption('rejected');
+    p = await A.until(async () => { const x = await A.prop(); return x.status === 'offer' && x; });
+    ok('14 D3 rejecting the accepted offer asks, then goes back to Offer made with step 1 unticked', A.dialogs.some(d => /Move the property back to "Offer made" and untick step 1/.test(d)) && p && !p.purchase.ms.accepted.done && !p.purchase.ms.accepted.date, p && { s: p.status, ms: p.purchase?.ms, d: A.dialogs });
+    await A.put('properties', ACC()); A.yes = false; await A.open('p/p1/deal', '#offers'); await pg.locator('#offers select').first().selectOption('rejected'); await A.until(async () => (await A.prop()).offers[0].status === 'rejected'); A.yes = true;
+    p = await A.prop(); ok('14 D3 Cancel keeps the status and the tracker', p.status === 'accepted' && p.purchase.ms.accepted.done, { s: p.status, ms: p.purchase?.ms });
+    await A.put('properties', ACC()); await A.open('p/p1/deal', '#offers'); await pg.locator('#offers [data-odel]').first().click();
+    p = await A.until(async () => { const x = await A.prop(); return x.status === 'offer' && x; }); ok('14 D3 deleting the accepted offer does the same', p && !p.purchase.ms.accepted.done && !p.offers.length, p && { s: p.status, ms: p.purchase?.ms });
+    // D6: a photo marked "added after check-in", then the check-in date corrected: at the lock it is unmarked and goes in the record
+    await A.put('properties', prop({ status: 'let', tenancy: { ...TEN }, inv: { date: day(0), rooms: { r1: [{ id: 'i1', name: 'Walls', c: 'Good', cl: 'Clean' }] }, out: { date: '', items: {} } } })); await A.put('rooms', room());
+    await A.photo({ id: 'ph1', propertyId: 'p1', roomId: 'r1', stage: 'after', lateIn: true, created: new Date().toISOString() });
+    await A.open('p/p1/inventory', '#invlock'); await pg.click('#invlock'); await A.until(async () => (await A.prop()).inv?.lock);
+    const L = (await A.prop()).inv.lock; ok('14 D6 a marked photo now in date is unmarked and in the locked record', (await A.get('photos', 'ph1')).lateIn === false && L.photos.some(x => x.id === 'ph1'), { late: (await A.get('photos', 'ph1')).lateIn, ph: L.photos });
+    // D5: Home's title says the app's name once
+    await A.open('', 'main'); await nap(300); ok('14 D5 Home\'s title is "Point Survey", not twice', await pg.evaluate(() => document.title) === 'Point Survey', await pg.evaluate(() => document.title));
+    // D9: in the iPhone app a failed Save PDF says so and offers Try again; window.print isn't used
+    const fail = () => { window.__ps = []; window.Capacitor = { isNativePlatform: () => true, convertFileSrc: p => p, Plugins: { PrintShare: { printPage: async () => { window.__ps.push('printPage'); throw new Error('no'); } } } }; window.print = () => window.__ps.push('window.print'); };
+    const N = await app('N', new Cloud(), fail); await N.put('properties', HOUSE()); await N.open('p/p1/print/deal'); await N.pg.click('#doprint'); await N.pg.waitForSelector('.toast');
+    const tt = await N.text('.toast'); ok('14 D9 a failed native PDF: "Couldn\'t make the PDF. Try again", with a Try again button, and no window.print', /Couldn't make the PDF\. Try again/.test(tt) && await N.pg.locator('.toast button', { hasText: 'Try again' }).count() === 1 && !(await N.pg.evaluate(() => window.__ps)).includes('window.print'), { tt, c: await N.pg.evaluate(() => window.__ps) });
+    await N.pg.locator('.toast button', { hasText: 'Try again' }).click(); await nap(300); ok('14 D9 Try again calls the plugin again', (await N.pg.evaluate(() => window.__ps)).filter(x => x === 'printPage').length === 2); await N.ctx.close();
+    await A.ctx.close();
+  });
+
+  await part('15 v54 fixes on the demo', async () => {
+    const D = await demo(), pg = D.pg, id = (await D.all('properties'))[0].id, dp = await D.get('properties', id);
+    // D4: the demo is Bought, completed in the past, so its own date warning doesn't show
+    ok('15 D4 the demo completed in the past, works start after it', dp.completion < day(0) && dp.worksStart >= dp.completion, { c: dp.completion, w: dp.worksStart });
+    await D.open(`p/${id}/deal`, '#tab'); ok('15 D4 no "in the future" warning on the demo\'s Deal tab', !/in the future, but the property is marked/.test(await D.text('#tab')));
+    await D.open(`p/${id}/print/refi`); ok('15 D4 nor in its refinance pack', !/in the future, but the property is marked/.test(await D.text('article.print')));
+    // D8: the Works headline is the estimate, coloured by the estimate: never green above a red "Our estimate" line
+    await D.open(`p/${id}/works`, '#wbudget'); const w = await pg.locator('#wbudget').evaluate(e => ({ cls: e.className, est: e.querySelector('[data-bl=est]')?.className || '' }));
+    ok('15 D8 the Works headline takes the estimate\'s colour', /bad/.test(w.est) ? /\bbad\b/.test(w.cls) && !/\bgood\b/.test(w.cls) : /\bgood\b/.test(w.cls), w);
+    // v55 item 2: at 320 px the budget lines fold to one, the rest a tap away
+    await pg.setViewportSize({ width: 320, height: 568 }); await D.open(`p/${id}/works`, '#wbudget');
+    const vis = () => pg.locator('#wbudget .bline').evaluateAll(L => L.filter(e => e.offsetParent !== null).length);
+    const n0 = await vis(), all = await pg.locator('#wbudget .bline').count(); ok('15 at 320 px one budget line shows, with "n more lines"', all >= 2 && n0 === 1 && new RegExp(`^${all - 1} more lines?$`).test(await D.text('#wbudget .blmore')), { n0, all });
+    await pg.click('#wbudget .blmore'); ok('15 a tap shows the rest', await vis() === all && await pg.locator('#wbudget .blmore').getAttribute('aria-expanded') === 'true');
+    await pg.setViewportSize({ width: 390, height: 664 }); await D.open(`p/${id}/works`, '#wbudget'); ok('15 on a wider phone every line shows and no button', await vis() === all && !(await pg.locator('#wbudget .blmore').isVisible()));
+    // PR 53 review: the heading focused on a new screen has a visible, quiet cue
+    await D.open(`p/${id}/builders`, 'nav.tabs'); await pg.locator('nav.tabs a', { hasText: /^Works$/ }).first().click(); await D.until(async () => /\/works$/.test(await pg.evaluate(() => location.hash))); await nap(500);
+    const f = await pg.evaluate(() => { const e = document.activeElement, s = getComputedStyle(e); return { tag: e.tagName, bs: s.boxShadow, ol: s.outlineStyle }; });
+    ok('15 the focused h1 shows an accent line under it, not nothing', f.tag === 'H1' && /inset/.test(f.bs) && f.bs !== 'none', f);
+  });
+
+  await part('16 v54 fixes in the code', async () => {
+    const R = f => fs.readFileSync(path.join(__dirname, '..', f), 'utf8'), src = R('app.js'), swift = R('native/ios/App/App/CapacitorView.swift'), wf = R('.github/workflows/tests.yml'), run = R('test/run-all.sh');
+    ok('16 D7 the scans note no longer contradicts itself', !/only on this phone until you back them up: the backup doesn't hold them yet/.test(src));
+    ok('16 the old "LiDAR scanning app" line is gone', !/LiDAR scanning app/.test(src));
+    ok('16 D10 Tests run on pushes to main as well as pull requests', /^on:\s*\n\s+pull_request:/m.test(wf) && /push:\s*\n\s+branches: \[main\]/.test(wf));
+    ok('16 PR 53: the test server listens on 127.0.0.1 only', /python3 -m http\.server --bind 127\.0\.0\.1 "\$PORT"/.test(run) && !/localhost/.test(run));
+    ok('16 PrintShare: no window to show the sheet on rejects', /guard let host = top, host\.view\.window != nil else \{ call\.reject\(/.test(swift));
+    ok('16 PrintShare: the shared file is deleted when the sheet closes', /completionWithItemsHandler = \{[\s\S]{0,200}?try\? FileManager\.default\.removeItem\(at: url\)[\s\S]{0,200}?call\.resolve/.test(swift));
+    ok('16 a buy-to-let rate what-if raises a typed stress rate too', /'Mortgage rate is 1% higher', rateUp\(d\), works\]\] : \[\]\)\]/.test(src));
+    ok('16 another window\'s erase notice is said again once a screen being drawn finishes', /show\(\); rendering\?\.finally\(show\);/.test(src));
+    const sheet = R('styles.css'); ok('16 PR 53: no focused heading is left with no cue', !/h1\[tabindex="-1"\]:focus, h2\[tabindex="-1"\]:focus \{ outline: none; \}/.test(sheet));
+  });
+
   await part('13 release', async () => {
     const src = fs.readFileSync(path.join(__dirname, '..', 'app.js'), 'utf8'), sw = fs.readFileSync(path.join(__dirname, '..', 'sw.js'), 'utf8'), css = fs.readFileSync(path.join(__dirname, '..', 'styles.css'), 'utf8');
     ok('13 RELEASE and VERSION are ps-v55', /const RELEASE = 'ps-v55'/.test(src) && /const VERSION = 'ps-v55'/.test(sw));

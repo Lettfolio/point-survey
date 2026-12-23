@@ -2,12 +2,12 @@
 
 Run these before each release. They need Node, Python 3 and Playwright with Chromium (`require('playwright')`; `cd test && npm ci` installs the version in `test/package-lock.json`, then `npx playwright install chromium`).
 
-The quick way, from the repo root: `test/run-all.sh`. It serves the repo itself on port 8123 (or `PORT=8456 test/run-all.sh` for another port), runs every suite, prints a table of passes, failures and times, and exits non-zero if anything failed. `test/run-all.sh v54 sync` runs only the suites whose names contain those words. Every suite reads `PS_URL` (or `URL`, or `PORT`) for where the app is served. The GitHub workflow `.github/workflows/tests.yml` runs it on each pull request.
+The quick way, from the repo root: `test/run-all.sh`. It serves the repo itself on port 8123 (or `PORT=8456 test/run-all.sh` for another port), runs every suite, prints a table of passes, failures and times, and exits non-zero if anything failed. `test/run-all.sh v54 sync` runs only the suites whose names contain those words. Every suite reads `PS_URL` (or `URL`, or `PORT`) for where the app is served. The GitHub workflow `.github/workflows/tests.yml` runs it on each pull request and on each push to main.
 
 One at a time:
 
 ```
-python3 -m http.server 8123 &      # from the repo root
+python3 -m http.server --bind 127.0.0.1 8123 &      # from the repo root, this machine only
 node test/app.test.cjs             # app checks on an emulated iPhone 14, with the demo property
 node test/sw-release.test.cjs      # the offline update path (starts its own server)
 node test/release-c.test.cjs       # v26: contract and snag PDFs, price by trade, rates from a quote, Wales LTT, end tenancy, one-property backup

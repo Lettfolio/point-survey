@@ -1,10 +1,12 @@
-# Runs every test suite (test/run-all.sh) in Chromium on each pull request, on an emulated iPhone 14.
+# Runs every test suite (test/run-all.sh) in Chromium on each pull request and each push to main, on an emulated iPhone 14.
 # Nothing here talks to Supabase: test/mock-supabase.cjs answers for it and blocks every other request.
 # Playwright comes from test/package-lock.json, so the version is the one the tests were written against.
 name: Tests
 
 on:
   pull_request:
+  push:
+    branches: [main]  # so main shows a result after each merge (v55)
   workflow_dispatch:
 
 permissions:

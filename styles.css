@@ -1234,13 +1234,21 @@ main.pad .signimg { background: #fff; border-radius: 8px; padding: 4px 8px; max-
 .qsum span { overflow-wrap: anywhere; } .qsum b { font-size: 1.05rem; font-variant-numeric: tabular-nums; } .qsum small { grid-column: 1 / -1; color: var(--muted); }
 details#ownmore > summary, #tab [data-pt] details > summary { min-height: 44px; display: flex; align-items: center; cursor: pointer; }
 /* v54: one labelled line a figure against the works budget */
+/* a budget tile's extra lines: shown in full, except on a 320 px phone, where they wait behind "n more lines" (v55) */
+.stat .blmore { display: none; }
+@media (max-width: 360px) {
+  .stat .blmore { display: block; min-height: 44px; margin: 0; padding: 0 2px; border: 0; background: none; color: var(--brand); font: inherit; font-size: .82rem; text-decoration: underline; cursor: pointer; }
+  .stat .blrest:not(.open) { display: none; }
+}
 .stat small.bline { display: inline-block; margin-top: 2px; } .stat small.bline.okc { color: var(--ok); } .stat small.bline.bad { color: var(--bad); }
 /* v54 accessibility */
 .sr-only { position: absolute !important; width: 1px; height: 1px; padding: 0; margin: -1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; border: 0; }
 a.tap44 { display: inline-flex; align-items: center; min-height: 44px; padding: 0 4px; }
 .pill.let { color: var(--brand-2); }
 .logo .ic { width: 60%; height: 60%; }
-h1[tabindex="-1"]:focus, h2[tabindex="-1"]:focus { outline: none; }
+/* the heading a new screen puts focus on: no ring round it, but a quiet accent line under it, so focus is never invisible and text stays clear in screenshots (v55) */
+h1[tabindex="-1"]:focus, h2[tabindex="-1"]:focus { outline: none; box-shadow: inset 0 -2px 0 var(--brand); }
+@media print { h1[tabindex="-1"]:focus, h2[tabindex="-1"]:focus { box-shadow: none; } }
 
 /* ---------- v55: smaller bars, the quick add ---------- */
 /* the section chips scroll away with the page, and fade at the edge when there are more to the side */
