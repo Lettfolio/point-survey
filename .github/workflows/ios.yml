@@ -52,7 +52,7 @@ jobs:
       # v57: the app's version on the phone and in TestFlight follows the web release: RELEASE 'ps-v57' in app.js is 1.57
       - name: Version from the web release
         run: |
-          V=$(grep -oE "RELEASE = 'ps-v[0-9]+'" app.js | grep -oE '[0-9]+$')
+          V=$(grep -oE "RELEASE = 'ps-v[0-9]+" app.js | grep -oE '[0-9]+$')
           test -n "$V" || { echo "::error::RELEASE not found in app.js"; exit 1; }
           echo "MARKETING_VERSION=1.$V" >> "$GITHUB_ENV"
           echo "iPhone app version 1.$V"

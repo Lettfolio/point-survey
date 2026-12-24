@@ -444,6 +444,7 @@ const NATIVE = () => {
     ok('24 Swift: share files use .completeUnlessOpen', /completeFileProtectionUnlessOpen|completeUnlessOpen/.test(sw) && !/\.completeFileProtection\b(?!UnlessOpen)/.test(sw.replace(/completeFileProtectionUnlessOpen/g, '')));
     ok('24 Swift: each shot written to tmp as taken and returned by path; Done waits for a shot in progress; orientation keeps the last upright value', /"path":/.test(sw) && /doneAsked/.test(sw) && /lastOrientation/.test(sw) && /o.isPortrait || o.isLandscape/.test(sw));
     ok('24 the iOS workflow sets MARKETING_VERSION from RELEASE (ps-v57 gives 1.57)', /MARKETING_VERSION/.test(ios) && /RELEASE/.test(ios) && /1\.\$/.test(ios) || /MARKETING_VERSION=1\./.test(ios), ios.slice(0, 300));
+    { const line = (ios.match(/^\s*V=\$\(grep.*$/m) || [''])[0].trim(); let v = ''; try { v = require('child_process').execFileSync('bash', ['-ec', line + '; echo $V'], { cwd: require('path').join(__dirname, '..') }).toString().trim(); } catch (e) {} ok('24 the version step really runs and gives 57', v === '57', line + ' -> ' + v); }
     ok('24 no page errors', !A.errs.length, A.errs); await A.ctx.close();
   });
 
