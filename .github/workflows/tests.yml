@@ -38,7 +38,7 @@ jobs:
           node-version: 24
 
       - name: Cache the Playwright browsers
-        uses: actions/cache@v4 # no secrets in this job, so a version tag rather than a pinned commit
+        uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830 # v4.3.0
         with:
           path: ~/.cache/ms-playwright
           key: pw-chromium-${{ runner.os }}-${{ hashFiles('test/package-lock.json') }}
@@ -58,7 +58,7 @@ jobs:
 
       - name: Keep the logs of a failed run
         if: failure()
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         with:
           name: test-logs-chromium-${{ strategy.job-index }}
           path: ${{ runner.temp }}/test-logs
@@ -75,7 +75,7 @@ jobs:
           node-version: 24
 
       - name: Cache the Playwright browsers
-        uses: actions/cache@v4
+        uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830 # v4.3.0
         with:
           path: ~/.cache/ms-playwright
           key: pw-webkit-${{ runner.os }}-${{ hashFiles('test/package-lock.json') }}
@@ -95,7 +95,7 @@ jobs:
 
       - name: Keep the logs of a failed run
         if: failure()
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         with:
           name: test-logs-webkit
           path: ${{ runner.temp }}/test-logs
