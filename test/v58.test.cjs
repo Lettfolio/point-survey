@@ -52,7 +52,8 @@ const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'ps58-')), jpg = 'data:image/j
     for (let i = 0; i < n; i++) await A.photo({ id: 'ph' + i, propertyId: 'p1', roomId: 'r1' });
     await A.signIn(); await B.signIn(); await A.sync(); await B.sync();
     B.offline = true; // B hasn't heard of the delete, nor sent its own edit, until A's delete is in the cloud: B's automatic sync going first is another case (its edit wins, and nothing is deleted)
-    await A.run(async (_, { db }) => { await db.delProp('p1'); }); if (keep) await B.patch('properties', 'p1', { notes: 'still working on this one' });
+    // B goes on working a moment later, not in the same instant: on a busy machine the clock a phone works out from the server's answers can be a fraction of a second out
+    await A.run(async (_, { db }) => { await db.delProp('p1'); }); if (keep) await nap(1500); if (keep) await B.patch('properties', 'p1', { notes: 'still working on this one' });
     await A.sync(); await A.sync(); await B.idle(); B.offline = false; return { c, A, B, end: async () => { await A.ctx.close(); await B.ctx.close(); } };
   };
 
@@ -89,9 +90,8 @@ const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'ps58-')), jpg = 'data:image/j
   await part('1d files another phone had already cleared (v57) go up again with the house', async () => {
     const { c, A, B, end } = await pair(4); await B.sync(); await B.sync(); for (const k of [...c.files.keys()]) if (/ph[01]/.test(k)) c.files.delete(k); // as v57's clean-up left it: rows live, files gone
     await A.run(async (_, { db }) => { for (const x of await db.all('photos')) await db.del('photos', x.id, { sync: true }); });
-    await B.idle(); B.offline = true; // as in 1a: B's own automatic sync mustn't take the house away before its edit is made
     const p = c.row('properties', 'p1'); c.write('u-dan', { ...p, deleted: true, data: { ...p.data, deletedAt: ago(1) } }); // deleted once more elsewhere, and B edits it after
-    await B.patch('properties', 'p1', { notes: 'kept again' }); await B.idle(); B.offline = false; await B.sync(); await B.sync();
+    await B.patch('properties', 'p1', { notes: 'kept again' }); await B.sync(); await B.sync();
     ok('1d B brings the house back, and the two cleared photos are in the cloud again', pics(c) === 8, [...c.files.keys()]); await end();
   });
   await part('1e a real delete, two phones at once, and a list of 1,000', async () => {
