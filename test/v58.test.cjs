@@ -24,12 +24,15 @@ async function app(name = 'A', { cloud = new Cloud(), init, at } = {}) {
   A.until = async (f, ms = 15000) => { const t = Date.now(); let v; do { v = await f(); if (v) return v; await nap(60); } while (Date.now() - t < ms); return v; };
   A.demo = async () => { await pg.goto(U0); await pg.waitForSelector('#demo'); await pg.click('#demo'); await pg.waitForFunction(() => location.hash.includes('/p/'), null, { timeout: 60000 }); await pg.waitForSelector('#tab > :not([hidden])'); await A.still(); return (await A.all('properties'))[0].id; };
   A.openAll = () => pg.evaluate(() => document.querySelectorAll('details').forEach(d => { d.open = true; }));
+  // the figures side of the Properties screen (it needs two houses: the second is only a viewing, so it is in no total)
+  A.folio = async sel => { await A.put('properties', prop({ id: 'pz', address: 'Zed House', status: 'viewing', price: '', deal: {} })); await pg.evaluate(() => localStorage.setItem('ps-homeview', 'numbers')); await A.open('', sel); };
   A.restore = async (file, how) => { await A.open('settings', '#imp'); const [fc] = await Promise.all([pg.waitForEvent('filechooser'), pg.click('#imp')]); await fc.setFiles(file); await pg.click(how); };
   return A;
 }
 const part = async (n, f) => { if (process.env.ONLY && !n.startsWith(process.env.ONLY)) return; try { await f(); } catch (e) { ok(`${n}: ran to the end`, false, e.stack.slice(0, 700)); } };
 const d2 = n => String(n).padStart(2, '0'), ymd = d => `${d.getFullYear()}-${d2(d.getMonth() + 1)}-${d2(d.getDate())}`, day = n => { const d = new Date(); d.setDate(d.getDate() + n); return ymd(d); };
 const gbpAll = t => (t.match(/£[\d,]+/g) || []).map(x => +x.replace(/[£,]/g, ''));
+const num0 = x => +String(x || '').replace(/[£,]/g, '') || 0;
 const ago = n => new Date(Date.now() - n * 864e5).toISOString();
 const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'ps58-')), jpg = 'data:image/jpeg;base64,' + Buffer.from('not much of a picture, but bytes').toString('base64');
 
@@ -208,6 +211,69 @@ const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'ps58-')), jpg = 'data:image/j
     await A.open(`p/${id}/print/contract`); const t = await A.text('#stagest'); ok('4c the demo with £2,530 agreed after three stages: every pound is in a stage', !/Not in a stage/.test(t) && /£39,030/.test(t), t); await A.ctx.close();
   });
 
+  await part('5 the new mortgage will not repay the bridge', async () => {
+    const A = await app(); await A.put('rooms', room()); await A.put('rooms', room({ id: 'r2', propertyId: 'p2' }));
+    // bought on a bridge at £150,000 (£112,500 lent), and a rent of £500 that holds the new mortgage down
+    const S = o => prop({ status: 'bought', price: 150000, ...o, deal: { gdv: 180000, rent: 500, bridgeLtv: 75, worksSource: 'manual', worksManual: 10000, bridgeWorks: 0, ...o?.deal } });
+    await A.put('properties', S()); await A.open('p/p1/deal', '#dealout'); const has = await A.pg.locator('#refishort').count(), t = has ? await A.text('#refishort') : ''; const [gap, need] = gbpAll(t);
+    const ln = await A.pg.locator('#dealwork').evaluate(e => e.textContent.replace(/\s+/g, ' ')); ok('5 Deal says in red how much less the new mortgage is, and what must be found', has === 1 && /The new mortgage is £[\d,]+ less than the bridge\. You'd need about £[\d,]+ more on the day \(the gap, interest and costs\)\./.test(t) && gap === 37966 && need > gap, [t, ln.slice(0, 500)]);
+    await A.put('properties', S({ id: 'p2', address: '2 Good Road', price: 80000, deal: { gdv: 180000, rent: 1400 } })); await A.folio('#pfnow'); let f = await A.text('#pfnow'); const back = await A.pg.locator('[data-refi=back]').count() ? gbpAll(await A.text('[data-refi=back]'))[0] : 0, find = await A.pg.locator('[data-refi=find]').count() ? gbpAll(await A.text('[data-refi=find]'))[0] : 0;
+    ok('5 Portfolio: what comes back and what must be found are two figures, never netted', back > 0 && find === need && /back at refinance/.test(f) && /to find at refinance/.test(f), [f, need]);
+    await A.open('p/p2/deal', '#dealout'); ok('5 a refinance that gives money back has no red line', await A.pg.locator('#refishort').count() === 0);
+    await A.put('properties', S({ deal: { gdv: '' } })); await A.open('p/p1/deal', '#dealout'); ok('5 no end value yet: no line', await A.pg.locator('#refishort').count() === 0);
+    await A.put('properties', S({ refi: { loan: 74534, valuation: 180000, date: day(-2) } })); await A.open('p/p1/deal', '#dealout'); ok('5 a refinance already recorded: no line about one to come', await A.pg.locator('#refishort').count() === 0);
+    ok('5 no page errors', !A.errs.length, A.errs); await A.ctx.close();
+  });
+  await part('6a England or Wales: asked, not guessed', async () => {
+    const A = await app(), pg = A.pg, q = () => pg.locator('#countryq').count(); await A.put('rooms', room()); const CH = o => prop({ status: 'bought', price: 220000, postcode: 'CH7 1AA', deal: { gdv: 260000, rent: 1200, fund: 'btl' }, ...o });
+    const tax = async () => { await A.open('p/p1/deal', '#dealf'); return [await A.pg.locator('#taxname').evaluate(e => e.textContent), await A.pg.locator('#sdltauto').evaluate(e => e.textContent)]; };
+    await A.put('properties', CH()); let x = await tax(); ok('6a a saved CH7 house keeps its SDLT (£12,900), and Deal asks', x[0] === 'SDLT' && x[1] === '£12,900' && await q() === 1 && /Is this house in Wales or England\? It changes the tax and the letting rules\./.test(await A.text('#countryq')), x);
+    ok('6a opening it changes nothing', (await A.prop()).deal.wales === undefined);
+    await A.open('p/p1/let', '#tenf'); ok('6a Tenancy asks too, with England\'s list until then', await q() === 1 && await pg.locator('#walesnote').count() === 0);
+    await A.open('p/p1/edit', 'form [name=postcode]'); ok('6a and Edit property', await pg.locator('#countryhint').isVisible() && await pg.locator('[name=country]').inputValue() === '');
+    await pg.selectOption('[name=country]', 'wales'); await pg.click('form .btn.primary.big'); await A.until(async () => (await A.prop()).deal.wales === true); ok('6a the answer is kept where the tick has always been, and the rest of the deal stays', (d => d.wales === true && d.gdv === 260000 && d.fund === 'btl')((await A.prop()).deal), (await A.prop()).deal);
+    x = await tax(); ok('6a Wales: LTT of £12,400, and no more question', x[0] === 'LTT' && x[1] === '£12,400' && await q() === 0, x); await A.open('p/p1/let', '#tenf'); ok('6a Tenancy shows the Welsh list', await pg.locator('#walesnote').count() === 1 && await q() === 0);
+    await A.put('properties', CH()); await A.open('p/p1/deal', '#countryq'); await pg.click('[data-country=england]'); await pg.waitForSelector('#countryq', { state: 'detached' }); ok('6a answered England in one tap', (await A.prop()).deal.wales === false);
+    ok('6a no page errors', !A.errs.length, A.errs); await A.ctx.close();
+  });
+  await part('6b which postcodes ask', async () => {
+    const A = await app(), pg = A.pg; await A.open('new', 'form [name=postcode]'); const asks = async pc => { await pg.fill('[name=postcode]', pc); return pg.locator('#countryhint').isVisible(); };
+    const yes = ['CH5 1AA', 'CH8 7AA', 'SY15 6AA', 'SY25 6AA', 'SY16 1AA', 'CH1 4AA', 'CH4 8AA', 'SY10 7AA', 'SY13 3AA', 'SY14 7AA', 'SY21 7AA', 'SY22 6AA', 'HR2 0AA', 'HR3 5AA', 'HR5 3AA', 'NP16 5AA', 'NP25 3AA', 'LD7 1AA', 'LD8 2AA', 'LL13 0AA', 'LL14 5AA', 'GL16 8AA', 'ch7 1aa', 'CH71AA', '  ch7  ', 'SY23'], no = ['', 'L13 8BP', 'CH2 1AA', 'CH41 1AA', 'CH65 1AA', 'SY1 1AA', 'SY2 5AA', 'HR1 1AA', 'HR4 9AA', 'CF10 1AA', 'LL30 1AA', 'SA1 1AA', 'NP20 1AA', 'LD1 5AA', 'GL1 1AA', 'M1 1AA'];
+    const bad = []; for (const p of yes) if (!await asks(p)) bad.push(p); for (const p of no) if (await asks(p)) bad.push('not ' + p); ok(`6b ${yes.length} border and Welsh districts ask, ${no.length} others don't, however they are typed`, !bad.length, bad);
+    await pg.fill('[name=address]', '3 Border Row'); await pg.fill('[name=postcode]', 'sy21 7aa'); await pg.selectOption('[name=country]', 'wales'); ok('6b answering hides the question', !await pg.locator('#countryhint').isVisible()); await pg.click('form .btn.primary.big'); const p = await A.until(async () => (await A.all('properties'))[0]); ok('6b a new house keeps the answer', p.deal?.wales === true, p.deal); await A.ctx.close();
+  });
+  await part('6c after answering', async () => {
+    const A = await app(), pg = A.pg, q = async () => { await A.open('p/p1/deal', '#dealf'); return pg.locator('#countryq').count(); }; await A.put('rooms', room());
+    const move = async pc => { await A.open('p/p1/edit', 'form [name=postcode]'); await pg.fill('[name=postcode]', pc); await pg.click('form .btn.primary.big'); await A.until(async () => (await A.prop()).postcode === pc); };
+    await A.put('properties', prop({ postcode: 'CH7 1AA', deal: { wales: true, gdv: 150000 } })); ok('6c a house answered with the v57 tick is not asked', await q() === 0); // no letters stored with it
+    await move('CH5 2AB'); ok('6c another postcode with the same letters: still not asked', await q() === 0 && (await A.prop()).deal.wales === true);
+    await move('L13 8BP'); ok('6c other letters that say something else: asked again, the answer kept until then', await q() === 1 && (await A.prop()).deal.wales === true);
+    await A.open('p/p1/edit', 'form [name=postcode]'); ok('6c Edit property asks again as well', await pg.locator('#countryhint').isVisible()); await A.open('p/p1/deal', '#countryq'); await pg.click('[data-country=england]'); await pg.waitForSelector('#countryq', { state: 'detached' });
+    await move('M1 1AA'); ok('6c moved again to letters that agree with the answer: not asked', await q() === 0);
+    await A.put('properties', prop({ postcode: 'SY21 7AA', price: 100000, deal: { wales: true, walesPc: 'SY', gdv: 150000, rent: 700 }, scenarios: [{ id: 's1', name: 'Old', saved: day(-9), price: 90000, asking: '', deal: { gdv: 140000, rent: 650 }, works: 5000, prefsDeal: {} }] }));
+    await A.open('p/p1/deal', '#dealf'); await A.openAll(); await pg.click('[data-suse=s1]'); await A.until(async () => +(await A.prop()).price === 90000); ok('6c using a scenario saved before the answer keeps the answer', (await A.prop()).deal.wales === true && +(await A.prop()).deal.gdv === 140000, (await A.prop()).deal); await A.ctx.close();
+  });
+  await part('7a fund why', async () => {
+    const A = await app(); // nothing surveyed: the cash deal is held at MAYBE, and so would the bridge be
+    const P = o => prop({ status: 'viewing', price: 60000, ...o, deal: { fund: 'cash', gdv: 130000, rent: 900, worksSource: 'manual', worksManual: 10000, target: 40000, minNet: 50, minRoi: 5, ...o?.deal } }); await A.put('properties', P()); await A.open('p/p1/deal', '#dealout'); let v = await A.text('.vbadge');
+    ok('7a an unsurveyed cash deal no longer says "on a bridge… GO"', v === 'MAYBE' && await A.pg.locator('#fundwhy').count() === 0, [v, await A.pg.locator('#fundwhy').allInnerTexts()]);
+    await A.put('properties', P({ deal: { target: 0, minNet: 5000 } })); await A.open('p/p1/deal', '#dealout'); ok('7a no page errors', !A.errs.length, A.errs); await A.ctx.close();
+  });
+  await part('7b a house still in works counts at today\'s value', async () => {
+    const A = await app(); await A.put('rooms', room());
+    const H = o => prop({ status: 'works', price: 60000, ...o, deal: { fund: 'cash', gdv: 95000, rent: 700, ...o?.deal } }); const worth = async o => { await A.put('properties', H(o)); await A.folio('#pftot'); return A.text('#pftot'); };
+    let t = await worth(); ok('7b cash house bought at £60,000, end value £95,000: counts as £60,000', /£60,000/.test(t) && !/£95,000/.test(t.replace(/after the works.*/i, '')), t.slice(0, 500));
+    await A.open('p/p1/deal', '#dealf'); await A.openAll(); ok('7b "Value today" can be typed for a cash house', await A.pg.locator('#vnow').count() === 1 && /Until the works are finished/.test(await A.all$('#vnowbox')));
+    t = await worth({ valueNow: 72000 }); ok('7b and is used', /£72,000/.test(t), t.slice(0, 300)); t = await worth({ deal: { fund: 'btl' } }); ok('7b a mortgage from day one the same', /£60,000/.test(t) && !/£95,000/.test(t.replace(/after the works.*/i, '')), t.slice(0, 300));
+    t = await worth({ status: 'let' }); ok('7b once let, the end value', /£95,000/.test(t), t.slice(0, 300)); t = await worth({ status: 'bought', contract: { pcDate: day(-2) } }); ok('7b once the works are finished, the end value', /£95,000/.test(t), t.slice(0, 300)); t = await worth({ owned: true, status: 'works' }); ok('7b a house you already owned keeps the value typed for it', /£95,000/.test(t), t.slice(0, 300));
+    await A.ctx.close();
+  });
+  await part('7c cash before refinance, on screen and in the spreadsheet', async () => {
+    const A = await app(), pg = A.pg; await A.put('rooms', room()); await A.put('properties', prop({ status: 'bought', price: 80000, deal: { gdv: 180000, rent: 1400 } })); await A.folio('#pfnow'); const t = await A.text('#pfnow');
+    ok('7c the tile says "cash this needs before refinance"', /£[\d,]+ cash this needs before refinance/i.test(t) && !/cash in now/i.test(t), t); await A.openAll();
+    const [dl] = await Promise.all([pg.waitForEvent('download'), pg.locator('#pfcsv').click()]); const f = path.join(tmp, 'pf.csv'); await dl.saveAs(f); const L = fs.readFileSync(f, 'utf8').replace(/^\uFEFF/, '').split(/\r?\n/), cells = l => (l.match(/("([^"]|"")*"|[^,]*)(,|$)/g) || []).map(x => x.replace(/,$/, '').replace(/^"|"$/g, '')), h = cells(L[0]), r = cells(L[1]), g = n => r[h.indexOf(n)];
+    ok('7c and so does the spreadsheet, with what comes back', num0(g('Cash this needs before refinance £')) === gbpAll(t)[0] && g('Cash in now £') === '' && num0(g('Back at refinance £')) === gbpAll(t)[1] && g('To find at refinance £') === '', [h.slice(-9), r.slice(-9), t]); await A.ctx.close();
+  });
   // NEXT
   await close(); fs.rmSync(tmp, { recursive: true, force: true }); console.log(`\n${checks - fails} of ${checks} passed in ${Math.round((Date.now() - t0) / 1000)} s`); process.exit(fails ? 1 : 0);
 })();
