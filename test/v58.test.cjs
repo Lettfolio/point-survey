@@ -1,0 +1,172 @@
+// v58: the CTO's v57 verdict, 15 items: every High, and every Medium that is lost data, wrong money, false evidence or a wrong legal statement.
+//   test/run-all.sh v58      or      python3 -m http.server 8123 &   then   node test/v58.test.cjs   (ONLY=3 runs the parts whose names start with 3)
+// Emulated iPhone 14, service workers blocked, Supabase answered by mock-supabase.cjs. Folds stay as the app draws them (PS_FOLDS=shut).
+// Each part waits for the state it reads, never a fixed time. "Old records" parts use records shaped as v57 saved them.
+process.env.PS_FOLDS = 'shut';
+const { Cloud, phone, prop, room, nap, close } = require('./mock-supabase.cjs');
+const fs = require('fs'), os = require('os'), path = require('path');
+let fails = 0, checks = 0; const ok = (n, c, x) => { checks++; console.log((c ? 'PASS  ' : 'FAIL  ') + n + (c ? '' : '  ' + JSON.stringify(x ?? '').slice(0, 1200))); if (!c) fails++; };
+const U0 = (process.env.PS_URL || process.env.URL || `http://localhost:${process.env.PORT || 8123}/`);
+const ROOT = path.join(__dirname, '..'), read = f => fs.readFileSync(path.join(ROOT, f), 'utf8');
+// at: the phone's clock, held at that moment ('2027-02-01T10:00:00')
+async function app(name = 'A', { cloud = new Cloud(), init, at } = {}) {
+  const A = await phone(cloud, name); const pg = A.pg; A.cloud = cloud; pg.setDefaultTimeout(20000);
+  if (init) await A.ctx.addInitScript(init);
+  if (at) await pg.clock.setFixedTime(new Date(at));
+  if (init || at) { await pg.reload(); await pg.waitForSelector('main'); }
+  A.clock = t => pg.clock.setFixedTime(new Date(t));
+  A.open = async (h, sel) => { await pg.goto(U0 + '#/' + h); await pg.reload(); await pg.waitForSelector(sel || (/^p\/\w+\/print/.test(h) ? 'article.print' : /^p\//.test(h) ? '#tab > :not([hidden])' : 'main > *')); await A.still(); };
+  // the screen has stopped changing: the same text twice running (a tab draws in stages)
+  A.still = async () => { let was = null; for (let i = 0; i < 60; i++) { const t = await pg.evaluate(() => document.body.innerText); if (t === was && t.trim()) return; was = t; await nap(80); } };
+  A.text = async (s = 'body') => (await pg.locator(s).first().innerText()).replace(/\s+/g, ' ');
+  A.all$ = async (s = 'body') => (await pg.locator(s).first().evaluate(e => e.textContent)).replace(/\s+/g, ' '); // what is folded away too
+  A.prop = (id = 'p1') => A.get('properties', id);
+  A.until = async (f, ms = 15000) => { const t = Date.now(); let v; do { v = await f(); if (v) return v; await nap(60); } while (Date.now() - t < ms); return v; };
+  A.demo = async () => { await pg.goto(U0); await pg.waitForSelector('#demo'); await pg.click('#demo'); await pg.waitForFunction(() => location.hash.includes('/p/'), null, { timeout: 60000 }); await pg.waitForSelector('#tab > :not([hidden])'); await A.still(); return (await A.all('properties'))[0].id; };
+  A.openAll = () => pg.evaluate(() => document.querySelectorAll('details').forEach(d => { d.open = true; }));
+  A.restore = async (file, how) => { await A.open('settings', '#imp'); const [fc] = await Promise.all([pg.waitForEvent('filechooser'), pg.click('#imp')]); await fc.setFiles(file); await pg.click(how); };
+  return A;
+}
+const part = async (n, f) => { if (process.env.ONLY && !n.startsWith(process.env.ONLY)) return; try { await f(); } catch (e) { ok(`${n}: ran to the end`, false, e.stack.slice(0, 700)); } };
+const d2 = n => String(n).padStart(2, '0'), ymd = d => `${d.getFullYear()}-${d2(d.getMonth() + 1)}-${d2(d.getDate())}`, day = n => { const d = new Date(); d.setDate(d.getDate() + n); return ymd(d); };
+const gbpAll = t => (t.match(/£[\d,]+/g) || []).map(x => +x.replace(/[£,]/g, ''));
+const ago = n => new Date(Date.now() - n * 864e5).toISOString();
+const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'ps58-')), jpg = 'data:image/jpeg;base64,' + Buffer.from('not much of a picture, but bytes').toString('base64');
+
+(async () => {
+  const t0 = Date.now();
+  const age = (A, n) => A.run(async (at, { db }) => { const t = await db.get('settings', 'fileTrash'); t.items = t.items.map(x => ({ ...x, at })); await db.put('settings', t); }, ago(n));
+  const cnt = async A => (await A.all('photos')).length, pics = c => [...c.files.keys()].filter(k => /\/ph\d/.test(k)).length;
+  // two phones, one house with n photos; A deletes it, B kept working on it (or not: keep = false)
+  const pair = async (n, keep = true) => {
+    const c = new Cloud(), A = await app('A', { cloud: c }), B = await app('B', { cloud: c }); await A.put('properties', prop()); await A.put('rooms', room());
+    for (let i = 0; i < n; i++) await A.photo({ id: 'ph' + i, propertyId: 'p1', roomId: 'r1' });
+    await A.signIn(); await B.signIn(); await A.sync(); await B.sync();
+    await A.run(async (_, { db }) => { await db.delProp('p1'); }); if (keep) await B.patch('properties', 'p1', { notes: 'still working on this one' });
+    await A.sync(); await A.sync(); return { c, A, B, end: async () => { await A.ctx.close(); await B.ctx.close(); } };
+  };
+
+  // ---------- Group 1: lost data ----------
+  await part('1a the 30-day clean-up keeps the photos of a house another phone kept', async () => {
+    const { c, A, B, end } = await pair(20); await B.sync(); await B.sync(); const before = pics(c);
+    ok('1a (set up) B kept the house, and its 40 files are in the cloud', before === 40 && !c.row('properties', 'p1').deleted && await cnt(B) === 20, [before, await cnt(B)]);
+    await age(A, 31); let once = 0; await A.ctx.route(/authenticated.*ph\d+\.jpg/, r => !once++ ? r.abort('connectionreset') : r.fallback());
+    await A.sync(); await A.sync(true); await B.sync(true);
+    ok('1a after 31 days, with one download dropped, all 40 files are still in the cloud', pics(c) === 40, pics(c));
+    const N = await app('N', { cloud: c }); await N.signIn(); await N.sync(true); ok('1a and a new phone gets all 20 photos', await cnt(N) === 20, await cnt(N));
+    ok('1a the live photos are off the clean-up list', !((await A.get('settings', 'fileTrash'))?.items || []).length, (await A.get('settings', 'fileTrash'))?.items?.length);
+    ok('1a no page errors', !A.errs.length && !B.errs.length, [A.errs, B.errs]); await N.ctx.close(); await end();
+  });
+  await part('1b no answer, or an unclear one, deletes nothing', async () => {
+    const { c, A, end } = await pair(3, false); await age(A, 31);
+    const says = [['no signal', r => r.abort('internetdisconnected')], ['a server error', r => r.fulfill({ status: 500, body: '{}' })], ['a Wi-Fi log-in page', r => r.fulfill({ status: 200, contentType: 'text/html', body: '<html>Log in</html>' })],
+      ['something that is not a list', r => r.fulfill({ status: 200, contentType: 'application/json', body: '{"message":"ok"}' })], ['rows that do not say whether they are deleted', r => r.fulfill({ status: 200, contentType: 'application/json', body: '[{"store":"photos","id":"ph0"},{"store":"photos","id":"ph1"},{"store":"photos","id":"ph2"}]' })],
+      ['other records than the ones asked about', r => r.fulfill({ status: 200, contentType: 'application/json', body: '[{"store":"photos","id":"zz","deleted":true}]' })], ['an account the cloud shows no records to', r => r.fulfill({ status: 200, contentType: 'application/json', body: '[]' })]];
+    for (const [what, f] of says) {
+      let asked = 0; const h = r => { if (r.request().method() !== 'GET') return r.fallback(); const u = decodeURIComponent(r.request().url()); if (/id=in\./.test(u) || asked && /limit=1(&|$)/.test(u)) { asked++; return f(r); } return r.fallback(); };
+      await A.ctx.route(/ps_records/, h); await A.sync(); await A.ctx.unroute(/ps_records/, h);
+      ok(`1b ${what}: nothing deleted, and the list is kept for next time`, asked > 0 && pics(c) === 6 && (await A.get('settings', 'fileTrash')).items.length === 3, [asked, pics(c), (await A.get('settings', 'fileTrash')).items.length]);
+    }
+    await A.sync(); ok('1b once the cloud says they are deleted, they go and the list empties', pics(c) === 0 && !(await A.get('settings', 'fileTrash')).items.length, pics(c)); await end();
+  });
+  await part('1c a phone offline for the whole 30 days', async () => {
+    const { c, A, B, end } = await pair(4); B.offline = true; await age(A, 31); await A.sync();
+    ok('1c nobody has kept it as far as the cloud knows: the files go', pics(c) === 0, pics(c));
+    B.offline = false; await B.sync(true); await B.sync(true); await B.sync(true);
+    ok('1c B comes back with the house and all its photos go up again', pics(c) === 8 && !c.row('properties', 'p1').deleted && [0, 1, 2, 3].every(i => !c.row('photos', 'ph' + i).deleted), pics(c));
+    const N = await app('N', { cloud: c }); await N.signIn(); await N.sync(true); ok('1c and reach a new phone', await cnt(N) === 4, await cnt(N)); await N.ctx.close(); await end();
+  });
+  await part('1d files another phone had already cleared (v57) go up again with the house', async () => {
+    const { c, A, B, end } = await pair(4); await B.sync(); await B.sync(); for (const k of [...c.files.keys()]) if (/ph[01]/.test(k)) c.files.delete(k); // as v57's clean-up left it: rows live, files gone
+    await A.run(async (_, { db }) => { for (const x of await db.all('photos')) await db.del('photos', x.id, { sync: true }); });
+    const p = c.row('properties', 'p1'); c.write('u-dan', { ...p, deleted: true, data: { ...p.data, deletedAt: ago(1) } }); // deleted once more elsewhere, and B edits it after
+    await B.patch('properties', 'p1', { notes: 'kept again' }); await B.sync(); await B.sync();
+    ok('1d B brings the house back, and the two cleared photos are in the cloud again', pics(c) === 8, [...c.files.keys()]); await end();
+  });
+  await part('1e a real delete, two phones at once, and a list of 1,000', async () => {
+    const { c, A, B, end } = await pair(2, false); await B.sync(); await A.run(async (n, { db }) => { const items = (await db.get('settings', 'fileTrash')).items; for (let i = 0; i < n; i++) items.push({ store: 'photos', id: 'old' + i, files: [`u-dan/old${i}.jpg`, `u-dan/old${i}_t.jpg`], at: new Date(Date.now() - 40 * 864e5).toISOString() }); await db.put('settings', { id: 'fileTrash', items }); }, 1000);
+    for (let i = 0; i < 1000; i++) { c.write('u-dan', { store: 'photos', id: 'old' + i, property_id: 'gone', data: null, deleted: i !== 7 }); c.files.set(`u-dan/old${i}.jpg`, Buffer.from('x')); c.files.set(`u-dan/old${i}_t.jpg`, Buffer.from('x')); }
+    c.rows.delete(c.key('u-dan', 'photos', 'old8')); // no row at all any more
+    await age(A, 31); await B.put('settings', await A.get('settings', 'fileTrash')); let most = 0, bodies = 0; await A.ctx.route(/storage\/v1\/object\/ps-photos$/, r => { if (r.request().method() === 'DELETE') { bodies++; most = Math.max(most, r.request().postDataJSON().prefixes.length); } return r.fallback(); });
+    await Promise.all([A.sync(), B.sync()]); const left = [...c.files.keys()].filter(k => /old/.test(k));
+    ok('1e 999 deleted photos go, the one that is live keeps its two files', left.length === 2 && left.every(k => /old7[._]/.test(k)), left.slice(0, 9));
+    ok('1e a photo deleted for real is still purged', pics(c) === 0, pics(c)); ok('1e in batches the storage service takes (300 files or fewer at a time)', bodies >= 10 && most <= 300, [bodies, most]);
+    ok('1e both lists are empty', !(await A.get('settings', 'fileTrash')).items.length && !(await B.get('settings', 'fileTrash')).items.length); await end();
+  });
+
+  await part('2 a damaged photo does not stop a restore', async () => {
+    const A = await app(), pg = A.pg, F = n => path.join(tmp, n);
+    await A.put('properties', prop()); await A.put('rooms', room()); for (let i = 0; i < 12; i++) await A.photo({ id: 'pb' + d2(i), propertyId: 'p1', roomId: 'r1' });
+    await A.open('settings', '#exp'); await pg.click('#exp'); await pg.waitForSelector('#shareb'); const [dl] = await Promise.all([pg.waitForEvent('download'), pg.click('#shareb')]);
+    const lines = fs.readFileSync(await dl.path(), 'utf8').split('\n'), at = i => lines.findIndex(l => l.includes(`"id":"pb${d2(i)}"`));
+    const hurt = (k, i) => { const L = [...lines], o = JSON.parse(L[at(i)]); o.r[k] = o.r[k].slice(0, 60) + '!' + o.r[k].slice(61); L[at(i)] = JSON.stringify(o); return L; };
+    const go = async (name, L) => { fs.writeFileSync(F(name), L.join('\n')); const B = await app('B'); await B.restore(F(name), '#rsmiss'); await B.pg.waitForFunction(() => location.hash === '#/'); await B.until(async () => (await B.all('photos')).length >= 11, 4000); return B; };
+    let B = await go('one.json', hurt('blob', 4)); await B.until(() => B.dialogs.length, 4000);
+    ok('2 one damaged photo of 12: the other 11 come back', await cnt(B) === 11, [await cnt(B), B.dialogs]);
+    ok('2 and it says so: 11 photos restored, 1 item skipped as damaged, no "Restore failed"', B.dialogs.some(d => /Restored 11 photos/.test(d) && /1 item was skipped/.test(d) && /damaged/.test(d)) && !B.dialogs.some(d => /Restore failed|stops short/.test(d)), B.dialogs);
+    await B.restore(F('one.json'), '#rsmiss'); await B.pg.waitForFunction(() => location.hash === '#/'); ok('2 a second run adds nothing twice', await cnt(B) === 11 && (await B.all('rooms')).length === 1, await cnt(B)); await B.ctx.close();
+    B = await go('thumb.json', hurt('thumb', 4)); const p4 = await B.until(() => B.run(async (_, { db }) => { const x = await db.get('photos', 'pb04'); return x && [x.blob instanceof Blob, x.thumb instanceof Blob]; }));
+    ok('2 a damaged thumbnail alone keeps the photo, with a new thumbnail', await cnt(B) === 12 && p4 && p4[0] && p4[1] && !B.dialogs.length, [await cnt(B), p4, B.dialogs]); await B.ctx.close();
+    { const L = [...lines], i = at(11); L[i] = L[i].slice(0, 80); B = await go('last.json', L); await B.until(() => B.dialogs.length, 4000); ok('2 the last record cut in half: 11 back, counted once, not called a file that stops short', await cnt(B) === 11 && B.dialogs.length === 1 && /1 item was skipped/.test(B.dialogs[0]), B.dialogs); await B.ctx.close(); }
+    { // the phone fills up at the sixth photo
+      fs.writeFileSync(F('full.json'), lines.join('\n')); B = await app('B', { init: () => { let n = 0; const put = IDBObjectStore.prototype.put; IDBObjectStore.prototype.put = function (o, ...a) { if (this.name === 'photos' && window.__full !== false && ++n > 5) throw new DOMException('The quota has been exceeded.', 'QuotaExceededError'); return put.call(this, o, ...a); }; } });
+      await B.restore(F('full.json'), '#rsmiss'); await B.until(() => B.dialogs.length); const say = B.dialogs.join(' ');
+      ok('2 a full phone says what came back and how to carry on', /ran out of space/.test(say) && /Restored 5 photos and 2 other items/.test(say) && /Add only what's missing/.test(say), say);
+      await B.pg.evaluate(() => { window.__full = false; }); await B.pg.click('[href="#/settings"]').catch(() => {}); await B.pg.goto(U0 + '#/settings'); await B.pg.waitForSelector('#imp'); const [fc] = await Promise.all([B.pg.waitForEvent('filechooser'), B.pg.click('#imp')]); await fc.setFiles(F('full.json')); await B.pg.click('#rsmiss');
+      await B.until(async () => await cnt(B) === 12); ok('2 and the same file carries on once there is room', await cnt(B) === 12, await cnt(B)); await B.ctx.close(); }
+    await A.ctx.close();
+  });
+
+  // ---------- Group 2: wrong money ----------
+  const SWAP = o => prop({ status: 'works', price: 95000, budget: 22000, builders: [{ id: 'old', name: 'Old Co', lump: 18000 }, { id: 'new', name: 'New Co', lump: 15000 }], contractor: 'new', payments: [{ id: 'y1', date: day(-20), amount: 8000, desc: 'Stage 1', builderId: 'old' }], ...o, deal: { gdv: 150000, rent: 900, ...o?.deal } });
+  const RC = o => ({ id: 'rc1', propertyId: 'p1', date: day(-10), amount: 1200, desc: 'Materials', cat: 'materials', created: '2026-01-05T00:00:00.000Z', ...o });
+  const line = o => ({ id: 'w1', propertyId: 'p1', roomId: 'r1', key: 'custom', desc: 'All works', unit: 'item', qty: 1, rate: 20000, qtyMode: 'manual', status: 'planned', created: '2026-01-02T00:00:00.000Z', ...o });
+  const bigOf = A => A.text('#wbudget > span'), headOf = A => A.text('#wbudget .bline[data-bl=head]'), dealWorks = async A => { await A.open('p/p1/deal', '#dealout'); await A.openAll(); return A.pg.locator('[data-d=worksSource] option:checked').innerText(); };
+  await part('3a one works figure after a change of builder', async () => {
+    const A = await app(); await A.put('properties', SWAP()); await A.put('rooms', room()); await A.put('works', line({ rate: 14000 })); await A.put('receipts', RC());
+    const got = {}; for (const t of ['works', 'overview', 'costs']) { await A.open('p/p1/' + t, '#wbudget'); got[t] = [await bigOf(A), await headOf(A).catch(() => ''), await A.text('#tab')]; }
+    // 15,000 + 10% + 8,000 paid to Old Co
+    ok('3a Works, Overview and Costs all show £24,500', Object.values(got).every(g => g[0] === '£24,500'), Object.values(got).map(g => g[0]));
+    ok('3a all three say £2,500 over the £22,000 budget, and none says under', Object.values(got).every(g => g[1] === '£2,500 over the £22,000 budget.' && !/under the £22,000|under budget/.test(g[2])), Object.values(got).map(g => g[1]));
+    ok('3a the headline says what it is', /contract with 10% contingency, plus £8,000 paid to Old Co/.test(got.works[2]), got.works[2].slice(0, 300));
+    ok('3a Costs folds the other lines under "How we got here"', await (async () => { await A.open('p/p1/costs', '#wbudget'); return A.pg.locator('#wbudget details.bhow:not([open])').count(); })() === 1);
+    const d = await dealWorks(A); ok('3a Deal uses £24,500 too', /£24,500/.test(d), d);
+    await A.open('p/p1/print/refi'); ok('3a and the refinance pack', /Works figure in the deal summary .{0,90}£24,500/.test(await A.text()), (await A.text()).match(/Works budget and forecast.{0,400}/)?.[0]);
+    ok('3a no page errors', !A.errs.length, A.errs); await A.ctx.close();
+  });
+  await part('3b the demo says one thing at the top and the bottom of Works', async () => {
+    const A = await app(), id = await A.demo(); await A.open(`p/${id}/works`, '#wbudget'); const tile = await bigOf(A), head = await headOf(A), bar = await A.all$('.wbar');
+    ok('3b the bar shows the tile\'s figure', bar.includes(tile), [tile, bar]); const w = /over/.test(head) ? 'over' : 'under', by = head.match(/£[\d,]+/)[0];
+    ok('3b with the same verdict and amount', new RegExp(`${w} budget by ${by}`).test(bar) && !new RegExp(w === 'over' ? 'under budget' : 'over budget').test(bar), [head, bar]); await A.ctx.close();
+  });
+  await part('3c a finished job shows what it cost', async () => {
+    const A = await app(), done = o => SWAP({ contract: { stages: [], retentionPct: 0, pcDate: day(-3) }, payments: [{ id: 'y1', date: day(-20), amount: 15000, desc: 'All', builderId: 'new' }], ...o }); await A.put('rooms', room()); await A.put('works', line({ rate: 14000, status: 'done' })); await A.put('receipts', RC());
+    for (const [n, o] of [['completion dated', {}], ['let', { status: 'let', contract: undefined }]]) { await A.put('properties', done(o)); for (const t of ['works', 'costs']) { await A.open('p/p1/' + t, '#wbudget'); const x = await A.text('#wbudget'); ok(`3c ${n}, ${t}: £16,200 paid, no contingency`, await bigOf(A) === '£16,200' && /what the works cost/.test(x) && !/contingency/.test(x), x); }
+      const d = await dealWorks(A); ok(`3c ${n}: Deal uses it too`, /£16,200/.test(d), d); }
+    await A.put('properties', done({ contract: { stages: [], retentionPct: 0, pcDate: day(9) } })); await A.open('p/p1/works', '#wbudget'); ok('3c a completion date still to come is not finished', /10% contingency/.test(await A.text('#wbudget')) && await bigOf(A) === '£16,500', await A.text('#wbudget')); await A.ctx.close();
+  });
+  await part('3d the verdict follows, and other cases', async () => {
+    const A = await app(), go = async (o, sel = '#dealout') => { await A.put('properties', SWAP(o)); await A.open('p/p1/deal', sel); return A.text('.vbadge'); }; await A.put('rooms', room()); await A.put('works', line({ rate: 14000 }));
+    // money left in is judged against a target between the two figures: £16,500 of works meets it, £24,500 doesn't
+    await A.put('properties', SWAP({ payments: [] })); await A.open('p/p1/deal', '#dealout'); const lt = gbpAll(await A.text('#dealout')); 
+    const tgt = lt[0] + 2000;
+    const a = await go({ payments: [], deal: { target: tgt, minNet: 0 } }), b = await go({ deal: { target: tgt, minNet: 0 } }); ok('3d a deal that said GO on £16,500 says MAYBE once £8,000 to the last builder counts', a === 'GO' && b === 'MAYBE', [a, b, lt.slice(0, 6)]);
+    const fig = async (o, rc) => { await A.put('properties', SWAP(o)); await A.open('p/p1/works', '#wbudget'); return [await bigOf(A), await A.text('#wbudget')]; };
+    let x = await fig({ builders: [{ id: 'o1', name: 'One', lump: 9000 }, { id: 'old', name: 'Old Co', lump: 18000 }, { id: 'new', name: 'New Co', lump: 15000 }], payments: [{ id: 'y1', date: day(-20), amount: 8000, builderId: 'old' }, { id: 'y2', date: day(-40), amount: 1000, builderId: 'o1' }, { id: 'y3', date: day(9), amount: 700, builderId: 'old' }] });
+    ok('3d three builders in a row: both earlier ones count, a payment dated ahead to one doesn\'t', x[0] === '£25,500' && /£9,000 paid to/.test(x[1]) && /One/.test(x[1]) && /Old Co/.test(x[1]), x);
+    x = await fig({ budget: '' }); ok('3d no budget typed: the figure, and no verdict', x[0] === '£24,500' && !/budget/.test(x[1]), x);
+    await A.put('receipts', RC({ amount: 5000 })); x = await fig(); ok('3d never less than spent plus still owed: 8,000 + 5,000 + 15,000', x[0] === '£28,000' && /spent so far, plus what is still owed/.test(x[1]), x);
+    await A.put('settings', { id: 'prefs', values: { contingency: 0 } }); await A.put('receipts', RC()); x = await fig(); ok('3d contingency 0%', x[0] === '£24,200' && !/contingency/.test(x[1].replace(/How we got here.*/, '')), x); await A.put('settings', { id: 'prefs', values: { contingency: 10 } });
+    await go({ deal: { worksSource: 'manual', worksManual: 17000 } }, '#contractlow'); const c = await A.text('#contractlow'); ok('3d a typed works figure stands, and the warning counts everything agreed and spent', /come to £24,200; this deal uses your £17,000/.test(c) && /£24,500 with contingency/.test(c), c);
+    await A.ctx.close();
+  });
+  await part('3e a saved scenario does not move', async () => {
+    const A = await app(); await A.put('rooms', room()); await A.put('works', line({ rate: 14000 }));
+    const scen = { id: 's1', name: 'Before', saved: day(-9), price: 95000, asking: '', deal: { gdv: 150000, rent: 900, target: 60000, minNet: 0 }, works: 16500, worksIs: "builder's price with contingency", prefsDeal: {}, refi: null, tenancy: null, actuals: {} };
+    await A.put('properties', SWAP({ scenarios: [scen], owned: true })); await A.open('p/p1/deal', '#dealout'); await A.openAll(); const r = await A.text('[data-sid=s1]');
+    ok('3e saved on £16,500: still £16,500 and still GO', /works £16,500/.test(r) && /\bGO\b/.test(r), r); ok('3e and nothing written to it', JSON.stringify((await A.prop()).scenarios) === JSON.stringify([scen])); await A.ctx.close();
+  });
+
+  // NEXT
+  await close(); fs.rmSync(tmp, { recursive: true, force: true }); console.log(`\n${checks - fails} of ${checks} passed in ${Math.round((Date.now() - t0) / 1000)} s`); process.exit(fails ? 1 : 0);
+})();

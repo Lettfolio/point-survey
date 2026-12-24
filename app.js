@@ -2103,7 +2103,7 @@ async function tabWorks(P, el) {
   const keep = w => (wf.st === 'all' || (wf.st === 'todo' ? w.status === 'planned' : w.status === wf.st)) && (!wf.pr || (w.priority || 'essential') === wf.pr);
   const filtering = wf.st !== 'all' || !!wf.pr;
   const t = worksTotals(P, prefs);
-  const budget = num(P.p.budget), M = moneyOf(P, await db.byProp('receipts', P.p.id).catch(() => [])), BL = budgetLines(t, M, budget, prefs.contingency), wOver = M.contract > 0 ? M.whole : t.total;
+  const budget = num(P.p.budget), M = moneyOf(P, await db.byProp('receipts', P.p.id).catch(() => [])), wBig = worksBig(t, M, prefs.contingency);
   const house = P.works.filter(w => !w.roomId);
   const byTrade = {};
   const roomById = Object.fromEntries(P.rooms.map(r => [r.id, r]));
@@ -2138,7 +2138,7 @@ async function tabWorks(P, el) {
       ${g.r ? `<a class="btn small ghost" href="#/p/${P.p.id}/r/${g.id}">Open ${esc(g.name)}${ic('chevron-right', 's')}</a>` : `<div class="btnrow"><select id="addhouse" aria-label="Add a whole-house item"><option value="">+ Add whole-house item…</option>${groupedWorkOptions(WORK_ITEMS.filter(w => w.scope !== 'room'), HOUSE_STD, house, 'Usually needed', w => gbp(rates[w.key]))}</select></div>`}
     </details>`; }).join('')}
   </div>
-  ${P.works.length ? `<div class="wbar"><span>Total incl. ${prefs.contingency}% contingency</span><b>${gbp(t.total)}</b>${budget ? `<small class="${wOver > budget ? 'bad' : 'okc'}">${M.contract > 0 ? 'forecast ' : ''}${wOver > budget ? 'over' : 'under'} budget by ${gbp(Math.abs(budget - wOver))}</small>` : ''}</div>` : ''}
+  ${P.works.length ? `<div class="wbar"><span>${M.contract > 0 ? cap1(worksWhat(t, M, prefs.contingency)) : `Total incl. ${prefs.contingency}% contingency`}</span><b>${gbp(wBig)}</b>${budget ? `<small class="${Math.round(wBig) > budget ? 'bad' : 'okc'}">${Math.round(wBig) > budget ? 'over' : 'under'} budget by ${gbp(Math.abs(budget - wBig))}</small>` : ''}</div>` : ''}
   ${Object.keys(byTrade).length ? `<h3>Cost by trade</h3><div class="kv">${Object.entries(byTrade).sort((a, b) => b[1] - a[1]).map(([k, v]) => `<div><span>${esc(k)}</span>${gbp(v)}</div>`).join('')}</div>` : ''}
   ${P.works.length ? programmeHtml(P, prefs, roomById) : ''}
   ${P.works.length && materials(P).length ? `<details class="card"><summary><b>Materials list</b> <span class="muted">from room sizes</span></summary><div class="tablewrap">${materialsHtml(P)}</div><p class="hint">Rough take-off for ordering and checking builder quotes. Allow for waste and confirm on site.</p></details>` : ''}
@@ -3396,7 +3396,7 @@ async function renderRefi(P, prefs) {
   </tbody></table>
   ${later.length ? `<p class="small" id="refidue"><b>Due later, not counted above:</b> ${later.map(x => `${gbp(num(x.amount))} on ${dmy(x.date)}${x.desc ? ` (${esc(x.desc)})` : ''}`).join('; ')}.</p>` : ''}
   <h2>Works budget and forecast</h2>
-  <table class="wt" id="refimoney"><tbody>${mrow('Spent so far', M.spent)}${num(P.p.budget) ? mrow('Works budget', num(P.p.budget)) : ''}${est.total && !allDone ? mrow('Our estimate for the whole schedule, with contingency', est.total) : ''}${M.contract ? mrow("Builder's contract, with agreed extras", M.contract) + mrow(`Forecast final cost${M.old ? `, with ${gbp(M.old)} paid to another builder` : ''}`, M.whole) : ''}${c.works > 0 ? mrow(`Works figure in the deal summary (${worksIs(c)})`, c.works, 'refideal') : ''}</tbody></table>
+  <table class="wt" id="refimoney"><tbody>${mrow('Spent so far', M.spent)}${num(P.p.budget) ? mrow('Works budget', num(P.p.budget)) : ''}${est.total && !allDone ? mrow('Our estimate for the whole schedule, with contingency', est.total) : ''}${M.contract ? mrow("Builder's contract, with agreed extras", M.contract) + mrow(`Forecast final cost${M.old ? `, with ${gbp(M.old)} paid to another builder` : ''}`, M.whole) : ''}${c.works > 0 ? mrow(`Works figure in the deal summary (${esc(worksIs(c))})`, c.works, 'refideal') : ''}</tbody></table>
   <h2>Certificates</h2>
   <table class="wt"><thead><tr><th>Item</th><th>Date</th><th>Reference</th><th>Due</th></tr></thead><tbody>${COMPLIANCE.filter(c => c.months).map(c => { const v = comp[c.key] || {}; return `<tr><td>${esc(c.label)}</td><td>${dmy(v.date)}</td><td>${esc(v.ref || '')}</td><td>${certDueTxt(certDue(c, v))}</td></tr>`; }).join('')}</tbody></table>
   ${comps.length ? `<h2>Comparable sales</h2><table class="wt"><thead><tr><th>Address</th><th>Sold</th><th class="n">Price</th><th class="n">Beds</th><th class="n">m²</th><th class="n">£/m²</th><th class="n">£/ft²</th></tr></thead><tbody>${comps.map(c => `<tr><td>${esc(c.address)}</td><td>${dmy(c.date)}</td><td class="n">${gbp(num(c.price))}</td><td class="n">${esc(c.beds || '')}</td><td class="n">${num(c.area) ? f1(num(c.area)) : ''}</td><td class="n">${num(c.area) ? gbp(num(c.price) / num(c.area)) : ''}</td><td class="n">${num(c.area) ? gbp(num(c.price) / num(c.area) / 10.764) : ''}</td></tr>`).join('')}</tbody></table>` : ''}
@@ -3442,7 +3442,7 @@ async function renderDealSum(P, prefs) {
     <header class="phead">${brandHtml(prefs)}<h1>Deal summary</h1><p class="addr">${clip(P.p.address, 90)}${P.p.postcode ? ', ' + clip(P.p.postcode, 12) : ''}</p><p>Prepared ${dmy(today())} for a lender or broker</p></header>
     <div class="dstop ${pic ? '' : 'nopic'}">${pic ? `<img ${hi(pic)} alt="">` : ''}<table class="wt"><tbody>
       ${row('Applicant', [prefs.company, prefs.preparer, prefs.contact].filter(Boolean).map(x => clip(x, 60)).join(' · '))}${row('Property', [roomCount(P) && clip(roomCount(P), 90), gia ? GA.all ? `${f1(gia)} m² (${Math.round(gia * 10.764)} ft²)` : GA.txt : ''].filter(Boolean).join(', '))}${row('Tenure', clip(P.p.tenure, 20))}${row('EPC', epc.rating ? 'Band ' + clip(epc.rating, 2) : '')}${row('Stage', `${{ viewing: 'Viewing', offer: 'Offer made', accepted: 'Offer accepted', bought: 'Bought', works: 'Works under way', let: 'Let', passed: 'Not going ahead' }[P.p.status] || ''}${P.p.completion ? `, completion ${dmy(P.p.completion)}` : ''}`)}</tbody></table></div>
-    <div class="pstats"><div><b>${price ? gbp(price) : dash}</b>${{ asking: 'asking price', offer: 'offer made, not agreed', mine: 'price used here' }[priceIs(P.p)] || 'purchase price'}</div><div id="dsworks"><b>${gbp(c.works)}</b>${c.onBudget ? 'works budget' : { contract: "works, builder's price", manual: 'works, own figure', actual: 'works, spent and to come' }[c.d.worksSource] || 'works, with contingency'}</div><div><b>${r.value ? gbp(r.value) : dash}</b>${r.valueBy === 'Valuation' ? 'valuation' : r.valueBy === 'Price' ? 'value (at price)' : 'end value'}</div><div><b>${cash ? 'No loan' : r.loanOk ? gbp(a.refiLoan) : dash}</b>${cash ? 'cash purchase' : `${real ? 'mortgage in place' : 'loan wanted'}${ltvNow != null ? `, ${pc1(ltvNow)} LTV` : ''}`}</div></div>
+    <div class="pstats"><div><b>${price ? gbp(price) : dash}</b>${{ asking: 'asking price', offer: 'offer made, not agreed', mine: 'price used here' }[priceIs(P.p)] || 'purchase price'}</div><div id="dsworks"><b>${gbp(c.works)}</b>${c.onBudget ? 'works budget' : { contract: c.wx.done ? 'works, what they cost' : "works, builder's price", manual: 'works, own figure', actual: 'works, spent and to come' }[c.d.worksSource] || 'works, with contingency'}</div><div><b>${r.value ? gbp(r.value) : dash}</b>${r.valueBy === 'Valuation' ? 'valuation' : r.valueBy === 'Price' ? 'value (at price)' : 'end value'}</div><div><b>${cash ? 'No loan' : r.loanOk ? gbp(a.refiLoan) : dash}</b>${cash ? 'cash purchase' : `${real ? 'mortgage in place' : 'loan wanted'}${ltvNow != null ? `, ${pc1(ltvNow)} LTV` : ''}`}</div></div>
     <div class="dsgrid"><div><h2>Costs</h2>${price ? `<table class="wt"><tbody>${simple && a.refiLoan ? sums(withOdd([['Price', price], ...cost.L.slice(1).filter(x => !/^Rounding/.test(x[0]))], a.allIn)) + tot('Price, costs and works', gbp(a.allIn)) + sums(withOdd([['', Math.round(a.allIn)], ['Less the mortgage', -a.refiLoan]], a.leftIn).slice(1)) : sums(cost.L)}${tot(simple ? "Applicant's own cash" : cost.label, gbp(cost.total))}${simple ? '' : sums([['Own cash needed before the refinance', a.peak]])}</tbody></table>` : '<p class="small">No price yet.</p>'}
       <h2>Return</h2><table class="wt"><tbody><tr><td>${simple ? 'Money put in' : 'Money left in after refinance'}</td><td class="n">${r.ready ? back : dash}</td></tr><tr><td>Return on that money</td><td class="n" id="dsroi">${r.roiS === '' ? dash : r.roiS === 'All out' ? 'All money out' : r.roiS}</td></tr><tr><td>Yield on all-in cost</td><td class="n">${r.yld === '' ? dash : r.yld.toFixed(1) + '%'}</td></tr></tbody></table></div>
     <div><h2>Funding</h2><p class="dsline">${fund}</p><table class="wt"><tbody>${cash ? '' : `<tr><td>${real ? `Mortgage${rf.date ? ' from ' + dmy(rf.date) : ''}` : simple ? 'Mortgage' : 'Refinance loan'}</td><td class="n">${r.loanOk ? gbp(a.refiLoan) : dash}</td></tr>
@@ -4014,12 +4014,16 @@ async function renderSettings() {
           m.addEventListener('close', () => res(null));
         });
         if (!mode) return;
-        let n = 0, skipped = 0; const kept = new Set(), how = mode === 'all' ? { restore: true } : { keepStamp: true };
+        let n = 0, skipped = 0; const by = {}, kept = new Set(), how = mode === 'all' ? { restore: true } : { keepStamp: true };
         // db.put refuses a record whose id isn't one the app could have made
         const add = async (s, x, files) => { if (typeof x?.id !== 'string' || !x.id) { skipped++; return; } const cur = s === 'properties' || s === 'photos' || mode !== 'all' ? await db.get(s, x.id) : null; if (cur && mode !== 'all') return;
           if (cur && s === 'properties') { const y = keepSealed(cur, x); if (y !== x) { kept.add(cur.address || 'a property'); x = y; } }
           if (cur?.blob && s === 'photos') { const p = await db.get('properties', cur.propertyId); if (p && heldPhoto(p, cur.id)) { kept.add(p.address || 'a property'); return; } }
-          if (await db.put(s, files ? files(x) : x, how)) n++; else skipped++; };
+          const y = files ? files(x) : x; if (s === 'photos' && y.blob instanceof Blob && !y.thumb) y.thumb = await shrink(y.blob, 360, 0.7).catch(() => null); // its thumbnail was damaged: made again from the photo
+          if (await db.put(s, y, how)) { n++; by[s] = (by[s] || 0) + 1; } else skipped++; };
+        // v58: what came back, in words, whether the restore reached the end or not
+        const gotTxt = () => { const ph = by.photos || 0, rest = n - ph; return !n ? 'Nothing was missing' : `Restored ${andList([ph && `${ph} photo${ph === 1 ? '' : 's'}`, rest && `${rest} ${ph ? 'other ' : ''}item${rest === 1 ? '' : 's'}`].filter(Boolean))}`; };
+        const skipTxt = () => skipped ? `${skipped} item${skipped === 1 ? ' was' : 's were'} skipped: ${skipped === 1 ? 'it is' : 'they are'} damaged or ${skipped === 1 ? 'was' : 'were'} not made by Point Survey.` : '';
         // Settings (the price list, company details, deal targets): from a whole-phone backup as any other record. From a one-property file only when
         // this phone has none of its own, and never over them, whichever way it is restored (F2)
         const setting = async x => { if (!['rates', 'prefs'].includes(x?.id)) return; if (!data.property) return add('settings', x);
@@ -4028,16 +4032,22 @@ async function renderSettings() {
         // one damaged photo or voice note is counted and passed over. A phone out of space stops the lot, as the next would fail too
         const file = async (s, x, f) => { try { await add(s, x, f); } catch (e) { if (e?.psSave) throw e; skipped++; } };
         let short = '';
+        try {
         if (v2 || v1) short = await (v2 ? restoreLines : restoreV1)(f, data, { add, file, setting, skip: () => { skipped++; }, progress: t => { document.getElementById('imp').textContent = t; } }).finally(() => { const b = document.getElementById('imp'); if (b) b.textContent = 'Restore'; });
         else {
         for (const s of BK_STORES) for (const x of data[s] || []) if (s === 'settings') await setting(x); else await add(s, x);
-        for (const p of data.photos || []) if (p?.blob) await file('photos', p, ({ uploaded, ...rest }) => ({ ...rest, blob: unb64(p.blob), thumb: p.thumb ? unb64(p.thumb) : null }));
+        for (const p of data.photos || []) if (p?.blob) await file('photos', p, ({ uploaded, ...rest }) => ({ ...rest, blob: unb64(p.blob), thumb: thumb64(p.thumb) }));
         for (const v of data.voice || []) if (v?.blob) await file('voice', v, ({ uploaded, ...rest }) => ({ ...rest, blob: unb64(v.blob) }));
         }
-        toast(n ? `Restored ${n} item${n === 1 ? '' : 's'}` : 'Nothing was missing'); location.hash = '#/';
+        } catch (e) { // v58: the phone couldn't save any more (it is full, nearly always). What came back stays, and the same file carries on from there
+          if (!e?.psSave) throw e;
+          alert(`${e.name === 'QuotaExceededError' ? 'This phone ran out of space part way through' : `This phone couldn't save any more (${e.message || e})`}. ${n ? gotTxt() : 'Nothing was restored'}, and what came back is kept.${skipped ? ' ' + skipTxt() : ''} Free some space, then restore the same file again with ${mode === 'all' ? '"Replace with the backup"' : '"Add only what\'s missing"'}: it carries on with the rest.`);
+          location.hash = '#/'; return;
+        }
+        toast(gotTxt()); location.hash = '#/';
         if (short) alert(short);
         if (kept.size) alert(`Locked or signed inventories, their photos and past tenancies were kept as they are on this phone, not replaced, for: ${[...kept].join('; ')}. Everything else came from the backup.`);
-        if (skipped) alert(`${skipped} item${skipped === 1 ? ' was' : 's were'} skipped: ${skipped === 1 ? 'it is' : 'they are'} damaged or ${skipped === 1 ? 'was' : 'were'} not made by Point Survey.`);
+        if (skipped) alert(`${gotTxt()}. ${skipTxt()}`);
       } catch (e) { alert('Restore failed: ' + e.message); }
     });
     i.click();
@@ -4084,14 +4094,16 @@ const b64bytes = d => { const bin = atob(d); const u = new Uint8Array(bin.length
 // short restores what it holds and says what it didn't. Returns that message, or ''
 async function restoreLines(f, head, { add, file, setting, skip, progress }) {
   const STORE_NAMES = { properties: 'properties', rooms: 'rooms', utilities: 'meters and services', works: 'works items', snags: 'snags', receipts: 'receipts and payments', photos: 'photos', voice: 'voice notes', scans: '3D scans' };
-  const pieces = new Map(), got = {}; let ended = false, first = true, lines = 0;
-  const blobOf = v => { if (typeof v === 'string') return /^data:/.test(v) ? unb64(v) : null; if (v && typeof v === 'object' && typeof v.$c === 'string') { const p = pieces.get(v.$c); pieces.delete(v.$c); return p && new Blob(p, { type: String(v.type || '') }).size === +v.size ? new Blob(p, { type: String(v.type || '') }) : null; } return null; };
+  const pieces = new Map(), got = {}; let ended = false, first = true, lines = 0, torn = 0;
+  // v58: a damaged one gives null, never an error: it stopped the whole restore before
+  const blobOf = v => { if (typeof v === 'string') { try { return /^data:/.test(v) ? unb64(v) : null; } catch { return null; } } if (v && typeof v === 'object' && typeof v.$c === 'string') { const p = pieces.get(v.$c); pieces.delete(v.$c); return p && new Blob(p, { type: String(v.type || '') }).size === +v.size ? new Blob(p, { type: String(v.type || '') }) : null; } return null; };
   const line = async t => {
     if (first) { first = false; return; } // the header, read already
     if (!t.trim()) return;
-    let o; try { o = JSON.parse(t); } catch { skip(); return; }
+    let o; try { o = JSON.parse(t); } catch { // a damaged piece of a big file is counted once, when the photo or scan it belongs to can't be put together
+      if (/^\{"end"/.test(t)) ended = true; else if (!/^\{"c":"/.test(t)) { torn++; skip(); } return; }
     if (o?.end) { ended = true; return; }
-    if (typeof o?.c === 'string' && typeof o.d === 'string') { try { const l = pieces.get(o.c) || []; l.push(new Blob([b64bytes(o.d)])); pieces.set(o.c, l); } catch { skip(); } return; }
+    if (typeof o?.c === 'string' && typeof o.d === 'string') { try { const l = pieces.get(o.c) || []; l.push(new Blob([b64bytes(o.d)])); pieces.set(o.c, l); } catch { /* short of a piece, so its size is wrong: skipped with its record */ } return; }
     const s = o?.s, r = o?.r; if (!STORE_NAMES[s] && s !== 'settings' || !r || typeof r !== 'object') { skip(); return; }
     got[s] = (got[s] || 0) + 1;
     if (s === 'settings') return setting(r);
@@ -4113,7 +4125,7 @@ async function restoreLines(f, head, { add, file, setting, skip, progress }) {
   }
   if (buf.trim()) await line(buf);
   const want = head.counts && typeof head.counts === 'object' ? head.counts : {}, short = Object.keys(STORE_NAMES).map(s => [s, Math.max(0, (+want[s] || 0) - (got[s] || 0))]).filter(([, k]) => k > 0);
-  if (ended && !short.length) return '';
+  if (ended && short.reduce((n, [, k]) => n + k, 0) <= torn) return ''; // what isn't there was damaged, and has been counted as skipped
   return `This backup file stops short${short.length ? `: ${andList(short.map(([s, k]) => `${k} ${k === 1 ? STORE_NAMES[s].replace(/s$/, '').replace(/ and payment$/, '') : STORE_NAMES[s]}`))} ${short.length === 1 && short[0][1] === 1 ? 'is' : 'are'} not in it` : ''}. Everything that was whole in it has been restored. If you have another copy of the file, restore that too with "Add only what's missing".`;
 }
 // v57: a version 1 backup read as it streams in. The file is one JSON object whose arrays (properties, rooms, ..., photos, voice) hold the records:
@@ -4166,7 +4178,7 @@ async function restoreV1(f, head, { add, file, setting, skip, progress }) {
     if (s === 'photos' || s === 'voice') {
       if (!x.blob) return; // a photo that hadn't downloaded to that phone
       if (++n % 20 === 0) progress(`Restoring… ${n}`);
-      return file(s, x, ({ uploaded, nativePath, ...rest }) => ({ ...rest, blob: unb64(x.blob), ...(s === 'photos' ? { thumb: x.thumb ? unb64(x.thumb) : null } : {}) }));
+      return file(s, x, ({ uploaded, nativePath, ...rest }) => ({ ...rest, blob: unb64(x.blob), ...(s === 'photos' ? { thumb: thumb64(x.thumb) } : {}) }));
     }
     return add(s, x);
   };
@@ -4186,6 +4198,8 @@ const BIG_BACKUP = 200 * 1048576, MAX_TEXT = 512 * 1048576 - 64; // MAX_TEXT: ab
 // as the app writes backups and can't be read whole
 const tooBigBackup = n => `This backup is too big to read in one go on this phone (${Math.round(n / 1048576)} MB), and it isn't laid out as Point Survey writes its backups, so it can't be read a piece at a time. Nothing has been changed. On the phone it came from, make one backup per property (Settings, Back up, pick the property) and restore those one at a time.`;
 const b64 = blob => new Promise(r => { const f = new FileReader(); f.onload = () => r(f.result); f.readAsDataURL(blob); });
+// a damaged thumbnail doesn't lose its photo: the photo comes back without one
+const thumb64 = d => { try { return d ? unb64(d) : null; } catch { return null; } };
 function unb64(d) { const [h, b] = d.split(','); const bin = atob(b); const u = new Uint8Array(bin.length); for (let i = 0; i < bin.length; i++) u[i] = bin.charCodeAt(i); return new Blob([u], { type: h.match(/:(.*?);/)[1] }); }
 
 // ---------- programme, timeline and schedule of works report ----------
@@ -5792,6 +5806,13 @@ const stressAt = d => num(d.stressRate) || num(d.refiRate);
 // actual works cost so far plus what is still owed to the chosen builder, so a part-paid job isn't counted as cheaper than it is
 // A payment or a receipt dated ahead is due, not spent. P.recDue: the works receipts still to come, which the deal on actual spend counts too
 const isDue = x => String(x.date || '').slice(0, 10) > today(), sumAmt = L => L.reduce((t, x) => t + num(x.amount), 0), paidPays = p => (p.payments || []).filter(x => !isDue(x)), duePays = p => (p.payments || []).filter(isDue);
+// v58: the works are finished (practical completion is dated, today or before) or the house is let: from then on they cost what they cost
+const jobDone = p => p.status === 'let' || !!p.contract?.pcDate && p.contract.pcDate <= today();
+// what builders before the chosen one have been paid
+const oldPays = p => (p.builders || []).some(b => b.id === p.contractor) ? paidPays(p).filter(x => x.builderId && x.builderId !== p.contractor) : [], oldPaid = p => sumAmt(oldPays(p));
+const oldWho = p => andList([...new Set(oldPays(p).map(x => paidTo(p.builders || [], x) || 'another builder'))]);
+// v58: Deal's "chosen builder" figure: the rule of worksBig, plus the work that builder hasn't priced
+const dealContract = (P, prefs, spentW, gap = contractGap(P)) => jobDone(P.p) ? worksActual(P, spentW) : Math.max(contractWithCont(P, prefs, gap) + oldPaid(P.p), worksActual(P, spentW) + contractGap(P, true));
 function worksActual(P, spentW) {
   const paidChosen = (P.p.payments || []).filter(x => !x.builderId || x.builderId === P.p.contractor).reduce((t, x) => t + num(x.amount), 0);
   const chosen = (P.p.builders || []).some(b => b.id === P.p.contractor), dueNow = duePays(P.p).filter(x => !chosen || !x.builderId || x.builderId === P.p.contractor); // nothing still down as due to a builder who has been replaced
@@ -5843,10 +5864,10 @@ const worksBtn = (to, label) => `<button type="button" class="linkb" data-usewor
 const worksSay = ({ worksBlank, worksZero, noWorks, onBudget, works, sched, d, budget }) => worksBlank ? noWorks ? 'No works figure typed, and nothing is priced yet.' : `No works figure typed, so this uses ${onBudget ? `your ${gbp(budget)} budget` : d.worksSource === 'contract' ? `your builder's price with contingency, ${gbp(works)}` : `the schedule total, ${gbp(works)}`}.`
   : worksZero ? `£0 works: are you sure? You typed 0 as the works figure${sched >= 1 ? `, but the schedule of works comes to ${gbp(sched)}` : ''}.` : '';
 // an accepted contract that is more than the works figure picked for the deal
-const contractSay = c => c.contractLow ? `Your builder's contract is ${gbp(c.contractLow)}; this deal uses ${c.onBudget ? `your ${gbp(c.works)} budget` : c.d.worksSource === 'manual' ? `your ${gbp(c.works)}` : `the schedule total, ${gbp(c.works)}`}.` : '';
+const contractSay = c => c.contractLow ? `${Math.round(c.contractLow) === Math.round(c.contract) ? `Your builder's contract is ${gbp(c.contractLow)}` : `Your builder's contract is ${gbp(c.contract)}, and with ${c.wx.old ? `the ${gbp(c.wx.old)} paid to ${esc(c.wx.oldWho)} and any receipts` : 'the receipts'} the works come to ${gbp(c.contractLow)}`}; this deal uses ${c.onBudget ? `your ${gbp(c.works)} budget` : c.d.worksSource === 'manual' ? `your ${gbp(c.works)}` : `the schedule total, ${gbp(c.works)}`}.` : '';
 const worksWhy = c => [worksSay(c), contractSay(c)].filter(Boolean).join(' ');
 // which works figure the deal is using, for papers that print it beside other works figures
-const worksIs = ({ d, onBudget }) => onBudget ? 'works budget' : { contract: "builder's price with contingency", manual: 'own works figure', actual: 'spent so far plus what is left to pay' }[d.worksSource] || 'schedule estimate with contingency';
+const worksIs = ({ d, onBudget, wx }) => onBudget ? 'works budget' : { contract: wx?.done ? 'what the works cost' : `builder's price with contingency${wx?.old ? `, plus ${gbp(wx.old)} paid to ${wx.oldWho}` : ''}`, manual: 'own works figure', actual: 'spent so far plus what is left to pay' }[d.worksSource] || 'schedule estimate with contingency';
 // Which target no price can meet, or '' if there is a price that meets them all. Said wherever a highest price is given
 function capSay({ meets, low, d, simple, hasGdv, hasRent, noWorks }) {
   if (meets || !low || !hasGdv || noWorks) return '';
@@ -5868,7 +5889,7 @@ function worksNote(P, c) {
   else if (d.worksSource === 'manual' && P.works.length && Math.abs(works - sched) >= 1) out.push(`You've typed your own figure. The schedule of works comes to ${gbp(sched)}.`);
   if (contractSay(c)) out.push(`${contractSay(c)} ${worksBtn('contract', 'Use the contract')}`);
   const say = budgetTxt(c); if (say) out.push(say);
-  if (budget && !onBudget) out.push(`<span id="dealbudget">${cap1(worksIs(c))}, ${gbp(works)}: ${gbp(Math.abs(works - budget))} ${Math.round(works) > budget ? 'over' : 'under'} your ${gbp(budget)} works budget.</span>`);
+  if (budget && !onBudget) out.push(`<span id="dealbudget">${esc(cap1(worksIs(c)))}, ${gbp(works)}: ${gbp(Math.abs(works - budget))} ${Math.round(works) > budget ? 'over' : 'under'} your ${gbp(budget)} works budget.</span>`);
   if (budget && !onBudget && !say && d.worksSource === 'estimate') out.push(worksBtn('budget', 'Use my budget'));
   return left + (out.length ? `<p class="hint ${budget && works > budget ? 'bad' : worksWhy(c) ? 'warn' : ''}">${out.join(' ')}</p>` : '');
 }
@@ -5928,16 +5949,17 @@ function dealCalc(P, prefs, spentW = 0, actuals = null) {
   const worksBlank = P.p.deal?.worksSource === 'manual' && String(d.worksManual ?? '').trim() === '';
   const budget = num(P.p.budget), src = worksBlank || (P.p.deal?.worksSource === 'budget' && !(budget > 0)) ? '' : P.p.deal?.worksSource; // 'budget': the works budget typed on the property, picked on purpose
   d.worksSource = src || (contract ? 'contract' : 'estimate'); // once a builder is chosen, their price is the default
-  const gapOf = asked => d.worksSource === 'actual' ? contractGap(P, true, asked) : d.worksSource === 'contract' ? contractGap(P, false, asked) : 0, gap = gapOf(), gapAsked = gapOf(true); // gapAsked: what they were asked to price and didn't. The rest costs money too, but is no hole in the quote
+  const gapOf = asked => d.worksSource === 'actual' ? contractGap(P, true, asked) : d.worksSource === 'contract' ? jobDone(P.p) ? 0 : contractGap(P, false, asked) : 0, gap = gapOf(), gapAsked = gapOf(true); // gapAsked: what they were asked to price and didn't. The rest costs money too, but is no hole in the quote
   // a part-priced quote doesn't make the rest free
-  let works = d.worksSource === 'manual' ? num(d.worksManual) : d.worksSource === 'actual' ? worksActual(P, spentW) + gap : d.worksSource === 'contract' && contract ? contractWithCont(P, prefs, gap) : t.total;
+  let works = d.worksSource === 'manual' ? num(d.worksManual) : d.worksSource === 'actual' ? worksActual(P, spentW) + gap : d.worksSource === 'contract' && contract ? dealContract(P, prefs, spentW, gap) : t.total;
   const unsized = unsizedWorks(P).length, zeroLines = P.works.filter(w => !(num(w.rate) > 0)).length, cov = coverage(P);
   // a schedule that is only part done must not take over from a bigger budget: that stands until every room is looked at and every line has a price and a size,
   // or until the schedule is picked on purpose. A house that is let, or was already owned, is past being surveyed
   const partDone = cov.n < cov.of || !!unsized || !!zeroLines, past = P.p.status === 'let' || !!P.p.owned, keepBudget = !src && d.worksSource === 'estimate' && t.total > 0 && t.total < budget && partDone && !past;
   const onBudget = budget > 0 && (d.worksSource === 'budget' || keepBudget || (!(works > 0) && d.worksSource !== 'manual')); // nothing priced yet: the budget stands in
   if (onBudget) works = budget;
-  const contractLow = contract > 0 && ['manual', 'budget', 'estimate'].includes(d.worksSource) && Math.round(works) < Math.round(contract) ? contract : 0; // a figure picked by hand that is under what has been agreed
+  // v58: against everything agreed and spent (the contract, an earlier builder's money, receipts), not the contract alone. A saved scenario keeps the old test, so it never moves
+  const agreed = contract > 0 ? P.p._scen ? contract : worksActual(P, spentW) : 0, contractLow = ['manual', 'budget', 'estimate'].includes(d.worksSource) && Math.round(works) < Math.round(agreed) ? agreed : 0; // a figure picked by hand that is under what has been agreed
   const a = appraise(d, price, works); d._big = a.big;
   // highest price that keeps cash left in at or under target (bridge), or still meets the profit and return targets (mortgage or cash)
   const simple = isSimple(d), fits = p => { const x = appraise(d, p, works); return simple ? ragOf(d, x) === 'g' : x.leftIn <= num(d.target); };
@@ -5961,7 +5983,7 @@ function dealCalc(P, prefs, spentW = 0, actuals = null) {
   if (capped.length) rag = 'a';
   // the refinance is done: what was planned before it, for "left in against planned"
   const plan = num(d._loan) > 0 ? (() => { const d0 = dealOf(P, prefs), dp = { ...d, _loan: '', gdv: num(d0.gdv) || num(d.gdv), refiRate: num(d0.refiRate) || num(d.refiRate), rent: num(d0.rent) || num(d.rent) }; return { a: appraise(dp, price, works), gdv: num(dp.gdv) }; })() : null;
-  return { plan, d, works, gap: gap >= 1 ? gap : 0, a, maxOffer, ask, over, askOk, hasGdv, hasRent, rag, noWorks, held, costs, flags, capped, unsized, cashOk, minNetY, onBudget, budget, src, past, sched: t.total, cov, simple, noCap, worksBlank, worksZero, meets, low, contract, contractLow };
+  return { plan, wx: { done: contract > 0 && jobDone(P.p), old: contract > 0 ? oldPaid(P.p) : 0, oldWho: oldWho(P.p) }, d, works, gap: gap >= 1 ? gap : 0, a, maxOffer, ask, over, askOk, hasGdv, hasRent, rag, noWorks, held, costs, flags, capped, unsized, cashOk, minNetY, onBudget, budget, src, past, sched: t.total, cov, simple, noCap, worksBlank, worksZero, meets, low, contract, contractLow };
 }
 // receipts that aren't works costs, added up by group: the Deal tab and the portfolio both use it, so they agree
 const actualsOf = R => Object.fromEntries(['purchase', 'holding', 'finance'].map(k => [k, sumAmt(R.filter(x => x.cat === k && !isDue(x)))]));
@@ -6087,7 +6109,7 @@ async function tabDeal(P, el) {
     return `${P.p.owned && !rag ? ownedCard(c) : `<div class="verdict ${rag}"><span class="vbadge">${VB[rag] || dash}</span><div>
     <b>${!rag ? `Add ${missing.join(', ').replace(/, ([^,]*)$/, ' and $1')} to get a verdict` : rag === 'g' ? simple ? 'Meets your targets' : 'Works against your target' : rag === 'a' ? (capped.length ? flags.length ? cov.unknown.length && flags.length === 1 ? 'Could work, once you know what the problem is' : 'Could work, but there are red flags' : cov.low ? 'Could work, once the rest of the house is looked at' : cov.few ? 'Could work, once the viewing checks are done' : c.contractLow ? 'Could work, but your builder\'s price is higher than the works figure' : c.worksBlank ? 'Could work, once you type the works figure' : unsized ? 'Could work, once everything is measured and priced' : 'Could work, once everything is priced' : off.close ? 'Close: check the numbers' : 'Not there yet: check how far short it is') : simple ? 'Misses your targets' : 'Misses your target'}${gl('verdict')}</b>
     <p>${rag ? `${simple ? made : `${a.leftIn < 0 ? gbp(-a.leftIn) + ' cash out' : gbp(a.leftIn) + ' left in'} after refinance against a ${gbp(num(d.target))} target, ${gbp(a.net)} net cash a year${!cashOk && a.net > 0 ? ` (under your ${gbp(minNetY)} minimum)` : ''}.${num(d.gdv) && a.allIn / num(d.gdv) > .85 ? ` All-in is <span id="allinpc">${Math.round(a.allIn / num(d.gdv) * 100)}% of end value</span>, so there is little room if the valuation comes in low.` : ''}`}${off?.txt ? ` Against your targets: ${off.txt}.` : ''}${capped.length ? ` Held at MAYBE: ${esc(andList(capped))}.` : ''}${also}${(t => t && ` ${t}`)(worksSay(c))}${(t => t && ` ${t}`)(budgetTxt(c))}${unknown}${r0 ? ` <a href="#/p/${P.p.id}/r/${r0.id}">Measure rooms</a>` : ''}` : noWorks ? `${c.worksBlank ? 'No works figure has been typed. ' : ''}Nothing is priced yet, so a £0 refurb would make any deal look good. Add works, set a works budget on the property, or type your own figure below.` : simple ? 'The verdict compares the monthly profit and the return on your cash with your targets.' : 'The verdict compares cash left in after refinance with your target, and needs the rent to check the cash flow.'}</p></div><div class="vfoot">${rag ? covHtml(cov) : ''}${targetHtml(d)}</div></div>`}
-  ${c.contractLow ? `<div class="callout a" id="contractlow"><b>${contractSay(c)}</b> <button type="button" class="btn small" data-usework="contract">Use the contract${num(prefs.contingency) ? ` (${gbp(contractWithCont(P, prefs))} with contingency)` : ''}</button></div>` : ''}
+  ${c.contractLow ? `<div class="callout a" id="contractlow"><b>${contractSay(c)}</b> <button type="button" class="btn small" data-usework="contract">${jobDone(P.p) ? `Use what they cost (${gbp(dealContract(P, prefs, spentW))})` : `Use the contract${num(prefs.contingency) ? ` (${gbp(dealContract(P, prefs, spentW))} with contingency)` : ''}`}</button></div>` : ''}
   ${usesSetting(d, 'refiRate') && a.loanBy !== 'actual' && rateStale(prefs) ? `<p class="hint warn" id="dealrate">${prefs.rateChecked ? `The mortgage rate was last checked ${dmy(prefs.rateChecked)}, over 90 days ago` : "The mortgage rate hasn't been checked against lenders yet"}. <a class="linkb" href="#/settings">Check it in Settings</a></p>` : ''}
   ${simple ? simpleHtml(c) + (rag && !c.plan ? whatIfHtml(d, price, works, a, held) : '') : `
   <div class="stats">
@@ -6111,7 +6133,7 @@ async function tabDeal(P, el) {
   // schedule, builder or spend), the Settings defaults under the deal, a refinance or tenancy recorded then, and the receipts counted. Scenarios saved by
   // v57 have none of these, so they go on using today's
   const scenOf = s => { const has = k => Object.prototype.hasOwnProperty.call(s, k), deal = { ...structuredClone(s.deal || {}), ...(has('works') ? { worksSource: 'manual', worksManual: num(s.works) } : {}) };
-    return dealCalc({ ...P, p: { ...P.p, deal, price: s.price ?? '', asking: s.asking ?? '', ...(has('refi') ? { refi: s.refi || undefined } : {}), ...(has('tenancy') ? { tenancy: s.tenancy || undefined } : {}) } },
+    return dealCalc({ ...P, p: { ...P.p, _scen: true, deal, price: s.price ?? '', asking: s.asking ?? '', ...(has('refi') ? { refi: s.refi || undefined } : {}), ...(has('tenancy') ? { tenancy: s.tenancy || undefined } : {}) } },
       has('prefsDeal') ? { ...prefs, deal: s.prefsDeal || {} } : prefs, spentW, s.actuals || actualsOf(Rnon)); };
   const scenSnap = () => { const c0 = calc(); return { works: Math.round(num(c0.works)), worksIs: worksIs(c0), prefsDeal: structuredClone(prefs?.deal || {}), refi: P.p.refi ? structuredClone(P.p.refi) : null, tenancy: isLetAt(P.p) ? { rent: P.p.tenancy.rent } : null, actuals: actualsOf(Rnon) }; };
   const scenHtml = () => { const L = P.p.scenarios || [], dash = '—';
@@ -6142,7 +6164,7 @@ async function tabDeal(P, el) {
     <div class="row2">${std('legal')}${std('survey')}</div>
     ${simple ? `<details ${num(d.reservation) || num(d.pack) ? 'open' : ''}><summary>Buying at auction, or other fees</summary><div class="row2">${feeBits}</div></details>` : `<div class="row2">${feeBits}</div>`}</div>
     <h3>Works</h3><div class="formcard">
-    <label>Works figure<select data-d="worksSource">${c.budget ? `<option value="budget" ${c.onBudget && !own ? 'selected' : ''}>My works budget (${gbp(c.budget)})</option>` : ''}<option value="estimate" ${d.worksSource === 'estimate' && !c.onBudget && !own ? 'selected' : ''}>Schedule estimate incl. contingency (${gbp(t.total)})</option>${contract ? `<option value="contract" ${d.worksSource === 'contract' && !own ? 'selected' : ''}>Chosen builder + contingency (${gbp((contract + contractGap(P)) * (1 + num(prefs.contingency) / 100))})</option>` : ''}${spentW ? `<option value="actual" ${d.worksSource === 'actual' ? 'selected' : ''}>Actual spend plus what's left on the contract (${gbp(worksActual(P, spentW) + contractGap(P, true))})</option>` : ''}<option value="manual" ${own ? 'selected' : ''}>Type my own</option></select></label>
+    <label>Works figure<select data-d="worksSource">${c.budget ? `<option value="budget" ${c.onBudget && !own ? 'selected' : ''}>My works budget (${gbp(c.budget)})</option>` : ''}<option value="estimate" ${d.worksSource === 'estimate' && !c.onBudget && !own ? 'selected' : ''}>Schedule estimate incl. contingency (${gbp(t.total)})</option>${contract ? `<option value="contract" ${d.worksSource === 'contract' && !own ? 'selected' : ''}>${jobDone(P.p) ? 'What the works cost' : `Chosen builder + contingency${oldPaid(P.p) ? ' + the builder before' : ''}`} (${gbp(dealContract(P, prefs, spentW))})</option>` : ''}${spentW ? `<option value="actual" ${d.worksSource === 'actual' ? 'selected' : ''}>Actual spend plus what's left on the contract (${gbp(worksActual(P, spentW) + contractGap(P, true))})</option>` : ''}<option value="manual" ${own ? 'selected' : ''}>Type my own</option></select></label>
     ${own ? inp('worksManual', 'Works £', 'placeholder="e.g. 12000"') : ''}
     <div id="wnote">${worksNote(P, c)}</div>
     ${simple ? c.a.big ? `<div class="row2" id="bigworks">${inp('months', 'Months empty while the works are done', '', 'refi')}${std('holdMonth')}</div>${inp('gdv', 'Value after works £', '', 'gdv')}` : '' : `<div class="row2">${std('months')}${std('holdMonth')}</div>
@@ -7808,7 +7830,7 @@ function moneyOf(P, R) {
   const W = R.filter(isWorksCost), chosen = (P.p.builders || []).find(b => b.id === P.p.contractor), prev = x => !!chosen && !!x.builderId && x.builderId !== chosen.id, now = paidPays(P.p), later = duePays(P.p);
   const paid = sumAmt(now), old = sumAmt(now.filter(prev)), oldDue = sumAmt(later.filter(prev)), due = sumAmt(later) - oldDue, rec = sumAmt(W.filter(x => !isDue(x))), recDue = sumAmt(W.filter(isDue)), contract = chosen ? contractSum(P) : 0;
   const forecast = Math.max(contract, paid - old + due) + rec + recDue, names = L => andList([...new Set(L.filter(prev).map(x => paidTo(P.p.builders || [], x) || 'another builder'))]);
-  return { chosen, contract, paid, due, old, oldDue, rec, recDue, spent: paid + rec, forecast, whole: forecast + old, oldNames: names(now), dueNames: names(later), client: clientOut(P) };
+  return { chosen, contract, paid, due, old, oldDue, rec, recDue, spent: paid + rec, forecast, whole: forecast + old, done: !!contract && jobDone(P.p), oldNames: names(now), dueNames: names(later), client: clientOut(P) };
 }
 // whole: with the forecast beside it
 const prevTxt = (P, M, whole) => [M.old && `${gbp(M.old)} paid to another builder (${esc(M.oldNames)}). It is money spent, but it isn't part of ${esc(M.chosen.name || 'your builder')}'s contract${whole ? ` or the forecast. With it, the job comes to ${gbp(M.whole)}` : ''}.`,
@@ -7823,21 +7845,21 @@ function budgetLines(t, M, budget, cont = 0) {
 // v57: the Works and Overview headline gives one verdict. With a builder chosen it is the contract with contingency against the budget, in one colour;
 // our estimate and the bare contract sit under "How we got here", shut. Before a builder is chosen, the estimate is the verdict. The big figure is printed once
 // v58: the big figure, on its own, so Overview's Works shortcut shows the same one (design 1)
-const worksBig = (t, M, cont) => M.contract > 0 ? (num(cont) > 0 ? M.contract * (1 + num(cont) / 100) : M.whole) : t.total;
+// v58 (H-B, H-C, surveyor M4): one rule, for every screen and paper. No builder: our estimate with contingency. A builder, job running: the contract with
+// contingency plus what an earlier builder was paid, and never less than what is spent plus what is still owed. Finished, or let: what it cost, no contingency
+const worksBig = (t, M, cont) => M.contract > 0 ? M.done ? M.whole : Math.max(M.contract * (1 + num(cont) / 100) + M.old, M.whole) : t.total;
+const worksWhat = (t, M, cont, label) => { const c = num(cont), owe = M.contract - (M.paid - M.old); if (!(M.contract > 0)) return label;
+  if (M.done) return `what the works cost${owe >= 1 ? `, ${gbp(owe)} of it still to pay` : ''}`;
+  return Math.round(M.whole) > Math.round(M.contract * (1 + c / 100) + M.old) ? 'spent so far, plus what is still owed' : `contract${c > 0 ? ` with ${c}% contingency` : ''}${M.old ? `, plus ${gbp(M.old)} paid to ${esc(M.oldNames)}` : ''}`; };
 // v58 (surveyor N6): with a builder chosen, what the client arranges and the builder hasn't priced is a line of its own under the headline
-const clientLine = M => M.contract > 0 && M.client > 0 ? `<small class="bline" data-bl="client">+ ${gbp(M.client)} you arrange (surveys): not in the contract, counted in Deal at its fee.</small>` : '';
+const clientLine = M => M.contract > 0 && !M.done && M.client > 0 ? `<small class="bline" data-bl="client">+ ${gbp(M.client)} you arrange (surveys): not in the contract, counted in Deal at its fee.</small>` : '';
 function worksHead(t, M, budget, cont, label = 'total estimate') {
-  if (!budget) return `<div class="stat" id="wbudget"><span>${gbp(M.contract > 0 ? worksBig(t, M, cont) : t.total)}</span>${M.contract > 0 ? num(cont) > 0 ? `contract with ${num(cont)}% contingency` : 'contract' : label}${clientLine(M) ? `<br>${clientLine(M)}` : ''}</div>`;
-  const f = M.contract > 0, c = num(cont), big = worksBig(t, M, cont), priced = f || t.sub > 0, over = Math.round(big) > budget;
+  if (!budget) return `<div class="stat" id="wbudget"><span>${gbp(worksBig(t, M, cont))}</span>${worksWhat(t, M, cont, label)}${clientLine(M) ? `<br>${clientLine(M)}` : ''}</div>`;
+  const f = M.contract > 0, big = worksBig(t, M, cont), priced = f || t.sub > 0, over = Math.round(big) > budget;
   const head = priced ? `<small class="bline ${over ? 'bad' : 'okc'}" data-bl="head">${gbp(Math.abs(big - budget))} ${over ? 'over' : 'under'} the ${gbp(budget)} budget.</small>` : `<small class="bline" data-bl="est">${gbp(budget)} budget, nothing priced yet.</small>`;
   const rest = f ? budgetLines(t, M, budget, cont).L.filter(x => !/data-bl="cont"/.test(x)) : [];
-  return `<div class="stat ${priced ? over ? 'bad' : 'good' : ''}" id="wbudget"><span>${gbp(big)}</span>${f ? c > 0 ? `contract with ${c}% contingency` : 'contract' : label}<br>${head}${clientLine(M) ? `<br>${clientLine(M)}` : ''}${rest.length ? `<details class="bhow"><summary>How we got here</summary>${rest.join('<br>')}</details>` : ''}</div>`;
+  return `<div class="stat ${priced ? over ? 'bad' : 'good' : ''}" id="wbudget"><span>${gbp(big)}</span>${worksWhat(t, M, cont, label)}<br>${head}${clientLine(M) ? `<br>${clientLine(M)}` : ''}${rest.length ? `<details class="bhow"><summary>How we got here</summary>${rest.join('<br>')}</details>` : ''}</div>`;
 }
-// The lines under a budget tile. On a narrow phone (320 px) only the first shows, and the rest are one tap away (v55): the tile isn't most of a screen tall
-const blMore = n => `${n} more line${n === 1 ? '' : 's'}`;
-const blHtml = L => !L.length ? '' : `<br>${L[0]}${L.length > 1 ? `<button type="button" class="blmore" aria-expanded="false">${blMore(L.length - 1)}</button><span class="blrest">${L.slice(1).map(x => `<br>${x}`).join('')}</span>` : ''}`;
-document.addEventListener('click', e => { const b = e.target.closest?.('.blmore'); if (!b) return; const rest = b.nextElementSibling, open = b.getAttribute('aria-expanded') !== 'true';
-  b.setAttribute('aria-expanded', String(open)); rest?.classList.toggle('open', open); b.textContent = open ? 'Fewer lines' : blMore(rest?.querySelectorAll('.bline').length || 0); });
 const worksSpent = async P => spentOf(P, await db.byProp('receipts', P.p.id).catch(() => []));
 async function tabCosts(P, el) {
   const prefs = await getPrefs();
@@ -7862,7 +7884,7 @@ async function tabCosts(P, el) {
     <div class="stat"><span>${gbp(spent)}</span>spent so far<br><small>${gbp(paid)} builder · ${gbp(rec)} receipts${due ? ` · ${gbp(due)} due later` : ''}</small></div>
     <div class="stat ${forecast > t.total ? 'bad' : 'good'}"><span>${gbp(forecast)}</span>forecast final cost${gl('forecast')}<br><small>${chosen ? 'contract + extras' : 'no builder chosen yet'}</small></div>
     ${chosen ? `<div class="stat ${forecast > t.total ? 'bad' : 'good'}"><span>${gbp(Math.abs(t.total - forecast))}</span>${forecast > t.total ? 'over' : 'under'} estimate</div>` : `<div class="stat"><span>${t.total ? Math.round(spent / t.total * 100) : 0}%</span>of the estimate spent<br><small>choose a builder for a forecast</small></div>`}
-    ${num(P.p.budget) ? `<div class="stat ${(chosen ? M.whole : t.total) > num(P.p.budget) ? 'bad' : 'good'}" id="wbudget"><span>${gbp(num(P.p.budget))}</span>works budget${blHtml(budgetLines(t, chosen ? M : { ...M, contract: 0 }, num(P.p.budget), prefs.contingency).L)}</div>` : ''}
+    ${num(P.p.budget) || M.contract > 0 ? worksHead(t, M, num(P.p.budget), prefs.contingency) : ''}
     ${M.old ? `<div class="stat" id="oldstat"><span>${gbp(M.old)}</span>paid to another builder<br><small>in spent so far, not in the forecast</small></div>` : ''}
   </div>
   ${prevTxt(P, M, 1) ? `<p class="hint" id="oldpaid">${prevTxt(P, M, 1)}</p>` : ''}

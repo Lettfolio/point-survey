@@ -320,16 +320,35 @@ function mergeVal(bv, lv, rv, hasBase, localWins) {
   return localWins ? lv : rv; // both changed the same field: the later edit wins
 }
 
-// files of deleted photos and voice notes are removed from storage 30 days after the delete
-async function purgeFiles() {
+// files of deleted photos and voice notes are removed from storage 30 days after the delete.
+// v58 (H-A): the cloud is asked first, because another phone may have kept the house since. A file goes only when the cloud's own row for it still says
+// deleted, or there is no row any more. Live again: it comes off the list and nothing is deleted. No answer, or one that isn't clearly an answer to what
+// was asked: nothing is deleted, and the list waits for the next sync
+const PURGE_ASK = 100;
+async function purgeFiles(me) {
   const tr = (await db.get('settings', 'fileTrash'))?.items || [], cut = Date.now() - 30 * 864e5;
   const back = []; for (const x of tr) if (x.id && await db.get(x.store, x.id)) back.push(x); // restored since (Undo or backup): keep its files
   const due = tr.filter(x => Date.parse(x.at) < cut && !back.includes(x));
   // take out only the entries dealt with here, from the list as it is now (another delete may have been added meanwhile)
   const drop = L => trashEdit(cur => cur.filter(x => !L.some(y => y.store === x.store && y.id === x.id && y.at === x.at)));
-  if (!due.length) { if (back.length) await drop(back); return; }
-  const r = await api(`/storage/v1/object/${BUCKET}`, { method: 'DELETE', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ prefixes: due.flatMap(x => x.files) }) });
-  await drop(r.ok ? [...due, ...back] : back);
+  if (back.length) await drop(back);
+  for (const store of FILES) {
+    const all = due.filter(x => x.store === store && x.id && Array.isArray(x.files) && !/["\\]/.test(x.id));
+    for (let k = 0; k < all.length; k += PURGE_ASK) {
+      const L = all.slice(k, k + PURGE_ASK), says = await deletedInCloud(me, store, L.map(x => x.id));
+      const gone = L.filter(x => says.get(x.id) !== false), live = L.filter(x => says.get(x.id) === false);
+      if (gone.length) await api(`/storage/v1/object/${BUCKET}`, { method: 'DELETE', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ prefixes: gone.flatMap(x => x.files) }) });
+      await drop([...gone, ...live]);
+    }
+  }
+}
+// What the cloud says about these records: id to true (deleted) or false (live). One with no row is not in the map. Throws unless the answer is one to trust
+async function deletedInCloud(me, store, ids) {
+  const j = await (await api(`${ROWS}?owner=eq.${me}&store=eq.${store}&id=in.${encodeURIComponent(`(${ids.map(i => `"${i}"`).join(',')})`)}&select=store,id,deleted`)).json(), want = new Set(ids);
+  if (!Array.isArray(j) || j.some(r => r?.store !== store || !want.has(r.id) || typeof r.deleted !== 'boolean')) throw new Error('The cloud gave an unclear answer about deleted photos');
+  // "no rows" is also what an account that may not read them is told: it counts as gone only if the cloud does show this account a row
+  if (!j.length) { const any = await (await api(`${ROWS}?owner=eq.${me}&select=store,id&limit=1`)).json(); if (!Array.isArray(any) || !any[0]?.id) throw new Error('The cloud showed no records at all'); }
+  return new Map(j.map(r => [r.id, r.deleted]));
 }
 // ---------- pull ----------
 // c is one sync's notes: me (user id), back (properties that outlived a delete), files (downloads still to do), changed
@@ -463,7 +482,10 @@ async function revive(c) {
       for (const row of rows) {
         const key = row.store + ':' + row.id; let pend = await db.pending(key);
         if (pend?.deleted && pend.with === pid) { await db.unqueue(key, pend.at); pend = null; }
+        const had = FILES.includes(row.store) && !row.deleted && !pend?.deleted && (await db.get(row.store, row.id))?.blob instanceof Blob; // on this phone already
         await tryRow(c, async () => { if (!row.deleted) await applyRow(row, c); else if (!pend && row.data?.deletedWith === pid) await bringBack(row, c); });
+        // v58: a photo or voice note this phone kept goes up again with its house, in case another phone cleared its files out of the cloud meanwhile
+        if (had && await db.get(row.store, row.id)) { await db.patch(row.store, row.id, { uploaded: false }, { guard: true }); if (!await db.pending(key)) await db.queue(row.store, row.id); }
       }
       if (rows.length < 200) break;
     }
@@ -542,7 +564,7 @@ export async function syncNow(all) { // all = the user asked: try every missing 
     if (await part(() => revive(c))) again = true;
     await keepList(c);
     if (err ||= c.err) throw err;
-    await purgeFiles().catch(() => {});
+    await purgeFiles(c.me).catch(() => {});
     state.lastSync = new Date().toISOString();
     await db.put('settings', { id: 'lastSync', at: state.lastSync });
   } catch (e) { const m = e.message || String(e); state.error = /^Sync stopped/.test(m) ? null : isFull(e) ? 'This phone is out of storage, so some of what other devices sent could not be saved. Free some space, then tap Sync now.' : /^(401|403)|row-level security|42501/.test(m) ? 'This account is not approved for sync, or the sign-in expired. Sign out and in again.' : m; }

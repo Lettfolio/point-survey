@@ -29,7 +29,7 @@ class Cloud {
     if (p.startsWith('/auth/')) return send(200, {});
     if (p === '/rest/v1/ps_records') {
       if (m === 'GET') {
-        const pick = [...this.rows.values()].filter(r => r.owner === me && (!eq('id') || r.id === eq('id')) && (!u.searchParams.get('property_id') || r.property_id === eq('property_id'))
+        const pick = [...this.rows.values()].filter(r => r.owner === me && (!eq('id') || (/^in\./.test(eq('id')) ? eq('id').slice(4, -1).split(',').map(x => x.replace(/^"|"$/g, '')).includes(r.id) : r.id === eq('id'))) && (!u.searchParams.get('property_id') || r.property_id === eq('property_id'))
           && (!/^eq\./.test(u.searchParams.get('store') || '') || r.store === eq('store')) && (!/^neq\./.test(u.searchParams.get('store') || '') || r.store !== u.searchParams.get('store').slice(4))
           && (!/^gt\./.test(u.searchParams.get('updated_at') || '') || stamp(r.updated_at) > stamp(u.searchParams.get('updated_at').slice(3))));
         const by = r => /^updated_at/.test(u.searchParams.get('order') || '') ? stamp(r.updated_at) : r.store + '|' + r.id, from = +(u.searchParams.get('offset') || 0);
