@@ -832,19 +832,24 @@ class RoomScanViewController: UIViewController, RoomCaptureViewDelegate, RoomCap
 
     @objc private func cancelTapped() {
         // rooms already scanned are never thrown away without asking; the scan carries on behind the question
-        if kept.isEmpty { leave(.failure(RoomScanError.cancelled)); return }
+        if kept.isEmpty && !processing { leave(.failure(RoomScanError.cancelled)); return }
         let what = kept.count == 1 ? "room" : "rooms"
-        let ask = UIAlertController(title: "Keep the \(kept.count) \(what) already scanned?", message: processing ? "The room being tidied up is kept too, if it can be." : nil, preferredStyle: .alert)
+        let ask = UIAlertController(title: kept.isEmpty ? "Keep the room being tidied up?" : "Keep the \(kept.count) \(what) already scanned?", message: kept.isEmpty ? nil : processing ? "The room being tidied up is kept too, if it can be." : nil, preferredStyle: .alert)
         ask.addAction(UIAlertAction(title: "Keep", style: .default) { [weak self] _ in self?.keepRooms() })
         ask.addAction(UIAlertAction(title: "Throw away", style: .destructive) { [weak self] _ in self?.leave(.failure(RoomScanError.cancelled)) })
-        ask.addAction(UIAlertAction(title: "Carry on scanning", style: .cancel))
+        // after Keep, this takes it back: the scanner no longer closes by itself when the last room arrives
+        ask.addAction(UIAlertAction(title: "Carry on scanning", style: .cancel) { [weak self] _ in
+            guard let self = self, self.keepAsked else { return }
+            self.keepAsked = false
+            if self.processing { self.hint.text = "Tidying up the scan…" }
+        })
         present(ask, animated: true)
     }
 
     /// The rooms are counted now, not when the question was asked: one may have arrived since. One still being tidied is waited for;
     /// tapping Cancel and Keep again goes without it
     private func keepRooms() {
-        if processing, !keepAsked { keepAsked = true; hint.text = "Tidying up the last room, then saving…"; return }
+        if processing, !keepAsked || kept.isEmpty { keepAsked = true; hint.text = "Tidying up the last room, then saving…"; return }
         leave(.success(kept))
     }
 
@@ -929,7 +934,9 @@ class RoomScanViewController: UIViewController, RoomCaptureViewDelegate, RoomCap
     private func finish(_ result: Result<[CapturedRoom], Error>) {
         guard !finished else { return }
         finished = true
-        dismiss(animated: true) { self.onFinish?(result) }
+        // Asked of the screen that opened the scanner, so a question still open on top ("Keep the rooms already scanned?") goes with it. Asked of the scanner itself,
+        // UIKit closes only that question, and the scanner, with nothing left running behind it, stays up for good
+        (presentingViewController ?? self).dismiss(animated: true) { self.onFinish?(result) }
     }
 }
 
