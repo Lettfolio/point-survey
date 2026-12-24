@@ -262,6 +262,8 @@ final class ShotCameraViewController: UIViewController, AVCapturePhotoCaptureDel
     private let flash = UIView()
     private let tap = UIImpactFeedbackGenerator(style: .light)
     private var busy = false, ended = false
+    private var shotAt = 0 // the prompt the shot being processed belongs to (v58)
+    private var bgAsked = false, bgTask: UIBackgroundTaskIdentifier = .invalid // sent to the background mid-shot: finish writing it first (v58)
 
     override var prefersStatusBarHidden: Bool { true }
     override var supportedInterfaceOrientations: UIInterfaceOrientationMask { .portrait }
@@ -283,9 +285,15 @@ final class ShotCameraViewController: UIViewController, AVCapturePhotoCaptureDel
             let o = UIDevice.current.orientation
             if o.isPortrait || o.isLandscape { self?.lastOrientation = o } // pointing at a floor or ceiling keeps the way the phone was held
         })
-        // sent to the background: viewDidDisappear doesn't run then, so end here and answer with the shots taken (PR 55 review)
+        // sent to the background: viewDidDisappear doesn't run then, so end here and answer with the shots taken (PR 55 review).
+        // v58 (engineering 5): a shot still being processed was dropped there. Now iOS is asked for a little time, the shot is written and
+        // answered with the others, then the camera closes; if it doesn't arrive within 5 s (or iOS's time runs out) it closes without it
         observers.append(centre.addObserver(forName: UIApplication.didEnterBackgroundNotification, object: nil, queue: .main) { [weak self] _ in
-            self?.close(true)
+            guard let self = self else { return }
+            guard self.busy, !self.ended else { self.close(true); return }
+            self.bgAsked = true
+            self.bgTask = UIApplication.shared.beginBackgroundTask(withName: "PSCamera shot") { [weak self] in self?.close(true); self?.endBg() }
+            DispatchQueue.main.asyncAfter(deadline: .now() + 5) { [weak self] in self?.close(true); self?.endBg() }
         })
         try? FileManager.default.createDirectory(at: CameraPlugin.camDir, withIntermediateDirectories: true)
 
@@ -371,7 +379,7 @@ final class ShotCameraViewController: UIViewController, AVCapturePhotoCaptureDel
 
     @objc private func shoot() {
         guard !busy, !ended, session.isRunning else { return }
-        busy = true; shutter.isEnabled = false
+        busy = true; shutter.isEnabled = false; shotAt = at
         if let c = output.connection(with: .video), c.isVideoOrientationSupported {
             switch lastOrientation { // the picture turns with the phone, the screen doesn't
             case .landscapeLeft: c.videoOrientation = .landscapeRight
@@ -392,15 +400,19 @@ final class ShotCameraViewController: UIViewController, AVCapturePhotoCaptureDel
         let jpeg = error == nil ? photo.fileDataRepresentation().flatMap { Self.shrink($0, self.maxSize, self.quality) } : nil
         DispatchQueue.main.async {
             self.busy = false; self.shutter.isEnabled = true
-            guard !self.ended else { return }
-            let url = CameraPlugin.camDir.appendingPathComponent("\(self.run)-\(self.at).jpg")
-            guard let jpeg = jpeg, (try? jpeg.write(to: url, options: .completeFileProtectionUnlessOpen)) != nil else {
+            // v58 (engineering 5): written first, even when the camera has already closed, so a shot that finishes after that is still a file
+            // in tmp/cam: leftover() hands it to the web app (camRecover) the next time, instead of it being lost
+            let url = CameraPlugin.camDir.appendingPathComponent("\(self.run)-\(self.shotAt).jpg")
+            let saved = jpeg.map { (try? $0.write(to: url, options: .completeFileProtectionUnlessOpen)) != nil } ?? false
+            guard !self.ended else { self.endBg(); return }
+            guard saved else {
                 self.statusL.text = "That photo didn't save. Try again."; self.statusL.isHidden = false
-                if self.doneAsked { self.close(true) }
+                if self.doneAsked || self.bgAsked { self.close(true); self.endBg() }
                 return
             }
-            self.shots[self.at] = url.path
-            if self.doneAsked { // Done was tapped while this shot was processing: keep it, then close on the next prompt
+            self.shots[self.shotAt] = url.path
+            if self.doneAsked || self.bgAsked { // Done was tapped, or the app went to the background, while this shot was processing: keep it, then close on the next prompt
+                defer { self.endBg() }
                 if self.at < self.prompts.count - 1 { self.at += 1; self.close(true) } else { self.close(false) }
                 return
             }
@@ -416,6 +428,8 @@ final class ShotCameraViewController: UIViewController, AVCapturePhotoCaptureDel
         let f = UIGraphicsImageRendererFormat(); f.scale = 1; f.opaque = true
         return UIGraphicsImageRenderer(size: size, format: f).jpegData(withCompressionQuality: quality) { _ in img.draw(in: CGRect(origin: .zero, size: size)) }
     }
+
+    private func endBg() { if bgTask != .invalid { UIApplication.shared.endBackgroundTask(bgTask); bgTask = .invalid } }
 
     @objc private func back() { guard !busy else { return }; move(-1) }
     @objc private func skip() { guard !busy else { return }; move(1) }

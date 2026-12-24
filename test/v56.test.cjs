@@ -13,7 +13,9 @@ async function app(name = 'A', cloud = new Cloud(), init) {
   const A = await phone(cloud, name); const pg = A.pg; pg.setDefaultTimeout(15000);
   A.native = []; pg.on('dialog', d => A.native.push(d.message())); // the browser's own pop-ups: none of the v56 flows should raise one
   if (init) { await A.ctx.addInitScript(init); await pg.reload(); await nap(300); }
-  A.open = async (h, sel) => { await pg.goto(U0 + '#/' + h); await pg.reload(); await pg.waitForSelector(sel || (/^p\/\w+\/print/.test(h) ? 'article.print' : /^p\//.test(h) ? '#tab > :not([hidden])' : 'main')); };
+  // v58: CI also runs this suite with the rows shut (PS_FOLDS=shut). What a check waits for is then opened the way a person would: the rows around it
+  A.open = async (h, sel) => { await pg.goto(U0 + '#/' + h); await pg.reload(); const s = sel || (/^p\/\w+\/print/.test(h) ? 'article.print' : /^p\//.test(h) ? '#tab > :not([hidden])' : 'main');
+    await pg.waitForSelector(s, { state: 'attached' }); await pg.evaluate(s => { for (let d = document.querySelector(s)?.closest('details'); d; d = d.parentElement?.closest('details')) d.open = true; }, s); await pg.waitForSelector(s); };
   A.text = async s => (await pg.locator(s).first().innerText()).replace(/\s+/g, ' ');
   A.prop = (id = 'p1') => A.get('properties', id);
   A.until = async (f, ms = 6000) => { const t = Date.now(); let v; do { v = await f(); if (v) return v; await nap(60); } while (Date.now() - t < ms); return v; };
@@ -433,7 +435,8 @@ const HOUSE = o => prop({ status: 'viewing', price: 95000, ...o, deal: { gdv: 15
     const s2 = await allHi(2); ok('12 hiRes after one print with nothing to upgrade, a later report still gets its new photo at 1000 px, not the 360 px thumbnail', !!s2, await sizes());
     // F9: leaving the reports lets the 1000 px copies go
     await pg.evaluate(() => { window.__rev = 0; const r = URL.revokeObjectURL; URL.revokeObjectURL = u => { window.__rev++; return r.call(URL, u); }; });
-    await go('#/p/p1/overview'); const rev = await pg.evaluate(() => window.__rev);
+    // v58: they are let go once the next screen is drawn and nothing can still load them (WebKit refuses a withdrawn address), so this waits for that
+    await go('#/p/p1/overview'); const rev = await A.until(async () => { const n = await pg.evaluate(() => window.__rev); return n >= 2 && n; }, 6000) || await pg.evaluate(() => window.__rev);
     ok('12 F9 leaving the reports releases the 1000 px copies', rev >= 2, rev);
     await go('#/p/p1/print/after'); ok('12 F9 and opening a report again makes them again', !!await allHi(2), await sizes());
     ok('12 F9 no page errors', !A.errs.length, A.errs); await A.ctx.close();

@@ -1,5 +1,5 @@
 # Runs the test suites (test/run-all.sh) on each pull request and each push to main, on an emulated iPhone 14.
-#   chromium (two jobs): every suite, split in half by SHARD so the wall time stays short
+#   chromium (two jobs): every suite, split in half by SHARD so the wall time stays short; the first job also runs v56 with the rows shut (v58)
 #   webkit: the core suites in WebKit, the engine iPhones use (v57). Each browser context is a persistent one with a temporary profile
 #           (test/browser.cjs, v57.1): WebKit's throwaway contexts refuse photos (Blobs) in IndexedDB. BROWSER=webkit switches the suites' browser; checks that need
 #           Chromium-only tools (CPU throttling, heap figures through the DevTools protocol) say so and are skipped there. Failures that
@@ -56,6 +56,16 @@ jobs:
           SHARD: ${{ matrix.shard }}
           LOGS: ${{ runner.temp }}/test-logs
         run: bash test/run-all.sh
+
+      # v58 (engineering 7): one core suite again with the folded rows as the app draws them (shut). The other suites open every row first,
+      # so a fault that only shows with the rows shut would pass them; v57 checks the rows themselves shut, and this runs v56 that way too
+      - name: Run a core suite with the rows shut
+        if: always() && matrix.shard == '1/2'
+        env:
+          PORT: 8123
+          PS_FOLDS: shut
+          LOGS: ${{ runner.temp }}/test-logs/rows-shut
+        run: bash test/run-all.sh v56
 
       - name: Keep the logs of a failed run
         if: failure()

@@ -131,6 +131,7 @@ const part = async (n, f) => { try { await f(); } catch (e) { ok(`${n}: ran to t
     const A = await app(), pg = A.pg; await A.setup({ inv: { date: day(0), rooms: { r1: items() }, out: { items: {} } } });
     await A.open('p/p1/print/inventory'); let row = async s => (await pg.locator('article.print tr', { hasText: s }).allInnerTexts()).map(x => x.trim().replace(/\s+/g, ' ')).join('|');
     ok('3 nothing ticked: nothing claimed', !/Yes/.test(await A.text('article.print')));
+    A.chooseAnswer = 'start'; // v58: a tick after the tenancy started asks which day; these take the start date
     await A.open('p/p1/let', '[data-doc=keys]'); for (const k of ['keys', 'alarms', 'epc', 'pi']) { await pg.locator(`[data-doc=${k}]`).check(); await A.until(async () => (await A.prop()).tenancy.docs[k]); await nap(150); }
     await A.open('p/p1/print/inventory'); ok('3 keys, alarms and documents print from what is ticked', /Yes/.test(await row('Keys handed over')) && /Yes/.test(await row('CO alarms tested')) && /Yes/.test(await row('Energy performance')) && /Yes/.test(await row('prescribed information')) && !/Yes/.test(await row('Gas safety certificate')), await A.text('article.print'));
     const jpg = await A.jpg(), f = (name, buffer) => ({ name, mimeType: 'image/jpeg', buffer });

@@ -436,16 +436,27 @@ function photoUrl(p, full) {
 // The copies are kept while reports are open (going from one to another, or printing twice) and let go on leaving them (CTO v55 check F9)
 const hiBlobs = new Map(), hiUrls = new Map(), HI_PX = 1000;
 const hi = p => { if (p?.blob instanceof Blob) hiBlobs.set(p.id, p.blob); return `src="${hiUrls.get(p?.id) || photoUrl(p)}" data-hi="${esc(p?.id || '')}"`; };
-let hiRun = null, hiAgain = false, hiGen = 0;
+let hiRun = null, hiAgain = false, hiGen = 0, hiList = [];
 // v58: the copies are let go only once nothing can still be loading them. hiFree runs as the reports are left, before the next screen is drawn,
 // while the report's images are still on the page (and a copy may still be loading). WebKit, the iPhone's engine, refuses a withdrawn blob address
 // ("Cannot load image blob:… due to access control checks") where Chromium is forgiving. So the addresses are withdrawn after the upgrade in progress
 // has stopped and the next screen is up, and never while an image on the page still shows one (that one waits for the next pass)
 function hiFree() {
   if (!hiUrls.size && !hiBlobs.size) return;
-  hiGen++; const urls = [...hiUrls.values()]; hiUrls.clear(); hiBlobs.clear();
+  hiGen++; const urls = [...hiUrls.values()]; hiUrls.clear(); hiBlobs.clear(); hiList = []; // the left report's images aren't held on to
   if (urls.length) hiLater(urls, hiRun);
 }
+// v58: the page is going (a reload, or iOS ending the app). WebKit withdraws every blob address the page made at that moment and logs "Cannot load image
+// blob:… due to access control checks" for each image still drawing from one, including the screen being animated out (CI: dozens, from a report left
+// by a reload). So the animation is skipped, the report upgrade stops, and images let go of their blob addresses first. A page kept for Back (bfcache)
+// is drawn again when it comes back
+addEventListener('pagehide', () => {
+  try { curVT?.skipTransition(); } catch {}
+  hiGen++; hiBlobs.clear();
+  for (const i of [...document.querySelectorAll('img[src^="blob:"]'), ...hiList]) if (/^blob:/.test(i.getAttribute('src') || '')) i.removeAttribute('src');
+  hiList = [];
+});
+addEventListener('pageshow', e => { if (e.persisted) render(); });
 function hiLater(urls, run) {
   Promise.resolve(run).catch(() => {}).then(() => setTimeout(() => {
     const shown = new Set([...document.images].flatMap(i => [i.getAttribute('src'), i.currentSrc]));
@@ -464,7 +475,8 @@ function hiRes() {
   const run = (async () => { await null; try {
     do {
       hiAgain = false; const gen = hiGen;
-      for (const img of document.querySelectorAll('img[data-hi]')) {
+      hiList = [...document.querySelectorAll('img[data-hi]')]; // kept, so a report already left (its images off the page) can still let go of them on pagehide
+      for (const img of hiList) {
         const id = img.dataset.hi; let url = hiUrls.get(id);
         if (!url) {
           const b = hiBlobs.get(id); if (!(b instanceof Blob)) continue;
@@ -679,13 +691,14 @@ const lineCost = (w, room) => Math.round(workQty(w, room) * num(w.rate));
 const contOf = (sub, prefs) => Math.round(sub * num(prefs.contingency) / 100), withCont = (sub, prefs) => sub + contOf(sub, prefs);
 function worksTotals(P, prefs) {
   const roomById = Object.fromEntries(P.rooms.map(r => [r.id, r]));
-  let sub = 0, done = 0;
+  let sub = 0, done = 0, client = 0;
   for (const w of P.works) {
     const t = lineCost(w, roomById[w.roomId]);
-    sub += t; if (w.status === 'done') done += t;
+    sub += t; if (w.status === 'done') done += t; if (isClientItem(w)) client += t;
   }
-  const cont = contOf(sub, prefs), vat = Math.round((sub + cont) * num(prefs.vat) / 100);
-  return { sub, cont, vat, total: sub + cont + vat, done };
+  // v58 (surveyor N6): what the client arranges (a fixed-fee survey) is not in the contingency base: it doesn't overrun like building work
+  const cont = contOf(sub - client, prefs), vat = Math.round((sub + cont) * num(prefs.vat) / 100);
+  return { sub, cont, vat, total: sub + cont + vat, done, client };
 }
 // The photo stage that fits where the property is: viewing before purchase, Before once bought, During in works, After once let.
 // The room screen, walkthrough and overview all use it, so their progress counts agree.
@@ -903,6 +916,7 @@ function render() {
   })();
   return rendering;
 }
+let curVT = null; // the screen change being animated, if any (v58: skipped when the page goes)
 async function viewTransition(draw, prev) {
   const named = [];
   const name = (el, n) => { if (el) { el.style.viewTransitionName = n; named.push(el); } };
@@ -922,6 +936,7 @@ async function viewTransition(draw, prev) {
         if (card) name(card, 'ps-expand');
       }
     });
+    curVT = t; t.finished.finally(() => { if (curVT === t) curVT = null; }).catch(() => {});
     t.ready.catch(() => {}); // a second tap skips the first animation: that is not an error
     await t.updateCallbackDone;
     t.finished.finally(() => { named.forEach(el => { el.style.viewTransitionName = ''; }); document.documentElement.classList.remove('vt-expand'); });
@@ -1525,7 +1540,7 @@ async function tabOverview(P, el) {
     walk: ['walk', 'Walkthrough', 'Photos and sizes, room by room', 'footprints', 'teal'],
     deal: ['deal', 'Deal', 'Go or no-go', 'pound-sterling', 'emerald'],
     buy: ['buy', 'Purchase', (() => { const nx = nextMilestone(P.p); return nx ? 'Next: ' + nx[1].split(',')[0] : boughtDone(P.p) ? `Bought${P.p.completion ? ', completed ' + dmy(P.p.completion) : ''}` : 'All steps done'; })(), 'handshake', 'emerald'],
-    works: ['works', 'Works', gbp(t.total), 'hammer', 'amber'],
+    works: ['works', 'Works', gbp(worksBig(t, BM, prefs.contingency)), 'hammer', 'amber'], // v58 (design 1): the same figure as the Works headline beside it
     builders: ['builders', 'Builders', 'Quotes and payments', 'hard-hat', 'gold'],
     report: ['report', 'Reports', 'PDFs to share', 'file-text', 'brand'],
     let: ['let', 'Tenancy', 'Tenant, deposit, documents', 'door-open', 'teal'],
@@ -2075,7 +2090,7 @@ async function tabWorks(P, el) {
   el.innerHTML = `
   <div class="stats">
     ${worksHead(t, M, budget, prefs.contingency)}
-    <div class="stat"><span>${gbp(t.sub)}</span>${P.works.length} item${P.works.length === 1 ? '' : 's'}<br><small>+ ${gbp(t.cont)} contingency (${prefs.contingency}%)</small>${gl('contingency')}</div>
+    <div class="stat"><span>${gbp(t.sub)}</span>${M.contract > 0 ? 'our estimate, by item: ' : ''}${P.works.length} item${P.works.length === 1 ? '' : 's'}<br><small>+ ${gbp(t.cont)} contingency (${prefs.contingency}%)</small>${gl('contingency')}</div>
     <div class="stat"><span>${gbp(t.done)}</span>marked done<br><small>${t.sub ? Math.round(t.done / t.sub * 100) : 0}% of the work</small></div>
     <div class="stat"><span>${P.works.filter(w => w.status === 'quoted').length}</span>items quoted</div>
   </div>
@@ -3676,7 +3691,9 @@ async function renderInventory(P, prefs) {
   const recSince = k => C.filter(x => x.f === 'rec' && x.k === k).map(x => `<br><small>Changed ${dmy(x.at)}: ${esc(recVal(P, k, x.to) || 'blank')}</small>`).join('');
   const WW = walesWords(P.p), tcBy = r => corrOf(inv).filter(x => x.f === 'tc' && x.roomId === r.id).map(x => x.at).sort().pop(); // v57: Wales words; a room's tenant comments
   const alGap = alarmGaps(L?.alarms || (L ? [] : alarmList(P)), T.start || invDate || today()).short; // v57: never "Yes" above an expired alarm without saying so
-  const given = (k, l, date = '') => { const at = R['d.' + k] ? docAt(T.docsAt ? T : tn, k) : null; return `<tr data-given="${k}"><td>${l}</td><td>${at?.date ? `${dmy(at.date)}${date ? `<br><small>certificate ${date}</small>` : ''}` : date}</td><td class="${R['d.' + k] || recSince('d.' + k) ? '' : 'blank'}">${R['d.' + k] ? `Yes${at?.how && DOC_PAPER.has(k) ? `, by ${esc(at.how)}` : ''}${k === 'alarms' && alGap ? `, but ${alGap}: see below` : ''}` : ''}${recSince('d.' + k)}</td></tr>`; }; // what isn't ticked stays blank, to fill in by hand
+  const given = (k, l, date = '') => { const at = R['d.' + k] ? docAt(T.docsAt ? T : tn, k) : null;
+    if (k === 'alarms' && at?.date && T.start && at.date > T.start) l = `Smoke and CO alarms tested after the tenancy started (${dmy(T.start)}), not on day one`; // v58 (letting 5)
+    return `<tr data-given="${k}"><td>${l}</td><td>${at?.date ? `${dmy(at.date)}${date ? `<br><small>certificate ${date}</small>` : ''}` : date}</td><td class="${R['d.' + k] || recSince('d.' + k) ? '' : 'blank'}">${R['d.' + k] ? `Yes${at?.how && DOC_PAPER.has(k) ? `, by ${esc(at.how)}` : ''}${k === 'alarms' && alGap ? `, but ${alGap}: see below` : ''}` : ''}${recSince('d.' + k)}</td></tr>`; }; // what isn't ticked stays blank, to fill in by hand
   // a locked entry prints as it was locked, with what it was corrected to under it
   const cell = (it, f) => `<td>${esc(it[f] || '')}${C.filter(x => x.itemId === it.id && x.f === f).map(x => `<br><small>Corrected ${dmy(x.at)}: ${esc(x.to || 'blank')}</small>`).join('')}</td>`;
   const since = (...ks) => C.filter(x => x.f === 'ten' && ks.includes(x.k)).map(x => `<br><small>Changed ${dmy(x.at)}: ${ks.length > 1 ? `${TEN_LOCK[x.k].toLowerCase()} ` : ''}${esc(tenVal(x.k, x.to) || 'blank')}</small>`).join('');
@@ -3808,6 +3825,10 @@ async function renderCheckout(P, prefs) {
 }
 
 // ---------- settings ----------
+// v58 (design 5): Settings folds its longer sections into one-line rows, as Deal and Checks do: a summary of what's set, shut unless opened this session
+// or something in it needs doing (the mortgage rate not checked in 90 days). Cloud sync and Backup stay open: they are what Settings is opened for
+const SETP = { p: { id: 'settings' } };
+const sFold = (k, head, say, inner, open = false) => `<details class="card fold dsec" data-fold="settings-${k}" ${foldOpen(SETP, 'settings-' + k, open) ? 'open' : ''}><summary>${head}<small class="muted">${esc(say)}</small></summary><div class="foldin">${inner}</div></details>`;
 const lastBackupTxt = at => at ? `Last backed up <b>${esc(new Date(at).toLocaleString('en-GB', { dateStyle: 'medium', timeStyle: 'short' }))}</b>` : 'Last backed up: <b>never</b>';
 async function renderSettings() {
   const rates = await getRates(), prefs = await getPrefs(), bk = await backupDue();
@@ -3827,31 +3848,26 @@ async function renderSettings() {
   ${bprops.length > 1 ? `<label>What to back up<select id="expwhat"><option value="">Everything (${bprops.length} properties)</option>${bprops.map(p => `<option value="${p.id}">${esc(p.address || 'Property')} only</option>`).join('')}</select></label><p class="hint">One property makes a smaller file: easier to keep, send or restore. Restore adds it back alongside the others. A file for every property counts as a backup of the whole phone.</p>` : ''}
   ${nScans ? `<label class="tick"><input type="checkbox" id="expscans" checked> With 3D scans (${nScans}, about ${Math.max(1, Math.round(scanMB))} MB)</label>` : ''}
   <div class="btnrow grow"><button class="btn primary" id="exp">Back up now</button><button class="btn" id="imp">Restore</button></div></div>
-  <h2 class="h3">${ic('download', 's')} Spreadsheet</h2>
-  <div class="formcard"><p class="hint">One row for each property: price, works, value, loan, rent, profit, dates and certificates. No tenant names or contact details. Opens in Excel, Numbers or Google Sheets.</p><button class="btn block" id="pfcsv">Export to a spreadsheet</button></div>
-  <h2 class="h3" id="tshead">${ic('type', 's')} Text size</h2>
-  <div class="formcard"><div class="seg" id="tsize" role="group" aria-labelledby="tshead">${textSizes().map(([k, l]) => `<button type="button" data-ts="${k}" class="${textSize() === k ? 'on' : ''}" aria-pressed="${textSize() === k}">${l}</button>`).join('')}</div>
-  <p class="hint">${PSDevice() ? 'Follow the phone uses the Larger Text setting in the iPhone\'s Settings, Accessibility, Display and Text Size.' : 'Larger text for every screen. The PDFs keep their own size.'}</p></div>
+  ${sFold('csv', `<h2 class="h3 foldh">${ic('download', 's')} Spreadsheet</h2>`, 'One row a property, for Excel or Numbers', `<div class="formcard"><p class="hint">One row for each property: price, works, value, loan, rent, profit, dates and certificates. No tenant names or contact details. Opens in Excel, Numbers or Google Sheets.</p><button class="btn block" id="pfcsv">Export to a spreadsheet</button></div>`)}
+  ${sFold('text', `<h2 class="h3 foldh" id="tshead">${ic('type', 's')} Text size</h2>`, (textSizes().find(([k]) => k === textSize()) || [, 'Standard'])[1], `<div class="formcard"><div class="seg" id="tsize" role="group" aria-labelledby="tshead">${textSizes().map(([k, l]) => `<button type="button" data-ts="${k}" class="${textSize() === k ? 'on' : ''}" aria-pressed="${textSize() === k}">${l}</button>`).join('')}</div>
+  <p class="hint">${PSDevice() ? 'Follow the phone uses the Larger Text setting in the iPhone\'s Settings, Accessibility, Display and Text Size.' : 'Larger text for every screen. The PDFs keep their own size.'}</p></div>`)}
   <form id="sf" class="form">
-    <h2 class="h3">${ic('file-text', 's')} Report branding</h2>
-    <div class="formcard">
+    ${sFold('brand', `<h2 class="h3 foldh">${ic('file-text', 's')} Report branding</h2>`, [prefs.company || 'No company name yet', prefs.logo ? 'logo added' : 'no logo'].join(' · '), `<div class="formcard">
     <label>Company name<input name="company" value="${esc(prefs.company)}" placeholder="Printed at the top of every PDF"></label>
     <div class="row2"><label>Prepared by<input name="preparer" value="${esc(prefs.preparer)}"></label>
     <label>Contact<input name="contact" value="${esc(prefs.contact)}" placeholder="Phone or email"></label></div>
     <div class="logorow" id="logorow"><span class="logoprev">${prefs.logo ? `<img src="${prefs.logo}" alt="Your logo">` : '<small class="muted">No logo yet</small>'}</span><button type="button" class="btn small" id="logoadd">${prefs.logo ? 'Change logo' : 'Add a logo'}</button>${prefs.logo ? '<button type="button" class="btn small" id="logodel">Remove</button>' : ''}</div>
-    <p class="hint">The logo goes at the top of every PDF, on a white tile, and is kept in the backup.</p></div>
-    <h2 class="h3">${ic('hammer', 's')} Estimating</h2>
-    <div class="formcard">
+    <p class="hint">The logo goes at the top of every PDF, on a white tile, and is kept in the backup.</p></div>`)}
+    ${sFold('est', `<h2 class="h3 foldh">${ic('hammer', 's')} Estimating</h2>`, `Contingency ${num(prefs.contingency)}% · ${gbp(num(prefs.dayRate))} a trade-day`, `<div class="formcard">
     <div class="row2">${glWrap(`<label>Contingency %<input name="contingency" inputmode="decimal" value="${esc(prefs.contingency)}"></label>`, 'contingency')}
     <label>Labour £ per trade-day<input name="dayRate" inputmode="decimal" value="${esc(prefs.dayRate)}"></label></div>
-    <p class="hint">The day rate sets how long the programme takes.</p></div>
-    <h2 class="h3">${ic('pound-sterling', 's')} Lending and targets</h2>
-    <div class="formcard">${glWrap(`<label>New properties are paid for with<select name="d_fund">${FUNDS.map(([k, l]) => `<option value="${k}" ${(prefs.deal.fund || 'bridge') === k ? 'selected' : ''}>${l}</option>`).join('')}</select></label>`, 'fund')}<p class="hint">Properties you already have keep their own choice: change it at the top of their Deal tab.</p>
+    <p class="hint">The day rate sets how long the programme takes.</p></div>`)}
+    ${sFold('lend', `<h2 class="h3 foldh">${ic('pound-sterling', 's')} Lending and targets</h2>`, `${FUNDS.find(([k]) => k === (prefs.deal.fund || 'bridge'))[1]} · ${rateStale(prefs) ? 'mortgage rate not checked in 90 days' : `rate ${num({ ...DEAL_DEFAULTS, ...prefs.deal }.refiRate)}%`}`, `<div class="formcard">${glWrap(`<label>New properties are paid for with<select name="d_fund">${FUNDS.map(([k, l]) => `<option value="${k}" ${(prefs.deal.fund || 'bridge') === k ? 'selected' : ''}>${l}</option>`).join('')}</select></label>`, 'fund')}<p class="hint">Properties you already have keep their own choice: change it at the top of their Deal tab.</p>
     <p class="hint">The figures below are used by every property's Deal tab unless you change them there.</p>
     ${(() => { const dv = { ...DEAL_DEFAULTS, ...prefs.deal }; const f = ([k, l, g]) => glWrap(`<label>${l}<input name="d_${k}" inputmode="decimal" value="${esc(dv[k])}"></label>`, g); const rows = []; for (let i = 0; i < DEAL_SETTINGS.length; i += 2) rows.push(`<div class="row2">${DEAL_SETTINGS.slice(i, i + 2).map(f).join('')}</div>`); return rows.join(''); })()}
     ${DEAL_FLAGS.map(([k, l, g]) => glWrap(`<label class="tick"><input type="checkbox" name="d_${k}" ${prefs.deal[k] ?? DEAL_DEFAULTS[k] ? 'checked' : ''}> ${l}</label>`, g)).join('')}
     <label>Mortgage rate last checked<input type="date" name="rateChecked" value="${esc(prefs.rateChecked)}"></label>
-    <p class="hint ${rateStale(prefs) ? 'warn' : ''}" id="ratechk">${rateStale(prefs) ? `${prefs.rateChecked ? `Last checked ${dmy(prefs.rateChecked)}, over 90 days ago` : 'Not checked yet'}: compare the mortgage rate above with lenders' current buy-to-let rates and update it, then set today's date here.` : `Checked ${dmy(prefs.rateChecked)}. You'll be reminded after 90 days.`}</p></div>
+    <p class="hint ${rateStale(prefs) ? 'warn' : ''}" id="ratechk">${rateStale(prefs) ? `${prefs.rateChecked ? `Last checked ${dmy(prefs.rateChecked)}, over 90 days ago` : 'Not checked yet'}: compare the mortgage rate above with lenders' current buy-to-let rates and update it, then set today's date here.` : `Checked ${dmy(prefs.rateChecked)}. You'll be reminded after 90 days.`}</p></div>`, rateStale(prefs))}
     <details class="card"><summary><b>Default rates</b> <span class="muted">${WORK_ITEMS.length - 1} items, £ · <span id="ratesat">Rates as at ${monYr(await ratesAt())}</span></span></summary>
     ${WORK_ITEMS.filter(w => w.key !== 'custom').map(w => `<label class="rate"><span>${esc(w.desc)} <small>/${w.unit}</small></span><input name="r_${w.key}" inputmode="decimal" value="${esc(rates[w.key])}"></label>`).join('')}
     <p class="hint">New rates apply to items you add from now on. Existing items keep their own rate.</p>
@@ -3862,6 +3878,7 @@ async function renderSettings() {
     ${errsOf().length ? `<pre id="errlist">${esc(errText())}</pre>` : ''}<div class="btnrow"><button type="button" class="btn" id="errcopy2" ${errsOf().length ? '' : 'disabled'}>Copy details</button>${errsOf().length ? '<button type="button" class="btn" id="errclear">Clear</button>' : ''}</div></details>
   <div class="about"><span class="logo">${ic('house')}</span>Point Survey <span class="appver">${APP_VERSION}</span><br>Viewings, refurbs and reports. Works offline once opened.</div>
   </main>`;
+  bindFolds(SETP, $app);
   // v57 (CTO v56 item 24): warn when the phone's storage for the app is nearly full, before a photo or a backup fails
   navigator.storage?.estimate?.().then(e => { const w = document.getElementById('storewarn'); if (!w || !(e?.quota > 0) || e.usage / e.quota < .95) return;
     w.innerHTML = `<b>Storage nearly full.</b> Point Survey is using ${Math.round(e.usage / e.quota * 100)}% of the space this phone gives it (${Math.round(e.usage / 1048576)} MB). Back up now, then free some space on the phone, before new photos stop saving.`; w.hidden = false; }).catch(() => {});
@@ -5019,6 +5036,8 @@ async function tabLet(P, el) {
       // v57.1: in Wales the written statement is due after the occupation date, within 14 days counting it, so "due before" doesn't apply: ask only when it is later than that
       const wst = k === 'statement' && inWales(P.p), wdue = wst ? walesDueOn(P.p) : '';
       if (x.dataset.f === 'date' && wst && wdue && x.value > wdue && !await sure({ title: 'Given late?', body: `${dmy(x.value)} is more than 14 days after the occupation date (${dmy(t.start)}): it was due by ${dmy(wdue)}. Keep this date? The record will show it as given late.`, ok: 'Yes, keep it', cancel: 'No', tone: 'primary' })) { x.value = docAt(t, k)?.date || ''; return; }
+      // v58 (letting 5): alarms are tested on day one. A Done-on date after the start is asked about, in alarm words. No puts the date back
+      if (x.dataset.f === 'date' && k === 'alarms' && t.start && x.value > t.start && !await sure({ title: 'Tested after the start?', body: `The alarms are meant to be tested on the day the tenancy starts, ${dmy(t.start)}. ${dmy(x.value)} is after that. Keep this date? The record will show them tested on ${dmy(x.value)}, not on day one.`, ok: 'Yes, keep it', cancel: 'No', tone: 'primary' })) { x.value = docAt(t, k)?.date || ''; return; }
       // v57: papers due before the tenancy starts, dated after it: ask, in the app's own dialog. No puts the date back
       if (x.dataset.f === 'date' && DOC_BEFORE.has(k) && !wst && t.start && x.value > t.start && !await sure({ title: 'Is the date right?', body: `This is after the tenancy started on ${dmy(t.start)}. These are due before.`, ok: 'Yes, keep it', cancel: 'No', tone: 'primary' })) { x.value = docAt(t, k)?.date || ''; return; }
       t.docsAt = { ...(t.docsAt || {}), [k]: { ...(docAt(t, k) || {}), [x.dataset.f]: x.value } }; await saveProp(P, ['tenancy']); toast('Saved'); if (k === 'pi') render(); return; }
@@ -5033,6 +5052,12 @@ async function tabLet(P, el) {
       let wDate = null; if (x.checked && k === 'statement' && inWales(P.p) && !docAt(t, k)?.date) { const due = walesDueOn(P.p); wDate = today();
         if (due && today() > due) { const ch = await choose(`<h3>When was the written statement given?</h3><p>It was due by ${dmy(due)}: 14 days counting the occupation date, ${dmy(t.start)}. Choose the day it was given, so the record shows what happened.</p>`, [['start', `On the occupation date, ${dmy(t.start)}`], ['today', `Today, ${dmy(today())} (late)`], ['other', 'Another day: I\'ll type it']], { noDefault: true });
           if (!ch) { x.checked = false; return; } wDate = ch === 'start' ? t.start : ch === 'today' ? today() : ''; if (ch === 'other') routeState.focusDoc = 'statement'; } }
+      // v58 (letting 1, England and the rest): any other tick made after the tenancy started asks which day, with no default, as Wales does. The start date
+      // was filled in without asking, which could make a late paper read as on time. The prescribed information keeps its own rule (the day the deposit was protected)
+      else if (x.checked && k !== 'pi' && t.start && today() > t.start && !docAt(t, k)?.date) {
+        const lab = (tenDocs(t, inWales(P.p)).find(([q]) => q === k) || [, 'This'])[1], verb = DOC_PAPER.has(k) ? 'given' : k === 'alarms' ? 'tested' : 'done';
+        const ch = await choose(`<h3>${k === 'alarms' ? 'When were the alarms tested?' : `When was this ${verb}?`}</h3><p><b>${esc(lab)}</b>. The tenancy started on ${dmy(t.start)}. Choose the day it was ${verb}, so the record shows what happened.</p>`, [['start', `On the start date, ${dmy(t.start)}`], ['today', `Today, ${dmy(today())} (after the start)`], ['other', "Another day: I'll type it"]], { noDefault: true });
+        if (!ch) { x.checked = false; return; } wDate = ch === 'start' ? t.start : ch === 'today' ? today() : ''; if (ch === 'other') routeState.focusDoc = k; }
       const was = recNow(P); (t.docs ||= {})[k] = x.checked; if (x.checked && !docAt(t, k)?.date) t.docsAt = { ...(t.docsAt || {}), [k]: { date: wDate != null ? wDate : k === 'pi' ? t.depProtected || '' : t.start && today() > t.start ? t.start : today(), ...(DOC_PAPER.has(k) ? { how: 'email' } : {}), ...(docAt(t, k) || {}) } }; listed = recChange(P, was); }
     else if (k) { if (!sureOf(dateDoubt(k, x.value, t.start) || (k === 'start' && x.value && t.rtr > x.value ? dateDoubt('rtr', t.rtr, x.value) : ''))) { x.value = t[k] || ''; return; }
       const v = ['rent', 'deposit'].includes(k) ? decNum(x.value) || '' : x.value; listed = tenChange(P, k, v); t[k] = v; }
@@ -5701,6 +5726,13 @@ function builderGaps(P, b, count = w => !packOut(w) || num(b.lines?.[w.id]?.p) >
   return g;
 }
 // work the chosen builder's price doesn't cover, at our estimate. It costs money whoever does it, so it's all here; asked: only what the pack asked them to price. open: only what's still to be done, for a figure that already has the money spent in it
+// v58 (surveyor N6): what the client arranges (CLIENT_KEYS, the asbestos survey) and the chosen builder hasn't priced. It costs money, so Deal counts it,
+// but at its own fee, with no contingency on it; the Works headline shows it on its own line
+function clientOut(P) {
+  const b = (P.p.builders || []).find(x => x.id === P.p.contractor); if (!b || !contractSum(P)) return 0;
+  const rb = Object.fromEntries(P.rooms.map(r => [r.id, r])); return P.works.filter(w => isClientItem(w) && !lineUsed(b.lines?.[w.id])).reduce((t, w) => t + lineCost(w, rb[w.roomId]), 0);
+}
+const contractWithCont = (P, prefs, gap = contractGap(P)) => { const cg = Math.min(gap, clientOut(P)); return (contractSum(P) + gap - cg) * (1 + num(prefs.contingency) / 100) + cg; };
 function contractGap(P, open = false, asked = false) {
   const b = (P.p.builders || []).find(x => x.id === P.p.contractor); if (!b || !contractSum(P) || (open && (P.p.status === 'let' || P.p.contract?.pcDate))) return 0;
   const g = builderGaps(P, b, w => (!open || w.status !== 'done') && !(asked && packOut(w))); return g.exc + g.gap;
@@ -5877,7 +5909,7 @@ function dealCalc(P, prefs, spentW = 0, actuals = null) {
   d.worksSource = src || (contract ? 'contract' : 'estimate'); // once a builder is chosen, their price is the default
   const gapOf = asked => d.worksSource === 'actual' ? contractGap(P, true, asked) : d.worksSource === 'contract' ? contractGap(P, false, asked) : 0, gap = gapOf(), gapAsked = gapOf(true); // gapAsked: what they were asked to price and didn't. The rest costs money too, but is no hole in the quote
   // a part-priced quote doesn't make the rest free
-  let works = d.worksSource === 'manual' ? num(d.worksManual) : d.worksSource === 'actual' ? worksActual(P, spentW) + gap : d.worksSource === 'contract' && contract ? (contract + gap) * (1 + num(prefs.contingency) / 100) : t.total;
+  let works = d.worksSource === 'manual' ? num(d.worksManual) : d.worksSource === 'actual' ? worksActual(P, spentW) + gap : d.worksSource === 'contract' && contract ? contractWithCont(P, prefs, gap) : t.total;
   const unsized = unsizedWorks(P).length, zeroLines = P.works.filter(w => !(num(w.rate) > 0)).length, cov = coverage(P);
   // a schedule that is only part done must not take over from a bigger budget: that stands until every room is looked at and every line has a price and a size,
   // or until the schedule is picked on purpose. A house that is let, or was already owned, is past being surveyed
@@ -6009,7 +6041,7 @@ async function tabDeal(P, el) {
     ${hasRent && works && !c.plan && !isOwned(P.p) ? c.over ? ceilStat(c, ' id="maxoffer"') : `<div class="stat ${price ? bad ? 'bad' : 'good' : ''}" id="maxoffer"><span>${maxOffer ? gbp(maxOffer) : dash}</span>${maxOffer ? 'offer up to' : c.noCap ? 'no limit from these targets' : 'no price meets your targets'}${maxOffer ? prov(c) + (bad ? `<br><small>${gbp(price - maxOffer)} under ${asking ? 'the asking' : 'your'} price</small>` : '') : ''}</div>` : ''}</div>
   ${price && capSay(c) && !c.plan ? `<p class="hint warn" id="capnote">${capSay(c)}</p>` : planHtml(c)}
   ${a.loanBy === 'actual' ? doneHtml(a, 'Mortgage in place') : d.fund !== 'btl' || !hasRent || !price ? '' : a.loanBy === 'rent' ? `<div class="callout r" id="stress"><b>The rent doesn't cover this mortgage.</b>${gl('stress')} At ${a.stressAt}% (${num(d.stressRate) ? 'the stress rate' : 'the pay rate'}) and ${num(d.stressCover) || 125}% rent cover, ${gbp(num(d.rent))} a month supports a ${gbp(a.refiLoan)} loan, not ${gbp(a.ltvLoan)}. So these figures use a ${gbp(price - a.refiLoan)} deposit (${pc1(1 - a.refiLoan / price)}), not ${num(d.deposit)}%.</div>` : `<div class="callout i" id="stress"><b>The rent covers the mortgage.</b>${gl('stress')} The lender needs at least ${gbp(a.stress)} a month (${num(d.stressCover) || 125}% of the interest at ${a.stressAt}%${num(d.stressRate) ? ', the stress rate' : ', the pay rate'}).</div>`}
-  ${price ? `<h3>Cash you need</h3><div class="kv" id="cashin">${sumHtml(costRows(P, c))}</div>${a.big ? `<p class="hint" id="holdnote">${a.holdShare >= 1 ? `The works are more than 15% of the price, so this counts all ${num(d.months)} months empty while they are done` : `The works are ${pc1(works / price)} of the price, so this counts ${Math.round(a.holdMonths * 10) / 10} of the ${num(d.months)} months empty while they are done (none at 5% of the price or less, all of them at 15% or more, in proportion between)`}: ${gbp(a.holding)} of bills${a.holdInt ? ' and mortgage interest' : ''}.</p>${num(d.gdv) ? `<div class="kv" id="equity"><div><span>Value after works</span>${gbp(num(d.gdv))}</div><div><span><b>Equity created</b></span><b>${gbp(num(d.gdv) - a.allIn)}</b></div></div>` : ''}${d.fund === 'btl' ? '<p class="hint warn" id="habitable">Most buy-to-let lenders need the house habitable when the purchase completes: a working kitchen and bathroom. A house that needs this much work may need a bridge or cash first.</p>' : ''}` : `<p class="hint">Bills and lost rent while the works are done aren't included.</p>`}${fundWhy(c, price)}` : ''}
+  ${price ? `<h3>Cash you need</h3><div class="kv" id="cashin">${sumHtml(costRows(P, c))}</div>${a.big ? `<p class="hint" id="holdnote">${a.holdShare >= 1 ? `The works are more than 15% of the price, so this counts all ${num(d.months)} months empty while they are done` : `The works are ${pc1(works / price)} of the price, so this counts ${Math.round(a.holdMonths * 10) / 10} of the ${num(d.months)} months empty while they are done (none at 5% of the price or less, all of them at 15% or more, in proportion between)`}: ${gbp(a.holding)} of bills${a.holdInt ? ' and mortgage interest' : ''}.</p>${num(d.gdv) ? `<div class="kv" id="equity"><div><span>Value after works</span> ${gbp(num(d.gdv))}</div><div><span><b>Equity created</b></span> <b>${gbp(num(d.gdv) - a.allIn)}</b></div></div>` : ''}${d.fund === 'btl' ? '<p class="hint warn" id="habitable">Most buy-to-let lenders need the house habitable when the purchase completes: a working kitchen and bathroom. A house that needs this much work may need a bridge or cash first.</p>' : ''}` : `<p class="hint">Bills and lost rent while the works are done aren't included.</p>`}${fundWhy(c, price)}` : ''}
   ${netOk ? `<h3>Each month</h3><div class="kv" id="monthly">${sumHtml(monthRows(c))}</div>` : ''}`; };
   // a house you already owned, with no price typed: nothing is being bought, so there is no verdict and no price to ask for. What it's worth, owes and makes
   const own0 = () => !!P.p.owned && !price;
@@ -6034,7 +6066,7 @@ async function tabDeal(P, el) {
     return `${P.p.owned && !rag ? ownedCard(c) : `<div class="verdict ${rag}"><span class="vbadge">${VB[rag] || dash}</span><div>
     <b>${!rag ? `Add ${missing.join(', ').replace(/, ([^,]*)$/, ' and $1')} to get a verdict` : rag === 'g' ? simple ? 'Meets your targets' : 'Works against your target' : rag === 'a' ? (capped.length ? flags.length ? cov.unknown.length && flags.length === 1 ? 'Could work, once you know what the problem is' : 'Could work, but there are red flags' : cov.low ? 'Could work, once the rest of the house is looked at' : cov.few ? 'Could work, once the viewing checks are done' : c.contractLow ? 'Could work, but your builder\'s price is higher than the works figure' : c.worksBlank ? 'Could work, once you type the works figure' : unsized ? 'Could work, once everything is measured and priced' : 'Could work, once everything is priced' : off.close ? 'Close: check the numbers' : 'Not there yet: check how far short it is') : simple ? 'Misses your targets' : 'Misses your target'}${gl('verdict')}</b>
     <p>${rag ? `${simple ? made : `${a.leftIn < 0 ? gbp(-a.leftIn) + ' cash out' : gbp(a.leftIn) + ' left in'} after refinance against a ${gbp(num(d.target))} target, ${gbp(a.net)} net cash a year${!cashOk && a.net > 0 ? ` (under your ${gbp(minNetY)} minimum)` : ''}.${num(d.gdv) && a.allIn / num(d.gdv) > .85 ? ` All-in is <span id="allinpc">${Math.round(a.allIn / num(d.gdv) * 100)}% of end value</span>, so there is little room if the valuation comes in low.` : ''}`}${off?.txt ? ` Against your targets: ${off.txt}.` : ''}${capped.length ? ` Held at MAYBE: ${esc(andList(capped))}.` : ''}${also}${(t => t && ` ${t}`)(worksSay(c))}${(t => t && ` ${t}`)(budgetTxt(c))}${unknown}${r0 ? ` <a href="#/p/${P.p.id}/r/${r0.id}">Measure rooms</a>` : ''}` : noWorks ? `${c.worksBlank ? 'No works figure has been typed. ' : ''}Nothing is priced yet, so a £0 refurb would make any deal look good. Add works, set a works budget on the property, or type your own figure below.` : simple ? 'The verdict compares the monthly profit and the return on your cash with your targets.' : 'The verdict compares cash left in after refinance with your target, and needs the rent to check the cash flow.'}</p></div><div class="vfoot">${rag ? covHtml(cov) : ''}${targetHtml(d)}</div></div>`}
-  ${c.contractLow ? `<div class="callout a" id="contractlow"><b>${contractSay(c)}</b> <button type="button" class="btn small" data-usework="contract">Use the contract${num(prefs.contingency) ? ` (${gbp((contract + contractGap(P)) * (1 + num(prefs.contingency) / 100))} with contingency)` : ''}</button></div>` : ''}
+  ${c.contractLow ? `<div class="callout a" id="contractlow"><b>${contractSay(c)}</b> <button type="button" class="btn small" data-usework="contract">Use the contract${num(prefs.contingency) ? ` (${gbp(contractWithCont(P, prefs))} with contingency)` : ''}</button></div>` : ''}
   ${usesSetting(d, 'refiRate') && a.loanBy !== 'actual' && rateStale(prefs) ? `<p class="hint warn" id="dealrate">${prefs.rateChecked ? `The mortgage rate was last checked ${dmy(prefs.rateChecked)}, over 90 days ago` : "The mortgage rate hasn't been checked against lenders yet"}. <a class="linkb" href="#/settings">Check it in Settings</a></p>` : ''}
   ${simple ? simpleHtml(c) + (rag && !c.plan ? whatIfHtml(d, price, works, a, held) : '') : `
   <div class="stats">
@@ -7755,7 +7787,7 @@ function moneyOf(P, R) {
   const W = R.filter(isWorksCost), chosen = (P.p.builders || []).find(b => b.id === P.p.contractor), prev = x => !!chosen && !!x.builderId && x.builderId !== chosen.id, now = paidPays(P.p), later = duePays(P.p);
   const paid = sumAmt(now), old = sumAmt(now.filter(prev)), oldDue = sumAmt(later.filter(prev)), due = sumAmt(later) - oldDue, rec = sumAmt(W.filter(x => !isDue(x))), recDue = sumAmt(W.filter(isDue)), contract = chosen ? contractSum(P) : 0;
   const forecast = Math.max(contract, paid - old + due) + rec + recDue, names = L => andList([...new Set(L.filter(prev).map(x => paidTo(P.p.builders || [], x) || 'another builder'))]);
-  return { chosen, contract, paid, due, old, oldDue, rec, recDue, spent: paid + rec, forecast, whole: forecast + old, oldNames: names(now), dueNames: names(later) };
+  return { chosen, contract, paid, due, old, oldDue, rec, recDue, spent: paid + rec, forecast, whole: forecast + old, oldNames: names(now), dueNames: names(later), client: clientOut(P) };
 }
 // whole: with the forecast beside it
 const prevTxt = (P, M, whole) => [M.old && `${gbp(M.old)} paid to another builder (${esc(M.oldNames)}). It is money spent, but it isn't part of ${esc(M.chosen.name || 'your builder')}'s contract${whole ? ` or the forecast. With it, the job comes to ${gbp(M.whole)}` : ''}.`,
@@ -7769,12 +7801,16 @@ function budgetLines(t, M, budget, cont = 0) {
 }
 // v57: the Works and Overview headline gives one verdict. With a builder chosen it is the contract with contingency against the budget, in one colour;
 // our estimate and the bare contract sit under "How we got here", shut. Before a builder is chosen, the estimate is the verdict. The big figure is printed once
+// v58: the big figure, on its own, so Overview's Works shortcut shows the same one (design 1)
+const worksBig = (t, M, cont) => M.contract > 0 ? (num(cont) > 0 ? M.contract * (1 + num(cont) / 100) : M.whole) : t.total;
+// v58 (surveyor N6): with a builder chosen, what the client arranges and the builder hasn't priced is a line of its own under the headline
+const clientLine = M => M.contract > 0 && M.client > 0 ? `<small class="bline" data-bl="client">+ ${gbp(M.client)} you arrange (surveys): not in the contract, counted in Deal at its fee.</small>` : '';
 function worksHead(t, M, budget, cont, label = 'total estimate') {
-  if (!budget) return `<div class="stat" id="wbudget"><span>${gbp(t.total)}</span>${label}</div>`;
-  const f = M.contract > 0, c = num(cont), big = f ? (c > 0 ? M.contract * (1 + c / 100) : M.whole) : t.total, priced = f || t.sub > 0, over = Math.round(big) > budget;
+  if (!budget) return `<div class="stat" id="wbudget"><span>${gbp(M.contract > 0 ? worksBig(t, M, cont) : t.total)}</span>${M.contract > 0 ? num(cont) > 0 ? `contract with ${num(cont)}% contingency` : 'contract' : label}${clientLine(M) ? `<br>${clientLine(M)}` : ''}</div>`;
+  const f = M.contract > 0, c = num(cont), big = worksBig(t, M, cont), priced = f || t.sub > 0, over = Math.round(big) > budget;
   const head = priced ? `<small class="bline ${over ? 'bad' : 'okc'}" data-bl="head">${gbp(Math.abs(big - budget))} ${over ? 'over' : 'under'} the ${gbp(budget)} budget.</small>` : `<small class="bline" data-bl="est">${gbp(budget)} budget, nothing priced yet.</small>`;
   const rest = f ? budgetLines(t, M, budget, cont).L.filter(x => !/data-bl="cont"/.test(x)) : [];
-  return `<div class="stat ${priced ? over ? 'bad' : 'good' : ''}" id="wbudget"><span>${gbp(big)}</span>${f ? c > 0 ? `contract with ${c}% contingency` : 'contract' : label}<br>${head}${rest.length ? `<details class="bhow"><summary>How we got here</summary>${rest.join('<br>')}</details>` : ''}</div>`;
+  return `<div class="stat ${priced ? over ? 'bad' : 'good' : ''}" id="wbudget"><span>${gbp(big)}</span>${f ? c > 0 ? `contract with ${c}% contingency` : 'contract' : label}<br>${head}${clientLine(M) ? `<br>${clientLine(M)}` : ''}${rest.length ? `<details class="bhow"><summary>How we got here</summary>${rest.join('<br>')}</details>` : ''}</div>`;
 }
 // The lines under a budget tile. On a narrow phone (320 px) only the first shows, and the rest are one tap away (v55): the tile isn't most of a screen tall
 const blMore = n => `${n} more line${n === 1 ? '' : 's'}`;

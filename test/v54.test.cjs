@@ -184,9 +184,10 @@ const letP = o => prop({ status: 'let', tenancy: TEN, inv: { date: day(-20), roo
 
   await part('13 given ticks', async () => {
     const A = await app(), pg = A.pg; await A.put('properties', letP({ tenancy: { ...TEN, docs: {} }, inv: null })); await A.open('p/p1/let', '[data-doc=gsc]');
+    A.chooseAnswer = 'start'; // v58: ticked after the start, the app asks which day, with no default; this answers "On the start date"
     A.yes = false; A.dialogs.length = 0; await pg.locator('[data-doc=gsc]').check(); await A.until(async () => (await A.prop()).tenancy.docs?.gsc); A.yes = true;
     ok('13 ticking gas with no certificate asks "Add it first?"', A.dialogs.some(d => /There's no gas safety certificate recorded under Certificates\. Add it first\?/i.test(d)), A.dialogs);
-    const p = await A.prop(); ok('13 the tick takes the tenancy start, by email (v57 item 12: ticked after the start, it takes the start date, not today)', p.tenancy.docsAt?.gsc?.date === TEN.start && p.tenancy.docsAt.gsc.how === 'email', p.tenancy.docsAt);
+    const p = await A.prop(); ok('13 ticked after the start it asks which day (v58: no default); "On the start date" saves the start, by email', A.chosen.some(t => /When was this given/.test(t)) && p.tenancy.docsAt?.gsc?.date === TEN.start && p.tenancy.docsAt.gsc.how === 'email', [A.chosen, p.tenancy.docsAt]);
     await pg.waitForSelector('[data-docrow=gsc]'); ok('13 the date and method can be changed', await pg.locator('[data-docrow=gsc] input[type=date]').inputValue() === TEN.start && await pg.locator('[data-docrow=gsc] select').count() === 1);
     await pg.locator('[data-doc=gsc]').click(); await A.until(async () => !(await A.prop()).tenancy.docs?.gsc); A.dialogs.length = 0; await pg.locator('[data-doc=gsc]').click(); await A.until(async () => /#\/p\/p1\/checks\/certs/.test(await pg.evaluate(() => location.hash)));
     ok('13 OK takes you to Certificates and leaves it unticked', /checks\/certs/.test(await pg.evaluate(() => location.hash)) && !(await A.prop()).tenancy.docs?.gsc, await pg.evaluate(() => location.hash));

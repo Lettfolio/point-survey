@@ -3,6 +3,8 @@
 // Emulated iPhone 14, service workers blocked, Supabase answered by mock-supabase.cjs. The iPhone plugins (PrintShare, PSCamera) are faked in the page:
 // the Swift can't run here, so these check the web side and that the Swift is there. Folds stay as the app draws them here (PS_FOLDS=shut), so the
 // checks of item 19 see the rows shut; other checks open what they need.
+// v58 (release still ps-v57, PR 56 not merged): the parts named V1 to V7 are the CTO's final-verdict list, items 1 to 5: report photos in WebKit,
+// one works figure on Overview, England's late ticks and alarms, the client's own survey, the sync bookmark, Settings folds, the camera in the background.
 process.env.PS_FOLDS = 'shut';
 const { Cloud, phone, prop, room, nap, close, readBackup } = require('./mock-supabase.cjs');
 const fs = require('fs'), os = require('os'), path = require('path');
@@ -115,8 +117,9 @@ const NATIVE = () => {
   await part('12 dates that don\'t accuse by default', async () => {
     const TEN = { tenants: 'Sam Obi', start: day(-2), rent: 800, deposit: 900, docs: {} };
     const A = await app(), pg = A.pg; await A.put('properties', prop({ status: 'let', tenancy: { ...TEN }, compliance: { gas: { date: day(-30) }, eicr: { date: day(-30) }, epc: { date: day(-30), rating: 'C' } } }));
+    A.chooseAnswer = 'start'; // v58: a tick after the start asks which day, with no default (V3 checks the question itself)
     await A.open('p/p1/let', '[data-doc=gsc]'); await A.openAll(); A.yes = false; await pg.locator('[data-doc=gsc]').click(); await A.until(async () => (await A.prop()).tenancy.docsAt?.gsc); A.yes = true;
-    ok('12 tenancy started 2 days ago, tick gas today: saved as the start date', (await A.prop()).tenancy.docsAt.gsc.date === TEN.start, (await A.prop()).tenancy.docsAt);
+    ok('12 tenancy started 2 days ago, tick gas today: it asks which day, and "On the start date" saves the start date', A.chosen.length === 1 && (await A.prop()).tenancy.docsAt.gsc.date === TEN.start, [A.chosen, (await A.prop()).tenancy.docsAt]);
     await pg.waitForSelector('[data-docrow=gsc]'); A.dialogs.length = 0; A.yes = false;
     await pg.fill('[data-docrow=gsc] input[type=date]', day(0)); await pg.press('[data-docrow=gsc] input[type=date]', 'Tab'); await A.until(async () => A.dialogs.length > 0); await nap(300); A.yes = true;
     ok('12 a date after the start for gas asks "This is after the tenancy started on …. These are due before."', A.dialogs.some(d => /This is after the tenancy started on/.test(d) && /These are due before/.test(d)), A.dialogs);
@@ -627,7 +630,103 @@ const NATIVE = () => {
     ok('V1 no page errors on the way out of the reports', !A.errs.length, A.errs);
     const gone = await pg.evaluate(async L => { const out = []; for (const u of L) out.push(await fetch(u).then(() => false, () => true)); return out; }, his);
     ok('V1 and the 1000 px copies are let go once the reports are left', gone.length && gone.every(Boolean), gone);
+    const n0 = A.errs.length; await A.open(`p/${id}/print/sow`, 'article.print img[data-hi]'); await nap(1200); await A.open(`p/${id}/print/contract`); await nap(1500);
+    ok('V1 and none when the schedule of works is left by going to the agreement and reloading (WebKit withdraws every blob address as the page goes)', A.errs.length === n0, A.errs.slice(n0));
     await A.ctx.close();
+  });
+
+  // v58 item 2 (design 1): Overview shows one works figure once a builder is chosen
+  await part('V2 Overview shows one works figure', async () => {
+    const A = await app(), pg = A.pg; await A.put('properties', prop({ status: 'works', budget: 20000, builders: [{ id: 'b1', name: 'Ace', lump: 10000 }], contractor: 'b1' }));
+    await A.put('rooms', room()); await A.put('works', { id: 'w1', propertyId: 'p1', roomId: 'r1', key: 'paint', qty: 1, rate: 15000, status: 'planned', created: '2026-01-01T00:00:00.000Z' });
+    await A.open('p/p1/overview', '#wbudget'); const head = await A.text('#wbudget > span'), tile = await pg.locator('a.tile[href$="/works"] small').innerText().catch(() => 'no tile');
+    const all = (await A.text('#tab')).match(/£[\d,]+/g) || [];
+    ok('V2 the Works shortcut shows the headline figure (£11,000: the contract with 10% contingency), not the £16,500 estimate', head === '£11,000' && tile === head && !all.includes('£16,500'), { head, tile, all });
+    await A.open('p/p1/works', '#wbudget'); ok('V2 on Works the second tile says it is our estimate, by item', /our estimate, by item/.test(await A.text('#tab .stats')), await A.text('#tab .stats'));
+    ok('V2 no page errors', !A.errs.length, A.errs); await A.ctx.close();
+  });
+
+  // v58 item 3 (letting 1 and 5): England. A tick after the start asks which day, with no default; alarms dated after the start are asked about
+  await part('V3 England: a late tick asks which day; alarms after the start', async () => {
+    const A = await app(), pg = A.pg; await A.put('properties', prop({ status: 'let', address: '9 Elm Road, Liverpool', postcode: 'L4 1AA', compliance: { gsc: { date: day(-40) }, eicr: { date: day(-40) }, epc: { date: day(-40), rating: 'C' } }, tenancy: { tenants: 'Sam Obi', start: day(-20), rent: 800, deposit: 900, docs: {} } })); await A.put('rooms', room());
+    await A.open('p/p1/let', '[data-doc=gsc]'); await A.openAll(); await pg.locator('[data-doc=gsc]').click(); await pg.waitForSelector('#choose');
+    ok('V3 ticking gas 20 days after the start asks which day it was given, with no default (no coloured button, Cancel focused)', await pg.locator('#choose .primary').count() === 0 && await pg.evaluate(() => document.activeElement?.dataset.choose === '') && /When was this given/.test(await A.text('dialog[open]')), await A.text('dialog[open]'));
+    await pg.click('[data-choose=today]'); await A.until(async () => (await A.prop()).tenancy?.docs?.gsc === true);
+    ok('V3 "Today" saves today, not the start date', (await A.prop()).tenancy.docsAt?.gsc?.date === day(0), (await A.prop()).tenancy.docsAt);
+    await A.open('p/p1/let', '[data-doc=epc]'); await A.openAll(); await pg.locator('[data-doc=epc]').click(); await pg.waitForSelector('#choose'); await pg.click('[data-choose=start]'); await A.until(async () => (await A.prop()).tenancy?.docs?.epc === true);
+    ok('V3 "On the start date" saves the start date', (await A.prop()).tenancy.docsAt?.epc?.date === day(-20), (await A.prop()).tenancy.docsAt);
+    await A.open('p/p1/let', '[data-doc=keys]'); await A.openAll(); await pg.locator('[data-doc=keys]').click(); await pg.waitForSelector('#choose'); await pg.click('[data-choose=other]'); await A.until(async () => (await A.prop()).tenancy?.docs?.keys === true); await pg.waitForSelector('[data-docrow=keys] input[data-f=date]');
+    ok('V3 "Another day" leaves the date blank and puts the cursor in it', (await A.prop()).tenancy.docsAt?.keys?.date === '' && await pg.evaluate(() => document.activeElement?.closest('[data-docrow]')?.dataset.docrow) === 'keys', [(await A.prop()).tenancy.docsAt?.keys, await pg.evaluate(() => document.activeElement?.outerHTML)]);
+    await A.open('p/p1/let', '[data-doc=meters]'); await A.openAll(); await pg.locator('[data-doc=meters]').click(); await pg.waitForSelector('#choose'); await pg.click('[data-choose=""]'); await nap(400);
+    ok('V3 Cancel leaves it unticked', !(await A.prop()).tenancy.docs?.meters && !await pg.locator('[data-doc=meters]').isChecked());
+    // alarms: ticked on the start date, then a Done-on date after the start is typed
+    await A.open('p/p1/let', '[data-doc=alarms]'); await A.openAll(); await pg.locator('[data-doc=alarms]').click(); await pg.waitForSelector('#choose');
+    ok('V3 alarms ticked late ask "When were the alarms tested?"', /When were the alarms tested/.test(await A.text('dialog[open]')), await A.text('dialog[open]'));
+    await pg.click('[data-choose=start]'); await A.until(async () => (await A.prop()).tenancy?.docsAt?.alarms?.date === day(-20)); await pg.waitForSelector('[data-docrow=alarms] input[data-f=date]');
+    A.dialogs.length = 0; A.yes = false; await pg.fill('[data-docrow=alarms] input[data-f=date]', day(-18)); await pg.locator('[data-docrow=alarms] input[data-f=date]').dispatchEvent('change'); await A.until(async () => A.dialogs.length > 0); await nap(300); A.yes = true;
+    ok('V3 a Done-on date for the alarms after the start asks, in alarm words', A.dialogs.some(d => /Tested after the start\?/.test(d) && /not on day one/.test(d)), A.dialogs);
+    ok('V3 No puts the date back', (await A.prop()).tenancy.docsAt.alarms.date === day(-20), (await A.prop()).tenancy.docsAt.alarms);
+    A.dialogs.length = 0; await pg.fill('[data-docrow=alarms] input[data-f=date]', day(-18)); await pg.locator('[data-docrow=alarms] input[data-f=date]').dispatchEvent('change'); await A.until(async () => (await A.prop()).tenancy.docsAt.alarms.date === day(-18));
+    await A.open('p/p1/print/inventory'); const r = await pg.locator('tr[data-given=alarms]').innerText().catch(() => '');
+    ok('V3 Yes keeps it, and the inventory says they were tested after the start, not on day one', /after the tenancy started/.test(r) && /not on day one/.test(r) && !/tested on day one/.test(r), r);
+    ok('V3 no page errors', !A.errs.length, A.errs); await A.ctx.close();
+  });
+
+  // v58 item 4 (surveyor N6): the client's own survey under the Works headline, and out of the contingency base
+  await part('V4 the survey the client arranges', async () => {
+    const A = await app(), pg = A.pg; await A.put('properties', HOUSE({ status: 'offer', budget: 20000, builders: [{ id: 'b1', name: 'Ace', lump: 10000 }], contractor: 'b1', deal: { worksSource: 'contract', worksManual: '' } }));
+    await A.put('rooms', room()); await A.put('works', { id: 'w1', propertyId: 'p1', roomId: 'r1', key: 'paint', qty: 1, rate: 9000, status: 'planned', created: '2026-01-01T00:00:00.000Z' });
+    await A.put('works', { id: 'w2', propertyId: 'p1', roomId: null, key: 'asbsurvey', desc: 'Refurbishment and demolition asbestos survey', unit: 'item', qty: 1, rate: 400, status: 'planned', created: '2026-01-01T00:00:00.000Z' });
+    await A.open('p/p1/works', '#wbudget'); const w = await A.text('#wbudget');
+    ok('V4 the Works headline shows "+ £400 you arrange" on its own line', /\+ £400 you arrange/.test(await A.text('#wbudget .bline[data-bl=client]').catch(() => '')) && /£11,000/.test(w), w);
+    const st = await A.text('#tab .stats'); ok('V4 the estimate\'s contingency leaves the survey out: 10% of £9,000 is £900, not £940', /\+ £900 contingency/.test(st), st);
+    await A.open('p/p1/deal', '#tab'); await pg.waitForSelector('#tab [data-cost]', { state: 'attached' }); const wk = await pg.evaluate(() => +([...document.querySelectorAll('#tab [data-cost]')].find(d => /^\s*Works\b/.test(d.textContent))?.dataset.cost || 0));
+    ok('V4 Deal counts the contract with 10% contingency plus the survey at its fee: £11,400, not £11,440', wk === 11400, wk);
+    ok('V4 no page errors', !A.errs.length, A.errs); await A.ctx.close();
+  });
+
+  // v58 item 5: the sync bookmark moves past the phone's own rows, even when one of them couldn't be taken in again
+  await part('V5 sync bookmark and the phone\'s own rows', async () => {
+    const cloud = new Cloud(), A = await app('A', cloud); await A.put('properties', prop()); await A.put('rooms', room());
+    await A.run(async (_, { db }) => { for (let i = 0; i < 230; i++) await db.put('works', { id: 'w' + i, propertyId: 'p1', roomId: 'r1', key: 'paint', qty: 1, rate: 10, status: 'planned', created: '2026-01-01T00:00:00.000Z' }); });
+    await A.signIn(); await A.sync();
+    ok('V5 the first upload sends every row', [...cloud.rows.values()].filter(r => r.store === 'works').length === 230, cloud.rows.size);
+    // the same rows again, made to fail if they are applied a second time: before v58 that held the bookmark at the sign-in time
+    await A.run(async () => { const { db } = await import('/db.js'); window.__sb = db.setBase; db.setBase = async (k, ...a) => { if (/^works:/.test(k)) throw new Error('test failure: applied again'); return window.__sb(k, ...a); }; });
+    let urls = []; A.pg.on('request', q => { if (/ps_records\?.*updated_at=gt/.test(q.url())) urls.push(decodeURIComponent(new URL(q.url()).searchParams.get('updated_at').slice(3))); });
+    const s1 = await A.sync(), top = [...cloud.rows.values()].map(r => r.updated_at).sort().at(-1), mark = await A.run(async (_, { db }) => (await db.all('settings')).filter(x => /syncCursor/.test(x.id)).map(x => x.at));
+    ok('V5 after a sync that reads the phone\'s own rows back, the bookmark is at the newest row', mark.length === 1 && mark[0] === top && !s1.error, { mark, top, s1 });
+    urls = []; const s2 = await A.sync(), floor = new Date(Date.parse(top) - 5000).toISOString();
+    ok('V5 so the next sync reads from the bookmark (less the 5 s it re-reads on purpose), not from the sign-in time', urls.length >= 1 && urls.every(u => u >= floor) && !s2.error, { urls, floor, s2 });
+    await A.run(async () => { const { db } = await import('/db.js'); db.setBase = window.__sb; });
+    ok('V5 the code: own rows are passed over before applyRow, and a row that fails is named', /async function held\(row\)/.test(read('sync.js')) && /if \(await held\(row\)\)/.test(read('sync.js')) && /couldn't save \$\{row\.store\}/.test(read('sync.js')));
+    ok('V5 no page errors', !A.errs.length, A.errs); await A.ctx.close();
+  });
+
+  // v58 item 5: Settings folds its longer sections
+  await part('V6 Settings folds into rows', async () => {
+    const A = await app(), pg = A.pg; await A.open('settings', '#bkhead');
+    const rows = await pg.$$eval('main details.fold[data-fold^=settings-]', L => L.map(d => ({ k: d.dataset.fold, open: d.open, sum: d.querySelector('summary').innerText.replace(/\s+/g, ' ').trim(), h: d.querySelector('summary h2') ? 1 : 0, ht: d.querySelector('summary').getBoundingClientRect().height })));
+    ok('V6 Spreadsheet, Text size, Report branding, Estimating, and Lending and targets are rows that open, each with an h2 and a summary', rows.length === 5 && rows.every(r => r.h && /·|row|Standard|Large|Follow/.test(r.sum) && r.ht >= 44), rows);
+    ok('V6 shut by default, except Lending when the mortgage rate needs checking', rows.filter(r => r.k !== 'settings-lend').every(r => !r.open), rows);
+    ok('V6 Cloud sync and Backup stay open', await pg.locator('#syncbox').isVisible() && await pg.locator('#exp').isVisible());
+    const h = await pg.evaluate(() => document.documentElement.scrollHeight / innerHeight); await pg.evaluate(() => { const d = document.querySelector('[data-fold=settings-lend]'); if (d) d.open = false; }); const h2 = await pg.evaluate(() => document.documentElement.scrollHeight / innerHeight);
+    ok('V6 Settings is under 3 screens with the rows shut (was 5.1)', h2 < 3, { h, h2 });
+    await pg.locator('[data-fold=settings-est] > summary').click(); await pg.fill('[name=contingency]', '12'); await pg.locator('[name=contingency]').dispatchEvent('change'); await A.until(async () => (await A.get('settings', 'prefs'))?.values?.contingency == 12);
+    ok('V6 a figure inside a row still saves', (await A.get('settings', 'prefs'))?.values?.contingency == 12, (await A.get('settings', 'prefs'))?.values);
+    await pg.evaluate(() => { location.hash = '#/'; }); await pg.waitForSelector('#demo, .hello, main'); await pg.evaluate(() => { location.hash = '#/settings'; }); await pg.waitForSelector('#bkhead'); await nap(300);
+    ok('V6 an opened row stays open for the session, and its summary says the new figure', await pg.locator('[data-fold=settings-est]').evaluate(d => d.open) && /Contingency 12%/.test(await A.text('[data-fold=settings-est] summary')), await A.text('[data-fold=settings-est] summary'));
+    ok('V6 no page errors', !A.errs.length, A.errs); await A.ctx.close();
+  });
+
+  // v58 item 5: the iPhone camera keeps a shot when the app goes to the background mid-shot (Swift: checked as text, it can't run here); CI runs a suite with rows shut
+  await part('V7 camera in the background; a suite with rows shut in CI', async () => {
+    const sw = read('native/ios/App/App/CapacitorView.swift'), wf = read('.github/workflows/tests.yml');
+    const po = sw.slice(sw.indexOf('func photoOutput('), sw.indexOf('static func shrink('));
+    ok('V7 the shot is written to tmp/cam before the "camera has closed" check, so a late one is still a file for leftover()', po.indexOf('.write(to: url') > 0 && po.indexOf('.write(to: url') < po.indexOf('guard !self.ended'), po.slice(0, 600));
+    ok('V7 going to the background mid-shot asks iOS for time, waits for the shot, then answers with it (bgAsked, beginBackgroundTask, a 5 s limit)', /bgAsked = true/.test(sw) && /beginBackgroundTask/.test(sw) && /endBackgroundTask/.test(sw) && /asyncAfter\(deadline: \.now\(\) \+ 5\)/.test(sw) && /self\.doneAsked \|\| self\.bgAsked/.test(sw));
+    ok('V7 the file name uses the prompt the shot was taken on (shotAt), set when the shutter is pressed', /shotAt = at/.test(sw) && /\\\(self\.run\)-\\\(self\.shotAt\)\.jpg/.test(sw));
+    ok('V7 CI runs a core suite with the rows shut (PS_FOLDS=shut)', /PS_FOLDS: shut/.test(wf) || /PS_FOLDS=shut/.test(wf), wf.match(/.*PS_FOLDS.*/g));
   });
 
   await part('S standing rules', async () => {

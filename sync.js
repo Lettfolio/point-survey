@@ -341,9 +341,18 @@ function missed(c, store, id, tried) {
   c.files.set(key, { store, id, n, next: Date.now() + (WAIT[n] ?? 0) * 6e4 });
 }
 // One record that can't be saved here must not hold up the ones after it: note the error and carry on. False if it failed
-async function tryRow(c, fn) {
+async function tryRow(c, fn, row) {
   try { await fn(); return true; }
-  catch (e) { if (noSignal(e)) throw e; c.err ||= e; return false; }
+  catch (e) { if (noSignal(e)) throw e; c.err ||= e; if (row) console.warn(`Sync: couldn't save ${row.store} ${row.id} (${row.updated_at}): ${e?.message || e}`); return false; } // v58: which row holds the bookmark, and why
+}
+// v58: this phone already has this row at this version: what was last agreed with the cloud is exactly it, nothing is waiting to go up, and the record
+// here is that same copy (with its file, for photos and voice notes), or it is a delete this phone already knows
+async function held(row) {
+  const key = row.store + ':' + row.id, base = await db.base(key);
+  if (!base || base.at !== row.updated_at || await db.pending(key)) return false;
+  const local = await db.get(row.store, row.id);
+  if (row.deleted) return !base.data && !local; // a delete still to be carried out here (its property was kept, say) goes through applyRow
+  return !!local && !!base.data && same(local, base.data) && same(base.data, row.data) && (!FILES.includes(row.store) || local.blob instanceof Blob); // a copy changed here since (a restore) still goes through applyRow
 }
 const isFull = e => e?.name === 'QuotaExceededError';
 // is this file worth trying now? Once a sync at most, and not before its wait is up unless the user asked
@@ -489,7 +498,12 @@ async function pull(c) {
   try {
     for (;;) {
       const rows = await (await api(`${ROWS}?${COLS}&updated_at=gt.${encodeURIComponent(last)}&order=updated_at.asc&limit=200`)).json();
-      for (const row of rows) { last = row.updated_at; if (!await tryRow(c, () => applyRow(row, c))) stuck = true; else if (!stuck && row.updated_at > maxSeen && sane(row.updated_at)) maxSeen = row.updated_at; }
+      for (const row of rows) { last = row.updated_at;
+        // v58 (engineering 3): a row this phone already holds at exactly this version (it sent it, or took it in before) has nothing to apply, so it is
+        // passed over and can't hold the bookmark back. Before, the phone's own just-sent rows went through applyRow again, and one that failed there
+        // kept the bookmark at the sign-in time, so every later sync read them all again
+        if (await held(row)) { if (!stuck && row.updated_at > maxSeen && sane(row.updated_at)) maxSeen = row.updated_at; continue; }
+        if (!await tryRow(c, () => applyRow(row, c), row)) stuck = true; else if (!stuck && row.updated_at > maxSeen && sane(row.updated_at)) maxSeen = row.updated_at; }
       if (rows.length < 200) break;
     }
     await pullFiles(c);

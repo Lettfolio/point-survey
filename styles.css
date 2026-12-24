@@ -1284,6 +1284,7 @@ body:has(.wbar) .fab { bottom: calc(var(--safe-b) + 104px); }
 details.fold > summary { display: grid; grid-template-columns: 1fr auto; column-gap: 8px; row-gap: 2px; }
 details.fold > summary > b { grid-column: 1; }
 details.fold > summary > h3.foldh { grid-column: 1; margin: 0; font-size: 1rem; font-weight: 700; letter-spacing: 0; font-family: inherit; } /* v57.1: Deal's rows keep a real heading */
+details.fold > summary > h2.foldh { grid-column: 1; margin: 0; font-size: 1rem; font-weight: 700; letter-spacing: 0; font-family: inherit; display: flex; align-items: center; gap: 6px; } /* v58: Settings rows keep their h2 */
 .foldgl { margin: 0 0 8px; color: var(--muted); font-size: .9rem; display: flex; align-items: center; gap: 6px; }
 details.fold > summary > .muted { grid-column: 1; }
 details.fold > summary::after { grid-column: 2; grid-row: 1 / span 2; align-self: center; margin-left: 0; }
