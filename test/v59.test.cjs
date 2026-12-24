@@ -188,6 +188,47 @@ const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'ps59-')), jpg = 'data:image/j
       ok(`9 ${t}: the next room can be read`, L.next >= 60, L.next); if (!big) ok(`9 ${t}: the bar is one row`, L.bar <= 72 && new Set(L.btns).size === 1, [L.bar, L.btns]); ok(`9 ${t}: every photo stage on the screen, in full`, L.stages.length === 4 && L.stages.every(x => x[0] && x[1]), L.stages); ok(`9 ${t}: Replaster on one line`, L.repl.length >= 8 && L.repl.every(x => x[1] === 1 && x[2]), L.repl); if (big) ok('9 larger text really is on', /ts-big/.test(L.big), L.big); }
     ok('9 no page errors', !A.errs.length, A.errs); await A.ctx.close();
   });
+  // ---------- 10: Cancel in the scanner (Swift: it can't run here, so only what it says is checked; CI compiles it) ----------
+  await part('10 Cancel after rooms are scanned asks first', async () => {
+    const sw = read('native/ios/App/App/CapacitorView.swift'), a = sw.indexOf('class RoomScanViewController'), at = sw.indexOf('func cancelTapped', a > 0 ? a : 0), f = sw.slice(at, sw.indexOf('@objc private func doneTapped', at));
+    ok('10 it asks whether to keep the rooms, with Keep, Throw away and Carry on', /Keep the \\\(kept\.count\) \\\(what\)/.test(f) && /already scanned\?/.test(f) && /"Keep/.test(f) && /style: \.destructive/.test(f) && /style: \.cancel/.test(f), f.slice(0, 300)); ok('10 nothing scanned: it just closes, as before', /kept\.isEmpty/.test(f) && /RoomScanError\.cancelled/.test(f)); ok('10 keeping hands the rooms over as Finish does', /leave\(\.success\(kept\)\)/.test(f)); ok('10 the scan goes on while it asks', f.indexOf('captureSession.stop') > f.indexOf('kept.isEmpty') && !/func cancelTapped\(\) \{\s*if scanning/.test(f));
+  });
+  // ---------- 11: small safety nets ----------
+  await part('11a a sign-in server that never answers', async () => {
+    const A = await app(), pg = A.pg; await A.ctx.route(/\/auth\/v1\/token/, () => {}); await pg.clock.install(); await A.open('settings', '#app main');
+    const p = pg.evaluate(async () => { const s = await import('./sync.js'), t = Date.now(); try { await s.signIn('a@b.c', 'password1'); return ['in']; } catch (e) { return [e.message, Date.now() - t]; } }); await A.until(async () => { await pg.clock.runFor(5000); return Promise.race([p.then(() => true), new Promise(r => setTimeout(() => r(false), 50))]); }, 20000);
+    const r = await Promise.race([p, new Promise(x => setTimeout(() => x(null), 1000))]); ok('11a it gives up after about 30 seconds and says so', r && r[1] >= 29000 && r[1] <= 45000 && /didn't answer|no answer/i.test(r[0]), r); await A.ctx.close();
+  });
+  await part('11b a figure still in its box', async () => {
+    const A = await app(), pg = A.pg, P = () => A.get('properties', 'p1'); await A.put('properties', prop({ price: 80000, deal: { gdv: 120000 } })); await A.open('p/p1/deal', '#dealf'); await A.openAll(); let said = 0; pg.on('dialog', () => said++);
+    await pg.click('[data-d=price]'); await pg.keyboard.press('ControlOrMeta+a'); await pg.keyboard.type('95500'); ok('11b the Deal price is saved without leaving the box', await A.until(async () => +(await P()).price === 95500, 4000), (await P()).price); ok('11b and the box is still being typed in, as typed', await pg.evaluate(() => [document.activeElement?.dataset?.d, document.activeElement?.value]).then(x => x.join() === 'price,95500'), await pg.evaluate(() => document.activeElement?.outerHTML));
+    await pg.click('[data-d=rent]'); await pg.keyboard.type('700'); ok('11b so is a rent', await A.until(async () => +(await P()).deal.rent === 700, 4000), (await P()).deal);
+    await pg.click('[data-d=price]'); await pg.keyboard.press('ControlOrMeta+a'); await pg.keyboard.type('95'); await A.still(); await pg.waitForFunction(() => new Promise(r => setTimeout(() => r(true), 1000))); ok('11b half a price (95) is not saved, and nothing asks about it yet', +(await P()).price === 95500 && !said, [(await P()).price, said]); await pg.keyboard.type('000'); await A.until(async () => +(await P()).price === 95000, 4000); ok('11b the rest of it is', +(await P()).price === 95000, (await P()).price);
+    ok('11b no page errors', !A.errs.length, A.errs); await A.ctx.close();
+  });
+  await part('11c an empty checklist entry', async () => {
+    const A = await app(), pg = A.pg; await A.put('properties', prop({ status: 'let', checks: { 'Roof|Slates': null, 'Damp|Walls': { s: 'issue' } }, compliance: { gas: null, epc: { s: 'done', date: '2026-01-01' } } })); for (const t of ['overview', 'checks', 'defects']) { await A.open('p/p1/' + t, '#tab'); ok(`11c ${t} opens`, (await A.text('#tab')).length > 40 && !/couldn.t be (shown|opened)|went wrong/i.test(await A.text('#app')), (await A.text('#app')).slice(0, 200)); }
+    await A.patch('properties', 'p1', { notes: 'x' }); const p = await A.get('properties', 'p1'); ok('11c the real entries are kept', p.checks['Damp|Walls']?.s === 'issue' && p.compliance.epc?.s === 'done', p.checks); ok('11c one arriving from a file or another phone is dropped on the way in', /for \(const k of \['compliance', 'checks'\]\)[^\n]*if \(!isSet\(v\)\) delete/.test(read('db.js'))); ok('11c no page errors', !A.errs.length, A.errs); await A.ctx.close();
+  });
+  // the engineer's random test (v57 review, f.cjs): three phones edit, add, delete and sync in a random order, with a quarter of the requests cut, some after the server did the work.
+  // The order comes from the seed, so a failure can be run again: SEEDS=7,8 ONLY=11d node test/v59.test.cjs
+  for (const seed of (process.env.SEEDS || '1,2,3,4,5').split(',').map(Number)) await part(`11d three phones at random, seed ${seed}`, async () => {
+    let s = seed; const R = () => { s = (s * 1103515245 + 12345) & 0x7fffffff; return s / 0x7fffffff; }, pick = a => a[Math.floor(R() * a.length)];
+    const c = new Cloud(), P = [await phone(c, 'A'), await phone(c, 'B'), await phone(c, 'C')]; await P[0].put('properties', prop({ payments: [], builders: [] })); await P[0].put('rooms', room()); for (const x of P) await x.signIn(); for (const x of P) await x.sync();
+    const added = new Set(), dead = new Set(); let k = 0, cut = 0; for (const x of P) await x.ctx.route(/supabase\.co/, r => { if (!x.flaky || R() >= .25) return r.fallback(); cut++; return R() < .5 ? c.answer({ request: () => r.request(), fulfill: () => r.abort('connectionreset'), abort: () => r.abort() }, x) : r.abort('connectionreset'); });
+    for (let i = 0; i < 60; i++) { const x = pick(P), op = R();
+      if (op < .25) { const id = 'n' + ++k; await x.run(async (id, { db }) => { const p = await db.get('properties', 'p1'); p.payments = [...(p.payments || []), { id, amount: 1 }]; await db.put('properties', p); }, id); added.add('pay:' + id); }
+      else if (op < .4) { const id = 'r' + ++k; await x.put('rooms', room({ id, name: id })); added.add('rooms:' + id); }
+      else if (op < .5) { const id = 'h' + ++k; await x.photo({ id, propertyId: 'p1', roomId: 'r1' }); added.add('photos:' + id); }
+      else if (op < .6) await x.run(async ([f, v], { db }) => { const p = await db.get('properties', 'p1'); p[f] = v; await db.put('properties', p); }, [pick(['agent', 'notes', 'price']), 'v' + i]);
+      else if (op < .68) { const L = (await x.all('rooms')).filter(r => r.id !== 'r1'); if (L.length) { const r = pick(L); await x.run((id, { db }) => db.del('rooms', id), r.id); dead.add('rooms:' + r.id); } }
+      else { x.flaky = R() < .5; await x.sync(); x.flaky = false; } }
+    for (const x of P) x.flaky = false; for (let j = 0; j < 4; j++) for (const x of P) await x.sync(true);
+    const can = v => JSON.stringify(v, (_, o) => o && typeof o === 'object' && !Array.isArray(o) ? Object.fromEntries(Object.keys(o).sort().map(z => [z, o[z]])) : o), snap = async x => { const o = {}; for (const st of ['properties', 'rooms', 'photos']) for (const { updatedAt, uploaded, blob, thumb, ...q } of await x.all(st)) o[st + ':' + q.id] = q; return o; }, S = []; for (const x of P) S.push(await snap(x));
+    const gone = [...added].filter(a => { const [t, id] = a.split(':'); return t === 'pay' ? !S[0]['properties:p1']?.payments?.some(z => z.id === id) : !S[0][a] && !dead.has(a); }), back = [...dead].filter(a => S[0][a]), idle = []; for (const x of P) idle.push(await x.idle());
+    ok(`11d seed ${seed}: all three phones the same, ${added.size} added, ${dead.size} deleted, ${cut} requests cut`, can(S[0]) === can(S[1]) && can(S[1]) === can(S[2]) && added.size > 10); ok(`11d seed ${seed}: nothing lost, nothing deleted came back`, !gone.length && !back.length, { gone, back });
+    ok(`11d seed ${seed}: nothing left to send, no errors`, idle.every(i => !i.error && !i.pending && !i.missing) && !c.stray.length && P.every(x => !x.errs.length), [idle, P.flatMap(x => x.errs)]); for (const x of P) await x.ctx.close();
+  });
 //NEXT
   await close(); fs.rmSync(tmp, { recursive: true, force: true }); console.log(`\n${checks - fails} of ${checks} passed in ${Math.round((Date.now() - t0) / 1000)} s`); process.exit(fails ? 1 : 0);
 })();

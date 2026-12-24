@@ -826,9 +826,22 @@ class RoomScanViewController: UIViewController, RoomCaptureViewDelegate, RoomCap
     }
 
     @objc private func cancelTapped() {
+        // rooms already scanned are never thrown away without asking; the scan carries on behind the question
+        var kept = rooms
+        if let room = lastRoom { kept.append(room) }
+        if kept.isEmpty { leave(.failure(RoomScanError.cancelled)); return }
+        let what = kept.count == 1 ? "room" : "rooms"
+        let ask = UIAlertController(title: "Keep the \(kept.count) \(what) already scanned?", message: nil, preferredStyle: .alert)
+        ask.addAction(UIAlertAction(title: "Keep \(kept.count) \(what)", style: .default) { [weak self] _ in self?.leave(.success(kept)) })
+        ask.addAction(UIAlertAction(title: "Throw away", style: .destructive) { [weak self] _ in self?.leave(.failure(RoomScanError.cancelled)) })
+        ask.addAction(UIAlertAction(title: "Carry on scanning", style: .cancel))
+        present(ask, animated: true)
+    }
+
+    private func leave(_ result: Result<[CapturedRoom], Error>) {
         if scanning { captureView.captureSession.stop() }
         arSession?.pause()
-        finish(.failure(RoomScanError.cancelled))
+        finish(result)
     }
 
     @objc private func doneTapped() {

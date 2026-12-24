@@ -97,7 +97,7 @@ function shape(p) {
   const list = (o, k, need) => { if (!Array.isArray(o[k])) { if (o[k] != null || need && k in o) delete o[k]; } else if (o[k].some(x => !isSet(x))) o[k] = o[k].filter(isSet); };
   for (const k of LISTS) list(p, k);
   for (const k of SETS) if (p[k] != null && !isSet(p[k])) delete p[k];
-  for (const k of ['compliance', 'checks']) for (const [n, v] of Object.entries(p[k] || {})) if (v != null && !isSet(v)) delete p[k][n];
+  for (const k of ['compliance', 'checks']) for (const [n, v] of Object.entries(p[k] || {})) if (!isSet(v)) delete p[k][n]; // v59: an empty (null) entry too: it stopped Overview opening
   if (p.purchase) { for (const k of ['contacts', 'before', 'qs']) list(p.purchase, k, true); if ('ms' in p.purchase && !isSet(p.purchase.ms)) delete p.purchase.ms; }
   if (p.contract) for (const k of ['variations', 'stages', 'valuations']) list(p.contract, k);
   for (const x of p.scenarios || []) if (x.deal != null && !isSet(x.deal)) delete x.deal;

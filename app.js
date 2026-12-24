@@ -698,6 +698,7 @@ async function loadProp(pid) {
   const [p, rooms, photos, utils, works] = await Promise.all([
     db.get('properties', pid), db.byProp('rooms', pid), db.byProp('photos', pid), db.byProp('utilities', pid), db.byProp('works', pid)]);
   if (!p) return null;
+  for (const o of [p.checks, p.compliance]) for (const k of Object.keys(o || {})) if (o[k] == null) delete o[k]; // v59: an empty entry saved by an older version counts as not answered
   rooms.sort((a, b) => (a.order ?? 0) - (b.order ?? 0));
   photos.sort((a, b) => (a.created || '').localeCompare(b.created || ''));
   works.sort((a, b) => (a.created || a.id).localeCompare(b.created || b.id));
@@ -4528,12 +4529,12 @@ async function renderSow(P, rates, prefs) {
 }
 
 // Save notes while typing (not only on blur), and flush when the app is hidden or the phone locks.
-const AUTOSAVE = '#rf input, #rf textarea, #qn, .util input:not([type=date]), .cnote, #wnote, .witem [data-f=spec]';
+const AUTOSAVE = '#rf input, #rf textarea, #qn, .util input:not([type=date]), .cnote, #wnote, .witem [data-f=spec], #dealf input[data-d]:not([type=checkbox])'; // v59: and the Deal figures
 let saveTimer;
 document.addEventListener('input', e => {
   if (!e.target.matches?.(AUTOSAVE)) return;
   clearTimeout(saveTimer);
-  const t = e.target; saveTimer = setTimeout(() => { if (t.isConnected) t.dispatchEvent(new CustomEvent('change', { bubbles: true, detail: 'typing' })); }, 800);
+  const t = e.target; saveTimer = setTimeout(() => { if (t.isConnected && !(t.matches(NUM_BOX) && (notNum(t) || t.matches(RENT_BOX) && /[a-z]/i.test(t.value)))) t.dispatchEvent(new CustomEvent('change', { bubbles: true, detail: 'typing' })); }, 800);
 });
 // Every other field saves when you leave it, so on hiding, whatever is part-typed is saved as if you had
 let typing = null;
@@ -6482,8 +6483,9 @@ async function tabDeal(P, el) {
   document.getElementById('dealf').onchange = document.getElementById('fund').onchange = async e => {
     const k = e.target.dataset.d; if (!k) return;
     let v = e.target.type === 'checkbox' ? e.target.checked : ['worksSource', 'fund'].includes(k) ? e.target.value : (e.target.value === '' ? '' : num(e.target.value));
+    const pct = ['bridgeLtv', 'refiLtv', 'bridgeFee', 'bridgeWorks', 'bridgeExit', 'running', 'bridgeRate', 'refiRate', 'stressRate', 'productFee', 'voids', 'deposit', 'minRoi'].includes(k), soon = e.detail === 'typing'; if (soon && (v === '' || k === 'price' && v < 1000 || pct && (v < 0 || v > 100))) return; // v59: saved as it is typed, but nothing is asked, put right or rewritten until the box is left
     const useDefault = v === '' && k in DEAL_DEFAULTS && !['gdv', 'rent', 'worksManual', 'reservation', 'pack'].includes(k); // blank = back to your Settings default
-    if (['bridgeLtv', 'refiLtv', 'bridgeFee', 'bridgeWorks', 'bridgeExit', 'running', 'bridgeRate', 'refiRate', 'stressRate', 'productFee', 'voids', 'deposit', 'minRoi'].includes(k) && v !== '' && (v < 0 || v > 100)) { v = Math.min(100, Math.max(0, v)); e.target.value = v; toast('Percentages run from 0 to 100'); }
+    if (pct && v !== '' && (v < 0 || v > 100)) { v = Math.min(100, Math.max(0, v)); e.target.value = v; toast('Percentages run from 0 to 100'); }
     if (k === 'price') { if (v > 0 && v < 1000 && confirm(`Price ${gbp(v)} looks low. Did you mean ${gbp(v * 1000)}?`)) v *= 1000; v = v || ''; }
     // saves run one after another, each on the latest record, so quick edits across fields can't overwrite each other
     let ok = true;
@@ -6491,7 +6493,7 @@ async function tabDeal(P, el) {
     await queue;
     if (!ok || !document.getElementById('dealout')) return; // not saved, or the screen has changed meanwhile
     if (k === 'worksSource' || k === 'fund' || k === 'wales') return render();
-    if (k === 'price') { const was = own0(); readPrice(); if (was !== own0()) return render(); e.target.value = price ? price.toLocaleString('en-GB') : ''; document.getElementById('askout').innerHTML = askHtml(); const h = document.getElementById('pricehere'); if (h) h.innerHTML = priceHere(P); }
+    if (k === 'price') { const was = own0(); readPrice(); if (was !== own0() && !soon) return render(); if (!soon) e.target.value = price ? price.toLocaleString('en-GB') : ''; document.getElementById('askout').innerHTML = askHtml(); const h = document.getElementById('pricehere'); if (h) h.innerHTML = priceHere(P); }
     { const sub = document.querySelector(`[data-all="${k.slice(4)}"]`); if (sub && k.startsWith('act_')) sub.hidden = !v; }
     const n = calc();
     card.innerHTML = outHtml(n); bindFolds(P, card); stick.innerHTML = stickHtml(n); { const vc = card.querySelector('.verdict'); if (el._io && vc) { el._io.disconnect(); el._io.observe(vc); } }

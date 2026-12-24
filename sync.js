@@ -14,8 +14,12 @@ const emit = () => listeners.forEach(f => { try { f(state); } catch {} });
 async function getAuth() { return (await db.get('settings', 'auth'))?.value || null; }
 async function setAuth(v) { if (v) await db.put('settings', { id: 'auth', value: v }); else await db.del('settings', 'auth'); }
 async function authCall(path, body, access) {
-  const r = await fetch(`${URL_}/auth/v1/${path}`, { method: 'POST', headers: { apikey: KEY, 'Content-Type': 'application/json', ...(access ? { Authorization: `Bearer ${access}` } : {}) }, body: JSON.stringify(body) });
-  const j = await r.json().catch(() => ({}));
+  // v59: 30 seconds, like every other request: a server that never answers must not leave sync running for good
+  const ac = new AbortController(); let r, j, late = false; const timer = setTimeout(() => { late = true; ac.abort(); }, 30000);
+  try {
+    r = await fetch(`${URL_}/auth/v1/${path}`, { method: 'POST', signal: ac.signal, headers: { apikey: KEY, 'Content-Type': 'application/json', ...(access ? { Authorization: `Bearer ${access}` } : {}) }, body: JSON.stringify(body) });
+    j = await r.json().catch(e => { if (late) throw e; return {}; });
+  } catch (e) { if (late) throw new Error("The sign-in service didn't answer (it timed out). Check the connection, then try again."); throw e; } finally { clearTimeout(timer); }
   if (!r.ok) throw Object.assign(new Error(j.error_description || j.msg || j.message || `Sign-in failed (${r.status})`), { code: j.error_code || '' });
   return j;
 }
