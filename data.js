@@ -65,7 +65,7 @@ export const WORK_ITEMS = [
   { key: 'yard',     desc: 'Yard / boundary wall repairs',             unit: 'item', q: 'each', rate: 800,  trade: 'Builder',     scope: 'house' },
   // Outside the house (offered in the Exterior room and under Whole house)
   { key: 'scaffold', desc: 'Scaffold to one elevation',                unit: 'each', q: 'each', rate: 900,  trade: 'Scaffolder',  scope: 'ext' },
-  { key: 'chimney',  desc: 'Chimney stack: repoint, rebed or cap pots', unit: 'item', q: 'each', rate: 750, trade: 'Roofer',      scope: 'ext' },
+  { key: 'chimney',  desc: 'Chimney stack: repoint, rebed or cap pots, plus scaffold or roof access', unit: 'item', q: 'each', rate: 750, trade: 'Roofer',      scope: 'ext' },
   { key: 'flashing', desc: 'Renew lead flashings',                     unit: 'item', q: 'each', rate: 450,  trade: 'Roofer',      scope: 'ext' },
   { key: 'reroof',   desc: 'Strip and re-slate main roof',             unit: 'm²', q: 'manual', rate: 95,  trade: 'Roofer',      scope: 'ext' },
   { key: 'flatroof', desc: 'Rear extension flat roof (GRP)',           unit: 'm²', q: 'manual', rate: 110, trade: 'Roofer',      scope: 'ext' },
@@ -76,6 +76,7 @@ export const WORK_ITEMS = [
   { key: 'render',   desc: 'Front wall / render repairs',              unit: 'm²', q: 'manual', rate: 55,  trade: 'Builder',     scope: 'ext' },
   { key: 'loftins',  desc: 'Loft insulation to 270mm',                 unit: 'item', q: 'each', rate: 450,  trade: 'Labour',      scope: 'house' },
   { key: 'asbestos', desc: 'Asbestos test (samples of artex, tiles, boards)', unit: 'item', q: 'each', rate: 250, trade: 'Surveyor', scope: 'house' },
+  { key: 'asbsurvey', desc: 'Refurbishment and demolition asbestos survey (UKAS-accredited, before strip-out)', unit: 'item', q: 'each', rate: 400, trade: 'Surveyor', scope: 'house' }, // v57: the client arranges this, not the builder
   { key: 'coalarm',  desc: 'CO alarm by each gas appliance',           unit: 'each', q: 'manual', rate: 45, trade: 'Electrician', scope: 'house' },
   { key: 'eicr',     desc: 'EICR certificate',                         unit: 'item', q: 'each', rate: 150,  trade: 'Electrician', scope: 'house' },
   { key: 'gsc',      desc: 'Gas safety certificate',                   unit: 'item', q: 'each', rate: 70,   trade: 'Heating',     scope: 'house' },

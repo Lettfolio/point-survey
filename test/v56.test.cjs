@@ -149,7 +149,7 @@ const HOUSE = o => prop({ status: 'viewing', price: 95000, ...o, deal: { gdv: 15
     await A.patch('works', 'w4', { status: 'done' }); await A.open('p/p1/builders', '#ctr');
     ok('4 a line marked done elsewhere still counts as 100%', /Work done £6,750 of £10,000/.test(await A.text('#workdone')), await A.text('#workdone'));
     await A.open('p/p1/print/valuation'); const v = await A.text('article');
-    ok('4 the valuation PDF is dated, one table of lines, and the sums: work done, less retention, less paid, due', /Interim valuation/.test(v) && new RegExp(`Valued ${new Date().getDate()} `).test(v) && await pg.locator('#valt tbody tr').count() === 5 && /Value of work done £6,750 Less retention 5% −£338 Less paid to date −£4,000 Due on this valuation £2,412/.test(await A.text('#valsum')), await A.text('#valsum'));
+    ok('4 the valuation PDF is dated, one table of lines, and the sums: work done, less retention, less paid, due', /Interim valuation/.test(v) && new RegExp(`Valued ${new Date().getDate()} `).test(v) && await pg.locator('#valt tbody tr:not(.vgrp):not(.vsub)').count() === 5 /* v57: lines are grouped by stage with subtotal rows */ && /Value of work done £6,750 Less retention 5% −£338 Less paid to date −£4,000 Due on this valuation £2,412/.test(await A.text('#valsum')), await A.text('#valsum'));
     await A.patch('works', 'w4', { status: 'quoted' }); await A.open('p/p1/print/valuation');
     ok('4 paid ahead, the PDF says nothing is due and by how much it is ahead', /Paid ahead of the work £1,388/.test(await A.text('#valsum')) && /Nothing is due/.test(await A.text('#valahead')), await A.text('#valsum'));
     ok('4 no page errors', !A.errs.length, A.errs); await A.ctx.close();
@@ -308,7 +308,7 @@ const HOUSE = o => prop({ status: 'viewing', price: 95000, ...o, deal: { gdv: 15
 
   await part('11 standing rules and old data', async () => {
     const a = read('app.js'), sw = read('sw.js'), html = read('index.html');
-    ok('11 VERSION in sw.js and RELEASE in app.js are both ps-v56', /const VERSION = 'ps-v56'/.test(sw) && /const RELEASE = 'ps-v56'/.test(a));
+    ok('11 VERSION in sw.js and RELEASE in app.js match, ps-v56 or later (v57 moved both on)', (v => !!v && +v >= 56 && new RegExp(`const RELEASE = 'ps-v${v}'`).test(a))(sw.match(/const VERSION = 'ps-v(\d+)'/)?.[1]));
     ok('11 no inline handlers or eval', !/\son[a-z]+="/i.test(html) && !/<[^>]+\son(click|load|change|input|error)=/i.test(a) && !/\beval\(|new Function\(/.test(a));
     ok('11 no other scanning app named', !/polycam|magicplan|canvas\.io|scaniverse|cubicasa|roomscan\s?pro/i.test(a + read('native/ios/App/App/CapacitorView.swift')));
     ok('11 SDLT on the purchase price only, still', /const sdltBase = price; \/\/ SDLT on the purchase price only/.test(a));
@@ -390,7 +390,7 @@ const HOUSE = o => prop({ status: 'viewing', price: 95000, ...o, deal: { gdv: 15
     await A.open('p/p1/let'); const dep = await A.text('#depend');
     ok('12 F4 the Let tab gives the deductions and the over-the-deposit warning to the penny', /Proposed deductions £1,264\.28 from a £865 deposit/.test(dep) && /\(£1,264\.28\) are more than the deposit \(£865\)/.test(dep), dep);
     // sign it: the quote photo is held with the signed record
-    await A.open('p/p1/inventory'); await pg.click('[data-im=out]'); A.yes = true; await pg.click('[data-sign=landlord]'); await pg.waitForSelector('#signf'); await pg.fill('#signf [name=name]', 'Dan Agent'); await draw(pg); await pg.click('#signf .primary'); await pg.waitForSelector('#signf', { state: 'detached' }); await nap(500);
+    await A.open('p/p1/inventory'); await pg.click('[data-im=out]'); A.yes = true; await pg.click('[data-sign=landlord]'); await pg.waitForSelector('#signf'); await pg.fill('#signf [name=name]', 'Dan Agent'); await draw(pg); if (await pg.locator('#signf [name=say]').count() && !await pg.locator('#signf [name=say]:checked').count()) await pg.check('#signf [name=say][value=none]'); await pg.click('#signf .primary'); await pg.waitForSelector('#signf', { state: 'detached' }); await nap(500);
     const p = await A.prop(), held = await A.run(async (p, { S }) => S.heldPhoto(p, 'pq'), p);
     ok('12 F8 signed, the quote photo is in the signed record and held (can\'t be deleted)', p.inv.out.rec?.photos?.some(x => x.id === 'pq' && x.stage === 'quote') && held === true, p.inv.out.rec?.photos);
     await A.open('p/p1/print/checkout'); ok('12 F8 the signed report still prints it, and not as a check-out photo', await pg.locator('[data-claimrow=i2] figure.claimph img').count() === 1 && !(await pg.locator('.pgrid img[data-hi=pq], [data-pair] img[data-hi=pq]').count()));
@@ -469,7 +469,7 @@ const HOUSE = o => prop({ status: 'viewing', price: 95000, ...o, deal: { gdv: 15
   await part('12 Swift: share and camera clean up', async () => {
     const sw = read('native/ios/App/App/CapacitorView.swift'), pres = sw.slice(sw.indexOf('private func present(_ url: URL'), sw.indexOf('let sheet = UIActivityViewController'));
     ok('12 Swift: when the share sheet can\'t open, the written file is removed before it rejects', /guard let host = top, host\.view\.window != nil else \{\s*try\? FileManager\.default\.removeItem\(at: url\)\s*call\.reject/.test(pres), pres);
-    ok('12 Swift: the camera cleans up if taken away other than by Done (stops, answers once with the shots)', /override func viewDidDisappear[\s\S]{0,400}session\.stopRunning\(\)[\s\S]{0,200}finish\?\(shots, at, true\); finish = nil/.test(sw));
+    ok('12 Swift: the camera cleans up if taken away other than by Done (stops, answers once with the shots)', /override func viewDidDisappear[\s\S]{0,400}stop\(\)[\s\S]{0,200}finish\?\(shots, at, true\); finish = nil/.test(sw) && /private func stop\(\) \{[\s\S]{0,80}session\.stopRunning\(\)/.test(sw));
   });
 
   if (demoA) await demoA.ctx.close();

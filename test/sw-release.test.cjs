@@ -1,7 +1,7 @@
 // Release path: a phone has the current release installed, then a new release ships with a new sibling file
 // and a new sw.js, while the phone's check for the new sw.js fails (patchy signal). The app must still open
 // online and offline, and then update cleanly once the check gets through.   node test/sw-release.test.cjs
-const { chromium, devices } = require('playwright');
+const { chromium, devices } = require('./browser.cjs'); // v57: BROWSER=webkit runs it in WebKit
 const { execSync, spawn } = require('child_process');
 const fs = require('fs'), os = require('os'), path = require('path');
 const repo = path.resolve(__dirname, '..'), tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'ps-sw-')), dir = path.join(tmp, 'app'), block = path.join(tmp, 'block');

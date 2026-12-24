@@ -1,7 +1,7 @@
 // Point Survey checks, run on an emulated iPhone 14 against a local copy of the app.
 //   cd point-survey && python3 -m http.server 8123 &   then   node test/app.test.cjs
 // Needs Playwright with Chromium (require('playwright')). Exits non-zero if any check fails.
-const { chromium, devices } = require('playwright');
+const { chromium, devices } = require('./browser.cjs'); // v57: BROWSER=webkit runs it in WebKit
 const U = (process.env.PS_URL || process.env.URL || `http://localhost:${process.env.PORT || 8123}/`);
 let fails = 0; const ok = (name, cond, got) => { console.log(`${cond ? 'PASS' : 'FAIL'}  ${name}${cond ? '' : '  got: ' + JSON.stringify(got)}`); if (!cond) fails++; };
 let b;
@@ -75,6 +75,7 @@ let b;
   await pg.evaluate(() => { const d = document.querySelector('details[data-fold=pc]'); if (d) d.open = true; }); // v55: Practical completion is a row that opens
   await pg.fill('#pc input[data-cf=pcDate]', '2099-01-10'); await pg.dispatchEvent('#pc input[data-cf=pcDate]', 'change'); await pg.waitForTimeout(600);
   await pg.click('#retpay'); await pg.waitForTimeout(500);
+  const held = await pg.locator('dialog.sure [data-no]').count(); if (held) await pg.click('dialog.sure [data-no]'); await pg.waitForTimeout(300); // v57: the app's own dialog, with Hold as the default
   ok('early retention needs a yes', !((await prop()).payments || []).some(x => x.desc === 'Retention released'));
 
   // defects: works are picked, not guessed

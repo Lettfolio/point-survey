@@ -37,6 +37,8 @@ class PointSurveyViewController: CAPBridgeViewController {
 ///                                 <name>.pdf and opens the share sheet (Save to Files, Mail, Print...)
 ///   writeChunk({ name, data, first }) appends base64 bytes to a file in the app's share folder; first starts it afresh
 ///   shareFile({ name, mime })  -> { shared }  opens the share sheet for that file
+///   discardFile({ name })      removes a half-made file from the share folder (v57: a backup whose piece failed)
+/// v57: files are written with .completeUnlessOpen, so a backup still being written or shared when the phone locks isn't cut off.
 /// Files live in tmp/share: each is deleted when its share sheet closes, and the folder is cleared at the start of the next print or share.
 /// The page is drawn with the web view's print formatter rather than WKWebView.createPDF: createPDF draws the
 /// screen layout as one tall page, the formatter uses the print CSS and breaks it into A4 pages.
@@ -48,6 +50,7 @@ public class PrintSharePlugin: CAPPlugin, CAPBridgedPlugin {
         CAPPluginMethod(name: "printPage", returnType: CAPPluginReturnPromise),
         CAPPluginMethod(name: "writeChunk", returnType: CAPPluginReturnPromise),
         CAPPluginMethod(name: "shareFile", returnType: CAPPluginReturnPromise),
+        CAPPluginMethod(name: "discardFile", returnType: CAPPluginReturnPromise),
     ]
 
     static var shareDir: URL { FileManager.default.temporaryDirectory.appendingPathComponent("share", isDirectory: true) }
@@ -65,30 +68,33 @@ public class PrintSharePlugin: CAPPlugin, CAPBridgedPlugin {
         try files.createDirectory(at: shareDir, withIntermediateDirectories: true)
     }
 
+    /// v57: A4 set by overriding the renderer's rects (no KVC), and the pages drawn straight into a file, not held in memory as one Data
+    final class A4Renderer: UIPrintPageRenderer {
+        static let paper = CGRect(x: 0, y: 0, width: 595.2, height: 841.8)
+        override var paperRect: CGRect { A4Renderer.paper }
+        override var printableRect: CGRect { A4Renderer.paper.insetBy(dx: 28, dy: 28) }
+    }
+
     @objc func printPage(_ call: CAPPluginCall) {
         guard let base = PrintSharePlugin.safeName(call.getString("name")) else { call.reject("No file name."); return }
         let name = base.lowercased().hasSuffix(".pdf") ? base : base + ".pdf"
-        DispatchQueue.main.async {
+        DispatchQueue.main.async { // the web view's print formatter may only be used on the main thread; the page shows "Making the PDF…" meanwhile
             guard let web = self.bridge?.webView else { call.reject("The page couldn't be read."); return }
-            let a4 = CGRect(x: 0, y: 0, width: 595.2, height: 841.8)
-            let renderer = UIPrintPageRenderer()
+            let renderer = A4Renderer()
             renderer.addPrintFormatter(web.viewPrintFormatter(), startingAtPageAt: 0)
-            renderer.setValue(NSValue(cgRect: a4), forKey: "paperRect")
-            renderer.setValue(NSValue(cgRect: a4.insetBy(dx: 28, dy: 28)), forKey: "printableRect")
             let pages = renderer.numberOfPages
             guard pages > 0 else { call.reject("The page came out empty."); return }
-            let data = NSMutableData()
-            UIGraphicsBeginPDFContextToData(data, a4, [kCGPDFContextTitle as String: base])
-            renderer.prepare(forDrawingPages: NSRange(location: 0, length: pages))
-            for i in 0..<pages {
-                UIGraphicsBeginPDFPage()
-                renderer.drawPage(at: i, in: UIGraphicsGetPDFContextBounds())
-            }
-            UIGraphicsEndPDFContext()
             do {
                 try PrintSharePlugin.freshDir()
                 let url = PrintSharePlugin.shareDir.appendingPathComponent(name)
-                try data.write(to: url, options: .completeFileProtection)
+                guard UIGraphicsBeginPDFContextToFile(url.path, A4Renderer.paper, [kCGPDFContextTitle as String: base]) else { call.reject("Could not save the PDF."); return }
+                renderer.prepare(forDrawingPages: NSRange(location: 0, length: pages))
+                for i in 0..<pages {
+                    UIGraphicsBeginPDFPage()
+                    renderer.drawPage(at: i, in: UIGraphicsGetPDFContextBounds())
+                }
+                UIGraphicsEndPDFContext()
+                try? (url as NSURL).setResourceValue(URLFileProtection.completeUnlessOpen, forKey: .fileProtectionKey)
                 self.present(url, call)
             } catch { call.reject("Could not save the PDF: \(error.localizedDescription)") }
         }
@@ -101,7 +107,7 @@ public class PrintSharePlugin: CAPPlugin, CAPBridgedPlugin {
         do {
             if call.getBool("first") ?? false {
                 try PrintSharePlugin.freshDir()
-                try bytes.write(to: url, options: .completeFileProtection)
+                try bytes.write(to: url, options: .completeFileProtectionUnlessOpen)
             } else {
                 guard FileManager.default.fileExists(atPath: url.path) else { call.reject("The start of the file is missing."); return }
                 let h = try FileHandle(forWritingTo: url)
@@ -111,6 +117,12 @@ public class PrintSharePlugin: CAPPlugin, CAPBridgedPlugin {
             }
             call.resolve()
         } catch { call.reject("Could not save the file: \(error.localizedDescription)") }
+    }
+
+    @objc func discardFile(_ call: CAPPluginCall) {
+        guard let name = PrintSharePlugin.safeName(call.getString("name")) else { call.reject("No file name."); return }
+        try? FileManager.default.removeItem(at: PrintSharePlugin.shareDir.appendingPathComponent(name))
+        call.resolve()
     }
 
     @objc func shareFile(_ call: CAPPluginCall) {
@@ -152,17 +164,48 @@ public class PrintSharePlugin: CAPPlugin, CAPBridgedPlugin {
 
 /// JavaScript: Capacitor.Plugins.PSCamera. The web app falls back to the file input (the system camera) when this is
 /// missing or rejects, so a mistake here costs speed, never a photo.
-///   capture({ shots: [{ title, tip, place }], start, maxSize, quality }) -> { shots: [{ i, data }], at, closed }
+///   capture({ shots: [{ title, tip, place }], start, maxSize, quality, run }) -> { shots: [{ i, path }], at, closed }
 ///     One live viewfinder for a run of prompts, with the prompt over the picture. The shutter saves the shot and moves
 ///     to the next prompt; Skip moves on with no photo; Back goes to the prompt before (a new shot there replaces the
-///     one taken); Done closes early. The last shot closes it. data is a base64 JPEG, longest side maxSize (default 2000).
-///     at is the prompt it stopped on, closed is true when Done was tapped before the end.
+///     one taken); Done closes early. The last shot closes it. path is a JPEG file in tmp/cam, longest side maxSize (default 2000),
+///     written the moment the shot is taken (v57), so a room's shots aren't lost if iOS ends the app before the call answers.
+///     at is the prompt it stopped on (on a normal finish, the last prompt: v57, PR 55 review), closed is true when Done was tapped
+///     before the end, or the app was sent to the background (v57, PR 55 review: viewDidDisappear doesn't run then).
+///     Done tapped while a shot is still being processed waits for it (v57).
 ///     Rejects only when the camera can't be used (no access, no camera).
+///   leftover({ run }) -> { shots: [{ i, path }] }  the files a run wrote that were never collected (the app was ended mid-run)
+///   clear({ run })  removes a run's files once the web app has saved them
 @objc(CameraPlugin)
 public class CameraPlugin: CAPPlugin, CAPBridgedPlugin {
     public let identifier = "CameraPlugin"
     public let jsName = "PSCamera"
-    public let pluginMethods: [CAPPluginMethod] = [CAPPluginMethod(name: "capture", returnType: CAPPluginReturnPromise)]
+    public let pluginMethods: [CAPPluginMethod] = [
+        CAPPluginMethod(name: "capture", returnType: CAPPluginReturnPromise),
+        CAPPluginMethod(name: "leftover", returnType: CAPPluginReturnPromise),
+        CAPPluginMethod(name: "clear", returnType: CAPPluginReturnPromise),
+    ]
+
+    static var camDir: URL { FileManager.default.temporaryDirectory.appendingPathComponent("cam", isDirectory: true) }
+    /// a run id is letters, digits and dashes only, so it can't reach outside tmp/cam
+    static func runId(_ raw: String?) -> String {
+        let r = String((raw ?? "").filter { $0.isLetter || $0.isNumber || $0 == "-" }.prefix(64))
+        return r.isEmpty ? UUID().uuidString : r
+    }
+    static func files(_ run: String) -> [[String: Any]] {
+        let names = (try? FileManager.default.contentsOfDirectory(atPath: camDir.path)) ?? []
+        return names.compactMap { n -> [String: Any]? in
+            guard n.hasPrefix(run + "-"), n.hasSuffix(".jpg"), let i = Int(n.dropFirst(run.count + 1).dropLast(4)) else { return nil }
+            return ["i": i, "path": camDir.appendingPathComponent(n).path]
+        }.sorted { ($0["i"] as! Int) < ($1["i"] as! Int) }
+    }
+
+    @objc func leftover(_ call: CAPPluginCall) { call.resolve(["shots": CameraPlugin.files(CameraPlugin.runId(call.getString("run")))]) }
+
+    @objc func clear(_ call: CAPPluginCall) {
+        let run = CameraPlugin.runId(call.getString("run"))
+        for f in CameraPlugin.files(run) { if let p = f["path"] as? String { try? FileManager.default.removeItem(atPath: p) } }
+        call.resolve()
+    }
 
     @objc func capture(_ call: CAPPluginCall) {
         let prompts: [ShotCameraViewController.Prompt] = (call.getArray("shots") ?? []).compactMap { $0 as? JSObject }.map {
@@ -172,6 +215,7 @@ public class CameraPlugin: CAPPlugin, CAPBridgedPlugin {
         let start = min(max(call.getInt("start") ?? 0, 0), prompts.count - 1)
         let maxSize = CGFloat(min(max(call.getInt("maxSize") ?? 2000, 640), 4000))
         let quality = CGFloat(min(max(call.getDouble("quality") ?? 0.8, 0.3), 0.95))
+        let run = CameraPlugin.runId(call.getString("run"))
         let open = {
             DispatchQueue.main.async {
                 guard AVCaptureDevice.default(.builtInWideAngleCamera, for: .video, position: .back) != nil else { call.reject("No camera found."); return }
@@ -179,9 +223,9 @@ public class CameraPlugin: CAPPlugin, CAPBridgedPlugin {
                 while let next = top?.presentedViewController, !next.isBeingDismissed { top = next }
                 guard let host = top, host.view.window != nil else { call.reject("The camera couldn't open. Try again."); return }
                 let cam = ShotCameraViewController()
-                cam.prompts = prompts; cam.at = start; cam.maxSize = maxSize; cam.quality = quality
+                cam.prompts = prompts; cam.at = start; cam.maxSize = maxSize; cam.quality = quality; cam.run = run
                 cam.finish = { shots, at, closed in
-                    call.resolve(["shots": shots.keys.sorted().map { ["i": $0, "data": shots[$0]!] as [String: Any] }, "at": at, "closed": closed])
+                    call.resolve(["shots": shots.keys.sorted().map { ["i": $0, "path": shots[$0]!] as [String: Any] }, "at": at, "closed": closed])
                 }
                 cam.modalPresentationStyle = .fullScreen
                 host.present(cam, animated: true)
@@ -203,8 +247,12 @@ final class ShotCameraViewController: UIViewController, AVCapturePhotoCaptureDel
     var at = 0
     var maxSize: CGFloat = 2000
     var quality: CGFloat = 0.8
+    var run = ""
     var finish: (([Int: String], Int, Bool) -> Void)?
-    private var shots: [Int: String] = [:]
+    private var shots: [Int: String] = [:] // prompt -> file path in tmp/cam
+    private var doneAsked = false // Done tapped while a shot was processing: close once it has arrived
+    private var lastOrientation: UIDeviceOrientation = .portrait // the last one that wasn't face up, face down or unknown (v57)
+    private var observers: [NSObjectProtocol] = []
     private let session = AVCaptureSession()
     private let output = AVCapturePhotoOutput()
     private let queue = DispatchQueue(label: "pointsurvey.camera")
@@ -230,6 +278,16 @@ final class ShotCameraViewController: UIViewController, AVCapturePhotoCaptureDel
             session.addInput(input); session.addOutput(output)
         }
         UIDevice.current.beginGeneratingDeviceOrientationNotifications()
+        let centre = NotificationCenter.default
+        observers.append(centre.addObserver(forName: UIDevice.orientationDidChangeNotification, object: nil, queue: .main) { [weak self] _ in
+            let o = UIDevice.current.orientation
+            if o.isPortrait || o.isLandscape { self?.lastOrientation = o } // pointing at a floor or ceiling keeps the way the phone was held
+        })
+        // sent to the background: viewDidDisappear doesn't run then, so end here and answer with the shots taken (PR 55 review)
+        observers.append(centre.addObserver(forName: UIApplication.didEnterBackgroundNotification, object: nil, queue: .main) { [weak self] _ in
+            self?.close(true)
+        })
+        try? FileManager.default.createDirectory(at: CameraPlugin.camDir, withIntermediateDirectories: true)
 
         let card = UIStackView(arrangedSubviews: [countL, titleL, tipL, statusL])
         card.axis = .vertical; card.spacing = 4; card.isLayoutMarginsRelativeArrangement = true
@@ -278,16 +336,21 @@ final class ShotCameraViewController: UIViewController, AVCapturePhotoCaptureDel
 
     override func viewDidLayoutSubviews() { super.viewDidLayoutSubviews(); preview.frame = view.bounds }
     override func viewWillAppear(_ animated: Bool) { super.viewWillAppear(animated); queue.async { self.session.startRunning() } }
-    /// Taken away by anything other than Done, Finish or the last shot (the app sent away, another screen over it): the same
-    /// clean-up as close, so the camera stops, the orientation notices end and the call still answers with the shots taken.
-    /// The camera writes no files (shots are kept in memory as JPEG text), so there is nothing on disk to remove.
+    /// Taken away by anything other than Done, Finish or the last shot (another screen over it): the same clean-up as close, so the
+    /// camera stops, the notices end and the call still answers with the shots taken. Going to the background is handled by the
+    /// didEnterBackground observer above. The shots are files in tmp/cam: the web app removes them (clear) once saved.
     override func viewDidDisappear(_ animated: Bool) {
         super.viewDidDisappear(animated)
         guard !ended, isBeingDismissed || presentingViewController == nil else { return }
         ended = true
+        stop()
+        finish?(shots, at, true); finish = nil
+    }
+
+    private func stop() {
         queue.async { self.session.stopRunning() }
         UIDevice.current.endGeneratingDeviceOrientationNotifications()
-        finish?(shots, at, true); finish = nil
+        observers.forEach { NotificationCenter.default.removeObserver($0) }; observers = []
     }
 
     private func show() {
@@ -310,7 +373,7 @@ final class ShotCameraViewController: UIViewController, AVCapturePhotoCaptureDel
         guard !busy, !ended, session.isRunning else { return }
         busy = true; shutter.isEnabled = false
         if let c = output.connection(with: .video), c.isVideoOrientationSupported {
-            switch UIDevice.current.orientation { // the picture turns with the phone, the screen doesn't
+            switch lastOrientation { // the picture turns with the phone, the screen doesn't
             case .landscapeLeft: c.videoOrientation = .landscapeRight
             case .landscapeRight: c.videoOrientation = .landscapeLeft
             case .portraitUpsideDown: c.videoOrientation = .portraitUpsideDown
@@ -330,8 +393,17 @@ final class ShotCameraViewController: UIViewController, AVCapturePhotoCaptureDel
         DispatchQueue.main.async {
             self.busy = false; self.shutter.isEnabled = true
             guard !self.ended else { return }
-            guard let jpeg = jpeg else { self.statusL.text = "That photo didn't save. Try again."; self.statusL.isHidden = false; return }
-            self.shots[self.at] = jpeg.base64EncodedString()
+            let url = CameraPlugin.camDir.appendingPathComponent("\(self.run)-\(self.at).jpg")
+            guard let jpeg = jpeg, (try? jpeg.write(to: url, options: .completeFileProtectionUnlessOpen)) != nil else {
+                self.statusL.text = "That photo didn't save. Try again."; self.statusL.isHidden = false
+                if self.doneAsked { self.close(true) }
+                return
+            }
+            self.shots[self.at] = url.path
+            if self.doneAsked { // Done was tapped while this shot was processing: keep it, then close on the next prompt
+                if self.at < self.prompts.count - 1 { self.at += 1; self.close(true) } else { self.close(false) }
+                return
+            }
             self.move(1)
         }
     }
@@ -347,15 +419,19 @@ final class ShotCameraViewController: UIViewController, AVCapturePhotoCaptureDel
 
     @objc private func back() { guard !busy else { return }; move(-1) }
     @objc private func skip() { guard !busy else { return }; move(1) }
-    @objc private func done() { close(at < prompts.count - 1 || shots[at] == nil) }
+    @objc private func done() {
+        if busy { doneAsked = true; doneB.isEnabled = false; return } // wait for the shot being processed
+        close(at < prompts.count - 1 || shots[at] == nil)
+    }
 
     private func close(_ early: Bool) {
         guard !ended else { return }
         ended = true
-        queue.async { self.session.stopRunning() }
-        UIDevice.current.endGeneratingDeviceOrientationNotifications()
-        let shots = self.shots, at = early ? self.at : prompts.count
-        dismiss(animated: true) { self.finish?(shots, at, early); self.finish = nil }
+        stop()
+        let shots = self.shots, at = early ? self.at : prompts.count - 1 // a normal finish stops on the last prompt (PR 55 review)
+        // in the background the dismiss animation may not complete until the app returns: answer now, then dismiss
+        let answer = { self.finish?(shots, at, early); self.finish = nil }
+        if UIApplication.shared.applicationState == .background { answer(); dismiss(animated: false) } else { dismiss(animated: true, completion: answer) }
     }
 }
 

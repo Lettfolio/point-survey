@@ -92,14 +92,15 @@ export const AUDIO_EXT = ['m4a', 'webm', 'ogg']; // what the app records in
 export const onPlan = v => v != null && v !== '' && Math.abs(+v) <= 200; // a sane place on the floor plan, in metres. Anything else counts as not placed
 const MAX_TEXT = 200000, MAX_LINE = 300; // far past anything typed or dictated; a line without end can hang the screen that draws it
 // The parts of a property every screen counts on being a list, or a set of fields. One that is something else would stop the screen, Home included
-const LISTS = ['builders', 'payments', 'defects', 'offers', 'comps', 'pastTen'], SETS = ['tenancy', 'refi', 'compliance', 'checks', 'deal', 'contract', 'inv', 'purchase'], isSet = v => v && typeof v === 'object' && !Array.isArray(v);
+const LISTS = ['builders', 'payments', 'defects', 'offers', 'comps', 'pastTen', 'scenarios'], SETS = ['tenancy', 'refi', 'compliance', 'checks', 'deal', 'contract', 'inv', 'purchase'], isSet = v => v && typeof v === 'object' && !Array.isArray(v);
 function shape(p) {
   const list = (o, k, need) => { if (!Array.isArray(o[k])) { if (o[k] != null || need && k in o) delete o[k]; } else if (o[k].some(x => !isSet(x))) o[k] = o[k].filter(isSet); };
   for (const k of LISTS) list(p, k);
   for (const k of SETS) if (p[k] != null && !isSet(p[k])) delete p[k];
   for (const k of ['compliance', 'checks']) for (const [n, v] of Object.entries(p[k] || {})) if (v != null && !isSet(v)) delete p[k][n];
   if (p.purchase) { for (const k of ['contacts', 'before', 'qs']) list(p.purchase, k, true); if ('ms' in p.purchase && !isSet(p.purchase.ms)) delete p.purchase.ms; }
-  if (p.contract) for (const k of ['variations', 'stages']) list(p.contract, k);
+  if (p.contract) for (const k of ['variations', 'stages', 'valuations']) list(p.contract, k);
+  for (const x of p.scenarios || []) if (x.deal != null && !isSet(x.deal)) delete x.deal;
   if (p.tenancy?.docs != null && !isSet(p.tenancy.docs)) delete p.tenancy.docs;
   for (const t of p.pastTen || []) {
     for (const k of ['inv', 'snap', 'docs']) if (t[k] != null && !isSet(t[k])) delete t[k];

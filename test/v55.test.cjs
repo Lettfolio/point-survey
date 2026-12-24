@@ -80,12 +80,12 @@ const barsOf = pg => pg.evaluate(() => { let h = 0; const seen = []; for (const 
     const N = +(process.env.V55_PHOTOS || 2000), one = 285 * 1024;
     await A.run(async ([N, one], { db }) => { for (let i = 0; i < N; i++) { const b = new Uint8Array(one); crypto.getRandomValues(b.subarray(0, 65536)); b[0] = 0xff; b[1] = 0xd8; b[2] = i & 255; await db.put('photos', { id: 'bp' + i, propertyId: 'p1', roomId: 'r1', stage: 'before', prompt: '', created: new Date().toISOString(), blob: new Blob([b], { type: 'image/jpeg' }), thumb: new Blob([b.subarray(0, 2000)], { type: 'image/jpeg' }) }); }
       for (const [k, mb] of [['s1', 12], ['s2', 3]]) { const b = new Uint8Array(mb * 1048576); b[5] = 7; await db.put('scans', { id: k, propertyId: 'p1', roomId: 'r1', name: k + '.glb', blob: new Blob([b], { type: 'model/gltf-binary' }), created: new Date().toISOString() }); } }, [N, one]);
-    const cdp = await A.ctx.newCDPSession(pg); await cdp.send('Performance.enable'); await pg.evaluate(() => { if (window.gc) gc(); });
-    let peak = 0, run = true; const poll = (async () => { while (run) { const m = (await cdp.send('Performance.getMetrics')).metrics.find(x => x.name === 'JSHeapUsedSize'); peak = Math.max(peak, m?.value || 0); await nap(40); } })();
+    const WK = require('./browser.cjs').isWebKit, cdp = WK ? null : await A.ctx.newCDPSession(pg); if (cdp) await cdp.send('Performance.enable'); await pg.evaluate(() => { if (window.gc) gc(); }); // v57: heap figures come from Chromium's DevTools protocol, so in WebKit the heap limit is skipped (the backup and restore still run)
+    let peak = 0, run = !!cdp; const poll = (async () => { while (run) { const m = (await cdp.send('Performance.getMetrics')).metrics.find(x => x.name === 'JSHeapUsedSize'); peak = Math.max(peak, m?.value || 0); await nap(40); } })();
     await A.open('settings', '#exp'); ok('4 "With 3D scans" is offered, ticked', await pg.locator('#expscans').isChecked()); await pg.click('#exp'); await pg.waitForSelector('#shareb', { timeout: 600000 });
     const [dl] = await Promise.all([pg.waitForEvent('download', { timeout: 600000 }), pg.click('#shareb')]); run = false; await poll;
     const file = path.join(os.tmpdir(), `ps-v55-${process.pid}-point-survey-backup.json`); await dl.saveAs(file); const size = fs.statSync(file).size;
-    ok(`4 a backup of ${N} photos (${Math.round(N * one / 1048576)} MB) and 2 scans completes with the heap under 300 MB (peak ${Math.round(peak / 1048576)} MB)`, size > N * one && peak < 300 * 1048576, { peakMB: Math.round(peak / 1048576), sizeMB: Math.round(size / 1048576) });
+    ok(`4 a backup of ${N} photos (${Math.round(N * one / 1048576)} MB) and 2 scans completes with the heap under 300 MB (${WK ? 'heap not measured: skipped in WebKit' : `peak ${Math.round(peak / 1048576)} MB`})`, size > N * one && (WK || peak < 300 * 1048576), { peakMB: Math.round(peak / 1048576), sizeMB: Math.round(size / 1048576) });
     const fd = fs.openSync(file, 'r'), hb = Buffer.alloc(300); fs.readSync(fd, hb, 0, 300, 0); fs.closeSync(fd); ok('4 version 2: one record a line', /^\{"app":"point-survey","version":2,/.test(hb.toString()), hb.toString().slice(0, 120));
     const B = await app('B'); await B.restore(file, '#rsmiss', 600000);
     const n = await B.until(async () => { const c = await B.pg.evaluate(async () => { const { db } = await import('/db.js'); return [await db.count('photos'), (await db.all('properties')).length, (await db.all('rooms')).length, (await db.all('works')).length, (await db.all('scans')).length]; }); return c[0] === N && c[4] === 2 && c; }, 600000);
@@ -160,7 +160,7 @@ const barsOf = pg => pg.evaluate(() => { let h = 0; const seen = []; for (const 
     ok('6 the check-out report ends with a deposit claim summary, one row a claim, with the workings and the total', await pg.locator('[data-claimrow]').count() === 2 && /£450 × 6\/10 years left = £270/.test(s) && /No reason given/.test(s) && /Total proposed £300/.test(s), s);
     const last = await pg.evaluate(() => [...document.querySelectorAll('article.print > section')].filter(x => !['outadd', 'outlate'].includes(x.id)).pop()?.id); ok('6 and it is the last page of the report', last === 'claimsum', last);
     // signed, the claim is frozen with the rest (v49)
-    await A.open('p/p1/inventory'); await pg.click('[data-im=out]'); A.yes = true; await pg.click('[data-sign=landlord]'); await pg.waitForSelector('#signf'); await pg.fill('#signf [name=name]', 'Dan Agent'); await A.draw(); await pg.click('#signf .primary'); await pg.waitForSelector('#signf', { state: 'detached' }); await nap(400);
+    await A.open('p/p1/inventory'); await pg.click('[data-im=out]'); A.yes = true; await pg.click('[data-sign=landlord]'); await pg.waitForSelector('#signf'); await pg.fill('#signf [name=name]', 'Dan Agent'); await A.draw(); if (await pg.locator('#signf [name=say]').count() && !await pg.locator('#signf [name=say]:checked').count()) await pg.check('#signf [name=say][value=none]'); await pg.click('#signf .primary'); await pg.waitForSelector('#signf', { state: 'detached' }); await nap(400);
     await pg.click('details.invroom summary'); ok('6 once signed the charge boxes are locked and the claim opens read-only', await pg.locator('[data-och=i2]').isDisabled() && /Claim: Damage/.test(await A.text('[data-claim=i2]')));
     await pg.click('[data-claim=i2]'); ok('6 read-only: it says to tap Change the check-out', /Change the check-out/.test(await A.text('dialog[open]')) && !(await pg.locator('#claimf').count()));
     const rec = (await A.prop()).inv.out.rec; ok('6 the signed copy holds the claim', rec?.items?.i2?.claim?.why === 'Burn by the window, not there at check-in');
@@ -189,7 +189,7 @@ const barsOf = pg => pg.evaluate(() => { let h = 0; const seen = []; for (const 
     await A.put('properties', { ...(await A.prop()), inv: { ...(await A.prop()).inv, out: { date: day(-1), items: { i1: { c: 'Poor', charge: 50, claim: { cat: 'Cleaning', why: 'Oven' } } } } } });
     await A.open('p/p1/inventory'); await pg.click('[data-im=out]'); await pg.click('[data-sign=tenant]'); await pg.waitForSelector('#signf'); await pg.fill('#signf [name=name]', 'Sam Obi'); await A.draw();
     ok('8 the tenant\'s pad offers both wordings', /I agree to these deductions/.test(await A.text('fieldset.signsay')) && /I have seen this report but do not agree/.test(await A.text('fieldset.signsay')));
-    await pg.check('#signf [name=say][value=seen]'); await pg.click('#signf .primary'); await pg.waitForSelector('#signf', { state: 'detached' }); await nap(300);
+    await pg.check('#signf [name=say][value=seen]'); if (await pg.locator('#signf [name=say]').count() && !await pg.locator('#signf [name=say]:checked').count()) await pg.check('#signf [name=say][value=none]'); await pg.click('#signf .primary'); await pg.waitForSelector('#signf', { state: 'detached' }); await nap(300);
     await A.open('p/p1/print/checkout'); ok('8 the chosen wording prints beside the signature', /“I have seen this report but do not agree”/.test(await A.text('.signsay')));
     await A.ctx.close();
   });
@@ -215,7 +215,7 @@ const barsOf = pg => pg.evaluate(() => { let h = 0; const seen = []; for (const 
   });
 
   await part('10 inspections and letting dates', async () => {
-    const A = await app(), pg = A.pg; await A.put('properties', lockedP({ tenancy: { ...TEN, rentReview: day(60), rtrEnds: day(20), rtrHow: 'Online check (share code)', depEnd: { s: 'agreed', on: day(-1) } }, compliance: { prs: { ref: 'X1', renew: day(90) }, licence: { date: day(-1700), expiry: day(120) } } }));
+    const A = await app(), pg = A.pg; await A.put('properties', lockedP({ tenancy: { ...TEN, rentReview: day(90), rtrEnds: day(20), rtrHow: 'Online check (share code)', depEnd: { s: 'agreed', on: day(-1) } }, compliance: { prs: { ref: 'X1', renew: day(90) }, licence: { date: day(-1700), expiry: day(120) } } }));
     await A.put('rooms', room()); await A.put('works', { id: 'w1', propertyId: 'p1', roomId: 'r1', key: 'paint', qty: 10, rate: 40, status: 'done', created: '2026-01-01T00:00:00.000Z' });
     await A.open('p/p1/let'); ok('10 right to rent has its method and "permission ends", with a follow-up warning', await pg.locator('[data-t=rtrHow]').count() === 1 && /permission ends .* follow-up check/.test(await A.text('#tab')));
     await pg.click('#inspadd'); await pg.waitForSelector('#inspf'); await pg.fill('#inspf [name=date]', day(0)); await pg.fill('#inspf [name=time]', '10:00'); await pg.fill('#inspf [name=notice]', `${day(0)}T08:00`); await pg.locator('#inspf [name=notice]').blur(); await pg.dispatchEvent('#inspf [name=notice]', 'change');
@@ -230,10 +230,11 @@ const barsOf = pg => pg.evaluate(() => { let h = 0; const seen = []; for (const 
     ok('10 the inspection PDF has the notice, the next date and the photo', /Notice given/.test(t) && t.includes(dmy(day(90))) && await pg.locator('article.print .pgrid img').count() === 1, t.slice(0, 300));
     const ev = await pg.evaluate(async () => { location.hash = '#/p/p1/overview'; await new Promise(r => setTimeout(r, 900)); return [...document.querySelectorAll('.kv.dates > div')].map(d => d.innerText); });
     await A.open('p/p1/overview');
-    ok('10 Overview lists the new letting dates', ['Rent review', 'Next property inspection', 'Right to rent', 'Return the deposit'].every(w => ev.some(e => e.includes(w))), ev);
+    // v57 (item 14): the rent review reminder is now the date to serve the notice by, two months before the review
+    ok('10 Overview lists the new letting dates', ['rent increase notice', 'Next property inspection', 'Right to rent', 'Return the deposit'].every(w => ev.some(e => e.includes(w))), ev);
     const ics = await pg.evaluate(async () => { const B = window.Blob; let got = ''; window.Blob = class extends B { constructor(p, o) { super(p, o); if (o?.type === 'text/calendar') got = p.join(''); } }; document.getElementById('ics').click(); await new Promise(r => setTimeout(r, 400)); window.Blob = B; return got; });
     const sums = (ics.match(/SUMMARY:[^\r\n]*/g) || []).map(s => s.slice(8));
-    ok('10 the calendar file for a let house holds rent review, next inspection, right to rent, deposit return, register and licence renewal', ['Rent review', 'Next property inspection', 'Right to rent', 'Return the deposit', 'Landlord register: renewal', 'Selective licence expires'].every(w => sums.some(s => s.includes(w))), sums);
+    ok('10 the calendar file for a let house holds the rent increase notice (v57: was "Rent review due"), next inspection, right to rent, deposit return, register and licence renewal', ['rent increase notice', 'Next property inspection', 'Right to rent', 'Return the deposit', 'Landlord register: renewal', 'Selective licence expires'].every(w => sums.some(s => s.includes(w))), sums);
     ok('10 and no works phases', !sums.some(s => /^Works:|Works due to finish/.test(s)), sums);
     const ov = await A.text('#tab'); ok('10 a let house with no works open shows no refurb prompts', !/photos still to take|works estimate|not located yet|schedule of works|works start date/i.test(ov), ov.slice(0, 300));
     await A.ctx.close();
@@ -315,7 +316,7 @@ const barsOf = pg => pg.evaluate(() => { let h = 0; const seen = []; for (const 
     await A.open('', 'main'); await nap(300); ok('14 D5 Home\'s title is "Point Survey", not twice', await pg.evaluate(() => document.title) === 'Point Survey', await pg.evaluate(() => document.title));
     // D9: in the iPhone app a failed Save PDF says so and offers Try again; window.print isn't used
     const fail = () => { window.__ps = []; window.Capacitor = { isNativePlatform: () => true, convertFileSrc: p => p, Plugins: { PrintShare: { printPage: async () => { window.__ps.push('printPage'); throw new Error('no'); } } } }; window.print = () => window.__ps.push('window.print'); };
-    const N = await app('N', new Cloud(), fail); await N.put('properties', HOUSE()); await N.open('p/p1/print/deal'); await N.pg.click('#doprint'); await N.pg.waitForSelector('.toast');
+    const N = await app('N', new Cloud(), fail); await N.put('properties', HOUSE()); await N.open('p/p1/print/deal'); await N.pg.click('#doprint'); await N.pg.waitForSelector('.toast:has-text("Couldn\'t")'); // v57: "Making the PDF…" shows first, then this replaces it
     const tt = await N.text('.toast'); ok('14 D9 a failed native PDF: "Couldn\'t make the PDF. Try again", with a Try again button, and no window.print', /Couldn't make the PDF\. Try again/.test(tt) && await N.pg.locator('.toast button', { hasText: 'Try again' }).count() === 1 && !(await N.pg.evaluate(() => window.__ps)).includes('window.print'), { tt, c: await N.pg.evaluate(() => window.__ps) });
     await N.pg.locator('.toast button', { hasText: 'Try again' }).click(); await nap(300); ok('14 D9 Try again calls the plugin again', (await N.pg.evaluate(() => window.__ps)).filter(x => x === 'printPage').length === 2); await N.ctx.close();
     await A.ctx.close();
@@ -332,14 +333,19 @@ const barsOf = pg => pg.evaluate(() => { let h = 0; const seen = []; for (const 
     ok('15 D8 the Works headline takes the estimate\'s colour', /bad/.test(w.est) ? /\bbad\b/.test(w.cls) && !/\bgood\b/.test(w.cls) : /\bgood\b/.test(w.cls), w);
     // v55 item 2: at 320 px the budget lines fold to one, the rest a tap away
     await pg.setViewportSize({ width: 320, height: 568 }); await D.open(`p/${id}/works`, '#wbudget');
-    const vis = () => pg.locator('#wbudget .bline').evaluateAll(L => L.filter(e => e.offsetParent !== null).length);
-    const n0 = await vis(), all = await pg.locator('#wbudget .bline').count(); ok('15 at 320 px one budget line shows, with "n more lines"', all >= 2 && n0 === 1 && new RegExp(`^${all - 1} more lines?$`).test(await D.text('#wbudget .blmore')), { n0, all });
-    await pg.click('#wbudget .blmore'); ok('15 a tap shows the rest', await vis() === all && await pg.locator('#wbudget .blmore').getAttribute('aria-expanded') === 'true');
-    await pg.setViewportSize({ width: 390, height: 664 }); await D.open(`p/${id}/works`, '#wbudget'); ok('15 on a wider phone every line shows and no button', await vis() === all && !(await pg.locator('#wbudget .blmore').isVisible()));
+    // v57 (item 18): the Works headline is one verdict line; the rest sit in a shut "How we got here" row on every width, which replaces the "n more lines" button there
+    const vis = () => pg.locator('#wbudget .bline').evaluateAll(L => L.filter(e => e.checkVisibility ? e.checkVisibility() : e.offsetParent !== null).length); // v57: checkVisibility sees inside a shut <details>
+    await nap(800); await pg.evaluate(() => document.querySelectorAll('#wbudget details.bhow').forEach(d => { d.open = false; })); /* browser.cjs opens it for the older checks */ const n0 = await vis(), all = await pg.locator('#wbudget .bline').count(); ok('15 at 320 px one budget line shows, the rest under "How we got here" (v57: was "n more lines")', all >= 2 && n0 === 1 && await pg.locator('#wbudget details.bhow:not([open])').count() === 1, { n0, all });
+    await pg.click('#wbudget details.bhow > summary'); ok('15 a tap shows the rest', await vis() === all);
+    await pg.setViewportSize({ width: 390, height: 664 }); await D.open(`p/${id}/works`, '#wbudget'); await nap(800); await pg.evaluate(() => document.querySelectorAll('#wbudget details.bhow').forEach(d => { d.open = false; })); /* browser.cjs opens it for the older checks */ ok('15 on a wider phone the same one line, with no "n more lines" button', await vis() === 1 && !(await pg.locator('#wbudget .blmore').count()));
     // PR 53 review: the heading focused on a new screen has a visible, quiet cue
     await D.open(`p/${id}/builders`, 'nav.tabs'); await pg.locator('nav.tabs a', { hasText: /^Works$/ }).first().click(); await D.until(async () => /\/works$/.test(await pg.evaluate(() => location.hash))); await nap(500);
     const f = await pg.evaluate(() => { const e = document.activeElement, s = getComputedStyle(e); return { tag: e.tagName, bs: s.boxShadow, ol: s.outlineStyle }; });
-    ok('15 the focused h1 shows an accent line under it, not nothing', f.tag === 'H1' && /inset/.test(f.bs) && f.bs !== 'none', f);
+    // v57 (item 17): the line shows only for keyboards (:focus-visible). A tap leaves the h1 focused with no line; a keyboard move to the tab shows it
+    ok('15 after a tap the focused h1 has no line (v57: was a line for taps too)', f.tag === 'H1' && f.bs === 'none', f);
+    await D.open(`p/${id}/builders`, 'nav.tabs'); await pg.locator('nav.tabs a', { hasText: /^Works$/ }).first().focus(); await pg.keyboard.press('Enter'); await D.until(async () => /\/works$/.test(await pg.evaluate(() => location.hash))); await nap(500);
+    const fk = await pg.evaluate(() => { const e = document.activeElement, s = getComputedStyle(e); return { tag: e.tagName, bs: s.boxShadow }; });
+    ok('15 after a keyboard move the focused h1 shows an accent line under it, not nothing', fk.tag === 'H1' && /inset/.test(fk.bs), fk);
   });
 
   await part('16 v54 fixes in the code', async () => {
@@ -352,7 +358,7 @@ const barsOf = pg => pg.evaluate(() => { let h = 0; const seen = []; for (const 
     ok('16 PrintShare: the shared file is deleted when the sheet closes', /completionWithItemsHandler = \{[\s\S]{0,200}?try\? FileManager\.default\.removeItem\(at: url\)[\s\S]{0,200}?call\.resolve/.test(swift));
     ok('16 a buy-to-let rate what-if raises a typed stress rate too', /'Mortgage rate is 1% higher', rateUp\(d\), works\]\] : \[\]\)\]/.test(src));
     ok('16 another window\'s erase notice is said again once a screen being drawn finishes', /show\(\); rendering\?\.finally\(show\);/.test(src));
-    const sheet = R('styles.css'); ok('16 PR 53: no focused heading is left with no cue', !/h1\[tabindex="-1"\]:focus, h2\[tabindex="-1"\]:focus \{ outline: none; \}/.test(sheet));
+    const sheet = R('styles.css'); ok('16 PR 53: no focused heading is left with no cue for a keyboard (v57: the cue is under :focus-visible only, so a tap shows none)', /h1\[tabindex="-1"\]:focus-visible, h2\[tabindex="-1"\]:focus-visible \{[^}]*box-shadow: inset/.test(sheet));
   });
 
   await part('13 release', async () => {
