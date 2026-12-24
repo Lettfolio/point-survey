@@ -29,7 +29,10 @@ function persistent(lo) {
     async newContext(opts = {}) {
       const { defaultBrowserType, ...co } = opts, dir = fs.mkdtempSync(path.join(os.tmpdir(), 'ps-profile-'));
       const c = await type.launchPersistentContext(dir, { ...lo, ...co }), shut = c.close.bind(c);
-      for (const p of c.pages()) await p.close().catch(() => {}); // it opens with a blank page; a new context has none
+      // it opens with a blank page. Closing it can end a persistent WebKit context (CI: "Target page, context or browser has been closed"),
+      // so the suite's first newPage() is handed that page instead; init scripts and bindings added later still apply on its next navigation
+      const first = c.pages()[0], np = c.newPage.bind(c); let handed = !first;
+      c.newPage = async (...a) => { if (!handed && !first.isClosed()) { handed = true; return first; } handed = true; return np(...a); };
       c.close = async (...a) => { open.delete(c); try { await shut(...a); } finally { fs.rmSync(dir, { recursive: true, force: true }); } };
       open.add(c); return folds(c);
     },

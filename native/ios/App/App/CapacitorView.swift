@@ -107,7 +107,7 @@ public class PrintSharePlugin: CAPPlugin, CAPBridgedPlugin {
         do {
             if call.getBool("first") ?? false {
                 try PrintSharePlugin.freshDir()
-                try bytes.write(to: url, options: .completeFileProtectionUnlessOpen)
+                try bytes.write(to: url, options: .completeFileProtectionUntilFirstUserAuthentication) // later pieces reopen the file, which a locked phone allows only under this class
             } else {
                 guard FileManager.default.fileExists(atPath: url.path) else { call.reject("The start of the file is missing."); return }
                 let h = try FileHandle(forWritingTo: url)

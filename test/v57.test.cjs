@@ -590,6 +590,19 @@ const NATIVE = () => {
     ok('R 5039865683 narrow screens: the bottom bar at larger text is covered by the narrow-screen rule, 44 px targets', /\.ts-big \.bnav/.test(css) && /min-height: 44px/.test(css));
   });
 
+  // ---------- review-bot comments on PR 56 ----------
+  await part('R56 review comments', async () => {
+    const t = read('app.js'), sw = read('native/ios/App/App/CapacitorView.swift');
+    const r = { zero: /Math\.max\(0, Math\.round\(num\(r\.windows\)\)\)/.test(t), scaf: /scaffold: \{ keys: \['chimaccess'\]/.test(t), roof: /reroof: \{ keys: \['roof', 'chimaccess'\]/.test(t) };
+    ok('R56 a bedroom typed with 0 windows gets no window job from the auto-add', r.zero && /if \(x\.key === 'window' && !winCount\(r\)\) continue;/.test(t), r);
+    ok('R56 chimney access is covered by a scaffold or re-roof already priced, so it is not charged twice', r.scaf && r.roof, r);
+    const go = t.slice(t.indexOf('const goRun = async'), t.indexOf('const goRun = async') + 1200), rec = t.slice(t.indexOf('async function camRecover'), t.indexOf('async function camRecover') + 1400);
+    ok('R56 walkthrough camera: the phone copies are cleared only when every shot saved; otherwise kept for next time', /if \(n === res\.got\.length\) await res\.done\(\)/.test(go) && /camKeep\(res\.run, saved\)/.test(go), go.slice(0, 500));
+    ok('R56 recovery skips shots already saved and clears only when the rest saved', /had\.has\(x\.i\)/.test(rec) && /camKeep\(j\.run, saved\)/.test(rec) && rec.indexOf('camKeep(j.run') < rec.indexOf('C.clear'), rec.slice(0, 500));
+    ok('R56 camKeep records which shots saved on the run marker', /function camKeep\(run, saved\) \{[^\n]*JSON\.stringify\(\{ \.\.\.j, saved \}\)/.test(t));
+    ok('R56 backup pieces can be appended across a phone lock (file protection until first unlock)', /bytes\.write\(to: url, options: \.completeFileProtectionUntilFirstUserAuthentication\)/.test(sw));
+  });
+
   await part('S standing rules', async () => {
     const A = await app(), pg = A.pg; await A.put('properties', HOUSE()); await A.open('p/p1/deal', '.verdict'); await A.openAll();
     ok('S VERSION and RELEASE are both ps-v57', /const VERSION = 'ps-v57'/.test(read('sw.js')) && /const RELEASE = 'ps-v57'/.test(read('app.js')));

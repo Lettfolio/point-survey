@@ -185,6 +185,7 @@ async function addSuggestedNow(P, list, rates, tag = {}, roomId = null) {
       const rooms = roomId ? P.rooms.filter(r => r.id === roomId) : x.auto ? P.rooms.filter(r => x.auto === 'bedrooms' ? r.type === 'bedroom' : winCount(r) > 0) : [];
       for (const r of rooms) {
         if (have.some(w => w.roomId === r.id && sameItem(w, x))) continue;
+        if (x.key === 'window' && !winCount(r)) continue; // a room typed with no windows gets no window job
         const n = x.key === 'window' ? Math.max(1, winCount(r)) : 0;
         const id = await addWork(P, x.key, r.id, rates, { ...extra, ...(n > 1 ? { qty: n } : {}) });
         ids.push(id); have.push({ id, roomId: r.id, key: x.key, desc: x.desc });
@@ -584,15 +585,19 @@ async function cameraShots(shots, start = 0, ctx = null) {
   }
 }
 // shots a walkthrough run wrote before iOS ended the app: saved to that room's prompts when the app next opens, then removed
+// a walkthrough run some of whose shots didn't save: keep its marker (with the shots that did save) so camRecover tries the rest next time
+function camKeep(run, saved) { try { const j = JSON.parse(localStorage.getItem(CAM_RUN) || 'null'); if (j?.run === run) localStorage.setItem(CAM_RUN, JSON.stringify({ ...j, saved })); } catch {} }
 async function camRecover() {
   const C = PSCamera(); let j; try { j = JSON.parse(localStorage.getItem(CAM_RUN) || 'null'); } catch { j = null; }
   if (!C?.leftover || !j?.run || !j.ctx?.propertyId || !Array.isArray(j.prompts)) return 0;
   let n = 0;
   try {
-    const got = await camFiles((await C.leftover({ run: j.run }))?.shots, j.prompts.length);
-    for (const { i, file } of got) n += await savePhotoFiles([file], { propertyId: j.ctx.propertyId, roomId: j.ctx.roomId, stage: j.ctx.stage, prompt: j.prompts[i] });
+    const had = new Set(Array.isArray(j.saved) ? j.saved : []), saved = [...had];
+    const got = (await camFiles((await C.leftover({ run: j.run }))?.shots, j.prompts.length)).filter(x => !had.has(x.i));
+    for (const { i, file } of got) { const k = await savePhotoFiles([file], { propertyId: j.ctx.propertyId, roomId: j.ctx.roomId, stage: j.ctx.stage, prompt: j.prompts[i] }); n += k; if (k) saved.push(i); }
+    if (saved.length - had.size < got.length) { camKeep(j.run, saved); if (n) toast(`${n} photo${n === 1 ? '' : 's'} from the camera saved; the rest are kept for next time`); return n; }
     await C.clear?.({ run: j.run });
-  } catch (e) { logErr(e, 'camera recover'); }
+  } catch (e) { logErr(e, 'camera recover'); return n; } // the camera's copies stay until a save works
   try { localStorage.removeItem(CAM_RUN); } catch {}
   if (n) toast(`${n} photo${n === 1 ? '' : 's'} from the camera saved after the app closed`);
   return n;
@@ -1973,7 +1978,7 @@ const inSpec = re => x => String(x.spec || '').split(/[.;\n]/).some(s => re.test
 const FITOUT = { tiling: inSpec(/\btil(ed|es|ing)\b/i), fan: inSpec(/\bextract(or|ion)\b/i), lvt: inSpec(/\b(lvt|vinyl|flooring)\b/i), towelrail: inSpec(/\btowel (rail|radiator|warmer)/i), rad: x => inSpec(/\bradiators?\b/i)({ spec: String(x.spec || '').replace(/towel (rail )?radiator/gi, 'towel rail') }) };
 const NOT_HABITABLE = ['hall', 'landing', 'utility', 'cellar', 'loft', 'external']; // the heating spec puts radiators in habitable rooms: one anywhere else is on top of it
 const COVERS = { rewire: { keys: ['socket', 'light', 'alarm', 'cu', 'eicr'], room: false, what: 'the full rewire' }, hackoff: { keys: ['skimw'], room: true, what: 'hacking off and replastering' },
-  ceilpb: { keys: ['skimc'], room: true, what: 'overboarding and skimming the ceiling' }, castgut: { keys: ['gutters'], room: false, what: 'replacing the gutters' }, reroof: { keys: ['roof'], room: false, what: 'the re-roof' },
+  ceilpb: { keys: ['skimc'], room: true, what: 'overboarding and skimming the ceiling' }, castgut: { keys: ['gutters'], room: false, what: 'replacing the gutters' }, reroof: { keys: ['roof', 'chimaccess'], room: false, what: 'the re-roof' }, scaffold: { keys: ['chimaccess'], room: false, what: 'the scaffold already priced' },
   bathroom: { keys: ['tiling', 'fan', 'lvt', 'towelrail', 'rad'], room: true, spec: FITOUT, what: 'the bathroom spec' }, kitchen: { keys: ['tiling', 'fan', 'lvt', 'rad'], room: true, spec: FITOUT, what: 'the kitchen spec' },
   ch: { keys: ['rad', 'towelrail'], room: false, spec: FITOUT, skip: (w, type) => w.key === 'rad' && NOT_HABITABLE.includes(type), what: 'the central heating spec' } };
 function coveredBy(works, w, type = '') { // type: the kind of room w is in
@@ -8043,8 +8048,10 @@ async function renderWalk(P, rid, step) {
     const res = await cameraShots(run.map(x => ({ title: x.pr, tip: TIPS[x.pr] || '', place: r.name })), 0, { propertyId: P.p.id, roomId: r.id, stage });
     if (!res) return go(true, false); // no camera of our own here: the system one, one photo
     if (res.got.length) toast('Saving…');
-    let n = 0; for (const { i, file } of res.got) n += await savePhotoFiles([file], { propertyId: P.p.id, roomId: r.id, stage, prompt: run[i].pr });
-    await res.done(); // saved: the camera's files on the phone can go
+    let n = 0; const saved = [];
+    for (const { i, file } of res.got) { const k = await savePhotoFiles([file], { propertyId: P.p.id, roomId: r.id, stage, prompt: run[i].pr }); n += k; if (k) saved.push(i); }
+    if (n === res.got.length) await res.done(); // all saved: the camera's files on the phone can go
+    else camKeep(res.run, saved); // some not saved (storage full?): the camera's copies stay on the phone and are tried again when the app next opens
     if (n) haptic();
     const land = res.closed ? steps[idx + Math.min(res.at, run.length - 1)] : steps[idx + run.length];
     if (land === st) render(); else location.replace(href(land));
