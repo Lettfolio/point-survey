@@ -40,11 +40,8 @@ const booted = pg => pg.evaluate(() => !!document.querySelector('.hello, .top'))
   ok('opens online while the update check fails', await booted(pg));
   await ctx.setOffline(true);
   await pg.close(); pg = await ctx.newPage(); await pg.goto(URL).catch(() => {}); await pg.waitForTimeout(2500);
-  // v57.1: in CI's WebKit this one check failed with the page never loading (got: undefined, an error page), while "the new release opens offline" below,
-  // which reloads an open page with the network off, passed in the same run. Playwright's offline switch in WebKit looks to block a brand-new tab's first
-  // load before the service worker can answer it. The iPhone app doesn't rely on the service worker (its files are in the app), and Chromium runs the
-  // check in full. So in WebKit a failure here is printed as a NOTE, not counted, and is listed in test/README.md
-  { const c = await booted(pg); if (isWebKit && !c) console.log(`NOTE  opens offline after that: not counted in WebKit (Playwright's offline switch and a new tab; see test/README.md), got ${JSON.stringify(c)}`); else ok('opens offline after that', c); }
+  // counted in every browser (review on PR 56): if CI's WebKit can't open a brand-new tab offline, that shows as a failure and is listed in test/README.md
+  ok('opens offline after that', await booted(pg));
   await ctx.setOffline(false); fs.rmSync(block, { force: true });
   await pg.close(); pg = await ctx.newPage(); await pg.goto(URL); await pg.waitForTimeout(3000); await pg.reload(); await pg.waitForTimeout(2000);
   ok('the new release arrives whole', (await pg.evaluate(() => window.__extra || 'none')) === 'next');

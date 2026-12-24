@@ -38,7 +38,8 @@ class PointSurveyViewController: CAPBridgeViewController {
 ///   writeChunk({ name, data, first }) appends base64 bytes to a file in the app's share folder; first starts it afresh
 ///   shareFile({ name, mime })  -> { shared }  opens the share sheet for that file
 ///   discardFile({ name })      removes a half-made file from the share folder (v57: a backup whose piece failed)
-/// v57: files are written with .completeUnlessOpen, so a backup still being written or shared when the phone locks isn't cut off.
+/// v57: PDFs are written with .completeUnlessOpen; backup pieces with .completeFileProtectionUntilFirstUserAuthentication, because later pieces reopen
+/// the file and a locked phone only allows that under this class. Either way a file being written or shared when the phone locks isn't cut off.
 /// Files live in tmp/share: each is deleted when its share sheet closes, and the folder is cleared at the start of the next print or share.
 /// The page is drawn with the web view's print formatter rather than WKWebView.createPDF: createPDF draws the
 /// screen layout as one tall page, the formatter uses the print CSS and breaks it into A4 pages.
