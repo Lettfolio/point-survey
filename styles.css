@@ -37,6 +37,13 @@
 }
 * { box-sizing: border-box; }
 [hidden] { display: none !important; }
+/* v58 (design M2): what has the focus never stops under a bar. The padding is the height of the bars on the screen: the header; the tab bar at the bottom, with the
+   Works total above it; or a room's own bar, two rows deep on a narrow phone. On the Deal the verdict sticks under the header too */
+html { scroll-padding-top: calc(var(--safe-t) + var(--top-h) + 16px); scroll-padding-bottom: calc(var(--safe-b) + 12px); }
+html:has(.vstick:not([hidden])) { scroll-padding-top: calc(var(--safe-t) + var(--top-h) + 64px); }
+html:has(.bnav) { scroll-padding-bottom: calc(var(--safe-b) + 68px); }
+html:has(.rbar, .wfoot) { scroll-padding-bottom: calc(var(--safe-b) + 128px); }
+html:has(.wbar) { scroll-padding-bottom: calc(var(--safe-b) + 68px + 5.8rem); }
 html { -webkit-text-size-adjust: 100%; -webkit-tap-highlight-color: transparent; overflow-x: hidden; overflow-x: clip; overscroll-behavior-x: none; }
 body { margin: 0; overflow-x: clip; overscroll-behavior-x: none; overflow-wrap: break-word; max-width: 100vw; font: 1rem/1.45 var(--font); background: var(--bg); color: var(--text); padding-bottom: calc(var(--safe-b) + 24px); -webkit-font-smoothing: antialiased; }
 a { color: var(--brand); }
@@ -1150,10 +1157,10 @@ h3 .dot { display: inline-block; margin-left: 6px; vertical-align: middle; box-s
 .ftin { display: flex; align-items: center; justify-content: space-between; gap: 12px; } .ftin .hint { margin: 6px 0; } .ftin .btn { flex: none; max-width: 45%; }
 .numerr { margin: 4px 0 8px; text-align: left; } .lrow .numerr { grid-column: 1 / -1; } input[aria-invalid] { border-color: var(--bad); }
 [data-lumpnote]:empty { display: none; }
-#bkhead { scroll-margin-top: calc(var(--safe-t, 0px) + 76px); } #bklast { margin: 0 0 6px; }
+#bkhead { scroll-margin-top: 8px; } #bklast { margin: 0 0 6px; }
 
 /* v44 */
-#certs { scroll-margin-top: calc(var(--safe-t, 0px) + 130px); }
+#certs { scroll-margin-top: 62px; }
 .certlink { border-radius: var(--radius); margin: 12px 0; }
 .nophoto { display: grid; place-items: center; aspect-ratio: 4/3; margin: 0; padding: 6px; text-align: center; background: #eef3f1; border-radius: 4px; }
 .repairph figure { margin: 14px 0; } .repairph img { display: block; max-width: 100%; max-height: 380px; border-radius: 4px; }
@@ -1176,7 +1183,7 @@ dialog.gloss { width: min(420px, 92vw); } dialog.gloss p { margin: 8px 0 4px; li
 button.block-link { width: 100%; font-family: inherit; text-align: left; cursor: pointer; }
 /* the verdict in one line, under the tabs */
 .vstick { position: fixed; left: 0; right: 0; z-index: 28; display: flex; align-items: center; flex-wrap: wrap; gap: 4px 10px; padding: 8px 16px; background: rgba(15, 46, 42, .97); border-bottom: 1px solid var(--line); font-size: .9rem; font-weight: 600; font-variant-numeric: tabular-nums; }
-#dealf input, #dealf select { scroll-margin-top: calc(var(--safe-t) + 230px); }
+#dealf input, #dealf select { scroll-margin-top: 160px; }
 .fund { margin: -8px 0 14px; } #askout > .callout { margin-top: 0; }
 .verdict > div { min-width: 0; } .vfoot p { margin: 0 0 8px; } .vfoot p:last-child { margin: 0; } .vfoot b { display: inline; font-size: inherit; color: var(--text-2); }
 /* large text on a small phone: a figure drops to a line of its own before it breaks in two */
@@ -1368,3 +1375,4 @@ h2.h4 { margin: 18px 0 8px; font-family: inherit; font-size: .72rem; font-weight
   .scentab td.n { font-variant-numeric: tabular-nums; }
   .scentab td.sbtn { grid-column: 1 / -1; display: flex; gap: 8px; }
 }
+.asbwarn { border: 2px solid #b3261e; border-radius: 6px; padding: 8px 10px; }

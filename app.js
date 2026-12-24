@@ -144,6 +144,10 @@ const houseFactsHtml = p => `<div class="formcard" id="facts"><h2 class="h4">The
 const ASB_WORDS = /\bartex\b|polystyrene (ceiling )?tiles?|asbestos|\bAIB\b|asbestos[- ]?(cement )?boards?/i;
 const hasAsbTest = P => P.works.some(w => w.key === 'asbestos' || w.key === 'asbsurvey' || /asbestos (test|survey)/i.test(w.desc || ''));
 const asbSeen = P => [...P.rooms.filter(r => ASB_WORDS.test(r.notes || '')).map(r => r.name), ...(P.p.defects || []).filter(d => ASB_WORDS.test(`${d.desc || ''} ${d.notes || ''}`)).map(d => d.desc)].filter(Boolean);
+// v58 (surveyor M5): for the builder pack. Something here may hold asbestos and no survey is done yet: one only planned isn't a result. A note, a problem or a works line can name it
+const ASB_WARN = 'Possible asbestos. Do not drill, sand or strip until the survey result is in.', isAsbTest = w => w.key === 'asbestos' || w.key === 'asbsurvey' || /asbestos (test|survey)/i.test(w.desc || '');
+const asbIn = (P, r) => ASB_WORDS.test(r.notes || '') || P.works.some(w => w.roomId === r.id && !isAsbTest(w) && ASB_WORDS.test(`${w.desc || ''} ${w.spec || ''}`)) || (P.p.defects || []).some(d => d.roomId === r.id && !d.done && ASB_WORDS.test(`${d.desc || ''} ${d.notes || ''}`));
+const asbOpen = P => !P.works.some(w => isAsbTest(w) && w.status === 'done') && (asbSeen(P).length > 0 || P.rooms.some(r => asbIn(P, r)) || P.works.some(w => !isAsbTest(w) && ASB_WORDS.test(`${w.desc || ''} ${w.spec || ''}`)));
 const DISTURB = new Set(['strip', 'clear', 'hackoff', 'skimc', 'ceilpb', 'rewire', 'skimw']);
 const ASB_CHECK = 'Legal and other|Asbestos suspects (artex, tiles, boards)';
 // N/A on the check, with no note or problem naming the materials, answers it: a red line that can't be cleared teaches people to ignore red lines
@@ -1274,7 +1278,7 @@ async function renderPropForm(p) {
     const pc = `<label>Postcode<input name="postcode" value="${esc(p.postcode)}" autocapitalize="characters" placeholder="L13 8BP"></label>`, vd = `<label>Viewing date<input type="date" name="viewDate" value="${esc(p.viewDate || '')}"></label>`;
     const status = `<label>Status<select name="status">${['viewing', 'offer', 'accepted', 'bought', 'works', 'let', 'passed'].map(s => `<option value="${s}" ${p.status === s ? 'selected' : ''}>${statusLabel(s)}</option>`).join('')}</select></label>`;
     // the country goes in deal.wales, where the Deal tab's tick has always kept it; left alone, it follows the postcode as before
-    const byPc = isWales({ _pc: p.postcode }) ? 'Wales' : 'England', cs = countrySet(p.deal) && !countryAsk(p), country = `<label>Country<select name="country">${cs ? '' : `<option value="">${countrySet(p.deal) ? `Was ${inWales(p) ? 'Wales' : 'England'}: choose again` : `From the postcode${p.postcode ? ` (${byPc})` : ''}`}</option>`}<option value="england" ${cs && !inWales(p) ? 'selected' : ''}>England</option><option value="wales" ${cs && inWales(p) ? 'selected' : ''}>Wales</option></select></label><p class="hint warn" id="countryhint" role="status" ${countryAsk(p) ? '' : 'hidden'}>${COUNTRY_Q}</p>`;
+    const byPc = isWales({ _pc: p.postcode }) ? 'Wales' : 'England', cs = countrySet(p.deal) && !countryAsk(p), country = `<div id="countrybox"><label>Country<select name="country">${cs ? '' : `<option value="">${countrySet(p.deal) ? `Was ${inWales(p) ? 'Wales' : 'England'}: choose again` : `From the postcode${p.postcode ? ` (${byPc})` : ''}`}</option>`}<option value="england" ${cs && !inWales(p) ? 'selected' : ''}>England</option><option value="wales" ${cs && inWales(p) ? 'selected' : ''}>Wales</option></select></label><p class="hint warn" id="countryhint" role="status" ${countryAsk(p) ? '' : 'hidden'}>${COUNTRY_Q}</p></div>`; // a new house: under More details, until the postcode is one that has to be asked about
     const agent = `<label>Agent / contact<input name="agent" value="${esc(p.agent || '')}"></label>`;
     const money = `<div class="formcard"><h2 class="h4">Money</h2>
     <div class="row2"><label>Asking price £<input name="asking" inputmode="decimal" value="${esc(p.asking || '')}"></label>
@@ -1286,9 +1290,9 @@ async function renderPropForm(p) {
     const facts = houseFactsHtml(p);
     const notes = `<div class="formcard"><h2 class="h4">Notes</h2><label><textarea name="notes" rows="3" aria-label="Notes" placeholder="Anything to remember about this property">${esc(p.notes)}</textarea></label></div>`;
     // v55: a new property asks only what a viewing needs; the rest is under More details, and can be filled in later on Edit
-    if (isNew) return `<div class="formcard">${addr}<div class="row2">${pc}${vd}</div>${country}</div>
-    <details class="card fold" id="pfmore"><summary><b>More details (optional)</b><span class="muted">Status, agent, prices, dates, the house, notes</span></summary><div class="foldin">
-    <div class="formcard"><div class="row2">${status}${agent}</div></div>${money}${dates(false)}${facts}${notes}</div></details>`;
+    if (isNew) return `<div class="formcard">${addr}<div class="row2">${pc}${vd}</div></div>
+    <details class="card fold" id="pfmore"><summary><b>More details (optional)</b><span class="muted">Status, agent, country, prices, dates, the house, notes</span></summary><div class="foldin">
+    <div class="formcard"><div class="row2">${status}${agent}</div>${country}</div>${money}${dates(false)}${facts}${notes}</div></details>`;
     return `<div class="formcard"><h2 class="h4">Property</h2>${addr}<div class="row2">${pc}${status}</div>${country}${agent}</div>${money}${dates(true)}${facts}${notes}`;
     })()}
     ${isNew ? `<label class="check"><input type="checkbox" name="preset" checked><span>Start with typical terrace rooms<br><small class="muted">Hall, 2 receptions, kitchen, landing, 2 bedrooms, bathroom, exterior</small></span></label>` : ''}
@@ -1300,7 +1304,7 @@ async function renderPropForm(p) {
   const drop = isNew ? keepDraft(pf, 'new', ['preset']) : () => {}; // after blank: a form put back from a draft isn't saved yet
   const more = document.getElementById('pfmore'); if (more && [...more.querySelectorAll('input, select, textarea')].some(x => x.tagName === 'SELECT' ? x.name === 'status' ? x.value !== 'viewing' : !!x.value : !!x.value)) more.open = true;
   unsaved = { hash: location.hash, dirty: () => pf.isConnected && typed() !== blank, save: () => pf.requestSubmit(), drop };
-  const c0 = pf.country.value, askNow = () => { const h = document.getElementById('countryhint'); if (h) h.hidden = pf.country.value !== c0 && !!pf.country.value || !countryAsk({ ...p, postcode: pf.postcode.value }); };
+  const c0 = pf.country.value, askNow = () => { const h = document.getElementById('countryhint'), ask = countryAsk({ ...p, postcode: pf.postcode.value }); if (h) h.hidden = pf.country.value !== c0 && !!pf.country.value || !ask; if (isNew && ask) pf.querySelector('.formcard').append(document.getElementById('countrybox')); };
   pf.postcode.addEventListener('input', askNow); pf.country.addEventListener('change', askNow); askNow();
   pf.onsubmit = async e => {
     e.preventDefault();
@@ -1733,6 +1737,9 @@ async function renderRoom(P, rid) {
 
   const form = document.getElementById('rf');
   const showDims = () => {
+    showDims0(); const x = sizeEdited(r, formVals(form)), bad = ['length', 'width', 'height'].filter(k => sizeUnread(x[k])); sizeErr(form, document.getElementById('dimout'), bad.length ? bad : dims({ ...x, scan: r.scan }).big ? ['length', 'width'] : []);
+  };
+  const showDims0 = () => {
     paintFt(); const x = sizeEdited(r, formVals(form)), dd = dims({ ...x, scan: r.scan }), bad = ['length', 'width', 'height'].find(k => sizeUnread(x[k]));
     if (bad) { document.getElementById('dimout').innerHTML = `<span class="bad">Can't read that ${bad}. ${esc(sizeEg())}</span>`; return; }
     if (dd.big) { document.getElementById('dimout').innerHTML = `<span class="bad">Check the units: ${ftIn() ? 'this looks too big for a room' : 'sizes are in metres (e.g. 3.65), and this looks too big'}. It's left out of totals and works quantities until it's fixed.</span>`; return; }
@@ -3174,10 +3181,12 @@ async function renderPrint(P, mode, arg) {
     const askTo = [prefs.preparer, prefs.contact].filter(Boolean).join(', ');
     const gaps = !prices ? packGaps(P, prefs) : [];
     const brief = !prices ? `${gaps.length ? `<div class="callout r noprint"><b>Not ready to send.</b> Add ${gaps.join(', ').replace(/, ([^,]*)$/, ' and $1')}, or the builder will have to ask. Dates and access are on the <a href="#/p/${P.p.id}/report">Reports tab</a>.</div>` : ''}${packChecks(P).map(x => `<div class="callout r noprint">${x}</div>`).join('')}${askTo || P.p.quoteBy || P.p.access ? `<div class="kv">${askTo ? `<div><span>Return prices to</span>${esc(askTo)}</div>` : ''}${P.p.quoteBy ? `<div><span>Prices back by</span>${dmy(P.p.quoteBy)}</div>` : ''}${P.p.access ? `<div><span>Access and keys</span>${esc(P.p.access)}</div>` : ''}</div>` : ''}` : '';
-    const ct = P.p.contract || {}, stg = (ct.stages || []).length ? ct.stages.map(x => [x.name, num(x.pct)]) : STAGE_TEMPLATE.map(([n, p]) => [n, p]);
+    // v58: the stages agreed, else those the priced schedule gives (the Builders tab's own button), else to be agreed, as the agreement says. Never the old deposit up front
+    const ct = termsOf(P), stg = !prices ? ((ct.stages || []).length ? ct.stages : P.works.some(w => !packOut(w) && lineCost(w, P.rooms.find(r => r.id === w.roomId)) > 0) ? schedStages(P, (P.p.builders || []).find(b => b.id === P.p.contractor)) : []).filter(x => num(x.pct) > 0).map(x => [x.name, num(x.pct)]) : [];
+    const asb = !prices && asbOpen(P);
     const terms = !prices ? `<h2>Terms for this job</h2><ul class="small terms">
       <li><b>Fixed price</b> for the schedule as written. Say if your price is plus VAT.</li>
-      <li><b>Stage payments</b> against finished work, as a share of the contract sum: ${stg.map(([n, p]) => `${esc(n)} ${p}%`).join(', ')}.</li>
+      <li><b>Stage payments</b> against finished work, ${stg.length ? `as a share of the contract sum: ${stg.map(([n, p]) => `${esc(n)} ${p}%`).join(', ')}` : 'the stages to be agreed'}.</li>
       <li><b>Retention</b> of ${num(ct.retentionPct ?? 5)}% is held back from the last stage. It is ${retWhen(ct)}.</li>
       <li><b>Extras</b> only with a written price agreed before the work is done.</li>
       <li><b>Start and length:</b> ${P.p.worksStart ? `start wanted ${dmy(P.p.worksStart)}; ` : ''}please give your start date and how many weeks on site.</li>
@@ -3185,6 +3194,7 @@ async function renderPrint(P, mode, arg) {
       <li><b>Insurance:</b> please send a copy of your public liability cover. All waste removed by a licensed carrier.</li></ul>` : '';
     body = `
     <div class="pstats"><div><b>${P.rooms.filter(r => r.type !== 'external').length}</b>rooms</div><div><b>${areaTxt(gia)}</b>internal${gia && !GA.all ? `, measured so far (${GA.part})` : ' (sum of rooms)'}</div><div><b>${P.rooms.filter(r => r.type === 'bedroom').length}</b>bedrooms</div>${prices ? `<div><b>${gbp(t.total)}</b>works incl. ${prefs.contingency}% contingency</div>` : ''}</div>
+    ${asb ? `<p class="bad asbwarn" id="asbtop"><b>${ASB_WARN}</b>${(L => L.length ? ` See ${esc(andList(L.slice(0, 6)))}${L.length > 6 ? ' and more' : ''}.` : '')(P.rooms.filter(r => asbIn(P, r)).map(r => r.name))}</p>` : ''}
     ${prices && P.p.budget ? `<p class="${t.total > P.p.budget ? 'bad' : 'okc'}">Budget ${gbp(P.p.budget)}: estimate is ${t.total > P.p.budget ? 'over' : 'under'} by ${gbp(Math.abs(P.p.budget - t.total))}.</p>` : ''}
     <h2>Floor plans</h2><p class="small">Schematic, built from room measurements. Not to scale for construction; check on site.</p>
     <div class="plans">${floorsUsed.map(f => { const rs = P.rooms.filter(r => r.floor === f); autoPlace(rs); return `<figure>${planSvg(rs)}<figcaption>${f} floor · ${areaOf(rs).txt}</figcaption></figure>`; }).join('')}</div>
@@ -3198,10 +3208,10 @@ async function renderPrint(P, mode, arg) {
     ${!prices ? '<p class="small">Please price each line and return. Quantities are measured on site and approximate: verify before ordering. Prices should include VAT if you charge it. Please include your start date and duration.</p>' : ''}
     ${todo.some(w => !w.roomId) ? `<h3>Whole house</h3>${wTable(todo.filter(w => !w.roomId), null)}` : ''}
     ${P.rooms.map(r => { const ws = todo.filter(w => w.roomId === r.id); const ph = withoutMarkedOriginals(roomPhotos(r, ['before', 'viewing'])).slice(-4);
-      if (!ws.length && !ph.length && !r.notes && !(r.damp || []).length) return '';
+      const aw = asb && asbIn(P, r); if (!ws.length && !ph.length && !r.notes && !(r.damp || []).length && !aw) return '';
       const d = dims(r);
       return `<section class="room-sec"><h3>${esc(r.name)} <small>${d.has ? sizeTxt(d) : ''}</small></h3>
-      ${r.notes ? `<p class="small">${esc(r.notes)}</p>` : ''}${dampTxt(r)}${wTable(ws, r)}
+      ${aw ? `<p class="bad asbwarn"><b>${ASB_WARN}</b></p>` : ''}${r.notes ? `<p class="small">${esc(r.notes)}</p>` : ''}${dampTxt(r)}${wTable(ws, r)}
       ${ph.length ? `<div class="pgrid">${ph.map(photoFig).join('')}</div>` : ''}</section>`; }).join('')}
     ${doneW.length ? `<p class="small" id="packdone"><b>Already done, not to price:</b> ${esc(lineNames(P, doneW))}.</p>` : ''}${otherW.length ? `<p class="small" id="packother"><b>Not for the builder to price:</b> ${esc(lineNames(P, otherW))}. An independent specialist does ${otherW.length === 1 ? 'this' : 'these'}, and the client arranges it.</p>` : ''}
     ${prices ? `<table class="wt tot"><tr><td>Subtotal</td><td>${gbp(t.sub)}</td></tr><tr><td>Contingency ${prefs.contingency}%</td><td>${gbp(t.cont)}</td></tr><tr><th>Total</th><th>${gbp(t.total)}</th></tr></table>` : `<table class="wt tot"><tr><th>Total (including any VAT)</th><td class="blank"></td></tr></table>`}
@@ -4523,6 +4533,11 @@ function rentFix(el) {
 }
 const lastGood = new WeakMap(), hasSave = f => !!f && [...f.elements].some(b => b.type === 'submit');
 const numErrOff = el => { if (el.getAttribute('aria-invalid')) { el.removeAttribute('aria-invalid'); el._numerr?.remove(); } };
+// v58 (design M5): a room size that can't be read, or can't be right: the box says so, points to the message under the boxes, and the message is read out once
+function sizeErr(form, out, bad) {
+  for (const k of ['length', 'width', 'height']) { const el = form?.querySelector(`[name=${k}]`); if (!el) continue; if (bad.includes(k)) { el.setAttribute('aria-invalid', 'true'); el.setAttribute('aria-describedby', out.id); } else { el.removeAttribute('aria-invalid'); el.removeAttribute('aria-describedby'); } }
+  const say = bad.length ? out.querySelector('.bad')?.textContent || '' : ''; if (say && say !== out._said) liveSay(say); out._said = say;
+}
 function numErr(el) {
   const bad = el.value.trim().slice(0, 40), keep = hasSave(el.form), was = lastGood.get(el) ?? el.defaultValue, why = numWhy(el), one = bad.match(/[\d.,]*\d\s*k?/i)?.[0].trim();
   numErrOff(el); if (!keep) el.value = was;
@@ -5509,7 +5524,10 @@ const HANDOVER_DOCS = [['eicr', 'Electrical installation certificate / EICR'], [
 // When the retention is paid: the one wording for the agreement, the snag list, the builder pack and the Builders tab
 const retWhen = c => `paid ${num(c.retentionMonths) || 3} months after practical completion${c.pcDate ? ` (${dmy(c.pcDate)}, so due ${dmy(addMonths(c.pcDate, num(c.retentionMonths) || 3))})` : ''}, once the snagging list is signed off`;
 // a new contract has a 6-month defects period (from v54; 12 is standard in JCT Minor Works). A contract saved before keeps its own
-function contractOf(P) { return P.p.contract || (P.p.contract = { stages: [], retentionPct: 5, retentionMonths: 6, variations: [], handover: {}, plM: 5 }); } // v57: £5m public liability on new contracts
+const newContract = () => ({ stages: [], retentionPct: 5, retentionMonths: 6, variations: [], handover: {}, plM: 5 }); // v57: £5m public liability on new contracts
+function contractOf(P) { return P.p.contract || (P.p.contract = newContract()); }
+// v58 (surveyor M2, design M1): what every paper prints before a contract is saved: the terms a new one starts with. One saved before v54 with no period keeps its 3 months
+const termsOf = P => P.p.contract || newContract();
 const plOf = c => num(c.plM) > 0 ? num(c.plM) : 2; // a contract made before v57 keeps the £2m it was written with
 function extrasAgreed(P) { return (P.p.contract?.variations || []).filter(v => v.status === 'agreed').reduce((t, v) => t + num(v.amount), 0); }
 // contract sum = chosen builder's price plus agreed extras
@@ -5619,7 +5637,7 @@ const SCHED_STAGES = [
 // "Stages from the schedule": each stage is its phases' share of the priced lines, in whole per cent adding to 100. Materials stays at 0% unless typed;
 // the last stage is never less than the retention, which comes off it
 function schedStages(P, b) {
-  const sh = phaseShares(P, b), c = contractOf(P);
+  const sh = phaseShares(P, b), c = termsOf(P);
   const L = SCHED_STAGES.map(([name, upTo, trigger, ks]) => ({ id: uid(), name, upTo, trigger, raw: ks.reduce((t, k) => t + (sh[k] || 0), 0) * 100 })).filter((x, i, a) => i === 0 || i === a.length - 1 || x.raw > 0);
   for (const x of L) x.pct = x.raw > 0 ? Math.max(1, Math.round(x.raw)) : 0;
   const last = L[L.length - 1], floor = Math.ceil(num(c.retentionPct)) + 1;
@@ -6681,7 +6699,7 @@ async function renderSnagsPrint(P, prefs) {
   const snags = (await db.byProp('snags', P.p.id)).sort((a, b) => (a.rag + a.created).localeCompare(b.rag + b.created)).filter(s => s.status !== 'signed');
   const order = { r: 0, a: 1, g: 2 }, nOpen = snags.filter(s => s.status !== 'fixed').length; snags.sort((a, b) => order[a.rag] - order[b.rag]);
   const room = id => P.rooms.find(r => r.id === id)?.name || 'General';
-  const builder = (P.p.builders || []).find(b => b.id === P.p.contractor), c = P.p.contract || {};
+  const builder = (P.p.builders || []).find(b => b.id === P.p.contractor), c = termsOf(P);
   const ret = builder ? Math.round(contractSum(P) * num(c.retentionPct ?? 5) / 100) : 0, retPaid = c.retPayId && (P.p.payments || []).some(x => x.id === c.retPayId);
   $app.innerHTML = `<div class="noprint printbar"><a class="btn small" href="#/p/${P.p.id}/snags">${ic('chevron-left', 's')} Back</a><button class="btn primary small" id="doprint">${ic('download', 's')} Save PDF</button></div>
   <article class="print sowr"><header class="phead">${brandHtml(prefs)}<h1>Snagging list</h1><p class="addr">${esc(P.p.address)}${P.p.postcode ? ', ' + esc(P.p.postcode) : ''}</p><p>${dmy(new Date().toISOString())} · ${nOpen} open item${nOpen === 1 ? '' : 's'}${snags.length > nOpen ? `, ${snags.length - nOpen} fixed and waiting to be checked` : ''}</p>${builder ? `<p><b>Issued to:</b> ${esc(builder.name || 'Builder')}</p>` : ''}</header>
@@ -8206,12 +8224,13 @@ async function renderWalk(P, rid, step) {
     bindCond(P, $app, seen); seen(); wn.oninput = seen;
     const out = document.getElementById('wszout');
     const show = () => { if (!f) return; paintFt(); const v = sizeEdited(r, formVals(f)), x = dims({ ...r, ...v }); out.innerHTML = ['length', 'width', 'height'].some(k => sizeUnread(v[k])) ? `<span class="bad">Can't read that size. ${esc(sizeEg())}</span>` : x.big ? '<span class="bad">Check the units: ' + (ftIn() ? 'this' : 'sizes are in metres (e.g. 3.65). This') + ' looks too big, so it is left out of totals.</span>' : x.has ? `<b>${f1(x.floor)} m²</b> · walls ${f1(x.walls)} m²${r.type === 'bedroom' && x.floor < ROOM_MIN.single ? ' · <span class="bad">below bedroom minimum</span>' : ''}` : ''; };
-    show(); if (f) f.oninput = () => { show(); seen(); };
+    const err = () => { if (!f) return; const v = sizeEdited(r, formVals(f)), bad = ['length', 'width', 'height'].filter(k => sizeUnread(v[k])); sizeErr(f, out, bad.length ? bad : dims({ ...r, ...v }).big ? ['length', 'width'] : []); };
+    show(); err(); if (f) f.oninput = () => { show(); err(); seen(); };
     const metric = () => { if (!f) return; const c = []; for (const k of ['length', 'width', 'height']) { const el = f.querySelector(`[name=${k}]`); const m = el && typedFt(el.value); if (m != null) { c.push(`${typedFtTxt(el.value)} = ${m.toFixed(2)} m`); el.value = sizeOut(m.toFixed(2)); } } if (c.length) { show(); toast(ftIn() ? `Converted ${c.join(', ')}` : 'Converted feet and inches to metres'); } };
     const note = document.getElementById('wnote'); let noted = note.value; if (f) drawn.set(f, formVals(f));
     const keep = async e => { metric(); if (f) { const x = sizeEdited(r, { ...r, ...typedIn(f, formVals(f)) }); if (String(x.areaOverride ?? '') !== String(r.areaOverride ?? '')) x.areaSrc = ''; Object.assign(r, x); } if (e?.target?.form === f && ['length', 'width'].includes(e.target.name)) r.sizeOk = true; if (e?.target?.form === f && e.target.name === 'height') r.hOk = !!e.target.value.trim();
       if (note.value !== noted) r.notes = noted = note.value;
-      await saveRec('rooms', r); if (f) { showSaved(f, r); show(); } if (note !== document.activeElement && note.value === noted) noted = note.value = r.notes || ''; };
+      await saveRec('rooms', r); if (f) { showSaved(f, r); show(); err(); } if (note !== document.activeElement && note.value === noted) noted = note.value = r.notes || ''; };
     if (f) f.onchange = keep; note.onchange = keep; // saved as you go, so a voice note re-render loses nothing
     const ok = document.getElementById('wszok'); if (ok) ok.onclick = async () => { await keep(); r.sizeOk = true; await saveRec('rooms', r); ok.remove(); document.querySelector('.walk .callout')?.remove(); toast('Sizes confirmed'); };
     document.getElementById('wnext').onclick = async () => { await keep(); location.hash = href(nextSt); };
