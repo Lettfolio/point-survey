@@ -741,7 +741,7 @@ const NATIVE = () => {
 
   await part('S standing rules', async () => {
     const A = await app(), pg = A.pg; await A.put('properties', HOUSE()); await A.open('p/p1/deal', '.verdict'); await A.openAll();
-    ok('S VERSION and RELEASE are both ps-v57', /const VERSION = 'ps-v57'/.test(read('sw.js')) && /const RELEASE = 'ps-v57'/.test(read('app.js')));
+    ok('S VERSION and RELEASE match, ps-v57 or later (v58 moved both on)', (v => !!v && +v >= 57 && new RegExp(`const RELEASE = 'ps-v${v}'`).test(read('app.js')))(read('sw.js').match(/const VERSION = 'ps-v(\d+)'/)?.[1]));
     const small = await pg.$$eval('input:not([type=checkbox]):not([type=radio]):not([type=hidden]), select, textarea', L => L.filter(e => e.offsetParent && parseFloat(getComputedStyle(e).fontSize) < 16).map(e => e.name || e.id));
     ok('S inputs on Deal are 16 px or more (scenarios too)', !small.length, small);
     ok('S no inline handlers or eval in the new code', !/\son(click|change|input|submit)="/.test(read('app.js')) && !/\beval\(|new Function\(/.test(read('app.js')));

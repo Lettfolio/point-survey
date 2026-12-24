@@ -151,9 +151,9 @@ const HOUSE = o => prop({ status: 'viewing', price: 95000, ...o, deal: { gdv: 15
     await A.patch('works', 'w4', { status: 'done' }); await A.open('p/p1/builders', '#ctr');
     ok('4 a line marked done elsewhere still counts as 100%', /Work done £6,750 of £10,000/.test(await A.text('#workdone')), await A.text('#workdone'));
     await A.open('p/p1/print/valuation'); const v = await A.text('article');
-    ok('4 the valuation PDF is dated, one table of lines, and the sums: work done, less retention, less paid, due', /Interim valuation/.test(v) && new RegExp(`Valued ${new Date().getDate()} `).test(v) && await pg.locator('#valt tbody tr:not(.vgrp):not(.vsub)').count() === 5 /* v57: lines are grouped by stage with subtotal rows */ && /Value of work done £6,750 Less retention 5% −£338 Less paid to date −£4,000 Due on this valuation £2,412/.test(await A.text('#valsum')), await A.text('#valsum'));
+    ok('4 the valuation PDF is dated, one table of lines, and the sums: work done, less retention, less paid, due', /Interim valuation/.test(v) && new RegExp(`Valued ${new Date().getDate()} `).test(v) && await pg.locator('#valt tbody tr:not(.vgrp):not(.vsub)').count() === 5 /* v57: lines are grouped by stage with subtotal rows */ && /Value of work done £6,750 Less retention \(5%, held from the last stage only\) £0 Less paid to date −£4,000 Due on this valuation £2,750/ /* v58: retention as the agreement says it, from the last stage */.test(await A.text('#valsum')), await A.text('#valsum'));
     await A.patch('works', 'w4', { status: 'quoted' }); await A.open('p/p1/print/valuation');
-    ok('4 paid ahead, the PDF says nothing is due and by how much it is ahead', /Paid ahead of the work £1,388/.test(await A.text('#valsum')) && /Nothing is due/.test(await A.text('#valahead')), await A.text('#valsum'));
+    ok('4 paid ahead, the PDF says nothing is due and by how much it is ahead', /Paid ahead of the work £1,250/.test(await A.text('#valsum')) && /Nothing is due/.test(await A.text('#valahead')), await A.text('#valsum'));
     ok('4 no page errors', !A.errs.length, A.errs); await A.ctx.close();
   });
 

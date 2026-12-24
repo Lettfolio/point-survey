@@ -271,7 +271,7 @@ const barsOf = pg => pg.evaluate(() => { let h = 0; const seen = []; for (const 
     const offs = await pg.evaluate(() => [...document.querySelectorAll('#offers [data-offv]')].map(x => x.innerText.replace(/\s+/g, ' ')));
     ok('12 offers at £90k and £95k each show their own verdict, left in and profit', offs.length === 2 && offs.every(x => /(GO|MAYBE|NO) £[\d,]+ left in · −?£[\d,]+ a month/.test(x)) && offs[0] !== offs[1], offs);
     const D = await demo(); await D.put('properties', prop({ id: 'zz', address: 'Another', status: 'viewing' })); await D.pg.evaluate(() => localStorage.setItem('ps-homeview', 'numbers')); await D.open('', '#pftot');
-    const now = await D.text('#pfnow').catch(() => ''); ok('12 the demo portfolio shows £79,378 in now, and what comes back at refinance', /£79,378 cash in now/.test(now) && /£44,434 back at refinance/.test(now), now);
+    const now = await D.text('#pfnow').catch(() => ''); ok('12 the demo portfolio shows £79,378 in now, needed before refinance, and what comes back', /£79,378 cash this needs before refinance/.test(now) && /£44,434 back at refinance/.test(now), now);
     const [dl] = await Promise.all([D.pg.waitForEvent('download'), D.pg.click('#pfcsv')]); const raw = fs.readFileSync(await dl.path(), 'utf8'); const head = raw.split('\r\n')[0];
     ok('12 the portfolio spreadsheet has lender, rate, payment and rent cover', ['Lender', 'Mortgage rate %', 'Mortgage payment £ a month', 'Rent cover %', 'Cash in now £'].every(h => head.includes(`"${h}"`)), head.slice(-200));
     await A.ctx.close();
@@ -282,12 +282,12 @@ const barsOf = pg => pg.evaluate(() => { let h = 0; const seen = []; for (const 
     const A = await app(), pg = A.pg, LET = t => prop({ status: 'let', tenancy: { ...TEN, docs: {}, ...t } });
     // D1: the prescribed information tick takes the day the deposit was protected, else no date: never today
     await A.put('properties', LET({ depReceived: day(-70), depProtected: day(-60) })); await A.open('p/p1/let', '[data-doc=pi]');
-    await pg.locator('[data-doc=pi]').check(); let p = await A.until(async () => { const x = await A.prop(); return x.tenancy.docs?.pi && x; });
-    ok('14 D1 ticking "prescribed information served" dates it the day the deposit was protected', p?.tenancy.docsAt?.pi?.date === day(-60), p?.tenancy.docsAt);
+    await pg.locator('[data-doc=pi]').click(); await pg.click('[data-choose=prot]'); /* v58: it asks which day, with no default */ let p = await A.until(async () => { const x = await A.prop(); return x.tenancy.docs?.pi && x; });
+    ok('14 D1 ticking "prescribed information served" and choosing the day the deposit was protected dates it that day', p?.tenancy.docsAt?.pi?.date === day(-60), p?.tenancy.docsAt);
     await A.open('', 'main'); ok('14 D1 and a running tenancy back-filled today shows no "served late"', !/served late/i.test(await A.text('main')), (await A.text('main')).match(/.{0,80}late.{0,80}/i)?.[0]);
     await A.put('properties', LET({ depReceived: day(-5), depProtected: '' })); await A.open('p/p1/let', '[data-doc=pi]');
-    await pg.locator('[data-doc=pi]').check(); p = await A.until(async () => { const x = await A.prop(); return x.tenancy.docs?.pi && x; });
-    ok('14 D1 with no protected date the served date is left empty', p?.tenancy.docsAt?.pi?.date === '', p?.tenancy.docsAt);
+    await pg.locator('[data-doc=pi]').click(); await pg.click('[data-choose=other]'); p = await A.until(async () => { const x = await A.prop(); return x.tenancy.docs?.pi && x; });
+    ok('14 D1 with no protected date, "another day" leaves the served date empty', p?.tenancy.docsAt?.pi?.date === '', p?.tenancy.docsAt);
     await A.open('p/p1/let', '#tenf'); ok('14 D1 and nothing says served late', !/served late/i.test(await A.text('#tab')));
     // a backup cut short while saving is "damaged", not "too big" or "not a backup"
     await A.open('settings', '#imp'); A.dialogs.length = 0; const fc = pg.waitForEvent('filechooser'); await pg.click('#imp');

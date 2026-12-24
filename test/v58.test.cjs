@@ -443,6 +443,25 @@ const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'ps58-')), jpg = 'data:image/j
     await pg.fill('#rf [name=length]', 'abc'); const a = await at('length'); ok('15b "abc" in Length: the box is marked, and points to the message', a[0] === 'true' && !!a[1] && /Can't read that length/.test(await A.text('#' + a[1])), a); ok('15b the message is read out', !!await A.until(async () => /Can't read that length/.test(await live())), await live()); ok('15b Width is not marked', (await at('width'))[0] === null);
     await pg.fill('#rf [name=length]', '3.71'); ok('15b put right: the mark goes', (await at('length')).every(x => x === null), await at('length')); ok('15b no page errors', !A.errs.length, A.errs); await A.ctx.close();
   });
-  // NEXT
+
+  // ---------- Saved data: a phone still on v57, and records it saved ----------
+  await part('S a phone still on v57 loses nothing, and neither does v58', async () => {
+    const c = new Cloud(), A = await app('A', { cloud: c }), B = await app('B', { cloud: c }), T = GAS({ inspections: [{ id: 'old', date: ago(9).slice(0, 10), who: 'Dan', notes: 'v57', rooms: [] }], depEnd: { s: 'agreed', on: '2027-01-02', ref: 'Z' } }), base = LET(T, LOCK(T), { postcode: 'CH7 1AA', deal: { gdv: 1, rent: 850 }, defects: [{ id: 'd1', roomId: 'r1', desc: 'Leak', sev: 2, created: ago(9) }], contract: { stages: [], retentionPct: 5 } });
+    await A.put('rooms', room({ name: 'Front' })); await A.put('properties', base); await A.signIn(); await B.signIn(); await A.sync(); await B.sync();
+    // each shape v58 adds, on one phone; on the other, a v57 edit to the same part of the record
+    const a = await A.prop(), t = a.tenancy; await A.patch('properties', 'p1', { deal: { ...a.deal, wales: true, walesPc: 'CH' }, defects: [{ ...a.defects[0], inspGone: '2027-01-02' }], inv: { ...a.inv, lock: { ...a.inv.lock, docs: { gsc: { date: '2026-12-20', how: 'email' } } }, corr: [{ id: 'k1', at: ago(0), f: 'doc', k: 'd.gsc', from: 'a', to: 'b' }] },
+      tenancy: { ...t, docsAt: { ...t.docsAt, pi: { ...t.docsAt.pi, asked: 1 } }, depEnd: { ...t.depEnd, kept: 40 }, inspections: [{ ...t.inspections[0], changed: ago(0) }, { id: 'new', date: ago(1).slice(0, 10), rec: ago(1), who: 'Dan', notes: '', rooms: [] }] } });
+    const b = await B.prop(), u = b.tenancy; await B.patch('properties', 'p1', { deal: { ...b.deal, rent: 900 }, defects: [{ ...b.defects[0], sev: 3 }], inv: { ...b.inv, corr: [{ id: 'k2', at: ago(0), f: 'date', from: 'x', to: 'y' }] }, tenancy: { ...u, docsAt: { ...u.docsAt, pi: { ...u.docsAt.pi, how: 'post' } }, depEnd: { ...u.depEnd, ref: 'Y' }, inspections: [{ ...u.inspections[0], notes: 'B' }] }, contract: { ...b.contract, retentionPct: 3 } });
+    await A.sync(); await B.sync(); await A.sync(); for (const [n, X] of [['A', A], ['B', B]]) { const p = await X.prop(), y = p.tenancy, I = id => y.inspections.find(x => x.id === id) || {};
+      ok(`S phone ${n}: what v58 added is all there`, p.deal.wales === true && p.deal.walesPc === 'CH' && p.defects[0].inspGone === '2027-01-02' && p.inv.lock.docs?.gsc?.date === '2026-12-20' && !!y.docsAt.pi.asked && y.depEnd.kept === 40 && !!I('old').changed && !!I('new').rec, p);
+      ok(`S phone ${n}: and what v57 changed beside it`, p.deal.rent === 900 && p.defects[0].sev === 3 && y.docsAt.pi.how === 'post' && y.depEnd.ref === 'Y' && I('old').notes === 'B' && p.contract.retentionPct === 3 && !('retentionMonths' in p.contract) && p.inv.corr.map(x => x.id).sort().join() === 'k1,k2', p); }
+    await A.ctx.close(); await B.ctx.close();
+  });
+  await part('S records v57 saved open unchanged', async () => {
+    const A = await app(), T = GAS({ inspections: [{ id: 'old', date: ago(9).slice(0, 10), who: 'Dan', notes: 'v57', rooms: [] }], depEnd: { s: 'agreed', on: '2027-01-02', ref: 'Z' } }); await A.put('rooms', room({ name: 'Front', px: 0, py: 0 }) /* placed on the plan already: the plan places a new room once, as v57 did */); await A.put('works', line()); await A.put('properties', LET(T, LOCK(T), { postcode: 'CH7 1AA', defects: [{ id: 'd1', roomId: 'r1', desc: 'Leak', sev: 2, created: ago(9) }], builders: [{ id: 'b1', name: 'Bob', lump: 9000 }], contractor: 'b1', contract: { stages: [{ id: 's1', name: 'First', pct: 50 }], retentionPct: 5, variations: [] } }));
+    const snap = async () => JSON.stringify([await A.all('properties'), await A.all('rooms'), await A.all('works')]), was = await snap(), moved = [];
+    for (const h of ['', 'p/p1', 'p/p1/deal', 'p/p1/works', 'p/p1/builders', 'p/p1/checks', 'p/p1/let', 'p/p1/inventory', 'p/p1/defects', 'p/p1/edit', 'p/p1/print/builder', 'p/p1/print/snags', 'p/p1/print/contract', 'p/p1/print/inventory', 'p/p1/print/inspection/old', 'settings']) { await A.open(h, h ? h.endsWith('edit') || h === 'settings' ? 'main' : undefined : 'main'); const n = await snap(); if (n !== was) { const i = [...n].findIndex((x, j) => x !== was[j]); moved.push(h, was.slice(i - 80, i + 160), n.slice(i - 80, i + 160)); break; } }
+    ok('S sixteen screens and papers opened: nothing in the records moved', !moved.length, moved); ok('S no page errors', !A.errs.length, A.errs); await A.ctx.close();
+  });
   await close(); fs.rmSync(tmp, { recursive: true, force: true }); console.log(`\n${checks - fails} of ${checks} passed in ${Math.round((Date.now() - t0) / 1000)} s`); process.exit(fails ? 1 : 0);
 })();
