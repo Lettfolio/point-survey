@@ -437,13 +437,14 @@ function photoUrl(p, full) {
 const hiBlobs = new Map(), hiUrls = new Map(), HI_PX = 1000;
 const hi = p => { if (p?.blob instanceof Blob) hiBlobs.set(p.id, p.blob); return `src="${hiUrls.get(p?.id) || photoUrl(p)}" data-hi="${esc(p?.id || '')}"`; };
 let hiRun = null, hiAgain = false, hiGen = 0, hiList = [];
+const hiSkip = new Set(); // photos that couldn't be read for a copy: left at their thumbnail until the reports are left
 // v58: the copies are let go only once nothing can still be loading them. hiFree runs as the reports are left, before the next screen is drawn,
 // while the report's images are still on the page (and a copy may still be loading). WebKit, the iPhone's engine, refuses a withdrawn blob address
 // ("Cannot load image blob:… due to access control checks") where Chromium is forgiving. So the addresses are withdrawn after the upgrade in progress
 // has stopped and the next screen is up, and never while an image on the page still shows one (that one waits for the next pass)
 function hiFree() {
   if (!hiUrls.size && !hiBlobs.size) return;
-  hiGen++; const urls = [...hiUrls.values()]; hiUrls.clear(); hiBlobs.clear(); hiList = []; // the left report's images aren't held on to
+  hiGen++; const urls = [...hiUrls.values()]; hiUrls.clear(); hiBlobs.clear(); hiList = []; hiSkip.clear(); // the left report's images aren't held on to
   if (urls.length) hiLater(urls, hiRun);
 }
 // v58: the page is going (a reload, or iOS ending the app). WebKit withdraws every blob address the page made at that moment and logs "Cannot load image
@@ -457,6 +458,13 @@ addEventListener('pagehide', () => {
   hiList = [];
 });
 addEventListener('pageshow', e => { if (e.persisted) render(); });
+// v58.1: the upgrade also stops the moment a screen is left (the hash changes) or the page starts to go (beforeunload), not only when the next
+// screen is drawn or the page is hidden. Between those, WebKit refuses every new read of a photo for createImageBitmap ("Cannot load blob:… due to
+// access control checks", a page error each); the upgrade went on to the next photo after each refusal, so a report left by a reload logged one per
+// photo still to do (CI: v54 check 21, v56 check 10, v57 V1). A report still on screen (the navigation was called off) picks up again a second later
+const hiStop = () => { hiGen++; };
+addEventListener('hashchange', hiStop, true);
+addEventListener('beforeunload', () => { hiStop(); setTimeout(() => { if (document.querySelector('article.print img[data-hi]')) hiRes(); }, 1000); });
 function hiLater(urls, run) {
   Promise.resolve(run).catch(() => {}).then(() => setTimeout(() => {
     const shown = new Set([...document.images].flatMap(i => [i.getAttribute('src'), i.currentSrc]));
@@ -484,10 +492,12 @@ function hiRes() {
         if (!img.isConnected) continue;
         const id = img.dataset.hi; let url = hiUrls.get(id);
         if (!url) {
-          const b = hiBlobs.get(id); if (!(b instanceof Blob)) continue;
+          const b = hiBlobs.get(id); if (!(b instanceof Blob) || hiSkip.has(id)) continue;
           let bm = null;
           try { bm = await createImageBitmap(b); url = URL.createObjectURL(await toBlob(scaled(bm, HI_PX), .85)); }
-          catch { continue; } finally { bm?.close?.(); }
+          catch { // v58.1: a photo that can't be read ends this pass (the page may be going: see hiStop); the rest are tried again shortly, without it
+            hiSkip.add(id); if (gen === hiGen) setTimeout(() => { if (gen === hiGen && document.querySelector('img[data-hi]')) hiRes(); }, 400); break; }
+          finally { bm?.close?.(); }
           if (gen !== hiGen) { URL.revokeObjectURL(url); break; } // the reports were left while it was made
           hiUrls.set(id, url); hiBlobs.delete(id);
         }

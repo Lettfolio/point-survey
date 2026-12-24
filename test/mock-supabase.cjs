@@ -52,6 +52,10 @@ class Cloud {
     return send(404, {});
   }
 }
+// v58.1: a page error as the browser gave it: its name too (WebKit's console errors are split at the first colon, so "Cannot load blob:http://…"
+// arrived as "ttp://…") and the first lines of its stack, which say what in app.js started it
+const errText = e => { const st = String(e.stack || '').split('\n').filter(l => /^\s+at /.test(l)).slice(0, 3).map(l => l.trim()).join(' < ');
+  return `${e.name && e.name !== 'Error' ? e.name + ': ' : ''}${e.message}${st ? ` {${st}}` : ''}`; };
 const stamp = s => { const [a, f = ''] = s.replace(/Z$|\+00:00$/, '').split('.'); return a + '.' + f.padEnd(6, '0'); };
 let browser; const launch = async () => browser ||= await chromium.launch(), close = () => browser?.close();
 // One phone: its own browser context (so its own database), joined to a cloud. ph.run(fn, arg) runs in the page with { db, S (sync.js) }
@@ -69,7 +73,7 @@ async function phone(cloud, name = 'A') {
   ph.chosen = []; await ctx.exposeBinding('__psPick', (src, text) => { ph.chosen.push(text); return typeof ph.chooseAnswer === 'string' ? ph.chooseAnswer : null; });
   await ctx.addInitScript(() => { new MutationObserver(async () => { const c = document.querySelector('dialog[open] #choose:not([data-asked])'); if (!c) return; c.dataset.asked = '1';
     const k = await window.__psPick(c.closest('dialog').innerText.replace(/\s+/g, ' ').trim()); if (k != null) c.querySelector(`[data-choose="${k}"]`)?.click(); }).observe(document, { childList: true, subtree: true, attributes: true, attributeFilter: ['open'] }); });
-  const pg = ph.pg = await ctx.newPage(); pg.on('pageerror', e => ph.errs.push(`${e.message} [at ${(pg.url().split('#')[1] || '/')}]`)); pg.on('dialog', d => { ph.dialogs.push(d.message()); return ph.yes ? d.accept() : d.dismiss(); }); // v58: a page error says the screen it happened on, to trace it
+  const pg = ph.pg = await ctx.newPage(); pg.on('pageerror', e => ph.errs.push(`${errText(e)} [at ${(pg.url().split('#')[1] || '/')}]`)); pg.on('dialog', d => { ph.dialogs.push(d.message()); return ph.yes ? d.accept() : d.dismiss(); }); // v58: a page error says the screen it happened on, to trace it
   await pg.goto(U); await pg.waitForTimeout(400);
   ph.run = (f, a) => pg.evaluate(`(async a => { const { db } = await import('/db.js'), S = await import('/sync.js'); return (${f})(a, { db, S }); })(${JSON.stringify(a ?? null)})`);
   ph.get = (s, id) => ph.run(async ([s, id], { db }) => { const x = await db.get(s, id); return x ? JSON.parse(JSON.stringify(x)) : null; }, [s, id]);
@@ -96,4 +100,4 @@ function readBackup(raw) {
     (out[o.s] ||= []).push(r); }
   return out;
 }
-module.exports = { Cloud, phone, prop, room, nap, close, readBackup };
+module.exports = { Cloud, phone, prop, room, nap, close, readBackup, errText };

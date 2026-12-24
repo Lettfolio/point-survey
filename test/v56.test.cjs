@@ -237,6 +237,9 @@ const HOUSE = o => prop({ status: 'viewing', price: 95000, ...o, deal: { gdv: 15
     await pg.keyboard.press('Enter'); await nap(200); ok('8 and Enter with the wrong word erases nothing', (await A.all('properties')).length === 1 && await pg.locator('dialog.sure[open]').count() === 1);
     await pg.click('dialog.sure [data-no]'); await nap(300); ok('8 Cancel closes it and says nothing was erased', await pg.locator('dialog.sure').count() === 0 && (await A.all('properties')).length === 1 && /Nothing erased/.test(await pg.locator('.toast').innerText()));
     await pg.locator('#erase').evaluate(e => e.click()); await pg.waitForSelector('dialog.sure[open] [name=w]'); await pg.keyboard.type('ERASE'); await pg.keyboard.press('Enter');
+    // v58.1: erasing ends by opening the app afresh (location.replace, no hash). Waits for that page and its Home screen, so nothing below runs in
+    // the page being left (WebKit in CI: "Execution context was destroyed" on the next database write)
+    await pg.waitForURL(u => !u.hash, { timeout: 15000, waitUntil: 'load' }); await pg.waitForSelector('#demo', { timeout: 15000 });
     await A.until(async () => !(await A.all('properties').catch(() => [1])).length, 8000);
     ok('8 by keyboard: typing ERASE and Enter erases the phone', !(await A.all('properties')).length);
     await A.put('properties', prop()); await A.put('rooms', room()); await A.put('rooms', room({ id: 'r2', name: 'Back room', order: 1 }));
@@ -305,7 +308,7 @@ const HOUSE = o => prop({ status: 'viewing', price: 95000, ...o, deal: { gdv: 15
     ok('10 Undo gives a light tap too', (await pa.evaluate(() => window.__haptic)).length >= 1);
     const sw = read('native/ios/App/App/CapacitorView.swift');
     ok('10 the taps come from our own Swift plugin (PSDevice: haptic, textScale), registered with the others', /registerPluginInstance\(DevicePlugin\(\)\)/.test(sw) && /jsName = "PSDevice"/.test(sw) && /CAPPluginMethod\(name: "haptic"/.test(sw) && /CAPPluginMethod\(name: "textScale"/.test(sw) && /UIImpactFeedbackGenerator\(style: \.light\)/.test(sw));
-    ok('10 no page errors', !A.errs.length && !D.errs.length, [A.errs, D.errs]); await A.ctx.close();
+    ok('10 no page errors', !A.errs.length && !D.errs.length, [A.errs, D.errs]); if (A.errs.length || D.errs.length) console.log('DIAG 10 ' + JSON.stringify({ n: [A.errs.length, D.errs.length], first: [...A.errs, ...D.errs].slice(0, 3) })); await A.ctx.close();
   });
 
   await part('11 standing rules and old data', async () => {

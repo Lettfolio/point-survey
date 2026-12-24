@@ -617,7 +617,15 @@ const NATIVE = () => {
   // v58 item 1 (CTO): a report's photos all draw, the 1000 px copies are let go after leaving the reports, and no image is left pointing at a withdrawn
   // address on the way out (WebKit logged "Cannot load image blob:… due to access control checks" for each one, where Chromium says nothing)
   await part('V1 report photos draw, and are let go after leaving', async () => {
-    const A = await app('V'), pg = A.pg, id = await A.demo(); await A.open(`p/${id}/print/sow`, 'article.print img[data-hi]');
+    // v58.1: what the page did around each reload (kept in sessionStorage, which a reload keeps), to show with any page error: each read of a photo
+    // for createImageBitmap (start, done or refused), the hash changes, beforeunload and pagehide, with the time in ms
+    const A = await app('V'), pg = A.pg; await A.ctx.addInitScript(() => { const t0 = performance.timeOrigin, k = '__v1log';
+      const log = x => { try { const L = JSON.parse(sessionStorage.getItem(k) || '[]'); L.push(`${Math.round(t0 + performance.now()) % 100000} ${x}`); sessionStorage.setItem(k, JSON.stringify(L.slice(-80))); } catch {} };
+      const cib = window.createImageBitmap; let n = 0; window.createImageBitmap = function (...a) { const i = ++n, blob = a[0] instanceof Blob; if (blob) log(`cib${i} start`); const r = cib.apply(this, a); if (blob) r.then(() => log(`cib${i} ok`), e => log(`cib${i} refused ${e?.name}`)); return r; };
+      for (const ev of ['beforeunload', 'pagehide', 'hashchange']) addEventListener(ev, () => log(ev + (ev === 'hashchange' ? ' ' + location.hash.split('/').slice(-1) : '')), true);
+      log('start ' + location.hash.split('/').slice(-1)); });
+    const v1log = () => pg.evaluate(() => JSON.parse(sessionStorage.getItem('__v1log') || '[]')).catch(e => [String(e)]);
+    const id = await A.demo(); await A.open(`p/${id}/print/sow`, 'article.print img[data-hi]');
     // a thumbnail is 360 px wide; the copy that replaces it is 1000 px (the demo's photos are 1200 px)
     await A.until(async () => (await pg.$$eval('article.print img[data-hi]', L => L.every(i => i.complete && i.naturalWidth >= 1000))), 20000);
     const shot = await pg.$$eval('article.print img', L => L.map(i => ({ src: i.getAttribute('src'), hi: i.dataset.hi || '', ok: i.complete && i.naturalWidth > 0, w: i.naturalWidth })));
@@ -627,11 +635,12 @@ const NATIVE = () => {
     await pg.evaluate(() => { location.hash = '#/settings'; }); await pg.waitForSelector('#bkhead'); await nap(300);
     await pg.evaluate(id => { location.hash = `#/p/${id}/print/owner`; }, id); await pg.waitForSelector('article.print'); await nap(150);
     await pg.evaluate(id => { location.hash = `#/p/${id}/overview`; }, id); await pg.waitForSelector('#tab'); await nap(4000);
-    ok('V1 no page errors on the way out of the reports', !A.errs.length, A.errs);
+    ok('V1 no page errors on the way out of the reports', !A.errs.length, A.errs); if (A.errs.length) console.log('DIAG V1 tap ' + JSON.stringify({ n: A.errs.length, errs: A.errs.slice(0, 3), log: (await v1log()).slice(-40) }));
     const gone = await pg.evaluate(async L => { const out = []; for (const u of L) out.push(await fetch(u).then(() => false, () => true)); return out; }, his);
     ok('V1 and the 1000 px copies are let go once the reports are left', gone.length && gone.every(Boolean), gone);
     const n0 = A.errs.length; await A.open(`p/${id}/print/sow`, 'article.print img[data-hi]'); await nap(1200); await A.open(`p/${id}/print/contract`); await nap(1500);
     ok('V1 and none when the schedule of works is left by going to the agreement and reloading (WebKit withdraws every blob address as the page goes)', A.errs.length === n0, A.errs.slice(n0));
+    if (A.errs.length > n0) console.log('DIAG V1 reload ' + JSON.stringify({ n: A.errs.length - n0, errs: A.errs.slice(n0, n0 + 3), log: (await v1log()).slice(-40) }));
     await A.ctx.close();
   });
 

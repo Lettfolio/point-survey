@@ -98,7 +98,9 @@ let b;
 
   // builder pack readiness
   await patch({ quoteBy: '', access: '' }); await go('print/builder');
-  ok('builder pack says not ready without contact details', /Not ready to send/.test(await pg.textContent('body')));
+  // v58.1: waits for the pack itself (WebKit in CI could read the page before it was drawn), then reads it
+  const notReady = await pg.waitForFunction(() => document.querySelector('article.print') && /Not ready to send/.test(document.body.textContent), null, { timeout: 8000 }).then(() => true, () => false);
+  ok('builder pack says not ready without contact details', notReady, notReady || (await pg.textContent('body')).replace(/\s+/g, ' ').slice(0, 300));
 
   // property delete needs the word typed
   onDialog = d => d.type() === 'prompt' ? d.accept('wrong') : d.dismiss();

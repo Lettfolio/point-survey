@@ -239,12 +239,18 @@ const letP = o => prop({ status: 'let', tenancy: TEN, inv: { date: day(-20), roo
 
   await part('17 accessibility', async () => {
     const A = await demo(), pg = A.pg, id = (await A.all('properties'))[0].id; await A.open(`p/${id}/builders`, 'nav.tabs'); await nap(400);
-    await pg.locator('nav.tabs a', { hasText: /^Works$/ }).first().click(); await A.until(async () => /\/works$/.test(await pg.evaluate(() => location.hash))); await nap(500);
-    const s = await pg.evaluate(() => ({ title: document.title, focus: document.activeElement?.tagName, cur: document.querySelectorAll('nav.tabs [aria-current="page"]').length, curTxt: document.querySelector('nav.tabs [aria-current="page"]')?.textContent.trim(), nav: [...document.querySelectorAll('nav')].map(n => n.getAttribute('aria-label')) }));
+    // v58.1: the events of the tap are recorded (for the DIAG line if it fails), and the check waits for Works to be drawn and its heading focused,
+    // not a fixed pause after the address changes (WebKit in CI)
+    await pg.evaluate(() => { const L = window.__clk = []; for (const t of ['pointerdown', 'mousedown', 'mouseup', 'click']) document.addEventListener(t, e => L.push(`${t}:${e.target.closest?.('a')?.textContent.trim() || e.target.tagName}`), true);
+      addEventListener('click', e => L.push(`click done, prevented ${e.defaultPrevented}`)); addEventListener('hashchange', () => L.push('hash ' + location.hash.split('/').pop())); });
+    await pg.locator('nav.tabs a', { hasText: /^Works$/ }).first().click();
+    await pg.waitForFunction(() => /^Works · /.test(document.title) && document.activeElement?.tagName === 'H1', null, { timeout: 8000 }).catch(() => {});
+    const s = await pg.evaluate(() => ({ hash: location.hash.split('/').pop(), clk: window.__clk, title: document.title, focus: document.activeElement?.tagName, cur: document.querySelectorAll('nav.tabs [aria-current="page"]').length, curTxt: document.querySelector('nav.tabs [aria-current="page"]')?.textContent.trim(), nav: [...document.querySelectorAll('nav')].map(n => n.getAttribute('aria-label')) }));
     ok('17 after tapping Works: title has Works and the address, focus on the h1', /^Works · /.test(s.title) && s.focus === 'H1', s);
     ok('17 exactly one chip has aria-current="page"', s.cur === 1 && s.curTxt === 'Works', s);
     ok('17 the navs are named', s.nav.includes('Sections') && s.nav.includes('Property'), s.nav);
     ok('17 a hidden h2 names the section', /Works/.test(await pg.locator('#tabname').textContent()));
+    if (!/^Works · /.test(s.title) || s.focus !== 'H1') console.log('DIAG 17 ' + JSON.stringify(s));
     const one = sel => pg.locator(sel).evaluateAll(L => L.map(g => [...g.querySelectorAll(':scope > button')].filter(b => b.getAttribute('aria-pressed') === 'true').length));
     const groups = {}; groups.works = await one('#wst');
     await A.open(`p/${id}/plan`, '#tab'); groups.plan = await one('.seg[aria-label=Floor]');
@@ -339,7 +345,8 @@ const letP = o => prop({ status: 'let', tenancy: TEN, inv: { date: day(-20), roo
     ok('21 only the last 20 are kept', await pg.evaluate(() => { const L = JSON.parse(localStorage.getItem('ps-errors')); return L.length === 20 && L.at(-1).msg === 'newest'; }));
     await A.open('settings', '#errlog'); await pg.locator('#errlog summary').click(); A.dialogs.length = 0; await pg.click('#errclear'); await nap(300); ok('21 and they can be cleared', await pg.evaluate(() => !JSON.parse(localStorage.getItem('ps-errors') || '[]').length));
     ok('21 RELEASE and VERSION are the same release together', (src.match(/const RELEASE = '(ps-v\d+)'/) || [])[1] === (fs.readFileSync(path.join(root, 'sw.js'), 'utf8').match(/const VERSION = '(ps-v\d+)'/) || [, 'none'])[1]); // v55: v55.test checks the number
-    ok('21 no page errors on the demo phone', !A.errs.filter(e => !/on purpose|newest|test failure/.test(e)).length, A.errs);
+    const bad21 = A.errs.filter(e => !/on purpose|newest|test failure/.test(e));
+    ok('21 no page errors on the demo phone', !bad21.length, A.errs); if (bad21.length) console.log('DIAG 21 ' + JSON.stringify({ n: bad21.length, at: [...new Set(bad21.map(e => e.match(/\[at ([^\]]*)\]$/)?.[1]))], first: bad21.slice(0, 3) }));
     await A.ctx.close();
   });
 

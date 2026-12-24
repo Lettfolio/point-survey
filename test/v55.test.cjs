@@ -341,12 +341,14 @@ const barsOf = pg => pg.evaluate(() => { let h = 0; const seen = []; for (const 
     await pg.click('#wbudget details.bhow > summary'); ok('15 a tap shows the rest', await vis() === all);
     await pg.setViewportSize({ width: 390, height: 664 }); await D.open(`p/${id}/works`, '#wbudget'); await nap(800); await pg.evaluate(() => document.querySelectorAll('#wbudget details.bhow').forEach(d => { d.open = false; })); /* browser.cjs opens it for the older checks */ ok('15 on a wider phone the same one line, with no "n more lines" button', await vis() === 1 && !(await pg.locator('#wbudget .blmore').count()));
     // PR 53 review: the heading focused on a new screen has a visible, quiet cue
-    await D.open(`p/${id}/builders`, 'nav.tabs'); await pg.locator('nav.tabs a', { hasText: /^Works$/ }).first().click(); await D.until(async () => /\/works$/.test(await pg.evaluate(() => location.hash))); await nap(500);
-    const f = await pg.evaluate(() => { const e = document.activeElement, s = getComputedStyle(e); return { tag: e.tagName, bs: s.boxShadow, ol: s.outlineStyle }; });
+    // v58.1: waits for Works to be drawn with its heading focused (or 8 s), not a fixed pause after the address changes (WebKit in CI)
+    const worksUp = () => pg.waitForFunction(() => /^Works · /.test(document.title) && document.activeElement?.tagName === 'H1', null, { timeout: 8000 }).catch(() => {});
+    await D.open(`p/${id}/builders`, 'nav.tabs'); await pg.locator('nav.tabs a', { hasText: /^Works$/ }).first().click(); await worksUp();
+    const f = await pg.evaluate(() => { const e = document.activeElement, s = getComputedStyle(e); return { tag: e.tagName, bs: s.boxShadow, ol: s.outlineStyle, title: document.title, hash: location.hash.split('/').pop(), txt: e.textContent.trim().slice(0, 30) }; });
     // v57 (item 17): the line shows only for keyboards (:focus-visible). A tap leaves the h1 focused with no line; a keyboard move to the tab shows it
     ok('15 after a tap the focused h1 has no line (v57: was a line for taps too)', f.tag === 'H1' && f.bs === 'none', f);
-    await D.open(`p/${id}/builders`, 'nav.tabs'); await pg.locator('nav.tabs a', { hasText: /^Works$/ }).first().focus(); await pg.keyboard.press('Enter'); await D.until(async () => /\/works$/.test(await pg.evaluate(() => location.hash))); await nap(500);
-    const fk = await pg.evaluate(() => { const e = document.activeElement, s = getComputedStyle(e); return { tag: e.tagName, bs: s.boxShadow }; });
+    await D.open(`p/${id}/builders`, 'nav.tabs'); await pg.locator('nav.tabs a', { hasText: /^Works$/ }).first().focus(); await pg.keyboard.press('Enter'); await worksUp();
+    const fk = await pg.evaluate(() => { const e = document.activeElement, s = getComputedStyle(e); return { tag: e.tagName, bs: s.boxShadow, title: document.title, hash: location.hash.split('/').pop(), txt: e.textContent.trim().slice(0, 30) }; });
     ok('15 after a keyboard move the focused h1 shows an accent line under it, not nothing', fk.tag === 'H1' && /inset/.test(fk.bs), fk);
   });
 
