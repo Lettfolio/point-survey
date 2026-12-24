@@ -5463,9 +5463,13 @@ function stagePlan(P, chosen) {
   const at = new Map(c.stages.map((st, i) => [st.payId, i]).filter(([k]) => k)), tiedAt = x => x.stageId && at.has(x.id) ? at.get(x.id) : -1;
   const exRet = mine.filter(x => x.id !== c.retPayId), loose = exRet.filter(x => tiedAt(x) < 0).reduce((t, x) => t + num(x.amount), 0);
   const tiedTo = i => exRet.filter(x => tiedAt(x) >= 0 && tiedAt(x) <= i).reduce((t, x) => t + num(x.amount), 0);
+  // v58 (H-D): an optional stage (0%, no amount: Materials) is never a stage to pay: £0 and nothing else, so the next real unpaid stage carries what the
+  // paid ones fell short by. It used to take that place itself, and an extra agreed later was in no stage. Nor does it hold the retention, wherever it sits
+  const optional = st => !num(st.pct) && !num(st.amount), lastAt = c.stages.reduce((m, st, i) => optional(st) ? m : i, -1);
   const rows = c.stages.map((st, i) => {
+    if (optional(st)) return { st, last: false, amt: 0, pd: paidFor(st), short: 0, used: 0, due: 0 };
     // the last stage takes up the odd pound from rounding the others
-    const last = i === c.stages.length - 1, amt = last && whole ? Math.round(sum) - ret - cum : (num(st.amount) || Math.round(sum * num(st.pct) / 100)) - (last ? ret : 0), pd = paidFor(st);
+    const last = i === lastAt, amt = last && whole ? Math.round(sum) - ret - cum : (num(st.amount) || Math.round(sum * num(st.pct) / 100)) - (last ? ret : 0), pd = paidFor(st);
     cum += amt;
     const left = cum - loose - tiedTo(i), due = pd ? 0 : Math.max(0, first ? left : Math.min(amt, left));
     const short = pd || !first ? 0 : Math.max(0, cum - amt - tiedTo(i - 1)); // what the paid stages fell short by
@@ -5509,6 +5513,11 @@ function paidAhead(P, b) {
   const exDone = valDoneExtras(P).reduce((t, v) => t + Math.round(num(v.amount)), 0), done = W.done + exDone, of = W.total + exDone;
   const sum = contractSum(P), pp = sum ? paid / sum * 100 : 0, wp = of ? done / of * 100 : 0;
   return { ...W, doneLines: W.done, linesPct: W.total ? W.done / W.total * 100 : 0, exDone, done, marked: W.marked || exDone > 0, paid, sum, paidPct: pp, donePct: wp, ahead: paid > done + 0.5 && paid > 0, far: pp - wp > 10 };
+}
+// is all the work up to this stage marked done? false where the stage's name says nothing about the work, or there is none
+function stageDone(A, st) {
+  const k = stageUpTo(st), at = PH_ORDER.indexOf(k), L = A.rows.filter(r => { const ph = phaseOf(r.w); return k === 'end' || (k === 'external' ? ph === 'external' : at >= 0 && PH_ORDER.includes(ph) && PH_ORDER.indexOf(ph) <= at); });
+  return L.length > 0 && L.every(r => r.pct === 100);
 }
 // Each phase's share of the priced work: the builder's line prices where they gave them, our estimate for the rest
 function phaseShares(P, b) {
@@ -5677,8 +5686,10 @@ function bindContract(P, chosen, save) {
     // v57: paying a stage while an earlier one is unpaid, and paying beyond the work valued, ask first in the app's own dialog (Hold is the default)
     const before = plan.rows.slice(0, plan.rows.indexOf(row)).filter(r => !r.pd && (r.amt >= 1 || num(r.st.pct) > 0));
     if (row && before.length && !await sure({ title: `Pay ${st.name} before ${before[0].st.name}?`, body: `${andList(before.map(r => r.st.name))} ${before.length === 1 ? 'is' : 'are'} not paid yet. This payment counts against ${st.name} only; the earlier stage${before.length === 1 ? '' : 's'} stay${before.length === 1 ? 's' : ''} owed.`, ok: 'Pay it', cancel: 'Hold', tone: 'primary' })) return;
-    const A = paidAhead(P, chosen), worth = A.done * (1 - num(c.retentionPct) / 100);
-    if (A.marked && A.paid + amt > worth + 1 && !await sure({ title: 'Pay more than the work done?', body: `Work done is valued at ${gbp(A.done)} (${Math.round(A.donePct)}%), so ${gbp(worth)} after retention. This takes payments to ${gbp(A.paid + amt)} (${Math.round(A.sum ? (A.paid + amt) / A.sum * 100 : 0)}%). If the builder stops, you are out of pocket by the difference.`, ok: 'Pay it anyway', cancel: 'Hold', tone: 'primary' })) return;
+    // v58 (surveyor M1): against the full value of the work done, as the agreement holds retention from the last stage only (past that, the next question asks).
+    // Stages are whole per cents, so one whose work is all done can come out a little over it
+    const A = paidAhead(P, chosen), to = A.paid + amt, slack = row && stageDone(A, st) ? Math.max(1, A.sum * .03) : 1;
+    if (A.marked && to > A.done + slack && !await sure({ title: 'Pay more than the work done?', body: `Work done is valued at ${gbp(A.done)} (${Math.round(A.donePct)}%). This takes payments to ${gbp(to)} (${Math.round(A.sum ? to / A.sum * 100 : 0)}%), ${gbp(to - A.done)} more than the work done. If the builder stops, you are out of pocket by that much.`, ok: 'Pay it anyway', cancel: 'Hold', tone: 'primary' })) return;
     if (plan.paidTotal + amt > cap + 1 && !await sure({ title: 'Pay more than the contract?', body: `This takes payments to ${chosen.name || 'the builder'} to ${gbp(plan.paidTotal + amt)}, more than the ${gbp(cap)} due before retention.`, ok: 'Pay it anyway', cancel: 'Hold', tone: 'primary' })) return;
     const pay = { id: uid(), date: when, amount: amt, desc: st.name, builderId: chosen.id, stageId: st.id };
     (P.p.payments ||= []).push(pay); st.payId = pay.id; await save(); render(); toast(`${st.name}: ${gbp(pay.amount)} recorded`);
@@ -6546,7 +6557,9 @@ async function renderValuation(P, prefs) {
   if (!b) { $app.innerHTML = back + `<main class="pad"><div class="empty">${ic('hard-hat')}<b>No builder chosen</b><p>Choose a builder on the Builders tab first.</p></div></main>`; return; }
   const c = contractOf(P), A = paidAhead(P, b), room = id => P.rooms.find(r => r.id === id)?.name || 'Whole house';
   const ex = valDoneExtras(P), exDone = ex.reduce((t, v) => t + Math.round(num(v.amount)), 0);
-  const extras = extrasAgreed(P), gross = A.doneLines + exDone, retPct = num(c.retentionPct), ret = Math.round(gross * retPct / 100), net = gross - ret, due = net - A.paid;
+  const extras = extrasAgreed(P), gross = A.doneLines + exDone, retPct = num(c.retentionPct);
+  // v58 (surveyor M1): retention as the agreement holds it: out of the last stage, not a share of every valuation. So nothing is held until the work done passes the contract less retention
+  const retAll = Math.round(A.sum * retPct / 100), net = Math.min(gross, Math.max(0, A.sum - retAll)), ret = gross - net, due = net - A.paid;
   const started = A.rows.filter(r => r.pct > 0), notYet = A.rows.filter(r => !(r.pct > 0));
   const groups = PHASES.map(ph => ({ ph, rows: started.filter(r => phaseOf(r.w) === ph.k) })).filter(g => g.rows.length);
   const vals = (c.valuations || []).filter(v => v && typeof v === 'object'), same = vals.length && vals.at(-1).date === today() && num(vals.at(-1).gross) === gross, prev = vals.at(same ? -2 : -1), no = same ? vals.length : vals.length + 1;
@@ -6557,7 +6570,7 @@ async function renderValuation(P, prefs) {
   ${notYet.length ? `<tr id="valnot"><td></td><td>Not started yet: ${notYet.length} line${notYet.length === 1 ? '' : 's'}</td><td class="n">${gbp(notYet.reduce((t, r) => t + r.value, 0))}</td><td class="n">0%</td><td class="n">${gbp(0)}</td></tr>` : ''}
   ${ex.length ? `<tr class="vgrp"><th colspan="5">Agreed extras, done</th></tr>${ex.map(v => `<tr class="vex"><td>${esc(room(v.roomId))}</td><td>${esc(v.desc)}</td><td class="n">${gbp(num(v.amount))}</td><td class="n">100%</td><td class="n">${gbp(num(v.amount))}</td></tr>`).join('')}` : ''}
   <tr class="tot"><th></th><th>Value of work done</th><th class="n">${gbp(A.total + exDone)}</th><th class="n">${Math.round(A.donePct)}%</th><th class="n">${gbp(gross)}</th></tr></tbody></table>
-  <table class="wt keep" id="valsum"><tbody><tr><td>Value of work done</td><td class="n">${gbp(gross)}</td></tr><tr><td>Less retention ${retPct}%</td><td class="n">−${gbp(ret)}</td></tr><tr><td>Less paid to date</td><td class="n">−${gbp(A.paid)}</td></tr>
+  <table class="wt keep" id="valsum"><tbody><tr><td>Value of work done</td><td class="n">${gbp(gross)}</td></tr>${retPct ? `<tr><td>Less retention (${retPct}%, held from the last stage only)</td><td class="n">${ret ? '−' : ''}${gbp(ret)}</td></tr>` : ''}<tr><td>Less paid to date</td><td class="n">−${gbp(A.paid)}</td></tr>
   <tr class="tot"><th>${due >= 0 ? 'Due on this valuation' : 'Paid ahead of the work'}</th><th class="n">${gbp(Math.abs(due))}</th></tr></tbody></table>
   ${due < 0 ? `<p class="small" id="valahead"><b>Nothing is due:</b> ${gbp(-due)} has been paid ahead of the work valued here. Hold further payments until the work catches up.</p>` : ''}
   <p class="small">Each line's price is the builder's own line price where they gave one; otherwise it is our estimate for that line scaled to their price. Per cent complete was judged on site on the date above. Agreed extras count once they are marked done.</p>
