@@ -1,13 +1,13 @@
 // Cloud sync with Supabase (plain fetch, no SDK). The phone stays the primary copy:
 // every change is saved locally first and pushed from the outbox when there's signal.
-import { db, SYNCED, setClockSkew, nowIso, noPeople, AUDIO_EXT, sane, tooDeep, setOwner } from './db.js';
+import { db, SYNCED, setClockSkew, nowIso, noPeople, AUDIO_EXT, sane, tooDeep, setOwner, readable, contractWho } from './db.js';
 import { CONFIG } from './config.js';
 
 const URL_ = CONFIG.supabaseUrl, KEY = CONFIG.supabaseKey, BUCKET = 'ps-photos';
 export const syncConfigured = () => !!(URL_ && KEY);
 const listeners = new Set();
 export const onSyncState = fn => { listeners.add(fn); return () => listeners.delete(fn); };
-export const state = { running: false, pending: 0, lastSync: null, error: null, user: null, signedOut: false, missing: 0, second: false }; // missing: photos and voice notes that wouldn't download yet; signedOut: the sign-in expired, not a sign-out the user chose; second: the account has an authenticator app, but this phone signed in with the password alone
+export const state = { running: false, pending: 0, lastSync: null, error: null, user: null, signedOut: false, missing: 0, second: false, unread: [] }; // unread: photos and voice notes on this phone whose file can't be read ({ store, id }); missing: photos and voice notes that wouldn't download yet; signedOut: the sign-in expired, not a sign-out the user chose; second: the account has an authenticator app, but this phone signed in with the password alone
 const emit = () => listeners.forEach(f => { try { f(state); } catch {} });
 
 // ---------- auth ----------
@@ -18,7 +18,7 @@ async function authCall(path, body, access) {
   const ac = new AbortController(); let r, j, late = false; const timer = setTimeout(() => { late = true; ac.abort(); }, 30000);
   try {
     r = await fetch(`${URL_}/auth/v1/${path}`, { method: 'POST', signal: ac.signal, headers: { apikey: KEY, 'Content-Type': 'application/json', ...(access ? { Authorization: `Bearer ${access}` } : {}) }, body: JSON.stringify(body) });
-    j = await r.json().catch(e => { if (late) throw e; return {}; });
+    j = await r.json().catch(e => { if (late) throw e; return {}; }); if (!j || typeof j !== 'object') j = {}; // an answer of null isn't a sign-in: whole() says so
   } catch (e) { if (late) throw new Error("The sign-in service didn't answer (it timed out). Check the connection, then try again."); throw e; } finally { clearTimeout(timer); }
   if (!r.ok) throw Object.assign(new Error(j.error_description || j.msg || j.message || `Sign-in failed (${r.status})`), { code: j.error_code || '' });
   return j;
@@ -171,11 +171,31 @@ async function sendRow(row, at) {
   return now;
 }
 // A photo's or voice note's file, if the cloud hasn't got it yet
+// v59 (round 2): one that can't be read on this phone can't go up. It is named in Settings (state.unread) and passed over, not an error that ends every sync. False when it was
 async function sendFile(store, x, me) {
-  if (!FILES.includes(store) || x.uploaded || !(x.blob instanceof Blob)) return;
-  await upload(me, store === 'photos' ? `${x.id}.jpg` : audioName(x), x.blob);
-  if (store === 'photos' && x.thumb instanceof Blob) await upload(me, `${x.id}_t.jpg`, x.thumb);
-  await db.patch(store, x.id, { uploaded: true }, { guard: true });
+  if (!FILES.includes(store) || x.uploaded || !(x.blob instanceof Blob)) return true;
+  const { rec, ok } = await db.fresh(store, x.id) || { rec: x, ok: await readable(x.blob) }; // read now: x may have been read before its record was last saved
+  if (!ok) { cantRead(store, x.id); return false; }
+  await upload(me, store === 'photos' ? `${x.id}.jpg` : audioName(x), rec.blob);
+  if (store === 'photos' && rec.thumb instanceof Blob) await upload(me, `${x.id}_t.jpg`, rec.thumb);
+  await db.patch(store, x.id, { uploaded: true }, { guard: true }).catch(cantPatch(store, x.id));
+  return true;
+}
+const cantRead = (store, id) => { if (!state.unread.some(x => x.store === store && x.id === id)) state.unread = [...state.unread, { store, id }]; };
+const cantPatch = (store, id) => e => { if (!e?.unread) throw e; cantRead(store, id); }; // a flag that can't be saved, as its file can't be read: not worth stopping for
+const resend = (store, id, o) => db.patch(store, id, { uploaded: false }, o).catch(cantPatch(store, id));
+// A photo whose file can't be read here, but which the cloud has: its copy replaces the dead one. Returns the record as it is afterwards. If the cloud's
+// won't come down either, the photo stays as it was and is listed
+async function heal(store, x, c) {
+  if (!FILES.includes(store) || !(x?.blob instanceof Blob) || await readable(x.blob)) return x;
+  const now = await db.fresh(store, x.id); if (!now || now.ok) return now ? db.get(store, x.id) : undefined; // it had only been saved again since
+  const get = name => api(`/storage/v1/object/authenticated/${filePath(c.me, name)}`, { blob: true }, 120000);
+  try {
+    if (!x.uploaded || c.stopFiles) throw new Error('No copy to fetch');
+    const blob = await get(store === 'photos' ? `${x.id}.jpg` : audioName(x)), thumb = store === 'photos' ? await get(`${x.id}_t.jpg`).catch(() => null) : undefined;
+    await db.patch(store, x.id, { blob, ...(thumb === undefined ? {} : { thumb }) }, { guard: true }); c.changed++;
+  } catch (e) { if (noSignal(e)) throw e; cantRead(store, x.id); }
+  return db.get(store, x.id);
 }
 // The list of deleted photos' and voice notes' files to purge is one settings record. Rows go up 4 at a time (v55), so each read-change-write
 // of it waits for the one before: run at once, they overwrote each other and only some of the files were listed (CTO v55 check F1)
@@ -191,7 +211,7 @@ async function rowFor(it, me) {
     return { owner: me, store: it.store, id: it.id, property_id: last?.propertyId || (it.store === 'properties' ? it.id : null), data: last ? { ...last, deletedAt: it.at, ...(it.with ? { deletedWith: it.with } : {}) } : null, deleted: true };
   }
   const x = await db.get(it.store, it.id); if (!x) return;
-  await sendFile(it.store, x, me);
+  if (!await sendFile(it.store, x, me)) return null; // it waits here, named, until it can be read or is deleted
   return { owner: me, store: it.store, id: it.id, property_id: x.propertyId || null, data: strip(it.store, x), deleted: false };
 }
 // Something new in a property that another device deleted and that has already gone from this phone (a photo still saving when the
@@ -214,7 +234,7 @@ async function pushItem(key, c) {
     // deleted here before this phone heard it was in a signed record: the photo comes back instead
     if (it.deleted && !it.with && it.store === 'photos' && heldPhoto(await db.get('properties', it.last?.propertyId || ''), it.id)) { const cur = await fetchRow(c.me, it.store, it.id); if (cur && !cur.deleted) { await db.unqueue(key, it.at); await applyRow(cur, c); return; } }
     if (!it.deleted && it.store !== 'properties') await needsProp(it, c);
-    const row = await rowFor(it, c.me), base = await db.base(key);
+    const row = await rowFor(it, c.me), base = await db.base(key); if (row === null) return;
     const at = row && await sendRow(row, base?.at);
     if (!row || at) {
       if (row && !row.deleted && it.store === 'properties' && base && !base.data) c.back.add(it.id); // it was deleted in the cloud: what went with it comes back too
@@ -226,6 +246,7 @@ async function pushItem(key, c) {
     // another device changed it since: take that in, then send the merged copy
     const cur = await fetchRow(c.me, it.store, it.id);
     if (cur) await applyRow(cur, c); else await db.dropBase(key);
+    if (state.unread.some(x => x.store + ':' + x.id === key)) return; // the merged copy can't be saved while its file can't be read
   }
   throw new Error('Another device is changing the same record. It will upload on the next sync');
 }
@@ -262,7 +283,7 @@ export function merge3(b, l, r, localWins) {
     const v = (k === 'inv' ? mergeInv : mergeVal)(b ? b[k] : undefined, l[k], r[k], !!b, localWins);
     if (v === undefined) delete out[k]; else out[k] = v;
   }
-  return fileInv(out, b, l, r, localWins);
+  return fileContracts(fileInv(out, b, l, r, localWins), b, l, r, localWins);
 }
 // ---------- signed records in a merge ----------
 // A locked check-in and what a signed check-out was signed for are single documents. Merged field by field, two phones that each made one would
@@ -298,6 +319,30 @@ function fileInv(out, b, l, r, localWins) {
   const [ended, other] = L ? [l, r] : [r, l];
   if (ended.inv === undefined) delete out.inv; else out.inv = ended.inv;
   if (isObj(other.inv) && lockTime(other.inv) === was) out.pastTen = out.pastTen.map(t => lockTime(t?.inv) === was ? { ...t, inv: mergeInv(b.inv, t.inv, other.inv, true, localWins) } : t);
+  return out;
+}
+// v59 (round 2): a contract is one builder's. Two phones that hold different builders' contracts (one changed builder, or both did) merge them builder by builder, so one
+// builder's extras, stages and valuations are never mixed into another's. The builder chosen after the merge gets theirs; the rest wait in oldContracts.
+// An older version changes the builder and leaves the contract: it stays named as the first builder's, which is how the Builders tab knows to ask
+function fileContracts(out, b, l, r, localWins) {
+  if (!isObj(l.contract) && !isObj(r.contract) || !(l.contractor || r.contractor || l.contract?.builderId || r.contract?.builderId)) return out;
+  const from = b?.contract ? contractWho(b) : '', who = p => !isObj(p?.contract) ? '' : p.contract.builderId || (from && contractWho({ ...p, contractor: '' })) || from || contractWho(p);
+  const L = who(l), R = who(r), B = who(b); if (L === R && (!B || B === L)) { if (L && isObj(out.contract)) { if (B && out.contractor && out.contractor !== L && !out.contract.builderId) out.contract = { ...out.contract, builderId: L }; const o = { ...(isObj(out.oldContracts) ? out.oldContracts : {}) }; if (o[L]) { delete o[L]; if (Object.keys(o).length) out.oldContracts = o; else delete out.oldContracts; } } return out; }
+  // only one side touched any of it (Undo is this too): the ordinary merge has already taken that side whole
+  if (b && [l, r].some(p => ['contract', 'oldContracts', 'contractor'].every(k => same(p[k], b[k])))) return out;
+  const view = (p, w) => ({ ...(isObj(p?.oldContracts) ? p.oldContracts : {}), ...(isObj(p?.contract) ? { [w || 'earlier']: p.contract } : {}) });
+  const vb = view(b, B), vl = view(l, L), vr = view(r, R), all = {};
+  for (const k of new Set([...Object.keys(vl), ...Object.keys(vr)])) {
+    if (k in {}) continue;
+    const one = !vl[k] ? vr[k] : !vr[k] ? vl[k] : null;
+    if (one && vb[k] && k !== out.contractor && same(one, vb[k])) continue; // taken away on one side (Undo), and nothing done to it on the other
+    const m = one || mergeVal(vb[k], vl[k], vr[k], !!b, localWins);
+    if (isObj(m)) all[k] = k === 'earlier' ? m : { ...m, builderId: k };
+  }
+  const now = out.contractor && all[out.contractor] ? out.contractor : (localWins ? L : R) || (localWins ? R : L) || 'earlier';
+  if (!all[now]) return out;
+  const { leftDone, ...own } = all[now], { [now]: _, ...rest } = all;
+  out.contract = now === out.contractor ? own : all[now]; if (Object.keys(rest).length) out.oldContracts = rest; else delete out.oldContracts;
   return out;
 }
 // Is this photo part of a locked check-in, a signed check-out or a past tenancy's record?
@@ -397,6 +442,7 @@ async function install(row, local, c) {
   if (rec.updatedAt && !sane(rec.updatedAt)) rec.updatedAt = row.updated_at ? new Date(row.updated_at).toISOString() : nowIso();
   if (FILES.includes(store)) {
     const get = (name, ms) => api(`/storage/v1/object/authenticated/${filePath(c.me, name)}`, { blob: true }, ms);
+    if (local?.blob && !await readable(local.blob)) local = { ...local, blob: null, thumb: null }; // as good as missing: the cloud's copy comes down
     if (!local?.blob && !fileDue(c, store + ':' + id)) { missed(c, store, id); return false; }
     try {
       if (store === 'photos' && !local?.thumb && row.thumb === undefined) row.thumb = await get(`${id}_t.jpg`, 60000).catch(() => null); // the thumbnail first
@@ -406,7 +452,7 @@ async function install(row, local, c) {
     rec.uploaded = true;
   }
   try { if (await db.put(store, rec, { sync: true }) === false) return false; } // edited here meanwhile: that edit is merged when it goes up
-  catch (e) { if (!FILES.includes(store) || local) throw e; if (isFull(e)) c.err ||= e; missed(c, store, id, true); return false; } // no room for the file: listed to try again
+  catch (e) { if (!FILES.includes(store) || local?.blob) throw e; if (isFull(e)) c.err ||= e; missed(c, store, id, true); return false; } // no room for the file: listed to try again
   c.files.delete(store + ':' + id);
   await db.setBase(store + ':' + id, row.data, row.updated_at); c.changed++;
   return true;
@@ -418,14 +464,14 @@ async function applyRow(row, c) {
   if (tooDeep(data)) return; // not a record any phone made
   if (store === 'settings' ? !['rates', 'prefs'].includes(id) : !SYNCED.has(store)) return; // only shared settings: never the sign-in or sync cursors
   if (!data && !row.deleted || data && data.id !== undefined && data.id !== id) return; // a row must describe itself
-  const key = store + ':' + id, pend = await db.pending(key), local = await db.get(store, id), base = await db.base(key); // read now: the user may have just undone a delete
+  const key = store + ':' + id, pend = await db.pending(key), local = row.deleted ? await db.get(store, id) : await heal(store, await db.get(store, id), c), base = await db.base(key); // read now: the user may have just undone a delete
   if (row.deleted) {
     const gone = data?.deletedAt, pid = data?.deletedWith, kept = pid && await db.get('properties', pid); // kept: the property it was deleted with is still here, so it was edited after
     await db.setBase(key, null, at);
     if (pend?.deleted) return; // deleted on both
     if (local && store === 'photos' && !pid && heldPhoto(await db.get('properties', local.propertyId), id)) return bringBack(row, c); // deleted on a phone that didn't know it is in a signed record
     if (pend && (pid ? kept : !gone || pend.at > gone)) { // edited here after the delete (older versions didn't say when): ours goes back up
-      if (FILES.includes(store)) await db.patch(store, id, { uploaded: false }); // its file may have been cleared out
+      if (FILES.includes(store)) await resend(store, id); // its file may have been cleared out
       if (store === 'properties') c.back.add(id);
       return;
     }
@@ -456,7 +502,7 @@ async function applyRow(row, c) {
     // both sides changed: merge field by field. A field changed on one side only keeps that change;
     // a field changed on both keeps the later edit (edit times are on the server's clock).
     const mix = l => merge3(base?.data, l, data, (l.updatedAt || '') >= remoteAt);
-    if (local && !same(mix(local), data)) { await db.update(store, id, l => l && mix(l), { outside: true }); await db.setBase(key, data, at); c.changed++; return; }
+    if (local && !same(mix(local), data)) { if (!await db.update(store, id, l => l && mix(l), { outside: true }).then(() => true, cantPatch(store, id))) return; await db.setBase(key, data, at); c.changed++; return; }
     await db.unqueue(key, pend.at);
   } else if (local) {
     const agreed = base?.data && same(base.data, local); // nothing here the cloud hasn't seen, so whatever it says now is right
@@ -484,7 +530,7 @@ async function pullFiles(c) {
 async function bringBack(row, c) {
   const local = await db.get(row.store, row.id);
   if (!local && !await install(row, null, c)) return;
-  if (FILES.includes(row.store)) await db.patch(row.store, row.id, { uploaded: false });
+  if (FILES.includes(row.store)) await resend(row.store, row.id);
   await db.setBase(row.store + ':' + row.id, null, row.updated_at); await db.queue(row.store, row.id);
 }
 // A property that was deleted on one device and edited later on another comes back with everything that was deleted with it
@@ -499,7 +545,7 @@ async function revive(c) {
         const had = FILES.includes(row.store) && !row.deleted && !pend?.deleted && (await db.get(row.store, row.id))?.blob instanceof Blob; // on this phone already
         await tryRow(c, async () => { if (!row.deleted) await applyRow(row, c); else if (!pend && row.data?.deletedWith === pid) await bringBack(row, c); });
         // v58: a photo or voice note this phone kept goes up again with its house, in case another phone cleared its files out of the cloud meanwhile
-        if (had && await db.get(row.store, row.id)) { await db.patch(row.store, row.id, { uploaded: false }, { guard: true }); if (!await db.pending(key)) await db.queue(row.store, row.id); }
+        if (had && await db.get(row.store, row.id)) { await resend(row.store, row.id, { guard: true }); if (!await db.pending(key)) await db.queue(row.store, row.id); }
       }
       if (rows.length < 200) break;
     }
@@ -563,12 +609,15 @@ export async function syncNow(all) { // all = the user asked: try every missing 
   await count();
   if (!navigator.onLine) { state.running = false; state.error = 'Offline: changes are saved on the phone and will upload later'; emit(); return; }
   state.error = null; emit();
+  const wasUnread = state.unread; state.unread = [];
   const c = { me: a.user.id, all: all === true, back: new Set(), files: new Map(), seen: new Set(), changed: 0 };
   syncFor = c.me; setOwner(c.me);
   try {
     for (const x of (await db.get('settings', 'fileRetry'))?.items || []) c.files.set(x.store + ':' + x.id, x);
     // each part runs even if an earlier one failed, so one bad record can't hold up the rest; with no signal there's no point
     let err = null; const part = async fn => { if (!noSignal(err)) try { return await fn(); } catch (e) { err ||= e; } };
+    if (c.all) await part(async () => { for (const s of FILES) for (const id of await db.ids(s)) await heal(s, await db.get(s, id), c); }); // Sync now: look at every file, and fetch again any that has gone bad here
+    else for (const x of wasUnread) await part(async () => heal(x.store, await db.get(x.store, x.id), c));
     await part(() => pull(c));
     await part(() => revive(c));
     await part(() => push(c));

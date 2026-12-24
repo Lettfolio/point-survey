@@ -66,26 +66,32 @@ const req = r => new Promise((res, rej) => { r.onsuccess = () => res(r.result); 
 // Blob it was read with, even to change one flag: it can't be read again, sometimes not after a restart either. So every file goes in as a fresh copy
 // in memory. fn(t, own) saves own(record, stored copy). Reading a file ends a transaction, so when one has no copy yet nothing is saved, it is read, and
 // the step runs again: fn must be safe to run twice
-const FILE_PARTS = ['blob', 'thumb'], NEED = new Error('Files to read first');
-async function txFiles(stores, fn, first) {
-  const mem = new Map(), copy = async b => new Blob([await b.arrayBuffer()], { type: b.type });
+// skip: a list. A record whose file can't be read is then passed over, and its id goes on the list, so it doesn't cost the others in the same step (v59, round 2)
+const FILE_PARTS = ['blob', 'thumb'], NEED = new Error('Files to read first'), LOST = {};
+const copy = async b => new Blob([await b.arrayBuffer()], { type: b.type });
+// can this file still be read? The first byte is enough: an unreadable one fails there
+export const readable = async b => { try { return b instanceof Blob && (!b.size || (await b.slice(0, 1).arrayBuffer()).byteLength === 1); } catch { return false; } };
+async function txFiles(stores, fn, first, skip) {
+  const mem = new Map();
   for (const k of FILE_PARTS) if (first?.[k] instanceof Blob) mem.set(first[k], await copy(first[k]).catch(unread));
   for (let n = 0; ; n++) {
     const need = new Map();
     const own = (obj, cur) => {
-      const out = { ...obj };
+      const out = { ...obj }; let lost = false;
       for (const k of FILE_PARTS) if (obj[k] instanceof Blob) {
-        const b = obj[k], key = cur && cur[k] === b ? [obj.id, k, b.size, b.type, cur.updatedAt].join('|') : b; // the stored file is a new object each time it is read
-        if (mem.has(key)) out[k] = mem.get(key); else need.set(key, b);
+        const b = obj[k], key = cur && cur[k] === b ? [obj.id, k, b.size, b.type, cur.updatedAt].join('|') : b, m = mem.get(key); // the stored file is a new object each time it is read
+        if (!m) need.set(key, b); else if (m === LOST) lost = true; else out[k] = m;
       }
-      return need.size ? null : out;
+      if (lost && !skip.includes(obj.id)) skip.push(obj.id);
+      return need.size || lost ? null : out;
     };
     try { return await tx(stores, 'readwrite', async t => { const out = await fn(t, own); if (need.size) throw NEED; return out; }); }
     catch (e) { if (e !== NEED) throw e; }
-    for (const [key, b] of need) { const c = await copy(b).catch(e => n < 3 ? null : unread(e)); if (c) mem.set(key, c); } // rewritten meanwhile: read the new one
+    if (n > 20) unread(new Error('It kept changing')); // something else never stops writing it: say so rather than go round for good
+    for (const [key, b] of need) { const c = await copy(b).catch(e => n < 3 ? null : skip ? LOST : unread(e)); if (c) mem.set(key, c); } // rewritten meanwhile: read the new one
   }
 }
-const unread = e => { throw Object.assign(new Error("This photo or recording can't be read just now, so nothing was changed. Close the app, open it again, then try again."), { psSave: true, cause: e }); };
+const unread = e => { throw Object.assign(new Error("This photo or recording can't be read just now, so nothing was changed. Close the app, open it again, then try again."), { psSave: true, unread: true, cause: e }); };
 const queued = (s, id) => SYNCED.has(s) || (s === 'settings' && SYNCED_SETTINGS.has(id));
 let onChange = () => {};
 // Edit times use the server's clock: sync measures how far this phone's clock is out and sets it here,
@@ -116,14 +122,26 @@ export const AUDIO_EXT = ['m4a', 'webm', 'ogg']; // what the app records in
 export const onPlan = v => v != null && v !== '' && Math.abs(+v) <= 200; // a sane place on the floor plan, in metres. Anything else counts as not placed
 const MAX_TEXT = 200000, MAX_LINE = 300; // far past anything typed or dictated; a line without end can hang the screen that draws it
 // The parts of a property every screen counts on being a list, or a set of fields. One that is something else would stop the screen, Home included
-const LISTS = ['builders', 'payments', 'defects', 'offers', 'comps', 'pastTen', 'scenarios'], SETS = ['tenancy', 'refi', 'compliance', 'checks', 'deal', 'contract', 'inv', 'purchase'], isSet = v => v && typeof v === 'object' && !Array.isArray(v);
+const LISTS = ['builders', 'payments', 'defects', 'offers', 'comps', 'pastTen', 'scenarios'], SETS = ['tenancy', 'refi', 'compliance', 'checks', 'deal', 'contract', 'oldContracts', 'inv', 'purchase'], isSet = v => v && typeof v === 'object' && !Array.isArray(v);
+// v59 (round 2): whose contract p.contract is. It says so itself (builderId) once saved on v59. One that doesn't: a stage or the retention paid to another builder
+// says it was theirs. Otherwise the builder chosen now
+export function contractWho(p) {
+  const c = p?.contract; if (!isSet(c)) return p?.contractor || '';
+  if (c.builderId) return c.builderId;
+  const ids = new Set([...(Array.isArray(c.stages) ? c.stages : []).map(s => s?.payId), c.retPayId].filter(Boolean)), all = (Array.isArray(p.payments) ? p.payments : []).filter(x => x?.builderId);
+  const tied = all.filter(x => ids.has(x.id)).sort((a, b) => String(a.date).localeCompare(String(b.date))), other = tied.find(x => x.builderId !== p.contractor);
+  if (other) return other.builderId;
+  const gone = p.contractor ? [] : [...new Set(all.map(x => x.builderId))]; // the builder was taken off the list on an older version
+  return p.contractor || (gone.length === 1 ? gone[0] : '');
+}
 function shape(p) {
   const list = (o, k, need) => { if (!Array.isArray(o[k])) { if (o[k] != null || need && k in o) delete o[k]; } else if (o[k].some(x => !isSet(x))) o[k] = o[k].filter(isSet); };
   for (const k of LISTS) list(p, k);
   for (const k of SETS) if (p[k] != null && !isSet(p[k])) delete p[k];
   for (const k of ['compliance', 'checks']) for (const [n, v] of Object.entries(p[k] || {})) if (!isSet(v)) delete p[k][n]; // v59: an empty (null) entry too: it stopped Overview opening
   if (p.purchase) { for (const k of ['contacts', 'before', 'qs']) list(p.purchase, k, true); if ('ms' in p.purchase && !isSet(p.purchase.ms)) delete p.purchase.ms; }
-  if (p.contract) for (const k of ['variations', 'stages', 'valuations']) list(p.contract, k);
+  for (const [k, c] of Object.entries(p.oldContracts || {})) if (!isSet(c)) delete p.oldContracts[k];
+  for (const c of [p.contract, ...Object.values(p.oldContracts || {})]) if (c) { for (const k of ['variations', 'stages', 'valuations']) list(c, k); for (const k of ['doneBefore', 'leftDone']) if (c[k] != null && !isSet(c[k])) delete c[k]; }
   for (const x of p.scenarios || []) if (x.deal != null && !isSet(x.deal)) delete x.deal;
   if (p.tenancy?.docs != null && !isSet(p.tenancy.docs)) delete p.tenancy.docs;
   for (const t of p.pastTen || []) {
@@ -180,6 +198,16 @@ async function delIn(t, s, id, q, at, more) {
 }
 export const db = {
   get: (s, id) => tx([s], 'readonly', t => req(t.objectStore(s).get(id))),
+  // a record with its files copied into memory: what Undo and a backup hold on to. A Blob read earlier can go dead as soon as its record is saved again or deleted
+  // (WebKit, every iPhone), so the record is read here, now, and again if its file has just gone. ok: false when the file itself can't be read. null: no such record
+  fresh: async (s, id) => { for (let n = 0; ; n++) {
+    const x = await db.get(s, id), bad = []; if (!x) return null;
+    for (const k of FILE_PARTS) if (x[k] instanceof Blob) { try { x[k] = await copy(x[k]); } catch { bad.push(k); } }
+    if (bad.length && n < 3) { await new Promise(r => setTimeout(r, 40 * n)); continue; }
+    if (bad.includes('thumb')) x.thumb = null;
+    return { rec: x, ok: !bad.includes('blob') };
+  } },
+  ids: (s, pid) => tx([s], 'readonly', t => req(pid ? t.objectStore(s).index('propertyId').getAllKeys(pid) : t.objectStore(s).getAllKeys())),
   all: (s) => tx([s], 'readonly', t => req(t.objectStore(s).getAll())),
   byProp: (s, pid) => tx([s], 'readonly', t => req(t.objectStore(s).index('propertyId').getAll(pid))),
   // a property's cover photo: the first viewing photo with a thumbnail, else the first with one. Reads only as far as it has to (v55)
@@ -216,13 +244,14 @@ export const db = {
   },
   // several saves and deletes that belong together: either all of them happen or none do. Lists of [store, record] and
   // [store, id]; [store, record, fn] changes the stored copy of that record instead (fn returning nothing leaves it alone)
-  batch: async (puts, dels = []) => {
-    const now = nowIso();
+  // skip: true passes over a record whose file can't be read, in place of saving nothing. Returns the ids passed over
+  batch: async (puts, dels = [], { skip = false } = {}) => {
+    const now = nowIso(), lost = [];
     await txFiles([...new Set([...puts, ...dels].map(x => x[0])), 'outbox'], async (t, own) => {
       for (const [s, rec, fn] of puts) { const cur = fn && await req(t.objectStore(s).get(rec.id)), was = cur && { ...cur }, obj = fn ? fn(cur) : rec; if (!obj) continue; const q = queued(s, obj.id); if (q) obj.updatedAt = now; putIn(t, s, own(obj, was), q && now); }
       for (const [s, id] of dels) await delIn(t, s, id, queued(s, id), now);
-    });
-    onChange();
+    }, null, skip && lost);
+    onChange(); return lost;
   },
   // a property and everything in it. The parts are marked as going with it, so if it comes back they do too.
   // hold: how long (ms) the delete stays on this phone before it may upload, as Undo is still on offer
