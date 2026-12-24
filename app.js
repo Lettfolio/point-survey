@@ -148,7 +148,7 @@ const asbSeen = P => [...P.rooms.filter(r => ASB_WORDS.test(r.notes || '')).map(
 const ASB_WARN = 'Possible asbestos. Do not drill, sand or strip until the survey result is in.', isAsbTest = w => w.key === 'asbestos' || w.key === 'asbsurvey' || /asbestos (test|survey)/i.test(w.desc || '');
 const asbIn = (P, r) => ASB_WORDS.test(r.notes || '') || P.works.some(w => w.roomId === r.id && !isAsbTest(w) && ASB_WORDS.test(`${w.desc || ''} ${w.spec || ''}`)) || (P.p.defects || []).some(d => d.roomId === r.id && !d.done && ASB_WORDS.test(`${d.desc || ''} ${d.notes || ''}`));
 const asbOpen = P => !P.works.some(w => isAsbTest(w) && w.status === 'done') && (asbSeen(P).length > 0 || P.rooms.some(r => asbIn(P, r)) || P.works.some(w => !isAsbTest(w) && ASB_WORDS.test(`${w.desc || ''} ${w.spec || ''}`)));
-const DISTURB = new Set(['strip', 'clear', 'hackoff', 'skimc', 'ceilpb', 'rewire', 'skimw']);
+const DISTURB = new Set(['strip', 'ripkitchen', 'ripbath', 'clear', 'hackoff', 'skimc', 'ceilpb', 'rewire', 'skimw']);
 const ASB_CHECK = 'Legal and other|Asbestos suspects (artex, tiles, boards)';
 // N/A on the check, with no note or problem naming the materials, answers it: a red line that can't be cleared teaches people to ignore red lines
 const asbNeed = P => factsOf(P.p).age !== '2000' && !hasAsbTest(P) && !(P.p.checks?.[ASB_CHECK]?.s === 'na' && !asbSeen(P).length) && (asbSeen(P).length > 0 || P.p.checks?.[ASB_CHECK]?.s === 'issue' || P.works.some(w => DISTURB.has(w.key) || /\bceiling|strip[- ]?out/i.test(w.desc || '')));
@@ -1926,6 +1926,7 @@ async function addWork(P, key, roomId, rates, extra = {}) {
 }
 function newWork(P, key, roomId, rates, extra = {}) {
   const t = ITEM[key], auto = ['floor', 'walls', 'wc', 'perim'].includes(t.q);
+  if (key === 'gloss' && !extra.qty) { const r = P.rooms?.find(r => r.id === roomId); extra = { ...extra, qty: r ? Math.round(dims(r).perim * 10) / 10 || 1 : 1 }; } // v59: a phone on an older version doesn't know this key and reads the typed quantity
   return { id: uid(), created: new Date().toISOString() + String(++workSeq).padStart(4, '0'), propertyId: P.p.id, roomId, key, desc: t.desc, unit: t.unit, qtyMode: auto ? 'auto' : 'manual', qty: typedSize(key) ? '' : 1, rate: rates[key], status: 'planned', trade: t.trade, ...extra };
 }
 // ---------- condition taps: OK / Tired / Replace per element, which build the room's works ----------
@@ -1937,12 +1938,12 @@ const COND_EL = {
   walls:    { l: 'Walls', tired: ['paint'], skim: ['skimw', 'paint'], replace: ['hackoff', 'paint'], rl: 'Replaster' },
   ceiling:  { l: 'Ceiling', tired: ['paint'], skim: ['skimc', 'paint'], replace: ['ceilpb', 'paint'], rl: 'Replaster' },
   floor:    { l: 'Floor', tired: ['$floor'], replace: ['subfloor', '$floor'] },
-  joinery:  { l: 'Door and skirting', tired: ['skirting'], replace: ['door', 'skirting'] },
+  joinery:  { l: 'Door and skirting', tired: ['skirting', 'gloss'], replace: ['door', 'skirting', 'gloss'] },
   heating:  { l: 'Radiator', tired: ['rad'], replace: ['rad'] },
   electrics:{ l: 'Sockets and lights', tired: ['light'], replace: ['light', ['socket', 2]] },
   window:   { l: 'Window', tired: [CX('Window repairs: seals, handles, easing', 120, 'Windows')], replace: ['window'] },
-  kitchen:  { l: 'Kitchen units', tired: [CX('Kitchen refresh: new doors and worktops', 1800, 'Kitchen')], replace: ['kitchen', 'fan'] },
-  bathroom: { l: 'Bathroom suite', tired: [CX('Bathroom refresh: reseal, regrout, new taps', 600, 'Plumber')], replace: ['bathroom', ['tiling', 8], 'fan'] },
+  kitchen:  { l: 'Kitchen units', tired: [CX('Kitchen refresh: new doors and worktops', 1800, 'Kitchen')], replace: ['ripkitchen', 'kitchen', 'fan'] },
+  bathroom: { l: 'Bathroom suite', tired: [CX('Bathroom refresh: reseal, regrout, new taps', 600, 'Plumber')], replace: ['ripbath', 'bathroom', ['tiling', 8], 'fan'] },
   roof:     { l: 'Roof', tired: ['roof'], replace: [['reroof', 45], 'scaffold'] },
   chimney:  { l: 'Chimney', tired: ['chimney', 'chimaccess'], replace: ['chimney', 'chimaccess', 'flashing'] },
   brick:    { l: 'Brickwork and pointing', tired: [['repoint', 10]], replace: [['repoint', 30]] },
@@ -2031,12 +2032,12 @@ function bindCond(P, root, after) {
 const sizeFromPlan = r => !r.sizeOk && dims(r).has && (r.sizeSrc === 'plan' || /agent plan|measure on site|estimated from the agent/i.test(r.notes || ''));
 
 const STD = {
-  hall: ['skimw', 'skimc', 'paint', 'lvt', 'skirting', 'light', 'alarm', 'stairc', 'handrail'],
-  living: ['skimw', 'skimc', 'paint', 'carpet', 'skirting', 'door', 'rad', ['socket', 2], 'light'],
-  kitchen: ['skimw', 'skimc', 'paint', 'lvt', 'skirting', 'door', 'kitchen', 'fan', 'alarm'],
-  bathroom: ['skimc', 'paint', 'lvt', 'door', 'bathroom', 'fan', 'tiling'],
-  bedroom: ['skimw', 'skimc', 'paint', 'carpet', 'skirting', 'door', 'rad', ['socket', 2], 'light'],
-  landing: ['skimw', 'skimc', 'paint', 'carpet', 'skirting', 'light', 'alarm'],
+  hall: ['skimw', 'skimc', 'paint', 'lvt', 'skirting', 'gloss', 'light', 'alarm', 'stairc', 'handrail'],
+  living: ['skimw', 'skimc', 'paint', 'carpet', 'skirting', 'door', 'gloss', 'rad', ['socket', 2], 'light'],
+  kitchen: ['ripkitchen', 'kitchen', 'skimw', 'skimc', 'paint', 'lvt', 'skirting', 'door', 'gloss', 'fan', 'alarm'],
+  bathroom: ['ripbath', 'bathroom', 'skimc', 'paint', 'lvt', 'door', 'gloss', 'fan', 'tiling'],
+  bedroom: ['skimw', 'skimc', 'paint', 'carpet', 'skirting', 'door', 'gloss', 'rad', ['socket', 2], 'light'],
+  landing: ['skimw', 'skimc', 'paint', 'carpet', 'skirting', 'gloss', 'light', 'alarm'],
   utility: ['skimw', 'paint', 'lvt'],
   cellar: ['strip', 'paint'], loft: [],
   external: ['scaffold', 'roof', 'chimney', 'chimaccess', 'gutters', 'yard'],
@@ -2047,11 +2048,11 @@ const STD = {
 // leaves nothing to skim, nor does overboarding a ceiling; new gutters or a re-roof leave none to repair. Counting both doubles the cost.
 // spec: a kitchen or bathroom only covers what its own spec says it includes, so one with no spec yet covers nothing
 const inSpec = re => x => String(x.spec || '').split(/[.;\n]/).some(s => re.test(s) && !/\b(exclud|excl\b|not incl|without|no |by others|separate)/i.test(s));
-const FITOUT = { tiling: inSpec(/\btil(ed|es|ing)\b/i), fan: inSpec(/\bextract(or|ion)\b/i), lvt: inSpec(/\b(lvt|vinyl|flooring)\b/i), towelrail: inSpec(/\btowel (rail|radiator|warmer)/i), rad: x => inSpec(/\bradiators?\b/i)({ spec: String(x.spec || '').replace(/towel (rail )?radiator/gi, 'towel rail') }) };
+const FITOUT = { ripkitchen: inSpec(/\b(strip(ping)? out|rip(ping)? out|remov(e|al|ing))\b/i), ripbath: inSpec(/\b(strip(ping)? out|rip(ping)? out|remov(e|al|ing))\b/i), tiling: inSpec(/\btil(ed|es|ing)\b/i), fan: inSpec(/\bextract(or|ion)\b/i), lvt: inSpec(/\b(lvt|vinyl|flooring)\b/i), towelrail: inSpec(/\btowel (rail|radiator|warmer)/i), rad: x => inSpec(/\bradiators?\b/i)({ spec: String(x.spec || '').replace(/towel (rail )?radiator/gi, 'towel rail') }) };
 const NOT_HABITABLE = ['hall', 'landing', 'utility', 'cellar', 'loft', 'external']; // the heating spec puts radiators in habitable rooms: one anywhere else is on top of it
-const COVERS = { rewire: { keys: ['socket', 'light', 'alarm', 'cu', 'eicr'], room: false, what: 'the full rewire' }, hackoff: { keys: ['skimw'], room: true, what: 'hacking off and replastering' },
+const COVERS = { strip: { keys: ['ripkitchen', 'ripbath'], room: true, what: 'stripping out the room' }, rewire: { keys: ['socket', 'light', 'alarm', 'cu', 'eicr'], room: false, what: 'the full rewire' }, hackoff: { keys: ['skimw'], room: true, what: 'hacking off and replastering' },
   ceilpb: { keys: ['skimc'], room: true, what: 'overboarding and skimming the ceiling' }, castgut: { keys: ['gutters'], room: false, what: 'replacing the gutters' }, reroof: { keys: ['roof', 'chimaccess'], room: false, what: 'the re-roof' }, scaffold: { keys: ['chimaccess'], room: false, what: 'the scaffold already priced' },
-  bathroom: { keys: ['tiling', 'fan', 'lvt', 'towelrail', 'rad'], room: true, spec: FITOUT, what: 'the bathroom spec' }, kitchen: { keys: ['tiling', 'fan', 'lvt', 'rad'], room: true, spec: FITOUT, what: 'the kitchen spec' },
+  bathroom: { keys: ['ripbath', 'tiling', 'fan', 'lvt', 'towelrail', 'rad'], room: true, spec: FITOUT, what: 'the bathroom spec' }, kitchen: { keys: ['ripkitchen', 'tiling', 'fan', 'lvt', 'rad'], room: true, spec: FITOUT, what: 'the kitchen spec' },
   ch: { keys: ['rad', 'towelrail'], room: false, spec: FITOUT, skip: (w, type) => w.key === 'rad' && NOT_HABITABLE.includes(type), what: 'the central heating spec' } };
 function coveredBy(works, w, type = '') { // type: the kind of room w is in
   for (const [by, c] of Object.entries(COVERS)) if (c.keys.includes(w.key) && !c.skip?.(w, type) && works.some(x => x.key === by && (!c.room || x.roomId === w.roomId) && (!c.spec || c.spec[w.key](x)))) return by;
@@ -2087,6 +2088,19 @@ function stdItems(P, r, added = []) {
 }
 async function addStandardPack(P, r, rates) { const list = stdItems(P, r); for (const x of list) await addWork(P, x.key, r.id, rates, x.extra); return list.length; }
 // What "Add standard items" would add and cost, to choose from before anything is added
+// v59 (surveyor M3): skips by what comes out. A rough count of 8-yard skips: a kitchen fills about one, a bathroom half, plaster hacked off one for every 60 m² of wall
+const SKIP_EACH = { bathroom: .5, ripbath: .5, door: .05, window: .1, baywin: .3, yard: .5 }, SKIP_PER = { hackoff: 60, strip: 40, skirting: 150, subfloor: 30, reroof: 30 };
+function skipsFor(P, works = P.works) {
+  const rb = Object.fromEntries(P.rooms.map(r => [r.id, r])), has = (k, id) => works.some(w => w.key === k && w.roomId === id); let n = 0;
+  for (const w of works) { const q = workQty(w, rb[w.roomId]), k = w.key;
+    if (k === 'ripkitchen' || k === 'kitchen' && !has('ripkitchen', w.roomId)) n += q; else if (k === 'bathroom' && has('ripbath', w.roomId)) continue; else if (SKIP_EACH[k]) n += q * SKIP_EACH[k]; else if (SKIP_PER[k]) n += q / SKIP_PER[k]; }
+  return Math.max(1, Math.ceil(n - 1e-6));
+}
+// an estimate already made is told, never changed on its own; a skip already quoted or done is left alone
+function skipShort(P) {
+  const all = P.works.filter(w => w.key === 'skip'), line = all.find(w => !w.roomId) || all[0], have = all.reduce((t, w) => t + num(w.qty), 0), need = skipsFor(P);
+  return line && all.every(planned) && have < need ? { line, have, need, qty: num(line.qty) + need - have } : null;
+}
 function previewStd(P, list, rates, prefs, add) {
   const rb = Object.fromEntries(P.rooms.map(r => [r.id, r])), rows = list.map(x => { const w = newWork(P, x.key, x.roomId, rates, x.extra), q = workQty(w, rb[x.roomId]); return { x, w, q, cost: lineCost(w, rb[x.roomId]) }; }), T0 = worksTotals(P, prefs), now = T0.total;
   const m = modal(`<h3>Add standard items?</h3><p id="stdsum" role="status"></p><p class="hint">Untick what the house doesn't need. Nothing is added until you tap Add.</p>
@@ -2144,6 +2158,7 @@ async function tabWorks(P, el) {
   ${asbNeed(P) && asbSeen(P).length ? `<div class="callout r" id="asbsug"><b>Asbestos survey before strip-out.</b> ${esc(andList([...new Set(asbSeen(P))].slice(0, 3)))} mention${asbSeen(P).length === 1 ? 's' : ''} Artex, polystyrene tiles or boards. Until about 2000 these could contain asbestos: have a refurbishment and demolition survey done (UKAS-accredited) before anyone drills, sands or strips them.<br><button class="btn small" id="addasb">${ic('plus', 's')} Add asbestos survey (${gbp(num(rates.asbsurvey ?? ITEM.asbsurvey.rate))}, you arrange this)</button></div>` : ''}
   ${(() => { const ov = overlaps(P); if (!ov.length) return ''; const cost = ov.reduce((t, o) => t + lineCost(o.w, roomById[o.w.roomId]), 0);
     return `<div class="callout r"><b>${ov.length} item${ov.length === 1 ? ' is' : 's are'} counted twice (${gbp(cost)}).</b> ${overlapTxt(ov)}.<br><button class="btn small" id="dedupe">${eitherOf(P, ov).length ? 'Choose which to keep' : `Remove the ${ov.length} duplicate${ov.length === 1 ? '' : 's'}`}</button></div>`; })()}
+  ${(() => { const s = skipShort(P); return s ? `<div class="callout a" id="skiphint"><b>You'll need about ${s.need} skips, not ${s.have}.</b> A rough count from what is coming out: a kitchen fills about one, a bathroom half, and hacked-off plaster one for every 60 m² of wall.<br><button class="btn small">Change it to ${s.need}</button></div>` : ''; })()}
   ${P.works.length ? '' : `<div class="empty" style="margin-top:14px">${ic('hammer')}<b>No schedule yet</b><p>Generate one from the rooms you've measured, then delete what you don't need.</p></div>`}
   <button class="btn ${P.works.length ? 'tint' : 'primary big'} block" id="genall">${ic('sparkles')} ${P.works.length ? 'Add standard items to rooms missing them' : 'Generate a full schedule from the rooms'}</button>
   <p class="hint">Rates are rough Liverpool guide prices: replace them with your builders' prices, or change the defaults in Settings. Quantities marked <i>auto</i> come from the room sizes.</p>
@@ -2170,6 +2185,7 @@ async function tabWorks(P, el) {
   const wbar = el.querySelector('.wbar'), totCard = el.querySelector('.stats');
   if (wbar && totCard && window.IntersectionObserver) new IntersectionObserver(([e]) => { wbar.hidden = e.isIntersecting; }).observe(totCard);
   document.getElementById('addasb')?.addEventListener('click', async e => { e.currentTarget.disabled = true; await addWork(P, 'asbsurvey', null, rates); scheduleSync(); toast('Asbestos survey added: you arrange this, before strip-out'); render(); });
+  document.querySelector('#skiphint button')?.addEventListener('click', async e => { e.currentTarget.disabled = true; const s = skipShort(P); if (s) { s.line.qty = s.qty; s.line.qtyMode = 'manual'; await saveRec('works', s.line); scheduleSync(); } render(); });
   const dd = document.getElementById('dedupe');
   if (dd) dd.onclick = async () => {
     const G = eitherOf(P), pick = G.length ? await askEither(P, G) : {}; if (!pick) return;
@@ -2185,6 +2201,7 @@ async function tabWorks(P, el) {
     const haveH = new Set(P.works.filter(w => !w.roomId).map(w => w.key)), list = [];
     for (const k of HOUSE_STD) if (!haveH.has(k) && !coveredBy([...P.works, ...list], { key: k, roomId: null })) list.push({ key: k, roomId: null, extra: {} });
     const house = [...list]; for (const r of P.rooms) list.push(...stdItems(P, r, house));
+    const sk = list.find(x => x.key === 'skip'); if (sk) { const n = skipsFor(P, [...P.works, ...list.map(x => newWork(P, x.key, x.roomId, rates, x.extra))]); if (n > 1) sk.extra = { qty: n }; }
     const add = async items => { const was = new Set(P.works.map(w => w.id)); for (const x of items) await addWork(P, x.key, x.roomId, rates, { ...x.extra, bulk: true }); render(); await undoAdded(P, was, `${items.length} item${items.length === 1 ? '' : 's'} added. Delete what you don't need.`); };
     if (!P.works.length) return add(list);
     if (list.length) previewStd(P, list, rates, prefs, add); else toast('Nothing to add: the standard items are already in');
@@ -4275,7 +4292,7 @@ const PHASES = [
   { k: 'handover', short: '7 Handover', label: 'Certificates, clean and handover', min: 2 },
   { k: 'external', short: 'External', label: 'External works (runs alongside)', parallel: true },
 ];
-const PHASE_OF = { strip: 'strip', clear: 'strip', skip: 'strip', roof: 'external', gutters: 'external', yard: 'external', frontdoor: 'external', backdoor: 'external',
+const PHASE_OF = { strip: 'strip', ripkitchen: 'strip', ripbath: 'strip', gloss: 'decor', clear: 'strip', skip: 'strip', roof: 'external', gutters: 'external', yard: 'external', frontdoor: 'external', backdoor: 'external',
   scaffold: 'external', chimney: 'external', chimaccess: 'external', flashing: 'external', reroof: 'external', flatroof: 'external', castgut: 'external', repoint: 'external', lintel: 'first', ground: 'external', render: 'external',
   damp: 'first', subfloor: 'first', rewire: 'first', cu: 'first', ch: 'first', boiler: 'first', socket: 'first', light: 'first', alarm: 'first', fan: 'first', loftins: 'first', window: 'first',
   hackoff: 'plaster', skimw: 'plaster', skimc: 'plaster', ceilpb: 'plaster', kitchen: 'second', bathroom: 'second', tiling: 'second', door: 'second', skirting: 'second', rad: 'second',
@@ -4283,7 +4300,7 @@ const PHASE_OF = { strip: 'strip', clear: 'strip', skip: 'strip', roof: 'externa
   baywin: 'first', asbestos: 'pre', asbsurvey: 'pre', coalarm: 'second', towelrail: 'second', handrail: 'second', stairc: 'floor',
   makegood: 'plaster', stairpl: 'plaster', fd30: 'second', eshower: 'second', cylinder: 'strip', offshoot: 'external', alleygate: 'external', skippermit: 'strip', bcfee: 'pre', mould: 'decor', licfee: 'handover' };
 // share of an item's price that is labour on site (drives duration)
-const LAB = { skippermit: 0, bcfee: 0, licfee: 0, kitchen: .3, bathroom: .4, window: .3, frontdoor: .25, backdoor: .25, door: .4, carpet: .25, lvt: .35, boiler: .35, rad: .4, cu: .5, clear: .8, skip: 0, epc: 0, eicr: 0, gsc: 0, clean: .9 };
+const LAB = { ripkitchen: .8, ripbath: .8, skippermit: 0, bcfee: 0, licfee: 0, kitchen: .3, bathroom: .4, window: .3, frontdoor: .25, backdoor: .25, door: .4, carpet: .25, lvt: .35, boiler: .35, rad: .4, cu: .5, clear: .8, skip: 0, epc: 0, eicr: 0, gsc: 0, clean: .9 };
 const phaseOf = w => w.phase || PHASE_OF[w.key] || 'second';
 // England and Wales bank holidays, moved to the next working day when they fall on a weekend
 const HOLIDAYS = new Set(['2026-12-25', '2026-12-28', '2027-01-01', '2027-03-26', '2027-03-29', '2027-05-03', '2027-05-31', '2027-08-30', '2027-12-27', '2027-12-28',

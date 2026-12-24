@@ -48,6 +48,9 @@ export const WORK_ITEMS = [
   { key: 'damp',     desc: 'DPC injection with 1 m replaster, per metre of damp wall', unit: 'm', q: 'manual', rate: 85,  trade: 'Damp',       scope: 'room' },
   { key: 'kitchen',  desc: 'Kitchen supply and fit',                   unit: 'each', q: 'each', rate: 4500, trade: 'Kitchen',   scope: 'room' },
   { key: 'bathroom', desc: 'Bathroom supply and fit',                  unit: 'each', q: 'each', rate: 3800, trade: 'Plumber',   scope: 'room' },
+  { key: 'ripkitchen', desc: 'Remove existing kitchen and clear away', unit: 'each', q: 'each', rate: 350, trade: 'Labour',    scope: 'room' }, // our own estimate: no published range found
+  { key: 'ripbath',  desc: 'Remove existing bathroom suite and clear away', unit: 'each', q: 'each', rate: 450, trade: 'Labour', scope: 'room' }, // MyJobQuote £300 to £800
+  { key: 'gloss',    desc: 'Gloss skirting, architrave and doors',     unit: 'm',  q: 'perim', rate: 10,   trade: 'Decorator',  scope: 'room' }, // £8 to £12 a metre
   { key: 'tiling',   desc: 'Wall tiling',                              unit: 'm²', q: 'manual', rate: 45,  trade: 'Tiler',      scope: 'room' },
   { key: 'fan',      desc: 'Extractor fan',                            unit: 'each', q: 'each', rate: 180, trade: 'Electrician', scope: 'room' },
   { key: 'custom',   desc: 'Custom item',                              unit: 'item', q: 'each', rate: 0,   trade: '',           scope: 'any' },
