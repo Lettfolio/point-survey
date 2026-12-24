@@ -110,7 +110,7 @@ const letP = o => prop({ status: 'let', tenancy: TEN, inv: { date: day(-20), roo
 
   await part('7 asbestos', async () => {
     const A = await demo(), pg = A.pg, id = (await A.all('properties'))[0].id;
-    await A.open(`p/${id}/works`, '#tab'); ok('7 demo: the Artex note brings the suggestion', await pg.locator('#asbsug').count() === 1 && /Artex/.test(await A.text('#asbsug')), await A.text('#tab'));
+    await A.open(`p/${id}/works`, '#tab'); await pg.waitForSelector('#asbsug', { timeout: 8000 }).catch(() => {}); /* v58.1: drawn after the tab itself (WebKit in CI read it first once) */ ok('7 demo: the Artex note brings the suggestion', await pg.locator('#asbsug').count() === 1 && /Artex/.test(await A.text('#asbsug')), await A.text('#tab'));
     await A.open(`p/${id}/report`, '#tab'); ok('7 and a red readiness line', /Asbestos test not in the schedule/.test(await A.text('#tab')));
     await A.open(`p/${id}/works`, '#addasb'); await pg.click('#addasb'); await A.until(async () => (await A.all('works')).some(w => w.key === 'asbsurvey'));
     // v57 (item 8): the suggestion is now the refurbishment and demolition survey at £400, which the client arranges (was "Asbestos test" at £250)

@@ -18,7 +18,10 @@ class H(http.server.SimpleHTTPRequestHandler):
     def log_message(self, *a): pass
 os.chdir(sys.argv[2]); http.server.ThreadingHTTPServer(('127.0.0.1', int(sys.argv[1])), H).serve_forever()
 `);
-const srv = spawn('python3', [path.join(tmp, 'serve.py'), String(PORT), dir], { stdio: 'ignore' });
+const serve = () => spawn('python3', [path.join(tmp, 'serve.py'), String(PORT), dir], { stdio: 'ignore' });
+let srv = serve();
+// v58.1: waits until the test server answers (up) or refuses (down), for the offline check that takes it away
+const serverUp = async up => { for (let i = 0; i < 100; i++) { const ans = await new Promise(r => require('http').get(URL, res => { res.resume(); r(true); }).on('error', () => r(false))); if (ans === up) return; await new Promise(r => setTimeout(r, 100)); } throw new Error(`the test server did not ${up ? 'start' : 'stop'}`); };
 let fails = 0; const ok = (n, c, g) => { console.log(`${c ? 'PASS' : 'FAIL'}  ${n}${c ? '' : '  got: ' + JSON.stringify(g)}`); if (!c) fails++; };
 // v58.1: waits up to 15 s for the app to draw (WebKit in CI can take longer than a fixed pause to start the service worker for a new tab offline);
 // what the tab shows instead is kept in seen, for the failure line
@@ -42,14 +45,14 @@ const booted = pg => pg.waitForFunction(() => !!document.querySelector('.hello, 
   fs.writeFileSync(block, '1');
   await pg.close(); pg = await ctx.newPage(); await pg.goto(URL); await pg.waitForTimeout(2500);
   ok('opens online while the update check fails', await booted(pg), seen);
-  // v58.1: the new tab is opened (blank) just before the connection drops, then the app is opened in it offline. Created while offline, WebKit's
-  // blank page failed its first navigation in CI with "WebKit encountered an internal error" before the service worker was asked (93fd65c);
-  // a phone going offline with the browser already running is the same case for the app
-  const next = await ctx.newPage(); await ctx.setOffline(true);
-  let gotoErr = ''; await pg.close(); pg = next; await pg.goto(URL).catch(e => { gotoErr = String(e.message || e).split('\n')[0].slice(0, 200); }); await pg.waitForTimeout(2500);
-  // counted in every browser (review on PR 56): if CI's WebKit can't open a brand-new tab offline, that shows as a failure and is listed in test/README.md
+  // v58.1: no signal is the server taken away: nothing answers, so only the service worker can open the app. Playwright's offline switch
+  // (ctx.setOffline) failed a brand-new tab's first navigation in WebKit in every CI run of this round ("WebKit encountered an internal error",
+  // the page left on about:blank: 2d6dbbd, 93fd65c, ee7f4f3), even with the tab opened before going offline; a reload of an open tab (the last
+  // check below) passes with it. Counted in every browser
+  srv.kill(); await serverUp(false);
+  let gotoErr = ''; await pg.close(); pg = await ctx.newPage(); await pg.goto(URL).catch(e => { gotoErr = String(e.message || e).split('\n')[0].slice(0, 200); }); await pg.waitForTimeout(2500);
   ok('opens offline after that', await booted(pg), seen); if (gotoErr) console.log('DIAG offline new tab: ' + gotoErr);
-  await ctx.setOffline(false); fs.rmSync(block, { force: true });
+  fs.rmSync(block, { force: true }); srv = serve(); await serverUp(true);
   await pg.close(); pg = await ctx.newPage(); await pg.goto(URL); await pg.waitForTimeout(3000); await pg.reload(); await pg.waitForTimeout(2000);
   ok('the new release arrives whole', (await pg.evaluate(() => window.__extra || 'none')) === 'next');
   await ctx.setOffline(true); await pg.reload().catch(() => {}); await pg.waitForTimeout(2000);
