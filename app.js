@@ -3147,6 +3147,7 @@ async function renderPrint(P, mode, arg) {
   if (mode === 'deal') return renderDealSum(P, prefs);
   if (mode === 'contract') return renderContractPrint(P, prefs);
   if (mode === 'valuation') return renderValuation(P, prefs);
+  if (mode === 'final') return renderFinal(P, prefs);
   // "Measured floor plan" only when every room's size came from a scan: otherwise it's a layout with sizes, and it says so (v54)
   const allScanned = mode === 'plan' && (ins => ins.length > 0 && ins.every(r => r.sizeSrc === 'scan' && dims(r).has))(P.rooms.filter(r => r.type !== 'external'));
   const title = { builder: 'Builder pack: schedule of works for pricing', owner: 'Property survey and works report', after: 'Before and after', plan: allScanned ? 'Measured floor plan' : 'Room layout and sizes' }[mode];
@@ -5818,6 +5819,7 @@ function contractHtml(P, chosen) {
     <label>Date the works were finished<input type="date" data-cf="pcDate" value="${esc(c.pcDate || '')}"></label>
     ${HANDOVER_DOCS.map(([k, l]) => `<label class="tick"><input type="checkbox" data-hd="${k}" ${c.handover?.[k] ? 'checked' : ''}> ${esc(l)}</label>`).join('')}
     ${c.pcDate && ret && !retPaid ? `<p class="hint">Retention is ${retWhen(c)}.</p><label>Date paid<input type="date" id="retdate" value="${today()}"></label><button type="button" class="btn small" id="retpay">Mark retention paid (${gbp(ret)})</button>` : ''}
+    <a class="btn block" href="#/p/${P.p.id}/print/final">${ic('file-text')} Final account (PDF)</a>
   </div>`)}`;
 }
 function bindContract(P, chosen, save) {
@@ -6767,6 +6769,27 @@ async function renderValuation(P, prefs) {
     if (!(last && last.date === today() && num(last.gross) === gross)) { L.push({ no, date: today(), gross, net, paid: A.paid, due }); await saveProp(P, ['contract']).catch(e => console.warn('valuation record', e)); }
     printPage(`${P.p.address} - Interim valuation ${no} ${today()}`);
   };
+}
+// v59 (surveyor M4): one page both sides can sign when the job is done: the price, each agreed extra, what has been paid, the retention and the balance.
+// Payments still marked due aren't paid, and one to an earlier builder isn't part of this contract. Pennies are shown, as this one is settled
+async function renderFinal(P, prefs) {
+  const b = (P.p.builders || []).find(x => x.id === P.p.contractor);
+  const back = `<div class="noprint printbar"><a class="btn small" href="#/p/${P.p.id}/builders">${ic('chevron-left', 's')} Back</a>${b ? `<button class="btn primary small" id="doprint">${ic('download', 's')} Save PDF</button>` : ''}</div>`;
+  if (!b) { $app.innerHTML = back + `<main class="pad"><div class="empty">${ic('hard-hat')}<b>No builder chosen</b><p>Choose a builder on the Builders tab first.</p></div></main>`; return; }
+  const c = termsOf(P), base = builderTotal(P, b), sum = contractSum(P), V = c.variations || [], agreed = V.filter(v => v.status === 'agreed'), open = V.filter(v => (v.status || 'proposed') === 'proposed'), room = id => P.rooms.find(r => r.id === id)?.name;
+  const pays = paidPays(P.p).filter(x => !x.builderId || x.builderId === b.id).sort((x, y) => String(x.date || '').localeCompare(String(y.date || ''))), paid = sumAmt(pays), bal = Math.round((sum - paid) * 100) / 100, retPaid = pays.some(x => x.id === c.retPayId);
+  const held = retPaid ? 0 : Math.min(Math.max(0, bal), Math.round(sum * num(c.retentionPct) / 100)), later = duePays(P.p).filter(x => !x.builderId || x.builderId === b.id), row = (l, v, id = '') => `<tr${id && ` id="${id}"`}><td>${l}</td><td class="n">${gbpp(v)}</td></tr>`, tot = (l, v) => `<tr class="tot"><th>${l}</th><th class="n">${gbpp(v)}</th></tr>`;
+  $app.innerHTML = back + `<article class="print sowr"><header class="phead">${brandHtml(prefs)}<h1>Final account</h1><p class="addr">${esc(P.p.address)}${P.p.postcode ? ', ' + esc(P.p.postcode) : ''}</p><p>${dmy(today())}</p></header>
+  <div class="kv"><div><span>Client</span>${[prefs.company, prefs.preparer].filter(Boolean).map(esc).join(', ')}</div><div><span>Builder</span>${esc(b.name || 'Builder')}</div><div><span>Practical completion</span>${c.pcDate ? dmy(c.pcDate) : 'not recorded yet'}</div></div>
+  <h2>1. Contract and extras</h2><table class="wt"><tbody>${row(`Contract price${num(b.vat) ? ` (builder's price plus ${num(b.vat)}% VAT)` : ''}`, base)}${agreed.map(v => row(`${esc(v.desc)}${v.roomId && room(v.roomId) ? ` <small>${esc(room(v.roomId))}</small>` : ''}${v.date ? ` <small>${dmy(v.date)}</small>` : ''}`, num(v.amount))).join('')}${tot('Final contract sum', sum)}</tbody></table>
+  ${open.length ? `<p class="small">Not agreed, so not counted: ${open.map(v => `${esc(v.desc)} (${gbpp(num(v.amount))})`).join(', ')}. Agree or reject ${open.length === 1 ? 'it' : 'them'} before you sign.</p>` : ''}
+  <h2>2. Payments made</h2>${pays.length ? `<table class="wt" id="finpay"><thead><tr><th>Date</th><th>For</th><th class="n">Amount</th></tr></thead><tbody>${pays.map(x => `<tr><td class="nw">${dmy(x.date)}</td><td>${esc(x.desc || '')}</td><td class="n">${gbpp(num(x.amount))}</td></tr>`).join('')}</tbody></table>` : '<p class="small" id="finpay">No payments recorded.</p>'}
+  ${later.length ? `<p class="small">Not counted as paid: ${gbpp(sumAmt(later))} marked for a later date.</p>` : ''}
+  <h2>3. Balance</h2><table class="wt keep" id="finsum"><tbody>${row('Final contract sum', sum)}${row('Paid', paid)}${bal < 0 ? tot('Overpaid: for the builder to return', -bal) : tot('Balance', bal)}${held ? row(`Of that, ${num(c.retentionPct)}% retention, ${retWhen(c)}`, held) + tot('Balance to pay now', bal - held) : ''}</tbody></table>
+  <p class="small">By signing, both agree the figures above. The builder still puts right defects reported in the ${num(c.retentionMonths) || 3}-month defects period.</p>
+  <div class="sigs" id="finsign"><div class="sigl"><span>Client, and date</span></div><div class="sigl"><span>${esc(b.name || 'Builder')}, and date</span></div></div>
+  <footer class="pfoot">${footWho(prefs)}Final account · ${esc(P.p.address)}</footer></article>`;
+  document.getElementById('doprint').onclick = () => printPage(`${P.p.address} - Final account`);
 }
 async function renderSnagsPrint(P, prefs) {
   const snags = (await db.byProp('snags', P.p.id)).sort((a, b) => (a.rag + a.created).localeCompare(b.rag + b.created)).filter(s => s.status !== 'signed');
