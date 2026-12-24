@@ -64,7 +64,7 @@ async function phone(cloud, name = 'A') {
   await ctx.addInitScript(() => { new MutationObserver(async () => { const d = document.querySelector('dialog.sure[open]:not([data-asked])'); if (!d) return; d.dataset.asked = '1';
     const a = await window.__psSure(d.innerText.replace(/\s+/g, ' ').trim()); if (!a) return; const w = d.querySelector('input[name=w]'); if (w) { w.value = a.word; w.dispatchEvent(new Event('input', { bubbles: true })); }
     const y = d.querySelector('[data-yes]'); (a.yes && !y.disabled ? y : d.querySelector('[data-no]')).click(); }).observe(document, { childList: true, subtree: true, attributes: true, attributeFilter: ['open'] }); });
-  const pg = ph.pg = await ctx.newPage(); pg.on('pageerror', e => ph.errs.push(e.message)); pg.on('dialog', d => { ph.dialogs.push(d.message()); return ph.yes ? d.accept() : d.dismiss(); });
+  const pg = ph.pg = await ctx.newPage(); pg.on('pageerror', e => ph.errs.push(`${e.message} [at ${(pg.url().split('#')[1] || '/')}]`)); // v58: the screen it happened on, to trace it pg.on('dialog', d => { ph.dialogs.push(d.message()); return ph.yes ? d.accept() : d.dismiss(); });
   await pg.goto(U); await pg.waitForTimeout(400);
   ph.run = (f, a) => pg.evaluate(`(async a => { const { db } = await import('/db.js'), S = await import('/sync.js'); return (${f})(a, { db, S }); })(${JSON.stringify(a ?? null)})`);
   ph.get = (s, id) => ph.run(async ([s, id], { db }) => { const x = await db.get(s, id); return x ? JSON.parse(JSON.stringify(x)) : null; }, [s, id]);

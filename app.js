@@ -437,9 +437,22 @@ function photoUrl(p, full) {
 const hiBlobs = new Map(), hiUrls = new Map(), HI_PX = 1000;
 const hi = p => { if (p?.blob instanceof Blob) hiBlobs.set(p.id, p.blob); return `src="${hiUrls.get(p?.id) || photoUrl(p)}" data-hi="${esc(p?.id || '')}"`; };
 let hiRun = null, hiAgain = false, hiGen = 0;
+// v58: the copies are let go only once nothing can still be loading them. hiFree runs as the reports are left, before the next screen is drawn,
+// while the report's images are still on the page (and a copy may still be loading). WebKit, the iPhone's engine, refuses a withdrawn blob address
+// ("Cannot load image blob:… due to access control checks") where Chromium is forgiving. So the addresses are withdrawn after the upgrade in progress
+// has stopped and the next screen is up, and never while an image on the page still shows one (that one waits for the next pass)
 function hiFree() {
   if (!hiUrls.size && !hiBlobs.size) return;
-  hiGen++; for (const u of hiUrls.values()) URL.revokeObjectURL(u); hiUrls.clear(); hiBlobs.clear();
+  hiGen++; const urls = [...hiUrls.values()]; hiUrls.clear(); hiBlobs.clear();
+  if (urls.length) hiLater(urls, hiRun);
+}
+function hiLater(urls, run) {
+  Promise.resolve(run).catch(() => {}).then(() => setTimeout(() => {
+    const shown = new Set([...document.images].flatMap(i => [i.getAttribute('src'), i.currentSrc]));
+    const wait = urls.filter(u => shown.has(u) || [...hiUrls.values()].includes(u));
+    for (const u of urls) if (!wait.includes(u)) URL.revokeObjectURL(u);
+    if (wait.length) hiLater(wait);
+  }, 1500));
 }
 // hiRun is set before the work can finish and cleared after it, even when there is nothing to upgrade and it finishes at once: left set,
 // every later call returned the finished run and later reports kept their 360 px thumbnails (PR 54 review). A call while one is running asks

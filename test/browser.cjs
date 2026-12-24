@@ -31,8 +31,14 @@ function persistent(lo) {
       const c = await type.launchPersistentContext(dir, { ...lo, ...co }), shut = c.close.bind(c);
       // it opens with a blank page. Closing it can end a persistent WebKit context (CI: "Target page, context or browser has been closed"),
       // so the suite's first newPage() is handed that page instead; init scripts and bindings added later still apply on its next navigation
-      const first = c.pages()[0], np = c.newPage.bind(c); let handed = !first;
-      c.newPage = async (...a) => { if (!handed && !first.isClosed()) { handed = true; return first; } handed = true; return np(...a); };
+      // v58: for the same reason a suite's page.close() must never close the context's last page (sw-release closes its tab, then opens a fresh one,
+      // and WebKit ended the context there: one check, then nothing). So closing the last open page first opens a blank spare, and the next newPage()
+      // is handed that spare. The suite still gets a brand-new tab each time, as it asked for
+      const first = c.pages()[0], np = c.newPage.bind(c), spare = []; let handed = !first;
+      const live = () => c.pages().filter(x => !x.isClosed());
+      const guard = p => { const shut = p.close.bind(p); p.close = async (...a) => { if (!p.isClosed() && !live().some(x => x !== p)) spare.push(await np()); return shut(...a); }; return p; };
+      c.newPage = async (...a) => { if (!handed && !first.isClosed()) { handed = true; return guard(first); } handed = true;
+        while (spare.length) { const s = spare.shift(); if (!s.isClosed()) return guard(s); } return guard(await np(...a)); };
       c.close = async (...a) => { open.delete(c); try { await shut(...a); } finally { fs.rmSync(dir, { recursive: true, force: true }); } };
       open.add(c); return folds(c);
     },

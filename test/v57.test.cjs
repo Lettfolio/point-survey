@@ -217,7 +217,9 @@ const NATIVE = () => {
     ok('18 the other lines sit under a "How we got here" row, shut', await pg.locator('#wbudget details.bhow:not([open])').count() === 1 && /How we got here/.test(w));
     const big = await D.text('#wbudget > span'), times = w.split(big).length - 1;
     ok('18 the big figure is printed once on the card', times === 1, [big, w]);
-    await D.open(`p/${id}/overview`, 'main'); ok('18 the same block on Overview', await pg.locator('.bline[data-bl=head]').count() >= 1 && await pg.locator('details.bhow').count() >= 1);
+    // v58: waits for the Overview tab to be drawn (WebKit in CI counted straight after <main> appeared and found nothing)
+    await D.open(`p/${id}/overview`, 'main'); await pg.waitForSelector('#tab #ovstats .bline[data-bl=head]', { state: 'attached', timeout: 10000 }).catch(() => {});
+    ok('18 the same block on Overview', await pg.locator('#ovstats .bline[data-bl=head]').count() >= 1 && await pg.locator('#ovstats details.bhow').count() >= 1, await pg.locator('#tab').innerText().then(t => t.slice(0, 500)).catch(e => String(e)));
   });
 
   await part('19 shorter Deal and Checks', async () => {
@@ -445,8 +447,14 @@ const NATIVE = () => {
     await pg.evaluate(() => { window.__dieAfter = 3; }); await pg.click('#wcamb'); await A.until(async () => (await A.all('photos')).filter(p => p.roomId === 'r2').length >= 3, 8000); await nap(500);
     ok('24 a plugin that dies after shot 3 leaves 3 photos saved', (await A.all('photos')).filter(p => p.roomId === 'r2').length === 3, (await A.all('photos')).filter(p => p.roomId === 'r2').length);
     await A.open('p/p1/print/deal'); await pg.click('#doprint'); await nap(200); ok('24 Save PDF says "Making the PDF…" while the phone draws it', /Making the PDF/.test((await pg.locator('.toast').allInnerTexts()).join(' ')) || (await pg.evaluate(() => window.__ps)).some(x => x[0] === 'printPage'));
-    const B = await app('B', new Cloud(), () => { const est = async () => ({ usage: 95e8, quota: 100e8 }); try { navigator.storage.estimate = est; } catch {} if (navigator.storage?.estimate !== est) Object.defineProperty(navigator, 'storage', { configurable: true, value: { estimate: est, persist: async () => true, persisted: async () => true } }); }); /* v57.1: WebKit may have no navigator.storage to change */ await B.open('settings', '#bkhead'); await B.until(async () => B.pg.locator('#storewarn:not([hidden])').count(), 3000);
-    ok('24 with storage at 95%, Settings warns', /Storage nearly full/.test(await B.text('#storewarn')), await B.pg.locator('#storewarn').innerHTML()); await B.ctx.close();
+    // the phone's storage figure, stood in for: on the StorageManager prototype as well as the object, so it takes whichever way the engine looks it up (v58)
+    const B = await app('B', new Cloud(), () => { const est = async () => ({ usage: 95e8, quota: 100e8 }); window.__estFake = est;
+      try { if (window.StorageManager) Object.defineProperty(StorageManager.prototype, 'estimate', { configurable: true, writable: true, value: est }); } catch {}
+      try { navigator.storage.estimate = est; } catch {}
+      if (navigator.storage?.estimate !== est) Object.defineProperty(navigator, 'storage', { configurable: true, value: { estimate: est, persist: async () => true, persisted: async () => true } }); });
+    await B.open('settings', '#bkhead'); await B.until(async () => B.pg.locator('#storewarn:not([hidden])').count(), 5000);
+    const why = await B.pg.evaluate(async () => { let r; try { r = await navigator.storage.estimate(); } catch (e) { r = String(e); } return { faked: navigator.storage?.estimate === window.__estFake, has: typeof navigator.storage, r, warn: document.getElementById('storewarn')?.outerHTML }; }).catch(e => String(e));
+    ok('24 with storage at 95%, Settings warns', /Storage nearly full/.test(await B.text('#storewarn')), why); await B.ctx.close();
     const sw = read('native/ios/App/App/CapacitorView.swift'), ios = read('.github/workflows/ios.yml');
     ok('24 Swift: the PDF is drawn by a UIPrintPageRenderer subclass, to a file, without KVC', /class A4Renderer: UIPrintPageRenderer/.test(sw) && /UIGraphicsBeginPDFContextToFile/.test(sw) && !/setValue\(.*forKey: "paperRect"/.test(sw));
     ok('24 Swift: share files use .completeUnlessOpen', /completeFileProtectionUnlessOpen|completeUnlessOpen/.test(sw) && !/\.completeFileProtection\b(?!UnlessOpen)/.test(sw.replace(/completeFileProtectionUnlessOpen/g, '')));
@@ -601,6 +609,25 @@ const NATIVE = () => {
     ok('R56 recovery skips shots already saved and clears only when the rest saved', /had\.has\(x\.i\)/.test(rec) && /camKeep\(j\.run, saved\)/.test(rec) && rec.indexOf('camKeep(j.run') < rec.indexOf('C.clear'), rec.slice(0, 500));
     ok('R56 camKeep records which shots saved on the run marker', /function camKeep\(run, saved\) \{[^\n]*JSON\.stringify\(\{ \.\.\.j, saved \}\)/.test(t));
     ok('R56 backup pieces can be appended across a phone lock (file protection until first unlock)', /bytes\.write\(to: url, options: \.completeFileProtectionUntilFirstUserAuthentication\)/.test(sw));
+  });
+
+  // v58 item 1 (CTO): a report's photos all draw, the 1000 px copies are let go after leaving the reports, and no image is left pointing at a withdrawn
+  // address on the way out (WebKit logged "Cannot load image blob:… due to access control checks" for each one, where Chromium says nothing)
+  await part('V1 report photos draw, and are let go after leaving', async () => {
+    const A = await app('V'), pg = A.pg, id = await A.demo(); await A.open(`p/${id}/print/sow`, 'article.print img[data-hi]');
+    // a thumbnail is 360 px wide; the copy that replaces it is 1000 px (the demo's photos are 1200 px)
+    await A.until(async () => (await pg.$$eval('article.print img[data-hi]', L => L.every(i => i.complete && i.naturalWidth >= 1000))), 20000);
+    const shot = await pg.$$eval('article.print img', L => L.map(i => ({ src: i.getAttribute('src'), hi: i.dataset.hi || '', ok: i.complete && i.naturalWidth > 0, w: i.naturalWidth })));
+    const his = shot.filter(x => x.hi && x.w >= 1000).map(x => x.src);
+    ok('V1 every photo in the schedule of works has drawn, each swapped for its 1000 px copy', shot.length >= 3 && shot.every(x => x.ok) && his.length === shot.filter(x => x.hi).length, { n: shot.length, bad: shot.filter(x => !x.ok).length, his: his.length, w: shot.map(x => x.w) });
+    // leave the reports the way a tap does (no reload), then come back and leave again while copies are still being made
+    await pg.evaluate(() => { location.hash = '#/settings'; }); await pg.waitForSelector('#bkhead'); await nap(300);
+    await pg.evaluate(id => { location.hash = `#/p/${id}/print/owner`; }, id); await pg.waitForSelector('article.print'); await nap(150);
+    await pg.evaluate(id => { location.hash = `#/p/${id}/overview`; }, id); await pg.waitForSelector('#tab'); await nap(4000);
+    ok('V1 no page errors on the way out of the reports', !A.errs.length, A.errs);
+    const gone = await pg.evaluate(async L => { const out = []; for (const u of L) out.push(await fetch(u).then(() => false, () => true)); return out; }, his);
+    ok('V1 and the 1000 px copies are let go once the reports are left', gone.length && gone.every(Boolean), gone);
+    await A.ctx.close();
   });
 
   await part('S standing rules', async () => {

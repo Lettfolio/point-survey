@@ -45,7 +45,9 @@ for s in "${SUITES[@]}"; do
   if [ "$code" -eq 0 ] && [ "$x" -eq 0 ]; then r=ok; else r=FAILED; failed=$((failed + 1)); fi
   rows+=("$(printf '%-12s %-6s %6s %6s %6ss' "$s" "$r" "$p" "$x" "$secs")")
   echo "$(printf '%-12s %-6s %6s %6s %6ss' "$s" "$r" "$p" "$x" "$secs")" >&2
-  if [ "$r" = FAILED ]; then grep -E '^FAIL|Error' "$LOGS/$s.log" | head -20 | sed 's/^/    /' >&2; fi
+  if [ "$r" = FAILED ]; then grep -E '^FAIL|Error' "$LOGS/$s.log" | head -20 | sed 's/^/    /' >&2
+    # v58: and how it ended, so a suite that stops early (no FAIL line) can be read from the job's own log; CI's artifact can't always be fetched
+    echo "    -- last lines of $s:" >&2; tail -n 12 "$LOGS/$s.log" | cut -c1-600 | sed 's/^/    | /' >&2; fi
 done
 
 echo
