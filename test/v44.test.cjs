@@ -132,7 +132,7 @@ const part = async (n, f) => { try { await f(); } catch (e) { ok(`${n}: ran to t
     await A.open('p/p1/print/inventory'); let row = async s => (await pg.locator('article.print tr', { hasText: s }).allInnerTexts()).map(x => x.trim().replace(/\s+/g, ' ')).join('|');
     ok('3 nothing ticked: nothing claimed', !/Yes/.test(await A.text('article.print')));
     A.chooseAnswer = 'start'; // v58: a tick after the tenancy started asks which day; these take the start date
-    await A.open('p/p1/let', '[data-doc=keys]'); for (const k of ['keys', 'alarms', 'epc', 'pi']) { await pg.locator(`[data-doc=${k}]`).check(); await A.until(async () => (await A.prop()).tenancy.docs[k]); await nap(150); }
+    await A.open('p/p1/let', '[data-doc=keys]'); for (const k of ['keys', 'alarms', 'epc', 'pi']) { if (k === 'pi') A.chooseAnswer = 'today'; /* v58: the prescribed information asks which day it was served, and the start date isn't offered */ await pg.locator(`[data-doc=${k}]`).check(); await A.until(async () => (await A.prop()).tenancy.docs[k]); await nap(150); }
     await A.open('p/p1/print/inventory'); ok('3 keys, alarms and documents print from what is ticked', /Yes/.test(await row('Keys handed over')) && /Yes/.test(await row('CO alarms tested')) && /Yes/.test(await row('Energy performance')) && /Yes/.test(await row('prescribed information')) && !/Yes/.test(await row('Gas safety certificate')), await A.text('article.print'));
     const jpg = await A.jpg(), f = (name, buffer) => ({ name, mimeType: 'image/jpeg', buffer });
     await A.open('p/p1/inventory', '.invroom'); await pg.locator('.invroom').first().evaluate(e => { e.open = true; });
@@ -149,7 +149,7 @@ const part = async (n, f) => { try { await f(); } catch (e) { ok(`${n}: ran to t
   await part('4 and 5 due list', async () => {
     const A = await app(), pg = A.pg, ten = (r, p) => ({ tenants: 'T', start: day(-40), rent: 1000, deposit: 1000, depReceived: day(r), ...(p ? { depProtected: day(p) } : {}), docs: {} }), cert = { gsc: { date: day(-10) }, eicr: { date: day(-10) }, epc: { date: day(-10) } };
     const P = (id, address, o) => A.put('properties', let_({ id, address, compliance: cert, tenancy: { docs: {} }, ...o }));
-    await P('late', '1 Late Road', { tenancy: ten(-40, -5) }); await P('over', '2 Over Road', { tenancy: ten(-33) }); await P('good', '3 Good Road', { tenancy: ten(-40, -39) }); await P('soon', '4 Soon Road', { tenancy: ten(-10) });
+    await P('late', '1 Late Road', { tenancy: ten(-40, -5) }); await P('over', '2 Over Road', { tenancy: ten(-33) }); await P('good', '3 Good Road', { tenancy: { ...ten(-40, -39), docs: { pi: true }, docsAt: { pi: { date: day(-39), how: 'email' } } } }); /* v58: protected and served, else it stays on the list */ await P('soon', '4 Soon Road', { tenancy: ten(-10) });
     await P('none', '5 Bare Road', { compliance: { eicr: { s: 'na' } } }); await P('gas', '6 Gas Road', { compliance: { ...cert, gsc: { date: day(-400) } } }); await P('view', '7 View Road', { status: 'viewing', compliance: {} }); for (let i = 0; i < 6; i++) await P('s' + i, `Upcoming ${i} Road`, { compliance: { ...cert, gsc: { date: day(-340 + i) } } });
     await A.open('', '#due'); const rows = async () => (await pg.locator('#due a').allInnerTexts()).map(x => x.replace(/\s+/g, ' ')); let r = await rows();
     ok('4 a missed deposit deadline is on Home', r.some(x => /Deposit not protected · 2 Over Road/.test(x) && x.includes(dmy(day(-4)))), r);
