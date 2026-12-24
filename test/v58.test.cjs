@@ -51,8 +51,9 @@ const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'ps58-')), jpg = 'data:image/j
     const c = new Cloud(), A = await app('A', { cloud: c }), B = await app('B', { cloud: c }); await A.put('properties', prop()); await A.put('rooms', room());
     for (let i = 0; i < n; i++) await A.photo({ id: 'ph' + i, propertyId: 'p1', roomId: 'r1' });
     await A.signIn(); await B.signIn(); await A.sync(); await B.sync();
+    B.offline = true; // B hasn't heard of the delete, nor sent its own edit, until A's delete is in the cloud: B's automatic sync going first is another case (its edit wins, and nothing is deleted)
     await A.run(async (_, { db }) => { await db.delProp('p1'); }); if (keep) await B.patch('properties', 'p1', { notes: 'still working on this one' });
-    await A.sync(); await A.sync(); return { c, A, B, end: async () => { await A.ctx.close(); await B.ctx.close(); } };
+    await A.sync(); await A.sync(); await B.idle(); B.offline = false; return { c, A, B, end: async () => { await A.ctx.close(); await B.ctx.close(); } };
   };
 
   // ---------- Group 1: lost data ----------
@@ -106,7 +107,7 @@ const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'ps58-')), jpg = 'data:image/j
   await part('1f a house that came back without its photos keeps their files', async () => {
     const c = new Cloud(), A = await app('A', { cloud: c }), B = await app('B', { cloud: c }); await A.put('properties', prop()); await A.put('rooms', room()); for (let i = 0; i < 5; i++) await A.photo({ id: 'ph' + i, propertyId: 'p1', roomId: 'r1' });
     await A.signIn(); await A.sync(); c.badFile = { re: /ph\d/, status: 500 }; await B.signIn(); await B.sync(); const none = await cnt(B); // B has the house, and none of its photos would download
-    await A.run(async (_, { db }) => { await db.delProp('p1'); }); await B.patch('properties', 'p1', { notes: 'keep' }); await A.sync(); await A.sync(); await B.sync(); await B.sync(); await A.sync();
+    B.offline = true; await A.run(async (_, { db }) => { await db.delProp('p1'); }); await B.patch('properties', 'p1', { notes: 'keep' }); await A.sync(); await A.sync(); await B.idle(); B.offline = false; await B.sync(); await B.sync(); await A.sync();
     ok('1f (set up) the house is alive and its photos are still down as deleted', none === 0 && !c.row('properties', 'p1').deleted && [0, 1, 2, 3, 4].every(i => c.row('photos', 'ph' + i).deleted) && pics(c) === 10, [none, pics(c)]);
     await age(A, 31); await A.sync(); ok('1f after 31 days the clean-up leaves their files, and keeps them on its list', pics(c) === 10 && (await A.get('settings', 'fileTrash')).items.length === 5, [pics(c), (await A.get('settings', 'fileTrash')).items.length]);
     c.badFile = null; await B.sync(true); await B.sync(true); await A.sync(true); const N = await app('N', { cloud: c }); await N.signIn(); await N.sync(true); const all = [await cnt(A), await cnt(B), await cnt(N)];
@@ -114,7 +115,7 @@ const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'ps58-')), jpg = 'data:image/j
   });
   await part('1g no signal part way through bringing a house back', async () => {
     const c = new Cloud(), A = await app('A', { cloud: c }), B = await app('B', { cloud: c }); await A.put('properties', prop()); await A.put('rooms', room()); for (let i = 0; i < 10; i++) await A.photo({ id: 'ph' + i, propertyId: 'p1', roomId: 'r1' }); await A.signIn(); await B.signIn(); await A.sync(); await B.sync();
-    await A.run(async (_, { db }) => { await db.delProp('p1'); }); await B.patch('properties', 'p1', { notes: 'keep' }); await A.sync(); await A.sync(); B.offline = true;
+    B.offline = true; await A.run(async (_, { db }) => { await db.delProp('p1'); }); await B.patch('properties', 'p1', { notes: 'keep' }); await A.sync(); await A.sync();
     const p = c.row('properties', 'p1'); await A.until(async () => Date.now() - Date.parse(p.updated_at) > 5600); await A.put('properties', prop({ id: 'p2', address: 'Other' })); await A.sync(); await age(A, 31); // A's bookmark is well past the delete
     let n = 0; B.offline = false; c.before = async (k, w, ph) => { if (ph.name === 'B' && k === 'row' && /^photos/.test(w) && !n++) B.offline = true; }; await B.sync(); c.before = null; // the files are up, the photos' rows aren't
     ok('1g (set up) the house is back, its files are up, and its photos are still down as deleted', B.offline && !c.row('properties', 'p1').deleted && c.row('photos', 'ph9').deleted && pics(c) === 20, pics(c));
