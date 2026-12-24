@@ -144,7 +144,8 @@ const audioName = x => `${x.id}.${AUDIO_EXT.includes(x.ext) ? x.ext : 'm4a'}`;
 const filePath = (me, name) => [BUCKET, me, name].map(encodeURIComponent).join('/'); // an id can never reach another address
 async function upload(me, name, blob) {
   const type = (blob.type || '').split(';')[0], audio = !/\.jpg$/.test(name);
-  await api(`/storage/v1/object/${filePath(me, name)}`, { method: 'POST', headers: { 'Content-Type': !audio ? 'image/jpeg' : /^audio\/[\w.+-]+$/.test(type) ? type : 'audio/mp4', 'x-upsert': 'true', 'cache-control': '31536000' }, body: blob }, 120000);
+  // the bytes, not the Blob: WebKit (every iPhone) can leave a request with a stored Blob waiting for the full two minutes, which reads as "no signal" and stops the sync
+  await api(`/storage/v1/object/${filePath(me, name)}`, { method: 'POST', headers: { 'Content-Type': !audio ? 'image/jpeg' : /^audio\/[\w.+-]+$/.test(type) ? type : 'audio/mp4', 'x-upsert': 'true', 'cache-control': '31536000' }, body: await blob.arrayBuffer() }, 120000);
 }
 const ROWS = '/rest/v1/ps_records', COLS = 'select=store,id,data,deleted,updated_at', FILES = ['photos', 'voice'];
 const noSignal = e => stopping || /Sync stopped|timed out|Failed to fetch|NetworkError|Load failed/i.test(e?.message || '');

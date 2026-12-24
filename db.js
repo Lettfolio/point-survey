@@ -62,6 +62,30 @@ function run(db, stores, mode, fn) {
   });
 }
 const req = r => new Promise((res, rej) => { r.onsuccess = () => res(r.result); r.onerror = () => rej(r.error); });
+// Writes a record that can hold files (photos, voice notes, scans). WebKit (every iPhone) can lose a file when its record is written back with the
+// Blob it was read with, even to change one flag: it can't be read again, sometimes not after a restart either. So every file goes in as a fresh copy
+// in memory. fn(t, own) saves own(record, stored copy). Reading a file ends a transaction, so when one has no copy yet nothing is saved, it is read, and
+// the step runs again: fn must be safe to run twice
+const FILE_PARTS = ['blob', 'thumb'], NEED = new Error('Files to read first');
+async function txFiles(stores, fn, first) {
+  const mem = new Map(), copy = async b => new Blob([await b.arrayBuffer()], { type: b.type });
+  for (const k of FILE_PARTS) if (first?.[k] instanceof Blob) mem.set(first[k], await copy(first[k]).catch(unread));
+  for (let n = 0; ; n++) {
+    const need = new Map();
+    const own = (obj, cur) => {
+      const out = { ...obj };
+      for (const k of FILE_PARTS) if (obj[k] instanceof Blob) {
+        const b = obj[k], key = cur && cur[k] === b ? [obj.id, k, b.size, b.type, cur.updatedAt].join('|') : b; // the stored file is a new object each time it is read
+        if (mem.has(key)) out[k] = mem.get(key); else need.set(key, b);
+      }
+      return need.size ? null : out;
+    };
+    try { return await tx(stores, 'readwrite', async t => { const out = await fn(t, own); if (need.size) throw NEED; return out; }); }
+    catch (e) { if (e !== NEED) throw e; }
+    for (const [key, b] of need) { const c = await copy(b).catch(e => n < 3 ? null : unread(e)); if (c) mem.set(key, c); } // rewritten meanwhile: read the new one
+  }
+}
+const unread = e => { throw Object.assign(new Error("This photo or recording can't be read just now, so nothing was changed. Close the app, open it again, then try again."), { psSave: true, cause: e }); };
 const queued = (s, id) => SYNCED.has(s) || (s === 'settings' && SYNCED_SETTINGS.has(id));
 let onChange = () => {};
 // Edit times use the server's clock: sync measures how far this phone's clock is out and sets it here,
@@ -139,7 +163,7 @@ function tidy(s, obj, cloud) {
   return true;
 }
 // Inside a transaction: save or delete one record and put it in the upload queue
-const putIn = (t, s, obj, at) => { t.objectStore(s).put(obj); if (at) t.objectStore('outbox').put({ key: s + ':' + obj.id, store: s, id: obj.id, deleted: false, at }); };
+const putIn = (t, s, obj, at) => { if (!obj) return; t.objectStore(s).put(obj); if (at) t.objectStore('outbox').put({ key: s + ':' + obj.id, store: s, id: obj.id, deleted: false, at }); };
 // The last copy of a deleted property is kept for recovery, so the people in it come out first: the tenancy, past tenancies, the
 // inventories, the agent, the access note, builders' phone and email, and the contacts on the Purchase tab. Undo has its own full copy, and so does a phone that edited the property after the delete
 export function noPeople(p) {
@@ -169,11 +193,11 @@ export const db = {
     const me = opts.sync || opts.guard || s === 'settings' && SYNC_NOTE.test(obj.id) ? owner : null;
     const mine = queued(s, obj.id), q = !opts.sync && mine, now = nowIso();
     if (q && !(opts.keepStamp && obj.updatedAt)) obj.updatedAt = now;
-    const done = await tx(withSet(me, mine ? [s, 'outbox'] : [s]), 'readwrite', async t => {
+    const done = await txFiles(withSet(me, mine ? [s, 'outbox'] : [s]), async (t, own) => {
       await still(t, me);
       if (mine && opts.sync && await req(t.objectStore('outbox').get(s + ':' + obj.id))) return false; // edited here a moment ago: never write over that
-      putIn(t, s, obj, q && now); return true; // queued with the time it was put back, so an older delete can't win over it
-    });
+      putIn(t, s, own(obj), q && now); return true; // queued with the time it was put back, so an older delete can't win over it
+    }, obj);
     if (q) onChange();
     return done;
   },
@@ -181,7 +205,7 @@ export const db = {
   // (nothing = leave it alone). opts.outside = it holds data from the cloud
   update: async (s, id, fn, opts = {}) => {
     const q = queued(s, id), now = nowIso(), me = opts.outside ? owner : null;
-    const out = await tx(withSet(me, q ? [s, 'outbox'] : [s]), 'readwrite', async t => { await still(t, me); const obj = fn(await req(t.objectStore(s).get(id))); if (!obj || opts.outside && !tidy(s, obj, true)) return; if (q) obj.updatedAt = now; putIn(t, s, obj, q && now); return obj; });
+    const out = await txFiles(withSet(me, q ? [s, 'outbox'] : [s]), async (t, own) => { await still(t, me); const cur = await req(t.objectStore(s).get(id)), was = cur && { ...cur }, obj = fn(cur); if (!obj || opts.outside && !tidy(s, obj, true)) return; if (q) obj.updatedAt = now; putIn(t, s, own(obj, was), q && now); return obj; });
     if (q) onChange();
     return out;
   },
@@ -194,8 +218,8 @@ export const db = {
   // [store, id]; [store, record, fn] changes the stored copy of that record instead (fn returning nothing leaves it alone)
   batch: async (puts, dels = []) => {
     const now = nowIso();
-    await tx([...new Set([...puts, ...dels].map(x => x[0])), 'outbox'], 'readwrite', async t => {
-      for (const [s, rec, fn] of puts) { const obj = fn ? fn(await req(t.objectStore(s).get(rec.id))) : rec; if (!obj) continue; const q = queued(s, obj.id); if (q) obj.updatedAt = now; putIn(t, s, obj, q && now); }
+    await txFiles([...new Set([...puts, ...dels].map(x => x[0])), 'outbox'], async (t, own) => {
+      for (const [s, rec, fn] of puts) { const cur = fn && await req(t.objectStore(s).get(rec.id)), was = cur && { ...cur }, obj = fn ? fn(cur) : rec; if (!obj) continue; const q = queued(s, obj.id); if (q) obj.updatedAt = now; putIn(t, s, own(obj, was), q && now); }
       for (const [s, id] of dels) await delIn(t, s, id, queued(s, id), now);
     });
     onChange();
@@ -212,7 +236,7 @@ export const db = {
   },
   // change a few fields without stamping or queueing (re-reads inside the transaction so concurrent edits survive)
   // opts.guard = from a sync, for the account it began under
-  patch: (s, id, fields, opts = {}) => tx(withSet(opts.guard && owner, [s]), 'readwrite', async t => { await still(t, opts.guard && owner); const os = t.objectStore(s); const cur = await req(os.get(id)); if (cur) os.put({ ...cur, ...fields }); }),
+  patch: (s, id, fields, opts = {}) => txFiles(withSet(opts.guard && owner, [s]), async (t, own) => { await still(t, opts.guard && owner); const cur = await req(t.objectStore(s).get(id)); if (cur) putIn(t, s, own({ ...cur, ...fields }, cur)); }),
   dropQueued: (key) => tx(['outbox'], 'readwrite', t => req(t.objectStore('outbox').delete(key))),
   clear: (s) => tx([s], 'readwrite', t => req(t.objectStore(s).clear())),
   pending: (key) => tx(['outbox'], 'readonly', t => req(t.objectStore('outbox').get(key))),
@@ -227,11 +251,15 @@ export const db = {
   dropBase: (key) => tx(['syncbase'], 'readwrite', t => req(t.objectStore('syncbase').delete(key))),
   queue: (s, id, me = owner) => tx(withSet(me, ['outbox']), 'readwrite', async t => { await still(t, me); return req(t.objectStore('outbox').put({ key: s + ':' + id, store: s, id, deleted: false, at: nowIso() })); }),
   // Forget the last account's cloud but keep the data: as far as the next account goes, nothing here has been uploaded
-  unlink: () => tx(['settings', 'photos', 'voice', 'outbox', 'syncbase'], 'readwrite', async t => {
-    for (const s of ['outbox', 'syncbase']) t.objectStore(s).clear();
-    for (const id of await req(t.objectStore('settings').getAllKeys())) if (/^(seeded|syncCursor):|^(fileTrash|fileRetry|lastSync)$/.test(id)) t.objectStore('settings').delete(id);
-    for (const s of ['photos', 'voice']) { const os = t.objectStore(s); for (const id of await req(os.getAllKeys())) { const { uploaded, ...x } = await req(os.get(id)); if (uploaded) os.put(x); } }
-  }),
+  unlink: async () => {
+    // the files first, one at a time: stopped part way, they only go up once more
+    for (const s of ['photos', 'voice']) for (const id of await tx([s], 'readonly', t => req(t.objectStore(s).getAllKeys())))
+      await txFiles([s], async (t, own) => { const cur = await req(t.objectStore(s).get(id)); if (!cur?.uploaded) return; const { uploaded, ...x } = cur; putIn(t, s, own(x, cur)); }).catch(e => { if (!e?.cause) throw e; }); // one that can't be read can't go up either: it doesn't stop the rest
+    await tx(['settings', 'outbox', 'syncbase'], 'readwrite', async t => {
+      for (const s of ['outbox', 'syncbase']) t.objectStore(s).clear();
+      for (const id of await req(t.objectStore('settings').getAllKeys())) if (/^(seeded|syncCursor):|^(fileTrash|fileRetry|lastSync)$/.test(id)) t.objectStore('settings').delete(id);
+    });
+  },
   // empty this phone (someone else is signing in, or it is being passed on). Only markers about the app itself stay
   wipe: () => tx([...STORES, 'outbox', 'syncbase'], 'readwrite', async t => {
     const keep = (await req(t.objectStore('settings').getAll())).filter(x => /^resync:|^clockSkew$/.test(x.id));
