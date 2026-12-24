@@ -322,9 +322,9 @@ const NATIVE = () => {
     const m = row.match(/£([\d,]+) left in/), l0 = lefts.match(/£([\d,]+)/);
     ok('4 so left in rises by exactly the extra £8,000', m && l0 && gbpN(m[1]) - gbpN(l0[1]) === 8000, [row, lefts]);
     ok('4 under cash needed: "You pay each stage before the lender repays it: allow about £x"', /You pay each stage before the lender repays it: allow about £[\d,]+/.test(await A.text('#stagecash')), await A.text('#stagecash'));
-    const D = await demo(), id = D.pid; await D.patch('properties', id, { refi: { date: day(-4), loan: 100000 } }); await D.open(`p/${id}/deal`, 'main'); await D.openAll();
+    const D = await demo(), id = D.pid; await D.patch('properties', id, { refi: { date: day(-4), loan: 100000 } }); await D.open(`p/${id}/deal`, '.verdict'); await D.openAll(); await D.pg.waitForSelector('#refipc', { timeout: 8000 }).catch(() => {}); // WebKit: wait for the Deal tab itself, not just <main>
     ok('4 demo refinanced with works open: the warning shows', /A valuer values the house as it stands/.test(await D.text('#refipc')), await D.text('#tab'));
-    await D.patch('properties', id, { contract: { ...(await D.prop(id)).contract, pcDate: day(-6) } }); await D.open(`p/${id}/deal`, 'main');
+    await D.patch('properties', id, { contract: { ...(await D.prop(id)).contract, pcDate: day(-6) } }); await D.open(`p/${id}/deal`, '.verdict');
     ok('4 with practical completion recorded before it: none', await D.pg.locator('#refipc').count() === 0); await D.patch('properties', id, { refi: null, contract: { ...(await D.prop(id)).contract, pcDate: null } });
     const B = await app('B'); await B.put('properties', HOUSE()); await B.open('p/p1/deal', '.verdict'); ok('4 with the bridge paying no works, no stage line', await B.pg.locator('#stagecash').count() === 0); await B.ctx.close();
     ok('4 no page errors', !A.errs.length, A.errs); await A.ctx.close();
