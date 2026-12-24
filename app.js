@@ -477,6 +477,11 @@ function hiRes() {
       hiAgain = false; const gen = hiGen;
       hiList = [...document.querySelectorAll('img[data-hi]')]; // kept, so a report already left (its images off the page) can still let go of them on pagehide
       for (const img of hiList) {
+        // v58: an image no longer on the page (the report was left, or drawn again) gets no copy made. WebKit reads a photo for createImageBitmap
+        // through a blob address of its own; carried on for a report already left, a reload then cut those reads off, each logged as a page error
+        // ("… due to access control checks", v54 check 21, v56 check 10), and the work was wasted anyway
+        if (gen !== hiGen) break;
+        if (!img.isConnected) continue;
         const id = img.dataset.hi; let url = hiUrls.get(id);
         if (!url) {
           const b = hiBlobs.get(id); if (!(b instanceof Blob)) continue;
@@ -1387,10 +1392,12 @@ async function renderProp(P, tab) {
   const fn = { buy: tabBuy, costs: tabCosts, overview: tabOverview, rooms: tabRooms, plan: tabPlan, works: tabWorks, builders: tabBuilders, deal: tabDeal, snags: tabSnags, defects: tabDefects, inventory: tabInventory, let: tabLet, utilities: tabUtilities, checks: tabChecks, photos: tabPhotos, report: tabReport }[tab] || tabOverview;
   const mt = document.getElementById('moretabs'); if (mt) mt.onclick = e => { e.preventDefault(); showAllTabs.add(P.p.id); saveAllTabs(); render(); };
   const lt = document.getElementById('lesstabs'); if (lt) lt.onclick = e => { e.preventDefault(); showAllTabs.delete(P.p.id); saveAllTabs(); render(); };
+  // v58: the chip for this tab is centred as soon as the chips are drawn, before the tab's own content. Centred after it, the row jumped under the
+  // finger once a slow tab had loaded (WebKit in CI: a tap meant for Works landed on Builders, v54 check 17)
+  const on = document.querySelector('.tabs .on'); if (on) on.scrollIntoView({ inline: 'center', block: 'nearest' });
   await fn(P, el);
   // v57 (CTO v56 item 20): the tab's own heading sits inside <main>, first, for screen readers (it was between the tabs and main)
   if (el.isConnected && !el.querySelector('#tabname')) el.insertAdjacentHTML('afterbegin', `<h2 class="sr-only" id="tabname">${esc(label(tab))}</h2>`);
-  const on = document.querySelector('.tabs .on'); if (on) on.scrollIntoView({ inline: 'center', block: 'nearest' });
   const tb = document.querySelector('nav.tabs'); if (tb) { const end = () => tb.classList.toggle('atend', tb.scrollLeft + tb.clientWidth >= tb.scrollWidth - 2); end(); tb.addEventListener('scroll', end, { passive: true }); }
   $app.insertAdjacentHTML('beforeend', `<button type="button" class="fab" id="qaplus" aria-label="Quick add: photo, problem, snag, receipt, payment or note" aria-haspopup="dialog">${ic('plus')}</button>`);
   document.getElementById('qaplus').onclick = e => { qaKbd = e.detail === 0; quickAdd(P); }; // detail 0: Enter or Space, or a screen reader, not a tap

@@ -714,7 +714,8 @@ const NATIVE = () => {
     ok('V6 Settings is under 3 screens with the rows shut (was 5.1)', h2 < 3, { h, h2 });
     await pg.locator('[data-fold=settings-est] > summary').click(); await pg.fill('[name=contingency]', '12'); await pg.locator('[name=contingency]').dispatchEvent('change'); await A.until(async () => (await A.get('settings', 'prefs'))?.values?.contingency == 12);
     ok('V6 a figure inside a row still saves', (await A.get('settings', 'prefs'))?.values?.contingency == 12, (await A.get('settings', 'prefs'))?.values);
-    await pg.evaluate(() => { location.hash = '#/'; }); await pg.waitForSelector('#demo, .hello, main'); await pg.evaluate(() => { location.hash = '#/settings'; }); await pg.waitForSelector('#bkhead'); await nap(300);
+    // v58.1: waits for Home itself to be drawn before going back (WebKit in CI went back while Settings was still on screen, and saw it unchanged)
+    await pg.evaluate(() => { location.hash = '#/'; }); await pg.waitForSelector('#demo'); await pg.waitForSelector('#bkhead', { state: 'detached' }); await pg.evaluate(() => { location.hash = '#/settings'; }); await pg.waitForSelector('#bkhead'); await nap(300);
     ok('V6 an opened row stays open for the session, and its summary says the new figure', await pg.locator('[data-fold=settings-est]').evaluate(d => d.open) && /Contingency 12%/.test(await A.text('[data-fold=settings-est] summary')), await A.text('[data-fold=settings-est] summary'));
     ok('V6 no page errors', !A.errs.length, A.errs); await A.ctx.close();
   });
