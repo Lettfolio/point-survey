@@ -1189,8 +1189,8 @@ const GLOSS = {
   contingency: ['Contingency', 'Extra on top of the works estimate for surprises, such as rot under a floor. 10% is common, more for an old or empty house.'],
   eicr: ['EICR', 'Electrical Installation Condition Report: an electrician tests the wiring and says if it is safe. A rented home needs one at least every five years.', /\bEICR\b/],
   rcd: ['Consumer unit and RCD', 'The consumer unit is the fuse box. An RCD is a trip switch in it that cuts the power in a split second if someone gets a shock. Old boxes with fuse wire have none.', /\bRCD\b|consumer unit/i],
-  epc: ['EPC', 'Energy Performance Certificate: rates the house from A to G and lasts ten years. In England and Wales you generally need E or better to let.', /\bEPC\b/],
-  gas: ['Gas safety certificate', 'A yearly check of the gas pipes, boiler and any fires by a Gas Safe registered engineer. The tenant must get a copy.', /gas safety/i],
+  epc: ['EPC', 'Energy Performance Certificate: rates the house from A to G and lasts ten years. Check GOV.UK for the lowest rating a let house can have.', /\bEPC\b/],
+  gas: ['Gas safety certificate', 'A yearly check of the gas pipes, boiler and any fires by a Gas Safe registered engineer. The HSE says the tenant must get a copy: a new tenant before they move in.', /gas safety/i],
   damp: ['Rising damp and DPC', 'Rising damp is ground water coming up through a wall. The DPC (damp proof course) is the layer near the bottom of the wall that stops it. Stains can have other causes, so get an independent damp survey before paying for a new one.', /rising damp|\bDPC\b/i],
   penetrating: ['Penetrating damp', 'Rain getting in through a roof, gutter, wall or window. Fix the way in first, then the plaster.', /penetrating damp/i],
   airbrick: ['Airbricks', 'Bricks with holes, low on the outside walls, that let air under wooden floors. Blocked ones lead to rot.', /airbrick/i],
@@ -1200,7 +1200,7 @@ const GLOSS = {
   asbestos: ['Asbestos and Artex', 'Artex is a textured ceiling coating. Until 2000 it, and some tiles and boards, could contain asbestos. It is usually safe if left alone, but have it tested before anyone drills, sands or strips it.', /asbestos|artex/i],
   hhsrs: ['HHSRS', 'Housing Health and Safety Rating System: how councils judge dangers in a home, such as damp, cold and falls. A serious one can mean an order to fix it.', /HHSRS/],
   legionella: ['Legionella risk assessment', 'A simple check that water does not sit warm and still in tanks or unused pipes, where harmful bacteria grow.', /legionella/i],
-  licence: ['Selective licence', 'In some areas the council makes every private landlord get a licence for each house. Look on the council website. In Wales all landlords must also register with Rent Smart Wales.', /selective licen/i],
+  licence: ['Selective licence', 'In some areas the council makes every private landlord get a licence for each house. Look on the council website. In Wales, check with Rent Smart Wales about registering and a licence too.', /selective licen/i],
   rentcharge: ['Rentcharge and ground rent', 'Small yearly sums owed on the land to someone else. Ground rent is on a leasehold; a rentcharge can be on a freehold. Unpaid ones can cause real trouble, so ask your solicitor.', /rentcharge/i],
   knotweed: ['Japanese knotweed', 'A fast-growing plant that is costly to remove and can put lenders off.', /knotweed/i],
   mos: ['Memorandum of sale', "The agent's letter after an offer is accepted: it names the buyer, seller, price and both solicitors. Nobody is bound by it.", /memorandum/i],
@@ -1209,9 +1209,9 @@ const GLOSS = {
   fensa: ['Building Regs and FENSA', 'Building Regulations sign-off shows work was done to the legal standard. FENSA is the scheme that signs off replacement windows and doors.', /fensa|building regs/i],
   article4: ['Article 4 direction', 'A council rule that means some changes, often turning a house into shared lets, need planning permission when they normally would not.', /article 4/i],
   indemnity: ['Indemnity insurance', 'A one-off policy that pays out if missing paperwork causes a loss later. It does not make bad work safe.', /indemnity/i],
-  statement: ['Written statement of terms', 'The written details of the tenancy: rent, dates, who is responsible for what. The tenant needs it before or when the tenancy starts.', /written statement|written terms/i],
-  protection: ['Deposit protection', "In England and Wales a tenant's deposit must go into an approved scheme within 30 days, and the tenant must be given the details (the prescribed information). Miss it and you can owe up to three times the deposit.", /prescribed information|deposit protected/i],
-  rtr: ['Right to rent', 'In England you must check that every adult can legally rent here, before the tenancy starts. It does not apply in Wales.', /right to rent/i],
+  statement: ['Written statement of terms', 'The written details of the tenancy: rent, dates, who is responsible for what. In England, GOV.UK says the tenant must have it before the tenancy is signed or agreed. In Wales, GOV.WALES says within 14 days of the occupation date, counting that day.', /written statement|written terms|written information/i],
+  protection: ['Deposit protection', "In England and Wales a tenant's deposit must go into an approved scheme within 30 days, counting the day you received it, and the tenant must be given the details (the prescribed information) in the same time. Miss either in England and you can owe one to three times the deposit. In Wales, take advice. Check GOV.UK or GOV.WALES.", /prescribed information|deposit protected/i],
+  rtr: ['Right to rent', 'In England, GOV.UK says you must check that every adult can legally rent here, before the tenancy starts. It does not apply in Wales.', /right to rent/i],
   howtorent: ['How to Rent guide', 'The government booklet for tenants in England. Check GOV.UK for the version to give and whether your tenancy needs it.', /how to rent/i],
   retention: ['Retention', "Part of the builder's price that you hold back at the end, often 5%, and pay a few months later once any faults are put right."],
   ps: ['Provisional sum', "A guess in the quote for work the builder can't price yet. The real cost can be higher, so ask what it covers. Excluded means the quote leaves that work out."],
@@ -2334,15 +2334,15 @@ function alarmGaps(L, on = today()) { const expired = L.filter(a => alarmExpired
   const say = [expired.length && `${expired.length} alarm${expired.length === 1 ? '' : 's'} expired (${expired.map(alarmName).join(', ')})`, untested.length && `${untested.length} not tested working on or before ${dmy(on)} (${untested.map(alarmName).join(', ')})`].filter(Boolean).join(' and ');
   return { expired, untested, say, short: [expired.length && `${expired.length} alarm${expired.length === 1 ? '' : 's'} expired`, untested.length && `${untested.length} not tested`].filter(Boolean).join(' and ') }; }
 // Wales: each alarm mains-wired and interlinked, with a line for a storey that has none (check GOV.WALES)
-const alarmMains = a => !!a.mains;
+const alarmMains = a => !!a.mains; // v58 (letting M3): the regulations ask for a smoke alarm. A heat alarm is a good extra, and doesn't count for a storey
 // v57.1 (letting new 4): the law asks for one on each storey, so each alarm has a storey and the warning names each storey with none. The storeys are
 // the floors the house's rooms are on (outside left out); with no rooms, those the alarms are on
 const alarmStoreys = P => { const F = [...new Set(P.rooms.map(r => r.floor).filter(f => FLOORS.includes(f) && f !== 'External'))]; return F.length ? FLOORS.filter(f => F.includes(f)) : []; };
 function mainsGaps(P, L = alarmList(P)) { if (!inWales(P.p) || !L.length) return { say: '' };
-  const smoke = L.filter(a => a.type !== 'co'), F = alarmStoreys(P), noFloor = smoke.filter(a => a.mains && !a.floor).length;
-  if (!F.length) return { say: smoke.some(alarmMains) ? '' : 'No alarm here is marked mains-wired and interlinked. Check GOV.WALES for what each storey needs.' };
+  const smoke = L.filter(a => a.type === 'smoke'), F = alarmStoreys(P), noFloor = smoke.filter(a => a.mains && !a.floor).length;
+  if (!F.length) return { say: smoke.some(alarmMains) ? '' : 'No smoke alarm here is marked mains-wired and interlinked. Check GOV.WALES for what each storey needs.' };
   const miss = F.filter(f => !smoke.some(a => a.mains && a.floor === f));
-  return { miss, say: miss.length ? `No mains-wired, interlinked smoke or heat alarm is listed on the ${miss.map(f => f.toLowerCase()).join(', ')} floor${miss.length === 1 ? '' : 's'}${noFloor ? ` (${noFloor} mains-wired alarm${noFloor === 1 ? ' has' : 's have'} no storey set)` : ''}. Each storey needs one: check GOV.WALES.` : '' }; }
+  return { miss, say: miss.length ? `No mains-wired, interlinked smoke alarm is listed on the ${miss.map(f => f.toLowerCase()).join(', ')} floor${miss.length === 1 ? '' : 's'}${noFloor ? ` (${noFloor} mains-wired alarm${noFloor === 1 ? ' has' : 's have'} no storey set)` : ''}. Each storey must have one, and a heat alarm doesn't count: check GOV.WALES.` : '' }; }
 const alarmExpired = (a, on = today()) => !!a.expiry && a.expiry < on;
 function alarmsEd(P) {
   const L = alarmList(P), W = inWales(P.p), mg = mainsGaps(P, L), floors = alarmStoreys(P);
@@ -2465,8 +2465,8 @@ async function tabChecks(P, el) {
     ${c.s === 'issue' || c.note ? `<input class="cnote" placeholder="What did you see?" aria-label="Note: ${esc(it)}" value="${esc(c.note || '')}">` : ''}
     ${c.s === 'issue' && CHECK_WORKS[k] ? cwHtml(P, k, rates) : ''}</div>`; }).join('')}</div></details>` : ''; }).join(''))(CL.find(([g, items]) => items.some(it => !(checks[g + '|' + it] || {}).s))?.[0])}
   <h3 id="certs">${P.p.status === 'let' ? 'Certificates and compliance' : 'Compliance (after purchase)'}</h3>
-  ${COMPLIANCE.map(c => { const v = comp[c.key] || {}; const dd = certDue(c, v), rsw = c.key === 'prs' && inWales(P.p); const fk = 'cert-' + c.key, lbl = rsw ? 'Rent Smart Wales: landlord registration and licence' : c.label; // v57: each certificate a row that opens, open when it is due or overdue
-    return `<details class="card fold certrow" data-fold="${fk}" ${foldOpen(P, fk, !!(dd?.over || dd?.soon) || /\/checks\/certs$/.test(location.hash)) ? 'open' : ''}><summary><b>${esc(lbl)}</b><small class="muted">${esc([({ done: 'Done', na: 'N/A' })[v.s] || 'To do', v.date && dmy(v.date), certDueTxt(dd)].filter(Boolean).join(' · '))}</small></summary><div class="foldin"><div class="chk comp ${v.s || ''}" data-c="${c.key}"><span>${rsw ? 'Rent Smart Wales: landlord registration and licence' : esc(c.label)}${rsw ? '' : glFor(c.label)}</span>
+  ${COMPLIANCE.map(c => { const v = comp[c.key] || {}; const dd = certDue(c, v), rsw = c.key === 'prs' && inWales(P.p); const fk = 'cert-' + c.key, lbl = rsw ? 'Rent Smart Wales: landlord registration and licence' : certLabel(c, P.p); // v57: each certificate a row that opens, open when it is due or overdue
+    return `<details class="card fold certrow" data-fold="${fk}" ${foldOpen(P, fk, !!(dd?.over || dd?.soon) || /\/checks\/certs$/.test(location.hash)) ? 'open' : ''}><summary><b>${esc(lbl)}</b><small class="muted">${esc([({ done: 'Done', na: 'N/A' })[v.s] || 'To do', v.date && dmy(v.date), certDueTxt(dd)].filter(Boolean).join(' · '))}</small></summary><div class="foldin"><div class="chk comp ${v.s || ''}" data-c="${c.key}"><span>${esc(lbl)}${rsw ? '' : glFor(c.label)}</span>
     <div class="row2"><select data-f="s" aria-label="Status">${[['', 'To do'], ['done', 'Done'], ['na', 'N/A']].map(([s, l]) => `<option value="${s}" ${(v.s || '') === s ? 'selected' : ''}>${l}</option>`).join('')}</select>
     <label class="cdate"><small>${c.months ? 'Issue date (on the certificate)' : c.key === 'prs' ? 'Date registered' : 'Date done'}</small><input type="date" data-f="date" value="${esc(v.date || '')}"></label></div>
     ${c.months ? `<div class="row2"><label class="cdate"><small>Reference number</small><input data-f="ref" value="${esc(v.ref || '')}"></label><label class="cdate"><small>Expires (only if sooner than ${c.months / 12} yr${c.months > 12 ? 's' : ''})</small><input type="date" data-f="expiry" value="${esc(v.expiry || '')}"></label></div>` : ''}
@@ -3210,7 +3210,7 @@ async function renderPrint(P, mode, arg) {
     <table class="wt"><thead><tr><th>Item</th><th>Location</th><th>Details</th></tr></thead><tbody>
     ${UTILITY_TYPES.map(ut => { const u = P.utils.find(x => x.type === ut.key); if (!u || !(u.location || u.roomId || u.reading || u.serial || u.model)) return ''; const rn = P.rooms.find(r => r.id === u.roomId)?.name;
       return `<tr><td>${ut.label}</td><td>${esc([rn, u.location].filter(Boolean).join(': '))}</td><td>${esc([u.model, u.age, u.serial && 'Serial ' + u.serial, u.reading && `Reading ${u.reading} (${dmy(u.readingDate)})`, u.notes].filter(Boolean).join(' · '))}</td></tr>`; }).join('')}</tbody></table>
-    ${prices ? `<h2>Compliance</h2><table class="wt"><tbody>${COMPLIANCE.map(c => { const v = (P.p.compliance || {})[c.key] || {}; return `<tr><td>${esc(c.label)}</td><td>${v.s === 'done' ? 'Done' : v.s === 'na' ? 'N/A' : 'To do'}</td><td>${dmy(v.date)}</td><td class="${certDue(c, v)?.over ? 'bad' : ''}">${certDueTxt(certDue(c, v))}</td></tr>`; }).join('')}</tbody></table>` : ''}`;
+    ${prices ? `<h2>Compliance</h2><table class="wt"><tbody>${COMPLIANCE.map(c => { const v = (P.p.compliance || {})[c.key] || {}; return `<tr><td>${esc(certLabel(c, P.p))}</td><td>${v.s === 'done' ? 'Done' : v.s === 'na' ? 'N/A' : 'To do'}</td><td>${dmy(v.date)}</td><td class="${certDue(c, v)?.over ? 'bad' : ''}">${certDueTxt(certDue(c, v))}</td></tr>`; }).join('')}</tbody></table>` : ''}`;
   }
   $app.innerHTML = `<div class="noprint printbar"><a class="btn small" href="#/p/${P.p.id}/report">${ic('chevron-left', 's')} Back</a>${mode === 'builder' ? `<button class="btn small" id="psheet">${ic('download', 's')} Price sheet</button>` : ''}<button class="btn primary small" id="doprint">${ic('download', 's')} Save PDF</button></div>
   <article class="print">
@@ -3231,15 +3231,18 @@ function certDue(c, v) {
   const due = /^\d{4}-\d{2}-\d{2}$/.test(v.expiry || '') && v.expiry > v.date ? v.expiry : addMonths(v.date, c.months), t = today(); // a shorter term on the certificate wins; one that ran out before this was issued is an old certificate's
   return { due, over: due < t, soon: due >= t && due <= addMonths(t, 2) };
 }
-// EPC: below E can't be let; the government plans C for new tenancies from 2030
+// EPC: below E is flagged, with GOV.UK to check; the government plans C for new tenancies from 2030
 function epcNote(v, P) {
   const r = v?.rating, out = [];
-  if (r) out.push(r > 'E' ? `<span class="bad">EPC ${r}: below the minimum E for letting. Improve it, or check for a registered exemption, before it's let.</span>` : r > 'C' ? `<span class="warn">EPC ${r}: plan to reach C during the refurb (the expected standard for lets from 2030).</span>` : `<span class="okc">EPC ${r}: meets the expected C standard.</span>`);
+  if (r) out.push(r > 'E' ? `<span class="bad">EPC ${r}: below E. Check GOV.UK before you let it.</span>` : r > 'C' ? `<span class="warn">EPC ${r}: plan to reach C during the refurb (the expected standard for lets from 2030).</span>` : `<span class="okc">EPC ${r}: meets the expected C standard.</span>`);
   const G = P ? areaOf(P.rooms) : {}, gia = G.v || 0;
   if (num(v?.area) && gia) { const gap = (num(v.area) - gia) / num(v.area); if (Math.abs(gap) > 0.2) out.push(`<span class="warn">The EPC says ${f1(num(v.area))} m², the rooms ${G.all ? 'add up to' : 'measured so far add up to'} ${f1(gia)} m²${G.all ? '' : ` (${G.part})`}. ${G.all ? 'Check for a missing or mis-measured room.' : 'Measure the rest to compare them.'}</span>`); }
   return out.length ? `<p class="cert-due">${out.join('<br>')}</p>` : '';
 }
 const certDueTxt = d => !d ? '' : d.over ? `Overdue: was due ${dmy(d.due)}` : `Due ${dmy(d.due)}`;
+// v58 (letting M3, M4): Wales asks for more than England on alarms, and has no How to Rent guide or Information Sheet
+const CERT_WALES = { alarms: 'Mains-wired, linked smoke alarm each storey, CO alarm in each room with a gas, oil or solid-fuel appliance (check GOV.WALES)', h2r: 'Contract paperwork: written statement of the occupation contract' };
+const certLabel = (c, p) => inWales(p) && CERT_WALES[c.key] || c.label;
 const certName = c => c.label.replace(/ \(.*/, '');
 // a let property with nothing at all recorded for a certificate every let needs (N/A counts as recorded)
 const LET_CERTS = [['gsc', 'gas safety'], ['eicr', 'EICR'], ['epc', 'EPC']];
@@ -3249,7 +3252,7 @@ function noCerts(p) {
 }
 // An EPC below E on a house that is let, or about to be: it has a tenant's name or a start date on Tenancy. Not one marked N/A
 const epcLow = p => { const v = p.compliance?.epc, t = p.tenancy || {}; return v?.rating > 'E' && v.s !== 'na' && (p.status === 'let' || p.status !== 'passed' && !!(t.tenants || t.start)) ? v.rating : ''; };
-const EPC_LOW = 'below the minimum E for letting. Check for a registered exemption.';
+const EPC_LOW = 'below E. Check GOV.UK before you let it.'; // v58: a prompt only, as the rule and its exemptions haven't been read at the source
 // What a property has due, for the one list on Home: { to: the tab that fixes it, over, due, what, sub }
 function dueOf(p, alarms = []) {
   const comp = p.compliance || {}, dep = depositCheck(p.tenancy || {}, inWales(p)), none = noCerts(p), out = [];
@@ -4974,19 +4977,19 @@ const walesDue = p => { const d = walesDueOn(p); return d && (!p.tenancy?.docs?.
 const walesSay = p => { const d = walesDue(p), late = walesLate(p); return !d ? '' : late === 'nodate' ? `Ticked as given, with no date: it was due by ${dmy(d)}. Add the date it was given` : late ? `Given ${dmy(late)}, after it was due by ${dmy(d)}` : `${d < today() ? 'Was due' : 'Due by'} ${d < today() ? 'by ' : ''}${dmy(d)}`; };
 function depositCheck(t, wales = false) {
   if (!(num(t.deposit) > 0)) return null;
-  const got = t.depReceived, prot = t.depProtected, due = got ? depositBy(got) : '', claim = wales ? 'The contract holder may be able to claim compensation' : 'The tenant can claim one to three times the deposit', unserved = !!prot && !t.docs?.pi; // v58: no multiple for Wales until the current Schedule 5 has been read
-  if (!got) return prot ? unserved ? { tone: 'warn', due: '9998', what: 'Prescribed information not recorded as served', sub: 'Add the date the deposit was received to see the deadline', m: 'Deposit protected. Prescribed information not recorded as served. Add the date the deposit was received: the information is due within 30 days of that.' } : null : { tone: 'warn', due: '9998', what: 'Deposit not protected', sub: 'Add the date it was received to see the deadline', m: 'Add the date the deposit was received: it has to be protected within 30 days of that.' };
+  const got = t.depReceived, prot = t.depProtected, due = got ? depositBy(got) : '', claim = wales ? 'Check GOV.WALES: the contract holder may be able to claim compensation' : 'The tenant can claim one to three times the deposit (check GOV.UK)', chk = `Check GOV.${wales ? 'WALES' : 'UK'}.`, unserved = !!prot && !t.docs?.pi; // v58: no multiple for Wales until the current Schedule 5 has been read
+  if (!got) return prot ? unserved ? { tone: 'warn', due: '9998', what: 'Prescribed information not recorded as served', sub: 'Add the date the deposit was received to see the deadline', m: 'Deposit protected. Prescribed information not recorded as served. Add the date the deposit was received: the information is due within 30 days of that. ' + chk } : null : { tone: 'warn', due: '9998', what: 'Deposit not protected', sub: 'Add the date it was received to see the deadline', m: 'Add the date the deposit was received: it has to be protected within 30 days of that. ' + chk };
   if (prot && prot < got) return { tone: 'warn', due: '9998', what: 'Deposit dates', sub: `Protected ${dmy(prot)}, before it was received`, m: `The deposit is down as protected on ${dmy(prot)}, before it was received on ${dmy(got)}. Check the dates.` };
   if (prot && prot > due) return { tone: 'bad', due, what: 'Deposit protected late', sub: `Protected ${dmy(prot)}, deadline was ${dmy(due)}`, m: `Deposit protected late: on ${dmy(prot)}, after the deadline of ${dmy(due)}. ${claim}, even though it is protected now.${unserved ? " The prescribed information isn't recorded as served either." : ''} Take advice.` };
   const pi = t.docs?.pi && t.docsAt?.pi?.date; // the prescribed information has the same 30 days
   if (prot && pi && pi > due) return { tone: 'bad', due, what: 'Prescribed information served late', sub: `Served ${dmy(pi)}, deadline was ${dmy(due)}`, m: `Prescribed information served late: on ${dmy(pi)}, after the deadline of ${dmy(due)}. ${claim}. Take advice.` };
   // v58 (H-E): protecting it is half the job. The information stays on the list until it is ticked as served. "Not recorded as served": for a tenancy typed in afterwards the app can't know
   if (unserved) return due < today() ? { tone: 'bad', due, what: 'Prescribed information not recorded as served', sub: `The deadline was ${dmy(due)}`, m: `Prescribed information not recorded as served. The deadline was ${dmy(due)} (30 days, counting the day you received the deposit). ${claim}. Take advice.` }
-    : { tone: 'warn', due, what: 'Prescribed information still to serve', sub: `Deposit protected. Serve it by ${dmy(due)}`, m: `Deposit protected. Prescribed information still to serve by ${dmy(due)} (30 days, counting the day you received the deposit).` };
-  if (prot && !pi) return { tone: 'warn', due: '9998', what: 'Prescribed information: date not recorded', sub: `Ticked as served, with no date. It was due by ${dmy(due)}`, m: `Prescribed information ticked as served, with no date recorded. It was due by ${dmy(due)}: add the date it was served.` };
+    : { tone: 'warn', due, what: 'Prescribed information still to serve', sub: `Deposit protected. Serve it by ${dmy(due)}`, m: `Deposit protected. Prescribed information still to serve by ${dmy(due)} (30 days, counting the day you received the deposit). ${chk}` };
+  if (prot && !pi) return { tone: 'warn', due: '9998', what: 'Prescribed information: date not recorded', sub: `Ticked as served, with no date. It was due by ${dmy(due)}`, m: `Prescribed information ticked as served, with no date recorded. It was due by ${dmy(due)}: add the date it was served. ${chk}` };
   if (prot) return null;
   return due < today() ? { tone: 'bad', due, what: 'Deposit not protected', sub: `Overdue: the deadline was ${dmy(due)}`, m: `Deposit overdue. Protect the deposit and serve the prescribed information now: it had to be done by ${dmy(due)} (30 days, counting the day you received it). ${claim}.` }
-    : { tone: 'warn', due, what: 'Deposit not protected', sub: `Protect it by ${dmy(due)}`, m: `Protect the deposit and serve the prescribed information by ${dmy(due)} (30 days, counting the day you received it).` };
+    : { tone: 'warn', due, what: 'Deposit not protected', sub: `Protect it by ${dmy(due)}`, m: `Protect the deposit and serve the prescribed information by ${dmy(due)} (30 days, counting the day you received it). ${chk}` };
 }
 function tenancyChecks(P) { return [...tenancyChecks0(P), ...(t => { const e = inWales(P.p) ? '' : t.rtrEnds, out = []; // no right to rent checks in Wales
   if (/^\d{4}-\d{2}-\d{2}$/.test(e || '') && e <= addDays(today(), 28)) out.push(['warn', `Right to rent: permission ${e < today() ? 'ended' : 'ends'} ${dmy(e)}. Do a follow-up check${e < today() ? ' now' : ' before then'}. Check what is needed on GOV.UK.`]);
@@ -5006,19 +5009,19 @@ function tenancyChecks0(P) {
 // Kept inside the tenancy, so they go with it: into the past record when it ends, and out of a deleted property's cloud copy
 const inspOf = t => (t?.inspections || []).filter(x => x?.id).sort((a, b) => String(b.date).localeCompare(String(a.date)));
 // An inspection: the date, notice given, a note and photos for each room, and when the next is due. A room note can go on Defects (v55)
-const inspNotice = (date, time, notice) => { if (!notice || !date) return ''; const h = (new Date(`${date}T${time || '09:00'}`) - new Date(notice)) / 36e5;
-  return h < 24 ? `Notice was given ${h < 0 ? 'after the visit' : `${Math.max(0, Math.round(h))} hour${Math.round(h) === 1 ? '' : 's'} before`}. Tenants are normally owed at least 24 hours' written notice: check the tenancy agreement and GOV.UK.` : ''; };
+const inspNotice = (date, time, notice, wales) => { if (!notice || !date) return ''; const h = (new Date(`${date}T${time || '09:00'}`) - new Date(notice)) / 36e5;
+  return h < 24 ? `Notice was given ${h < 0 ? 'after the visit' : `${Math.max(0, Math.round(h))} hour${Math.round(h) === 1 ? '' : 's'} before`}. ${wales ? 'Give notice as your contract says (check GOV.WALES).' : "GOV.UK says at least 24 hours' notice. Check the tenancy agreement too."}` : ''; };
 async function inspForm(P, x) {
   const prefs = await getPrefs(), iid = x?.id || uid(), said = id => x?.rooms?.find(r => r.id === id) || {}, gone = (x?.rooms || []).filter(r => !P.rooms.some(y => y.id === r.id)); // a room deleted since keeps its note
   const nph = rid => P.photos.filter(p => p.inspId === iid && p.roomId === rid).length;
   const m = modal(`<h3>${x ? 'Edit the inspection' : 'Add an inspection'}</h3><form class="form" id="inspf"><div class="row2"><label>Date<input type="date" name="date" value="${esc(x?.date || today())}" required></label><label>Time (optional)<input type="time" name="time" value="${esc(x?.time || '')}"></label></div>
     <div class="row2"><label>Notice given on<input type="datetime-local" name="notice" value="${esc(x?.notice || '')}"></label><label>Who inspected<input name="who" value="${esc(x ? x.who || '' : prefs.preparer || '')}"></label></div>
-    <p class="hint warn" id="inotice" role="status">${inspNotice(x?.date, x?.time, x?.notice)}</p>
+    <p class="hint warn" id="inotice" role="status">${inspNotice(x?.date, x?.time, x?.notice, inWales(P.p))}</p>
     <label>Notes<textarea name="notes" rows="3" placeholder="e.g. clean and well kept, small leak under the sink">${esc(x?.notes || '')}</textarea></label>
     ${P.rooms.length ? `<details ${x?.rooms?.length ? 'open' : ''}><summary>Room by room: notes and photos</summary>${P.rooms.map(r => { const o = said(r.id); return `<div class="iroom"><label>${esc(r.name)}<input data-ir="${r.id}" value="${esc(o.text || '')}"></label><div class="btnrow"><button type="button" class="btn small" data-irph="${r.id}">${ic('camera', 's')} Photo <span>${nph(r.id) || ''}</span></button>${o.defectId ? '<small class="okc">On Defects</small>' : `<label class="tick small"><input type="checkbox" data-idef="${r.id}"> Log as a defect</label>`}</div></div>`; }).join('')}</details>` : ''}
     <label>Next inspection due<input type="date" name="next" value="${esc(x?.next || '')}" placeholder="${esc(addMonths(x?.date || today(), 3))}"></label>
     <button class="btn primary block">Save</button></form>`);
-  const f = m.querySelector('#inspf'), warn = () => { const v = Object.fromEntries(new FormData(f)); m.querySelector('#inotice').textContent = inspNotice(v.date, v.time, v.notice); };
+  const f = m.querySelector('#inspf'), warn = () => { const v = Object.fromEntries(new FormData(f)); m.querySelector('#inotice').textContent = inspNotice(v.date, v.time, v.notice, inWales(P.p)); };
   f.addEventListener('change', e => { if (['date', 'time', 'notice'].includes(e.target.name)) warn(); if (e.target.name === 'date' && !f.next.value) f.next.value = addMonths(e.target.value, 3); });
   if (!x?.next) f.next.value = addMonths(x?.date || today(), 3);
   m.querySelectorAll('[data-irph]').forEach(b => b.onclick = async () => { const files = await pickPhotos({ multiple: true }); if (!files.length) return; const rid = b.dataset.irph, n = m.querySelector(`[data-ir="${CSS.escape(rid)}"]`).value.trim();
@@ -5081,7 +5084,7 @@ async function tabLet(P, el) {
     <div class="btnrow"><a class="btn small" href="#/p/${P.p.id}/print/inspection/${x.id}">${ic('file-text', 's')} PDF</a><button type="button" class="btn small" data-iedit>${ic('pencil', 's')} Edit</button><button type="button" class="x" data-idel aria-label="Delete this inspection">${ic('trash-2')}</button></div></div>`).join('')}</div>
     <p class="hint">A dated note of how the property looked part way through. Give the tenant proper notice before you visit.</p><button type="button" class="btn block" id="inspadd">${ic('plus')} Add an inspection</button>` : ''}
   ${lockAt(P.p.inv) && (outDed(P) > 0 || P.p.inv?.out?.date || depEndOf(t).s) ? depEndHtml(P) : ''}
-  ${t.tenants || t.start || lockAt(P.p.inv) ? `<h3>End this tenancy</h3><div class="card form" id="endten"><p class="hint">When the tenant has moved out and the deposit is settled: the tenancy, inventory and check-out report are kept as a past record you can open and print (for disputes and your accounts), and these fields are cleared for the next tenant. Personal details should go after six years; the app reminds you.</p>
+  ${t.tenants || t.start || lockAt(P.p.inv) ? `<h3>End this tenancy</h3><div class="card form" id="endten"><p class="hint">When the tenant has moved out and the deposit is settled: the tenancy, inventory and check-out report are kept as a past record you can open and print (for disputes and your accounts), and these fields are cleared for the next tenant. The app reminds you after six years to delete the personal details.</p>
     <label>Date the tenancy ended<input type="date" id="tenend" value="${today()}"></label>
     <label>Forwarding address<textarea id="fwdaddr" rows="2" placeholder="Where the tenant is moving to, for the deposit and any letters">${esc(t.fwdAddress || '')}</textarea></label>
     <div class="row2"><label>Phone after moving<input id="fwdphone" type="tel" value="${esc(t.fwdPhone || t.phone || '')}"></label><label>Email after moving<input id="fwdemail" type="email" value="${esc(t.fwdEmail || t.email || '')}"></label></div>${num(t.deposit) > 0 || typedNum(t.depReturned) || typedNum(t.depKept) ? depBack(t, 'depodd') : ''}<button type="button" class="btn small" id="tenendb">End tenancy and archive it</button></div>` : ''}
@@ -5137,12 +5140,13 @@ async function tabLet(P, el) {
     const x = e.target, k = x.dataset.t, t = P.p.tenancy ||= { docs: {} }; let listed = false;
     if (x.dataset.docat) { const k = x.dataset.docat; if (x.dataset.f === 'date' && x.value > today() && !sureOf(`${dmy(x.value)} is in the future.`)) { x.value = docAt(t, k)?.date || ''; return; }
       // v57.1: in Wales the written statement is due after the occupation date, within 14 days counting it, so "due before" doesn't apply: ask only when it is later than that
-      const wst = k === 'statement' && inWales(P.p), wdue = wst ? walesDueOn(P.p) : '';
-      if (x.dataset.f === 'date' && wst && wdue && x.value > wdue && !await sure({ title: 'Given late?', body: `${dmy(x.value)} is more than 14 days after the occupation date (${dmy(t.start)}): it was due by ${dmy(wdue)}. Keep this date? The record will show it as given late.`, ok: 'Yes, keep it', cancel: 'No', tone: 'primary' })) { x.value = docAt(t, k)?.date || ''; return; }
+      // v58 (letting M2): the same 14 days for the EICR there, and 14 from the day of an inspection done after the occupation date
+      const wst = ['statement', 'eicr'].includes(k) && inWales(P.p), insd = wst && k === 'eicr' && (P.p.compliance || {}).eicr?.date, late = insd && t.start && insd > t.start ? insd : '', wdue = wst ? late ? addDays(late, 13) : walesDueOn(P.p) : '';
+      if (x.dataset.f === 'date' && wst && wdue && x.value > wdue && !await sure({ title: 'Given late?', body: `${dmy(x.value)} is more than 14 days after the ${late ? `inspection (${dmy(late)})` : `occupation date (${dmy(t.start)})`}: it was due by ${dmy(wdue)} (check GOV.WALES). Keep this date? The record will show ${k === 'eicr' ? 'that date' : 'it as given late'}.`, ok: 'Yes, keep it', cancel: 'No', tone: 'primary' })) { x.value = docAt(t, k)?.date || ''; return; }
       // v58 (letting 5): alarms are tested on day one. A Done-on date after the start is asked about, in alarm words. No puts the date back
       if (x.dataset.f === 'date' && k === 'alarms' && t.start && x.value > t.start && !await sure({ title: 'Tested after the start?', body: `The alarms are meant to be tested on the day the tenancy starts, ${dmy(t.start)}. ${dmy(x.value)} is after that. Keep this date? The record will show them tested on ${dmy(x.value)}, not on day one.`, ok: 'Yes, keep it', cancel: 'No', tone: 'primary' })) { x.value = docAt(t, k)?.date || ''; return; }
       // v57: papers due before the tenancy starts, dated after it: ask, in the app's own dialog. No puts the date back
-      if (x.dataset.f === 'date' && DOC_BEFORE.has(k) && !wst && t.start && x.value > t.start && !await sure({ title: 'Is the date right?', body: `This is after the tenancy started on ${dmy(t.start)}. These are due before.`, ok: 'Yes, keep it', cancel: 'No', tone: 'primary' })) { x.value = docAt(t, k)?.date || ''; return; }
+      if (x.dataset.f === 'date' && DOC_BEFORE.has(k) && !wst && t.start && x.value > t.start && !await sure({ title: 'Is the date right?', body: `This is after the tenancy started on ${dmy(t.start)}. These are due before. Check GOV.${inWales(P.p) ? 'WALES' : 'UK'}.`, ok: 'Yes, keep it', cancel: 'No', tone: 'primary' })) { x.value = docAt(t, k)?.date || ''; return; }
       const dl = docChange(P, k, { ...(docAt(t, k) || {}), [x.dataset.f]: x.value, ...(k === 'pi' && x.dataset.f === 'date' ? { asked: true } : {}) });
       await saveProp(P, dl ? ['tenancy', 'inv'] : ['tenancy']); toast(dl ? 'Saved, and listed as a change on the inventory' : 'Saved'); if (k === 'pi') render(); return; }
     // a tick with no date takes today before the start, and is asked about after it. Unticking takes the date away, so ticking again asks again (v58)
@@ -5154,14 +5158,14 @@ async function tabLet(P, el) {
       // v57: ticked after the tenancy started, a paper or check takes the start date, so a back-filled tick doesn't read as done late. Changeable
       // v57.1 (letting new 1): Wales, the written statement ticked after its 14 days: ask which day it was given, with no default. Within the 14 days it takes today
       let wDate = null; if (x.checked && k === 'statement' && inWales(P.p) && !docAt(t, k)?.date) { const due = walesDueOn(P.p); wDate = today();
-        if (due && today() > due) { const ch = await choose(`<h3>When was the written statement given?</h3><p>It was due by ${dmy(due)}: 14 days counting the occupation date, ${dmy(t.start)}. Choose the day it was given, so the record shows what happened.</p>`, [['start', `On the occupation date, ${dmy(t.start)}`], ['today', `Today, ${dmy(today())} (late)`], ['other', 'Another day: I\'ll type it']], { noDefault: true });
+        if (due && today() > due) { const ch = await choose(`<h3>When was the written statement given?</h3><p>It was due by ${dmy(due)}: 14 days counting the occupation date, ${dmy(t.start)} (check GOV.WALES). Choose the day it was given, so the record shows what happened.</p>`, [['start', `On the occupation date, ${dmy(t.start)}`], ['today', `Today, ${dmy(today())} (late)`], ['other', 'Another day: I\'ll type it']], { noDefault: true });
           if (!ch) { x.checked = false; return; } wDate = ch === 'start' ? t.start : ch === 'today' ? today() : ''; if (ch === 'other') routeState.focusDoc = 'statement'; } }
       // v58 (letting 1, England and the rest): any other tick made after the tenancy started asks which day, with no default, as Wales does. The start date
       // was filled in without asking, which could make a late paper read as on time. The prescribed information always asks (H-F)
       else if (x.checked && k === 'pi') { wDate = await piDay(t); if (wDate == null) { x.checked = false; return; } if (!wDate) routeState.focusDoc = 'pi'; }
       else if (x.checked && t.start && today() > t.start && !docAt(t, k)?.date) {
-        const lab = (tenDocs(t, inWales(P.p)).find(([q]) => q === k) || [, 'This'])[1], verb = DOC_PAPER.has(k) ? 'given' : k === 'alarms' ? 'tested' : 'done';
-        const ch = await choose(`<h3>${k === 'alarms' ? 'When were the alarms tested?' : `When was this ${verb}?`}</h3><p><b>${esc(lab)}</b>. The tenancy started on ${dmy(t.start)}. Choose the day it was ${verb}, so the record shows what happened.</p>`, [['start', `On the start date, ${dmy(t.start)}`], ['today', `Today, ${dmy(today())} (after the start)`], ['other', "Another day: I'll type it"]], { noDefault: true });
+        const lab = (tenDocs(t, inWales(P.p)).find(([q]) => q === k) || [, 'This'])[1], verb = DOC_PAPER.has(k) ? 'given' : k === 'alarms' ? 'tested' : 'done', early = k === 'statement' && !inWales(P.p) && t.start >= RRA_START; // v58 (letting M1): England, the written information
+        const ch = await choose(`<h3>${k === 'alarms' ? 'When were the alarms tested?' : `When was this ${verb}?`}</h3><p><b>${esc(lab)}</b>. The tenancy started on ${dmy(t.start)}. Choose the day it was ${verb}, so the record shows what happened.${early ? ' GOV.UK says the tenant must have it before the tenancy is agreed, so the start date is already late.' : ''}</p>`, [...(early ? [['other', "Before it was agreed: I'll type the day"]] : []), ['start', `On the start date, ${dmy(t.start)}${early ? ' (late)' : ''}`], ['today', `Today, ${dmy(today())} (after the start)`], ...(early ? [] : [['other', "Another day: I'll type it"]])], { noDefault: true });
         if (!ch) { x.checked = false; return; } wDate = ch === 'start' ? t.start : ch === 'today' ? today() : ''; if (ch === 'other') routeState.focusDoc = k; }
       const was = recNow(P); (t.docs ||= {})[k] = x.checked; if (!x.checked && t.docsAt) { t.docsAt = { ...t.docsAt }; delete t.docsAt[k]; }
       if (x.checked) t.docsAt = { ...(t.docsAt || {}), [k]: { date: wDate != null ? wDate : today(), ...(DOC_PAPER.has(k) ? { how: 'email' } : {}), ...(k === 'pi' ? { asked: true } : {}) } }; listed = recChange(P, was); }
