@@ -109,7 +109,7 @@ function shape(p) {
   for (const i of [p.inv, ...(p.pastTen || []).map(t => t.inv)]) if (i) {
     if ('rooms' in i && !isSet(i.rooms)) i.rooms = {}; for (const k of Object.keys(i.rooms || {})) list(i.rooms, k, true);
     list(i, 'corr'); list(i, 'lockAlt'); if (i.lock != null && !isSet(i.lock)) delete i.lock;
-    for (const L of [i.lock, ...(i.lockAlt || [])]) if (L) { for (const k of ['rooms', 'photos']) { list(L, k); L[k] ||= []; } for (const r of L.rooms) { list(r, 'items'); r.items ||= []; } list(L, 'signs'); }
+    for (const L of [i.lock, ...(i.lockAlt || [])]) if (L) { for (const k of ['rooms', 'photos']) { list(L, k); L[k] ||= []; } for (const r of L.rooms) { list(r, 'items'); r.items ||= []; } list(L, 'signs'); if (L.docs != null && !isSet(L.docs)) delete L.docs; }
     if (i.out != null && !isSet(i.out)) delete i.out;
     if (i.out) { if (!isSet(i.out.items)) i.out.items = {}; for (const [n, v] of Object.entries(i.out.items)) if (!isSet(v)) delete i.out.items[n]; list(i.out, 'signs'); list(i.out, 'recAlt'); if (i.out.rec != null && !isSet(i.out.rec)) delete i.out.rec; for (const R of [i.out.rec, ...(i.out.recAlt || [])]) if (R) { list(R, 'photos'); R.photos ||= []; } }
   }
