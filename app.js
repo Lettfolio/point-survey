@@ -1711,7 +1711,7 @@ async function renderRoom(P, rid) {
     </section>
     <section>
       <h3>Photos</h3>
-      <div class="seg stages" role="group" aria-label="Photo stage">${STAGES.map(([k, l]) => `<button data-stage="${k}" aria-pressed="${k === stage}" class="${k === stage ? 'on' : ''}">${l} <small>${rp.filter(p => p.stage === k).length}</small></button>`).join('')}</div>
+      <div class="seg phstages" role="group" aria-label="Photo stage">${STAGES.map(([k, l]) => `<button data-stage="${k}" aria-pressed="${k === stage}" class="${k === stage ? 'on' : ''}">${l} <small>${rp.filter(p => p.stage === k).length}</small></button>`).join('')}</div>
       <div class="prompts">
         ${prompts.map(pr => { const ph = sp.filter(p => p.prompt === pr); return `
           <div class="prompt ${ph.length ? 'done' : ''}">

@@ -1390,9 +1390,9 @@ h2.h4 { margin: 18px 0 8px; font-family: inherit; font-size: .72rem; font-weight
 /* v59: the room screen: the bar in one row, all four photo stages, Replaster in one piece */
 .rbar .tag .slim { display: none; } @media (max-width: 429px) { .rbar .tag .wide { display: none; } .rbar .tag .slim { display: inline; } }
 .rbar { flex-wrap: nowrap; gap: 6px; padding-inline: 10px; } .rbar > span:first-child { flex: 0 0 auto; flex-wrap: nowrap; gap: 4px; } .rbar .btn { padding-inline: 10px; } .rbar .btn.selbtn { flex: 0 0 auto; } .rbar a.btn { flex: 1 1 0; min-width: 0; max-width: none; }
-.stages { display: grid; grid-template-columns: repeat(4, auto); overflow: visible; } .stages button { padding-inline: 6px; min-width: 0; }
-@media (max-width: 360px) { .rbar > span:first-child { display: none; } .stages { border-radius: 16px; } .stages button { border-radius: 13px; line-height: 1.15; } .stages button small { display: block; margin: 0; } }
-.ts-big .stages button { white-space: nowrap; } @media (max-width: 420px) { .ts-big .stages button { font-size: 14px; padding-inline: 3px; } .ts-big .stages button small { display: block; margin: 0; } }
+.phstages { display: grid; grid-template-columns: repeat(4, auto); overflow: visible; } .phstages button { padding-inline: 6px; min-width: 0; }
+@media (max-width: 360px) { .rbar > span:first-child { display: none; } .phstages { border-radius: 16px; } .phstages button { border-radius: 13px; line-height: 1.15; } .phstages button small { display: block; margin: 0; } }
+.ts-big .phstages button { white-space: nowrap; } @media (max-width: 420px) { .ts-big .phstages button { font-size: 14px; padding-inline: 3px; } .ts-big .phstages button small { display: block; margin: 0; } }
 .tri3.tri4 button { white-space: nowrap; } @media (max-width: 420px) { .tri3.tri4 button { flex: 1 1 auto; padding-inline: 4px; font-size: 15px; } }
 #hfline { display: flex; align-items: center; justify-content: space-between; gap: 10px; } #hfline[hidden] { display: none; } .pill.works { display: inline-flex; }
 /* v59: printed pages: the programme chart fits the paper, however many weeks (past 15, every second or third week is named), and dates and trades stay whole */
