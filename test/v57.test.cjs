@@ -145,6 +145,7 @@ const NATIVE = () => {
     ok('13 the tenant must pick one of three, "Doesn\'t want to say" among them', await pg.locator('#signf [name=say]').count() === 3 && /Doesn't want to say/.test(await A.text('#signf')));
     await pg.click('#signf .primary'); await nap(300); ok('13 the pad won\'t save without a choice', await pg.locator('#signf').count() === 1);
     await pg.check('#signf [name=say][value=seen]'); await pg.click('#signf .primary'); await pg.waitForSelector('#signf', { state: 'detached' });
+    for (let i = 0; i < 100 && !(await A.prop()).inv.out.signs?.length; i++) await nap(50); // the pad shuts first, then the signature is saved: slower in WebKit
     const d = (await A.prop()).tenancy.depEnd; ok('13 signing "seen but don\'t agree" sets Deposit at the end to Disputed on that day', d?.s === 'disputed' && d.on === day(0) && d.signed === 'seen', d);
     await A.open('p/p1/home'.replace('p/p1/home', ''), 'main'); ok('13 Home shows no "return by" date', !/return (it )?by/i.test(await A.text('main')), (await A.text('main')).slice(0, 300));
     await A.open('p/p1/let', '[data-de=s]'); await A.openAll(); A.dialogs.length = 0;

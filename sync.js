@@ -322,8 +322,9 @@ function mergeVal(bv, lv, rv, hasBase, localWins) {
 
 // files of deleted photos and voice notes are removed from storage 30 days after the delete.
 // v58 (H-A): the cloud is asked first, because another phone may have kept the house since. A file goes only when the cloud's own row for it still says
-// deleted, or there is no row any more. Live again: it comes off the list and nothing is deleted. No answer, or one that isn't clearly an answer to what
-// was asked: nothing is deleted, and the list waits for the next sync
+// deleted and, if it went with its house, the house's row says deleted too: a house that came back may still be missing its photos (the phone that brought it
+// back couldn't download them, or lost signal before it had sent them), and these files can be the only copy. Live again: it comes off the list and nothing
+// is deleted. Anything else (no answer, an odd one, no row for the photo or for its house) deletes nothing, and the photo waits on the list for the next sync
 const PURGE_ASK = 100;
 async function purgeFiles(me) {
   const tr = (await db.get('settings', 'fileTrash'))?.items || [], cut = Date.now() - 30 * 864e5;
@@ -336,19 +337,27 @@ async function purgeFiles(me) {
     const all = due.filter(x => x.store === store && x.id && Array.isArray(x.files) && !/["\\]/.test(x.id));
     for (let k = 0; k < all.length; k += PURGE_ASK) {
       const L = all.slice(k, k + PURGE_ASK), says = await deletedInCloud(me, store, L.map(x => x.id));
-      const gone = L.filter(x => says.get(x.id) !== false), live = L.filter(x => says.get(x.id) === false);
+      const gone = L.filter(x => says.get(x.id) === 'gone'), live = L.filter(x => says.get(x.id) === 'live');
       if (gone.length) await api(`/storage/v1/object/${BUCKET}`, { method: 'DELETE', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ prefixes: gone.flatMap(x => x.files) }) });
       await drop([...gone, ...live]);
     }
   }
 }
-// What the cloud says about these records: id to true (deleted) or false (live). One with no row is not in the map. Throws unless the answer is one to trust
+// The cloud's rows for these ids. more: extra columns to ask for. Throws unless the answer is a list about what was asked, each row saying whether it is deleted
+async function rowsOf(me, store, ids, more = '') {
+  const list = encodeURIComponent(`(${ids.map(i => `"${i}"`).join(',')})`), want = new Set(ids);
+  const rows = await (await api(`${ROWS}?owner=eq.${me}&store=eq.${store}&id=in.${list}&select=store,id,deleted${more}`)).json();
+  if (!Array.isArray(rows) || rows.some(r => r?.store !== store || !want.has(r.id) || typeof r.deleted !== 'boolean')) throw new Error('The cloud gave an unclear answer about deleted photos');
+  return rows;
+}
+// What it says about these photos or voice notes: id to 'gone' (deleted, and so is the house it went with, if it went with one) or 'live'.
+// One it doesn't clearly say either about is not in the map
 async function deletedInCloud(me, store, ids) {
-  const j = await (await api(`${ROWS}?owner=eq.${me}&store=eq.${store}&id=in.${encodeURIComponent(`(${ids.map(i => `"${i}"`).join(',')})`)}&select=store,id,deleted`)).json(), want = new Set(ids);
-  if (!Array.isArray(j) || j.some(r => r?.store !== store || !want.has(r.id) || typeof r.deleted !== 'boolean')) throw new Error('The cloud gave an unclear answer about deleted photos');
-  // "no rows" is also what an account that may not read them is told: it counts as gone only if the cloud does show this account a row
-  if (!j.length) { const any = await (await api(`${ROWS}?owner=eq.${me}&select=store,id&limit=1`)).json(); if (!Array.isArray(any) || !any[0]?.id) throw new Error('The cloud showed no records at all'); }
-  return new Map(j.map(r => [r.id, r.deleted]));
+  const rows = await rowsOf(me, store, ids, ',with:data->>deletedWith'), says = new Map(); // with: the house it was deleted with, null if it was deleted on its own
+  const houses = [...new Set(rows.filter(r => r.deleted && r.with).map(r => r.with))].filter(id => typeof id === 'string' && !/["\\]/.test(id));
+  const houseGone = new Set(houses.length ? (await rowsOf(me, 'properties', houses)).filter(h => h.deleted).map(h => h.id) : []);
+  for (const r of rows) if (!r.deleted) says.set(r.id, 'live'); else if (r.with === null || houseGone.has(r.with)) says.set(r.id, 'gone');
+  return says;
 }
 // ---------- pull ----------
 // c is one sync's notes: me (user id), back (properties that outlived a delete), files (downloads still to do), changed

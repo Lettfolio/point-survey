@@ -39,8 +39,9 @@
 [hidden] { display: none !important; }
 /* v58 (design M2): what has the focus never stops under a bar. The padding is the height of the bars on the screen: the header; the tab bar at the bottom, with the
    Works total above it; or a room's own bar, two rows deep on a narrow phone. On the Deal the verdict sticks under the header too */
-html { scroll-padding-top: calc(var(--safe-t) + var(--top-h) + 16px); scroll-padding-bottom: calc(var(--safe-b) + 12px); }
-html:has(.vstick:not([hidden])) { scroll-padding-top: calc(var(--safe-t) + var(--top-h) + 64px); }
+/* v59: 32px at the top, not 16: when focus moves to a text box Safari brings its line of text to this mark, not the edge of the box, which is 15px higher */
+html { scroll-padding-top: calc(var(--safe-t) + var(--top-h) + 32px); scroll-padding-bottom: calc(var(--safe-b) + 28px); }
+html:has(.vstick:not([hidden])) { scroll-padding-top: calc(var(--safe-t) + var(--top-h) + 80px); }
 html:has(.bnav) { scroll-padding-bottom: calc(var(--safe-b) + 68px); }
 html:has(.rbar, .wfoot) { scroll-padding-bottom: calc(var(--safe-b) + 128px); }
 html:has(.wbar) { scroll-padding-bottom: calc(var(--safe-b) + 68px + 5.8rem); }

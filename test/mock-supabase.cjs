@@ -33,7 +33,10 @@ class Cloud {
           && (!/^eq\./.test(u.searchParams.get('store') || '') || r.store === eq('store')) && (!/^neq\./.test(u.searchParams.get('store') || '') || r.store !== u.searchParams.get('store').slice(4))
           && (!/^gt\./.test(u.searchParams.get('updated_at') || '') || stamp(r.updated_at) > stamp(u.searchParams.get('updated_at').slice(3))));
         const by = r => /^updated_at/.test(u.searchParams.get('order') || '') ? stamp(r.updated_at) : r.store + '|' + r.id, from = +(u.searchParams.get('offset') || 0);
-        return send(200, pick.sort((a, b) => by(a) < by(b) ? -1 : 1).slice(from, from + +(u.searchParams.get('limit') || 1000)).map(({ store, id, data, deleted, updated_at }) => ({ store, id, data, deleted, updated_at })));
+        // v59: only the columns asked for come back, as PostgREST does: a column, or name:column->>key (text, null where the row hasn't got the key). Anything else is refused with a 400
+        const cols = (u.searchParams.get('select') || '').split(',').map(c => c.match(/^(?:(\w+):)?(store|id|data|deleted|updated_at|property_id)(?:->>(\w+))?$/)); if (cols.some(c => !c)) return send(400, { code: 'PGRST100', message: 'failed to parse select parameter' });
+        const cell = (r, [, , col, key]) => key ? r[col]?.[key] == null ? null : String(r[col][key]) : r[col];
+        return send(200, pick.sort((a, b) => by(a) < by(b) ? -1 : 1).slice(from, from + +(u.searchParams.get('limit') || 1000)).map(r => Object.fromEntries(cols.map(c => [c[1] || c[3] || c[2], cell(r, c)]))));
       }
       const b = q.postDataJSON(), id = b.id || eq('id'), store = b.store || eq('store'); await this.before?.('row', store + ':' + id, ph);
       const cur = this.row(store, id, me); let how = m;
