@@ -3418,7 +3418,7 @@ async function renderRefi(P, prefs) {
   // Works done and works planned are two lists, each under its own name. The money says which figure it is, so this pack and the deal summary can sit side by side
   const done = P.works.filter(w => w.status === 'done'), toDo = P.works.filter(w => w.status !== 'done'), allDone = !!done.length && !toDo.length, past = !done.length && (P.p.status === 'let' || !!P.p.contract?.pcDate);
   const M = moneyOf(P, Rall), c = dealCalc(P, prefs, await worksSpent(P), actualsOf(Rall.filter(x => !isWorksCost(x)))), est = worksTotals(P, prefs), mrow = (l, v, id) => `<tr${id ? ` id="${id}"` : ''}><td>${l}</td><td class="n">${gbp(v)}</td></tr>`;
-  const tradeTable = L => { const by = {}; for (const w of L) (by[w.trade || 'Other'] ||= []).push(printDesc(w)); return `<table class="wt"><thead><tr><th>Trade</th><th>Work</th></tr></thead><tbody>${Object.entries(by).map(([t, ws]) => `<tr><td>${esc(t)}</td><td>${esc([...new Set(ws)].join('; '))}</td></tr>`).join('')}</tbody></table>`; };
+  const tradeTable = L => { const by = {}; for (const w of L) (by[w.trade || 'Other'] ||= []).push(printDesc(w)); return `<table class="wt"><thead><tr><th>Trade</th><th>Work</th></tr></thead><tbody>${Object.entries(by).map(([t, ws]) => `<tr><td class="nw">${esc(t)}</td><td>${esc([...new Set(ws)].join('; '))}</td></tr>`).join('')}</tbody></table>`; };
   const vars = (P.p.contract?.variations || []).filter(v => v.status === 'agreed');
   const comps = P.p.comps || [];
   const missingAfter = P.rooms.filter(r => !P.photos.some(p => p.roomId === r.id && p.stage === 'after'));
@@ -3863,7 +3863,7 @@ async function renderRepair(P, prefs, id) {
     <tr><td>What's wrong</td><td>${esc(d.desc)}${d.cause && DAMP_CAUSES[d.cause] ? `<br><small>Likely cause: ${esc(DAMP_CAUSES[d.cause][0])}</small>` : ''}</td></tr><tr><td>Rating</td><td><b>${sevOf(d.sev)[0]}</b>: ${esc(sevOf(d.sev)[1])}</td></tr>${d.done ? `<tr><td>Status</td><td>Dealt with ${dmy(d.doneAt)}</td></tr>` : ''}</tbody></table>
     ${ph ? `<div class="repairph">${photoFig(ph)}</div>` : ''}
     <h2>Work to put it right</h2>
-    ${ws.length ? `<table class="wt"><thead><tr><th>Work</th><th>Trade</th><th class="n">Estimated cost</th></tr></thead><tbody>${ws.map(w => `<tr><td>${esc(printDesc(w))}${w.status === 'done' ? ' <small>(done)</small>' : ''}</td><td>${esc(w.trade || '')}</td><td class="n">${cost(w) ? gbp(cost(w)) : 'To be priced'}</td></tr>`).join('')}
+    ${ws.length ? `<table class="wt"><thead><tr><th>Work</th><th>Trade</th><th class="n">Estimated cost</th></tr></thead><tbody>${ws.map(w => `<tr><td>${esc(printDesc(w))}${w.status === 'done' ? ' <small>(done)</small>' : ''}</td><td class="nw">${esc(w.trade || '')}</td><td class="n">${cost(w) ? gbp(cost(w)) : 'To be priced'}</td></tr>`).join('')}
     ${ws.length > 1 ? `<tr class="tot"><th>Total${un ? ' so far' : ''}</th><th></th><th class="n">${gbp(ws.reduce((t, w) => t + cost(w), 0))}</th></tr>` : ''}</tbody></table>` : '<p class="small">No work has been listed or priced yet.</p>'}
     <footer class="pfoot">${footWho(prefs)}Repair report · ${esc(P.p.address)}</footer>
   </article>`;
@@ -4375,7 +4375,7 @@ function ganttHtml(prog) {
     if (x.start <= we && x.end >= w) return 'on';
     if (x.lagEnd && x.end < we && x.lagEnd >= w) return 'lag';
     return ''; };
-  return `<div class="gantt" tabindex="0" role="region" aria-label="Programme chart, week by week: scroll sideways for later weeks"><table><thead><tr><th>Phase</th>${weeks.map((w, i) => `<th>W${i + 1}<br><small>${dshort(w)}</small></th>`).join('')}</tr></thead><tbody>
+  return `<div class="gantt" tabindex="0" role="region" aria-label="Programme chart, week by week: scroll sideways for later weeks"><table><thead><tr><th>Phase</th>${weeks.map((w, i) => `<th class="${i % Math.ceil(weeks.length / 15) ? 'skip' : 'lead'}">W${i + 1}<br><small>${dshort(w)}</small></th>`).join('')}</tr></thead><tbody>
   ${prog.phases.map(x => `<tr><td><b>${esc(x.short)}</b><br><small>${x.days} day${x.days > 1 ? 's' : ''}${x.lag ? ` + ${x.lag} ${x.lagLabel}` : ''}</small></td>${weeks.map(w => `<td class="${cell(x, w)} ${x.parallel ? 'par' : ''}"></td>`).join('')}</tr>`).join('')}
   </tbody></table></div>`;
 }
@@ -4492,8 +4492,8 @@ async function renderSow(P, rates, prefs) {
     ${prog.phases.length ? `<h2 class="pbb">2. Programme</h2>
     <p class="small">Working days, Monday to Friday, excluding bank holidays. Durations estimated from the labour content of each phase at ${gbp(prefs.dayRate)} per trade-day; trades within a phase work alongside each other. Confirm with the contractor's programme.</p>
     ${ganttHtml(prog)}
-    <table class="wt"><thead><tr><th>Phase</th><th>Start</th><th>Finish</th><th class="n">Days</th><th>Trades</th><th class="n">Cost</th></tr></thead><tbody>
-    ${prog.phases.map(x => `<tr><td>${esc(x.label)}${x.lag ? `<br><small>+ ${x.lag} days ${x.lagLabel}</small>` : ''}</td><td>${dshort(x.start)}</td><td>${dshort(x.end)}</td><td class="n">${x.days}</td><td>${Object.keys(x.trades).map(esc).join(', ')}</td><td class="n">${gbp(x.cost)}</td></tr>`).join('')}</tbody></table>
+    <table class="wt prog"><thead><tr><th>Phase</th><th>Start</th><th>Finish</th><th class="n">Days</th><th>Trades</th><th class="n">Cost</th></tr></thead><tbody>
+    ${prog.phases.map(x => `<tr><td>${esc(x.label)}${x.lag ? `<br><small>+ ${x.lag} days ${x.lagLabel}</small>` : ''}</td><td class="nw">${dshort(x.start)}</td><td class="nw">${dshort(x.end)}</td><td class="n">${x.days}</td><td>${Object.keys(x.trades).map(esc).join(', ')}</td><td class="n">${gbp(x.cost)}</td></tr>`).join('')}</tbody></table>
     ${(CF => CF ? `<section class="whole" id="cashflow"><h3>Spend by month (contract stages)</h3>
     <p class="small">For bridge drawdowns and cash planning. Each stage payment to ${esc(CF.who)} falls in the month its work is due to finish; the ${gbp(CF.ret)} retention is paid ${num(CF.c.retentionMonths) || 3} months after completion. Contingency is not in the contract: it is shown on its own, if needed.</p>
     <table class="wt"><thead><tr><th>Month</th><th>Paid for</th><th class="n">Spend</th><th class="n">Cumulative</th></tr></thead><tbody>
@@ -4502,7 +4502,7 @@ async function renderSow(P, rates, prefs) {
     <p class="small">For bridge drawdowns and cash planning. Assumes trades are paid as work is done.</p>
     <table class="wt"><thead><tr><th>Month</th><th class="n">Spend</th><th class="n">Cumulative</th></tr></thead><tbody>
     ${(() => { let c = 0, shown = 0; return Object.keys(prog.months).sort().map((m, i, all) => { c += prog.months[m]; const to = i === all.length - 1 ? t.total : Math.round(c), here = to - shown; shown = to; return `<tr><td>${monthName(m)}</td><td class="n">${gbp(here)}</td><td class="n">${gbp(to)}</td></tr>`; }).join(''); })()}</tbody></table></section>`)(contractFlow(P, prefs, prog))}` : ''}
-    <h2 class="pbb">3. Detailed schedule of works</h2>
+    <h2>3. Detailed schedule of works</h2>
     <p class="small">Quantities measured on site and approximate; contractors to verify before ordering. Rates are estimates unless marked quoted.</p>
     ${roomSections.map(x => { const ph = photosFor(x.r), d = x.r ? dims(x.r) : null; return `<section class="room-sec"><h3>${esc(x.name)} <small>${d && d.lw ? `${f2(d.L)} × ${f2(d.W)} × ${heightTxt(x.r, d, ' m')}` : d && d.has ? f1(d.floor) + ' m²' : ''}</small><span class="rtot">${gbp(x.ws.reduce((s, w) => s + line(w), 0))}</span></h3>
       ${x.r?.notes ? `<p class="small cond"><b>Notes:</b> ${esc(x.r.notes)}</p>` : ''}${x.r ? dampTxt(x.r) : ''}${table(x.ws)}
