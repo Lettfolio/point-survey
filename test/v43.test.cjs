@@ -131,8 +131,8 @@ let b;
     // v47: with the feet keyboard on, a plain number is feet, so a size kept in metres is shown with its m
     await A.pg.keyboard.type("12'"); await A.pg.waitForTimeout(1200); await A.pg.keyboard.type('6'); await A.pg.locator(L).blur(); await A.pg.waitForTimeout(400);
     ok("8 a pause after 12' doesn't turn it into metres half-typed", await A.pg.inputValue(L) === '3.81 m' && (await A.get('rooms', 'k')).length === '3.81', await A.pg.inputValue(L));
-    ok('10 no size yet with one side in', /No size/.test(await A.text('.rbar'))); await A.fill('#rf [name=width]', '10ft'); await A.pg.waitForTimeout(300);
-    ok('10 the badge says Sized as soon as the sizes are saved', /Sized/.test(await A.text('.rbar')) && !/No size/.test(await A.text('.rbar')), await A.text('.rbar'));
+    const badge = () => A.pg.getAttribute('#sizedtag', 'aria-label'); /* v59: under 430 px the badge is an icon, and its name says it */ ok('10 no size yet with one side in', /No size/.test(await badge())); await A.fill('#rf [name=width]', '10ft'); await A.pg.waitForTimeout(300);
+    ok('10 the badge says Sized as soon as the sizes are saved', /Sized/.test(await badge()) && !/No size/.test(await badge()), await A.text('.rbar'));
     await A.go('p/p1/walk/k/size'); ok('8 the phone remembers, in the walkthrough too', await A.pg.getAttribute('#wsz [name=length]', 'inputmode') === 'text' && await A.pg.locator('[data-ftin]').count() === 1);
     ok('8 size boxes are 16px or more', await A.pg.$$eval('[data-size]', a => a.every(e => parseFloat(getComputedStyle(e).fontSize) >= 16)));
     await A.pg.setViewportSize({ width: 320, height: 640 }); await A.go('p/p1/r/k'); ok('8 and nothing spills at 320px', await A.pg.evaluate(() => document.documentElement.scrollWidth <= innerWidth && [...document.querySelectorAll('#rf .row3 label, .ftin > *')].every(e => e.scrollWidth <= e.clientWidth + 1))); await A.pg.setViewportSize({ width: 390, height: 664 });
