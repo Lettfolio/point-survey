@@ -73,7 +73,8 @@ async function phone(cloud, name = 'A') {
   ph.chosen = []; await ctx.exposeBinding('__psPick', (src, text) => { ph.chosen.push(text); return typeof ph.chooseAnswer === 'string' ? ph.chooseAnswer : null; });
   await ctx.addInitScript(() => { new MutationObserver(async () => { const c = document.querySelector('dialog[open] #choose:not([data-asked])'); if (!c) return; c.dataset.asked = '1';
     const k = await window.__psPick(c.closest('dialog').innerText.replace(/\s+/g, ' ').trim()); if (k != null) c.querySelector(`[data-choose="${k}"]`)?.click(); }).observe(document, { childList: true, subtree: true, attributes: true, attributeFilter: ['open'] }); });
-  const pg = ph.pg = await ctx.newPage(); pg.on('pageerror', e => ph.errs.push(`${errText(e)} [at ${(pg.url().split('#')[1] || '/')}]`)); pg.on('dialog', d => { ph.dialogs.push(d.message()); return ph.yes ? d.accept() : d.dismiss(); }); // v58: a page error says the screen it happened on, to trace it
+  const pg = ph.pg = await ctx.newPage(); pg.on('pageerror', e => ph.errs.push(`${errText(e)} [at ${(pg.url().split('#')[1] || '/')}]`)); pg.on('dialog', d => { ph.dialogs.push(d.message()); return ph.yes ? d.accept() : d.dismiss(); });
+  pg.on('crash', () => { ph.errs.push(`the page crashed [at ${(pg.url().split('#')[1] || '/')}]`); console.log(`DIAG the page of phone ${name} crashed at ${pg.url().split('#')[1] || '/'}`); }); // v58.1: said, not only "Target page … has been closed" // v58: a page error says the screen it happened on, to trace it
   await pg.goto(U); await pg.waitForTimeout(400);
   ph.run = (f, a) => pg.evaluate(`(async a => { const { db } = await import('/db.js'), S = await import('/sync.js'); return (${f})(a, { db, S }); })(${JSON.stringify(a ?? null)})`);
   ph.get = (s, id) => ph.run(async ([s, id], { db }) => { const x = await db.get(s, id); return x ? JSON.parse(JSON.stringify(x)) : null; }, [s, id]);
