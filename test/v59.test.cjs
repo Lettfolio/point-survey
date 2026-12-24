@@ -99,6 +99,19 @@ const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'ps59-')), jpg = 'data:image/j
     await HOUSE(A, DEP({ rtr: '2026-12-10', rtrHow: 'Identity service provider (digital check)' }), OK); await A.open('p/p1/let', '#tenf'); ok('1d one tenant: the boxes as before, with the old choice still shown', await rows() === 0 && await pg.locator('[data-t=rtrHow]').inputValue() === 'Identity service provider (digital check)');
     await HOUSE(A, P(), { ...OK, postcode: 'CF10 1AA' }); ok('1d Wales: no right to rent', !hit([...await lets(A), ...await home(A)], /right to rent/i).length); ok('1d no page errors', !A.errs.length, A.errs); await A.ctx.close();
   });
+  // ---------- 2 and 3 ----------
+  await part('2 the landlord register: the region fills the window', async () => {
+    const A = await app('A', { at: '2026-12-24T10:00:00' }), pg = A.pg, C = { compliance: { ...OK.compliance, prs: {} } }, by = async () => (await A.prop()).compliance.prs?.by; await HOUSE(A, DEP(), C); await A.open('p/p1/checks/certs', '#prsf');
+    ok('2 nine regions, and "check GOV.UK" with the day the dates were read', await pg.locator('#prsregion option').count() === 10 && /Dates read 24 Dec 2026, check GOV\.UK/.test(await A.text('#prswin')), await A.text('#prswin')); ok('2 nothing chosen, nothing filled in', !await by());
+    for (const [r, from, to, d] of [['West Midlands', '15 Dec 2026', '14 Mar 2027', '2027-03-14'], ['East of England', '15 Jan 2027', '14 Apr 2027', '2027-04-14'], ['North West', '15 May 2027', '14 Aug 2027', '2027-08-14']]) { await pg.selectOption('#prsregion', r); await A.until(async () => await by() === d); await A.still(); const t = await A.text('#prswin'); ok(`2 ${r}: ${from} to ${to}`, t.includes(from) && t.includes(to) && await by() === d && await pg.locator('[data-c=prs] [data-f=by]').inputValue() === d, [t, await by()]); }
+    ok('2 it says the gas, electrical and energy certificates are needed within 28 days', /gas, electrical and energy performance certificates.*within 28 days/i.test(await A.text('#prswin'))); ok('2 Home shows the date', hit(await home(A), /Landlord register.*14 Aug 2027/).length === 1); ok('2 and the calendar', /last day to register/.test(await dates(A)));
+    await A.open('p/p1/checks/certs', '#prsf'); await pg.fill('[data-c=prs] [data-f=by]', '2027-06-01'); await pg.locator('[data-c=prs] [data-f=by]').dispatchEvent('change'); await A.until(async () => await by() === '2027-06-01'); await A.open('p/p1/checks/certs', '#prsf'); ok('2 a date typed by hand is kept', await by() === '2027-06-01' && await pg.locator('#prsregion').inputValue() === 'North West');
+    await HOUSE(A, DEP(), { ...C, postcode: 'CF10 1AA' }); await A.open('p/p1/checks/certs', '#prsf'); ok('2 Wales has no region', await pg.locator('#prsregion').count() === 0); ok('2 no page errors', !A.errs.length, A.errs); await A.ctx.close();
+  });
+  await part('3 what to send the scheme', async () => {
+    const A = await app(), T = GAS({ depEnd: { s: 'disputed', on: '2027-01-02' } }); await A.put('rooms', room({ name: 'Front' })); await A.put('properties', LET(T, LOCK(T))); await A.open('p/p1/let', '#depend'); const t = await A.text('#depend');
+    ok('3 the signed agreement, invoices and letters are on the list with the reports', ['signed tenancy agreement', 'check-in', 'check-out report', 'claim summary', 'invoices', 'letters'].every(x => t.includes(x)), t); await A.put('properties', LET(T, LOCK(T), { postcode: 'CF10 1AA' })); await A.open('p/p1/let', '#depend'); ok('3 in Wales it is the occupation contract', /signed occupation contract/.test(await A.text('#depend'))); await A.ctx.close();
+  });
 //NEXT
   await close(); fs.rmSync(tmp, { recursive: true, force: true }); console.log(`\n${checks - fails} of ${checks} passed in ${Math.round((Date.now() - t0) / 1000)} s`); process.exit(fails ? 1 : 0);
 })();
