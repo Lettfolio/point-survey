@@ -1382,3 +1382,16 @@ h2.h4 { margin: 18px 0 8px; font-family: inherit; font-size: .72rem; font-weight
 .callout .btnrow { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 8px; } .regive { margin: 0 0 10px 34px; }
 /* the final account, on one page */
 @media print { .print.finr .wt :is(th, td) { padding: 4px 9px; } .print.finr h2 { margin: 16px 0 6px; } .print.finr .kv > div { padding: 5px 0; } .print.finr .phead { padding: 16px 20px; margin-bottom: 10px; } .print.finr .sigs { break-inside: avoid; margin-top: 34px; } .print.finr .pfoot { margin-top: 16px; } }
+/* v59: Home with a lot of houses: tiles that filter, and a short row where there is no photo */
+.summary button { background: var(--card); border: 0; border-radius: 12px; padding: 10px 12px; box-shadow: var(--sh-1); font: inherit; font-size: .74rem; font-weight: 600; color: var(--muted); text-align: left; min-height: 44px; cursor: pointer; }
+.summary button[aria-pressed="true"] { background: #047857; color: #fff; } .summary button[aria-pressed="true"] b { color: #fff; } .summary button:disabled { cursor: default; opacity: .7; }
+.card.prop.slim { min-height: 0; padding: 12px 16px; border-radius: 16px; } .card.prop.slim .prop-b { min-height: 0; padding-right: 0; }
+.card.prop.slim .prop-top { flex-flow: row nowrap; justify-content: space-between; align-items: center; } .card.prop.slim .prop-top b { font-size: 1.1rem; flex: 1 1 auto; min-width: 0; } .card.prop.slim .pill { flex: none; }
+/* v59: the room screen: the bar in one row, all four photo stages, Replaster in one piece */
+.rbar .tag .slim { display: none; } @media (max-width: 429px) { .rbar .tag .wide { display: none; } .rbar .tag .slim { display: inline; } }
+.rbar { flex-wrap: nowrap; gap: 6px; padding-inline: 10px; } .rbar > span:first-child { flex: 0 0 auto; flex-wrap: nowrap; gap: 4px; } .rbar .btn { padding-inline: 10px; } .rbar .btn.selbtn { flex: 0 0 auto; } .rbar a.btn { flex: 1 1 0; min-width: 0; max-width: none; }
+.stages { display: grid; grid-template-columns: repeat(4, auto); overflow: visible; } .stages button { padding-inline: 6px; min-width: 0; }
+@media (max-width: 360px) { .rbar > span:first-child { display: none; } .stages { border-radius: 16px; } .stages button { border-radius: 13px; line-height: 1.15; } .stages button small { display: block; margin: 0; } }
+.ts-big .stages button { white-space: nowrap; } @media (max-width: 420px) { .ts-big .stages button { font-size: 14px; padding-inline: 3px; } .ts-big .stages button small { display: block; margin: 0; } }
+.tri3.tri4 button { white-space: nowrap; } @media (max-width: 420px) { .tri3.tri4 button { flex: 1 1 auto; padding-inline: 4px; font-size: 15px; } }
+#hfline { display: flex; align-items: center; justify-content: space-between; gap: 10px; } #hfline[hidden] { display: none; } .pill.works { display: inline-flex; }

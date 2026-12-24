@@ -1011,20 +1011,22 @@ async function backupDue() {
 const tryProp = (p, fn, or) => { try { return fn(p); } catch (e) { console.error('Property', p?.id, e); return or; } };
 const byNew = (a, b) => String(b.created || '').localeCompare(String(a.created || ''));
 const badCard = p => `<div class="card prop-bad" data-bad="${esc(p.id)}" data-q="${esc(String(p.address || '').slice(0, 300).toLowerCase())}"><b>${esc(String(p.address || 'A property').slice(0, 120))}</b><p class="muted">This property can't be shown: its record is damaged. The others are not affected. Back up in Settings before you delete it, in case it can be put right.</p><button type="button" class="btn danger small" data-baddel="${esc(p.id)}">${ic('trash-2', 's')} Delete this property</button></div>`;
+let homeSt = ''; // v59: the Home tile that is on, so its houses are still the ones shown after opening one
 async function renderHome() {
   const props = (await db.all('properties')).filter(p => !p.deleted).sort(byNew);
   // v55: counted, and one cover read each, not every photo on the phone
   const pcs = new Map(await Promise.all(props.map(async p => [p.id, [await db.count('photos', p.id).catch(() => 0), await db.cover(p.id).catch(() => null)]])));
   const stale = (await backupDue()).due;
   const alarmsBy = new Map((await db.all('utilities').catch(() => [])).filter(u => u.type === 'alarms' && Array.isArray(u.alarms)).map(u => [u.propertyId, alarmList({ utils: [u] })])); // v57: alarm expiry on Home
-  const groups = [['Pipeline', ['viewing', 'offer', 'accepted']], ['In works', ['bought', 'works']], ['Let', ['let']]];
+  const groups = PF_GROUPS.slice(1, 4).map(([k, l, ss]) => [l, ss, k]);
   const view = props.length > 1 && localStorage.getItem('ps-homeview') === 'numbers' ? 'numbers' : 'cards';
   const pf = view === 'numbers' ? await portfolioHtml(props) : '';
   const hour = new Date().getHours();
-  $app.innerHTML = topbar('Point Survey', null, `${syncBadge()}<a class="icon-btn${stale || syncState.second ? ' todo' : ''}" href="#/settings" aria-label="${stale ? 'Settings: a backup is due' : syncState.second ? 'Settings: finish signing in' : 'Settings'}">${ic('settings')}</a>`) + `
+  const inG = (p, k) => PF_GROUPS.find(g => g[0] === k)?.[2]?.includes(p.status), nG = k => props.filter(p => inG(p, k)).length, tile = () => view === 'numbers' ? routeState.pfSt : homeSt; if (homeSt && !nG(homeSt)) homeSt = '';
+  $app.innerHTML = topbar('Point Survey', null, `${syncBadge()}<a class="icon-btn" href="#/new" aria-label="New property">${ic('plus')}</a><a class="icon-btn${stale || syncState.second ? ' todo' : ''}" href="#/settings" aria-label="${stale ? 'Settings: a backup is due' : syncState.second ? 'Settings: finish signing in' : 'Settings'}">${ic('settings')}</a>`) + `
   <main class="pad">
     <div class="hello"><h2>Good ${hour < 12 ? 'morning' : hour < 18 ? 'afternoon' : 'evening'}</h2><p>${props.length ? `${props.length} propert${props.length === 1 ? 'y' : 'ies'} on this phone` : 'Viewings, refurbs and reports in one place'}</p></div>
-    ${props.length > 1 ? `<div class="summary">${groups.map(([l, ss]) => `<div><b>${props.filter(p => ss.includes(p.status)).length}</b>${l}</div>`).join('')}</div>` : ''}
+    ${props.length > 1 ? `<div class="summary" role="group" aria-label="Show only">${groups.map(([l, , k]) => `<button type="button" data-hf="${k}" aria-pressed="${tile() === k}" ${nG(k) ? '' : 'disabled'}><b>${nG(k)}</b>${l}</button>`).join('')}</div>` : ''}
     ${(() => { const all = props.flatMap(p => tryProp(p, () => dueOf(p, alarmsBy.get(p.id) || []).map(d => ({ ...d, p })), [])), reg = all.filter(d => d.what === 'Landlord register' && d.due === '9996');
       // let houses not on the landlord register, with no date to register by: one line between them, not one each (v54)
       const due = (reg.length > 1 ? [...all.filter(d => !reg.includes(d)), { p: reg[0].p, to: 'checks/certs', what: 'Landlord register', n: reg.length, due: '9996', sub: `${reg.length} let houses not registered yet: ${andList(reg.slice(0, 3).map(d => d.p.address || 'a property'))}${reg.length > 3 ? ' and more' : ''}. Add each number once registered` }] : all).sort((a, b) => String(a.due).localeCompare(String(b.due))), now = due.filter(d => d.over), later = due.filter(d => !d.over), keep = later.length > 4 ? 3 : 4;
@@ -1035,12 +1037,13 @@ async function renderHome() {
     ${view === 'numbers' ? pf : ''}
     ${view === 'numbers' ? '' : `${props.length > 4 ? `<label class="search">${ic('search', 's')}<input id="q" type="search" placeholder="Search address or postcode" aria-label="Search properties"></label>` : ''}
     ${props.length ? '' : `<div class="empty">${ic('house')}<b>No properties yet</b><p>Add one before a viewing. Everything saves on this phone as you go and works without signal.</p></div>`}
+    <div class="callout" id="hfline" hidden></div>
     <div class="cards">
     ${props.map(q => tryProp(q, p => {
       const [pc, cover] = pcs.get(p.id) || [0, null];
       const soon = p.viewDate && p.viewDate >= today() ? `Viewing ${dmy(p.viewDate)}` : '';
       const dsa = p.status === 'accepted' ? daysSinceAccepted(p) : null, nx = p.status === 'accepted' ? nextMilestone(p) : null;
-      return `<a class="card prop st-${esc(p.status || 'viewing')}" href="#/p/${p.id}" data-q="${esc(`${p.address} ${p.postcode || ''} ${p.agent || ''}`.toLowerCase())}">${cover ? `<img class="cover" src="${photoUrl(cover)}" alt="">` : `<span class="nocover">${ic('house')}</span>`}
+      return `<a class="card prop st-${esc(p.status || 'viewing')}${cover ? '' : ' slim'}" href="#/p/${p.id}" data-st="${esc(p.status || '')}" data-q="${esc(`${p.address} ${p.postcode || ''} ${p.agent || ''}`.toLowerCase())}">${cover ? `<img class="cover" src="${photoUrl(cover)}" alt="">` : ''}
         <div class="prop-b"><div class="prop-top"><b>${esc(p.address)}</b><span class="pill ${p.status}">${esc(statusLabel(p.status))}</span></div>
         <div class="prop-meta">${[esc(p.postcode || ''), p.price ? gbp(p.price) : '', `${pc} photo${pc === 1 ? '' : 's'}`].filter(Boolean).join(' · ')}</div>
         ${soon || dsa !== null ? `<div class="tags">${soon ? `<span class="tag warn">${ic('calendar-plus')}${soon}</span>` : ''}${dsa !== null ? `<span class="tag">${ic('handshake')}Day ${dsa} since accepted${nx ? ' · next: ' + esc(nx[1].split(',')[0]) : ''}</span>` : ''}</div>` : ''}</div></a>`;
@@ -1059,7 +1062,11 @@ async function renderHome() {
   const px = document.getElementById('pfcsv'); if (px) px.onclick = () => portfolioCsv();
   const ps = document.getElementById('pfsort'); if (ps) ps.onchange = () => { routeState.pfSort = ps.value; render(); };
   const qi = document.getElementById('q');
-  if (qi) qi.oninput = () => { const v = qi.value.trim().toLowerCase(); let n = 0; document.querySelectorAll('.card.prop, .card.prop-bad').forEach(c => { const hit = !v || c.dataset.q.includes(v); c.hidden = !hit; n += hit; }); document.getElementById('qnone').hidden = n > 0; };
+  const sift = () => { const v = (qi?.value || '').trim().toLowerCase(), ss = PF_GROUPS.find(g => g[0] === homeSt)?.[2]; let n = 0; document.querySelectorAll('.card.prop, .card.prop-bad').forEach(c => { const hit = (!v || c.dataset.q.includes(v)) && (!ss || !c.dataset.st || ss.includes(c.dataset.st)); c.hidden = !hit; n += hit; }); const none = document.getElementById('qnone'); if (none) none.hidden = n > 0 || !v && !homeSt; const hl = document.getElementById('hfline'); if (hl) { hl.hidden = !homeSt; if (homeSt) { hl.innerHTML = `<b>${esc(PF_GROUPS.find(g => g[0] === homeSt)[1])}: ${n} of ${props.length}</b> <button type="button" class="btn small" id="hfall">Show all</button>`; hl.querySelector('#hfall').onclick = () => { homeSt = ''; sift(); }; } }
+    document.querySelectorAll('[data-hf]').forEach(b => b.setAttribute('aria-pressed', String(tile() === b.dataset.hf))); };
+  if (qi) qi.oninput = sift;
+  document.querySelectorAll('[data-hf]').forEach(b => b.onclick = () => { const k = b.dataset.hf; if (view === 'numbers') { routeState.pfSt = tile() === k ? 'all' : k; return render(); } homeSt = homeSt === k ? '' : k; sift(); if (homeSt) (document.querySelector('.hello ~ .seg') || document.getElementById('hfline'))?.scrollIntoView({ block: 'start', behavior: matchMedia('(prefers-reduced-motion: reduce)').matches ? 'auto' : 'smooth' }); });
+  if (homeSt && view === 'cards') sift();
 }
 // Portfolio numbers: every property's deal figures side by side, and the cash tied up in the ones you own
 const PF_GROUPS = [['all', 'All', null], ['pipe', 'Pipeline', ['viewing', 'offer', 'accepted']], ['works', 'In works', ['bought', 'works']], ['let', 'Let', ['let']], ['passed', 'Passed', ['passed']]];
@@ -1658,7 +1665,7 @@ async function tabRooms(P, el) {
   };
 }
 
-const sizedTag = has => `<span class="tag ${has ? 'ok' : 'warn'}" id="sizedtag">${ic('ruler')}${has ? 'Sized' : 'No size'}</span>`;
+const sizedTag = has => `<span class="tag ${has ? 'ok' : 'warn'}" id="sizedtag" role="img" aria-label="${has ? 'Sized' : 'No size'}">${ic('ruler')}<span class="wide">${has ? 'Sized' : 'No size'}</span><span class="slim">${has ? '✓' : '?'}</span></span>`;
 async function renderRoom(P, rid) {
   const r = P.rooms.find(x => x.id === rid);
   if (!r) { location.hash = `#/p/${P.p.id}/rooms`; return; }
@@ -1702,7 +1709,7 @@ async function renderRoom(P, rid) {
     </section>
     <section>
       <h3>Photos</h3>
-      <div class="seg" role="group" aria-label="Photo stage">${STAGES.map(([k, l]) => `<button data-stage="${k}" aria-pressed="${k === stage}" class="${k === stage ? 'on' : ''}">${l} <small>${rp.filter(p => p.stage === k).length}</small></button>`).join('')}</div>
+      <div class="seg stages" role="group" aria-label="Photo stage">${STAGES.map(([k, l]) => `<button data-stage="${k}" aria-pressed="${k === stage}" class="${k === stage ? 'on' : ''}">${l} <small>${rp.filter(p => p.stage === k).length}</small></button>`).join('')}</div>
       <div class="prompts">
         ${prompts.map(pr => { const ph = sp.filter(p => p.prompt === pr); return `
           <div class="prompt ${ph.length ? 'done' : ''}">
