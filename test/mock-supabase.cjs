@@ -1,7 +1,7 @@
 // A pretend Supabase for the sync tests: sign-in, the ps_records table (owner-only rows, updated_at stamped by the server, filters,
 // conditional PATCH, insert that ignores duplicates) and the ps-photos bucket. Every request that isn't for localhost ends here:
 // calls to the project in config.js are answered from memory, anything else is refused and listed in cloud.stray. Nothing leaves this machine.
-const { chromium, devices } = require('./browser.cjs'); // v57: BROWSER=webkit runs it in WebKit
+const { chromium, devices, said } = require('./browser.cjs'); // v57: BROWSER=webkit runs it in WebKit
 const U = (process.env.PS_URL || process.env.URL || `http://localhost:${process.env.PORT || 8123}/`);
 const HOST = /^https:\/\/[a-z0-9]+\.supabase\.co\//, LOCAL = /^(https?:\/\/(localhost|127\.0\.0\.1)(:\d+)?\/|data:|blob:)/;
 const nap = ms => new Promise(r => setTimeout(r, ms));
@@ -77,7 +77,10 @@ async function phone(cloud, name = 'A') {
   await ctx.addInitScript(() => { new MutationObserver(async () => { const c = document.querySelector('dialog[open] #choose:not([data-asked])'); if (!c) return; c.dataset.asked = '1';
     const k = await window.__psPick(c.closest('dialog').innerText.replace(/\s+/g, ' ').trim()); if (k != null) c.querySelector(`[data-choose="${k}"]`)?.click(); }).observe(document, { childList: true, subtree: true, attributes: true, attributeFilter: ['open'] }); });
   const pg = ph.pg = await ctx.newPage(); pg.on('pageerror', e => ph.errs.push(`${errText(e)} [at ${(pg.url().split('#')[1] || '/')}]`)); pg.on('dialog', d => { ph.dialogs.push(d.message()); return ph.yes ? d.accept() : d.dismiss(); });
-  pg.on('crash', () => { ph.errs.push(`the page crashed [at ${(pg.url().split('#')[1] || '/')}]`); console.log(`DIAG the page of phone ${name} crashed at ${pg.url().split('#')[1] || '/'}`); }); // v58.1: said, not only "Target page … has been closed" // v58: a page error says the screen it happened on, to trace it
+  pg.on('crash', () => { ph.errs.push(`the page crashed [at ${(pg.url().split('#')[1] || '/')}]`); console.log(`DIAG the page of phone ${name} crashed at ${pg.url().split('#')[1] || '/'}`);
+    console.log(`DIAG its last requests: ${JSON.stringify(ph.reqs.slice(-10))}`); setTimeout(() => said.slice(-40).forEach(l => console.log(`DIAG browser: ${l}`)), 500); });
+  // v59: the last requests and how each ended (a crash prints them)
+  ph.reqs = []; for (const [ev, w] of [['request', 'asked'], ['requestfinished', 'done'], ['requestfailed', 'failed']]) pg.on(ev, r => { ph.reqs.push(`${Date.now() % 1e6} ${w} ${r.method()} ${r.url().replace(/^https?:\/\/[^/]+/, '').slice(0, 70)}`); if (ph.reqs.length > 40) ph.reqs.shift(); }); // v58.1: said, not only "Target page … has been closed" // v58: a page error says the screen it happened on, to trace it
   await pg.goto(U); await pg.waitForTimeout(400);
   ph.run = (f, a) => pg.evaluate(`(async a => { const { db } = await import('/db.js'), S = await import('/sync.js'); return (${f})(a, { db, S }); })(${JSON.stringify(a ?? null)})`);
   ph.get = (s, id) => ph.run(async ([s, id], { db }) => { const x = await db.get(s, id); return x ? JSON.parse(JSON.stringify(x)) : null; }, [s, id]);
