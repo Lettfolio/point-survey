@@ -1,7 +1,7 @@
 import { db, onPlan, uid, setOnChange, STORES, nowIso } from './db.js';
 import { syncConfigured, onSyncState, state as syncState, signIn, signOut, syncNow, scheduleSync, stopSync, resumeSync, initSync, merge3, same as alike, heldPhoto, secondStep } from './sync.js';
 import { CONFIG } from './config.js';
-import { ROOM_TYPES, TERRACE_PRESET, WORK_ITEMS, UTILITY_TYPES, VIEWING_CHECKS, COMPLIANCE, ROOM_MIN, AGE_BANDS, HOUSE_TYPES, WALL_TYPES } from './data.js';
+import { ROOM_TYPES, TERRACE_PRESET, WORK_ITEMS, UTILITY_TYPES, VIEWING_CHECKS, COMPLIANCE, ROOM_MIN, AGE_BANDS, HOUSE_TYPES, WALL_TYPES, LEGAL } from './data.js';
 
 // Line icons from Lucide (ISC licence, see vendor/LUCIDE-LICENSE.txt), inlined so they work offline.
 const ICONS = {
@@ -3275,6 +3275,7 @@ function dueOf(p, alarms = []) {
   for (const { t, inv, past } of depTens(p)) if (depClash(t, inv)) out.push({ to: 'let', over: true, due: t.depEnd.on || '9998', what: 'Deposit at the end', sub: `${past ? `${t.tenants || 'Past tenant'}, tenancy ended. ` : ''}${depClash(t, inv)}` });
   for (const { t, by, past } of depRets(p)) out.push({ to: 'let', over: by < today(), due: by, what: 'Return the deposit', sub: `${past ? `${t.tenants || 'Past tenant'}, tenancy ended: agreed` : 'Agreed'} ${dmy(t.depEnd.on)}: return it by ${dmy(by)}` });
   if (p.status === 'let' || p.tenancy?.tenants || p.tenancy?.start) for (const a of alarms) if (a.expiry && a.expiry <= addDays(today(), 30)) out.push({ to: 'utilities', over: a.expiry < today(), due: a.expiry, what: `${alarmName(a)} alarm`, sub: a.expiry < today() ? `Expired ${dmy(a.expiry)}: replace it` : `Expires ${dmy(a.expiry)}: replace it before then` });
+  for (const x of paperDue(p)) if (x.home) out.push({ to: 'let', over: !!x.over, due: x.due, what: x.what, sub: x.sub });
   if (walesDue(p)) out.push({ to: 'let', over: walesDue(p) < today() || !!walesLate(p), due: walesDue(p), what: 'Written statement (Wales)', sub: `${walesSay(p)}: 14 days counting the occupation date (check GOV.WALES)` });
   { const t = p.tenancy || {}, by = rentNoticeBy(t); if (by && !t.endedAt && today() >= addDays(by, -14) && today() <= t.rentReview) out.push({ to: 'let', over: by < today(), due: by, what: 'Rent increase notice', sub: rentNoticeTxt(p, t) }); }
   { const sn = p.inv?.sent; if (lockAt(p.inv) && sn?.date && !p.tenancy?.endedAt) { const by = addDays(sn.date, 7); if (by >= today()) out.push({ to: 'inventory', over: false, due: by, what: "Tenant's comments on the inventory", sub: `Sent ${dmy(sn.date)}: comments by ${dmy(by)}` }); } }
@@ -3315,7 +3316,8 @@ function calEvents(P, prefs) {
   if (num(tn.deposit) && tn.depReceived && !(tn.depProtected && tn.docs?.pi)) add('deposit', depositBy(tn.depReceived), tn.depProtected ? 'Last day to serve the deposit prescribed information' : 'Last day to protect the deposit and serve the prescribed information', 7); // v58: until both are done
   if (rentNoticeBy(tn) && !tn.endedAt) add('rentnotice', rentNoticeBy(tn), rentNoticeTxt(p, tn), 14); // v57: the notice date, not the review date
   add('inspnext', inspOf(tn)[0]?.next, 'Next property inspection: give the tenant written notice first', 7);
-  if (!inWales(p)) add('rtrend', tn.rtrEnds, 'Right to rent: permission ends. Do a follow-up check before this date (check GOV.UK)', 28);
+  for (const x of paperDue(p)) if (x.cal) add(x.key, x.due, x.cal, x.alarm || 7); // v59: the papers and right to rent, each on its own day
+  if (!isDay(tn.start) && !inWales(p)) add('rtrend', tn.rtrEnds, 'Right to rent: permission ends. Do a follow-up check before this date (check GOV.UK)', 28);
   for (const { t, by, past } of depRets(p)) add(past ? 'depret-' + t.id : 'depret', by, `Return the deposit${past ? ` to ${t.tenants || 'the past tenant'}` : ''}: 10 days from agreement (check the scheme rules)`, 2);
   for (const a of alarmList(P)) if (a.expiry && a.expiry >= today()) add('alarm-' + a.id, a.expiry, `${alarmName(a)} alarm expires: replace it`, 30); // v57
   if (walesDue(P.p) && !P.p.tenancy?.docs?.statement) add('wstmt', walesDue(P.p), 'Wales: written statement of the occupation contract due (14 days counting the occupation date; check GOV.WALES)', 3);
@@ -3524,7 +3526,7 @@ function corrLog(P, f, k, from, to) {
 // two of them can be compared: m. a check-in reading and its date, l. a room and a place, s. serial and supply numbers, d. a document given, c. a certificate's date.
 // lock.rec holds it as it was at the lock (v49 on); a later change adds { f: 'rec', k, from, to }. A lock with none prints today's until something is changed, as for
 // the tenancy details (recAt says when). A renewed certificate isn't a correction, so c. is kept but never listed
-const REC_DOCS = { info: 'Information Sheet (tenancy agreed before 1 May 2026)', statement: 'Written statement of tenancy terms', gsc: 'Gas safety certificate', eicr: 'Electrical installation condition report (EICR)', epc: 'Energy performance certificate (EPC)', h2r: 'How to Rent guide', pi: 'Deposit protection prescribed information', keys: 'Keys handed over and recorded', alarms: 'Smoke and CO alarms tested on day one' };
+const REC_DOCS = { rhw2: "Notice of the landlord's address (form RHW2)", w26: 'Written statement of the June 2026 changes', info: 'Information Sheet (tenancy agreed before 1 May 2026)', statement: 'Written statement of tenancy terms', gsc: 'Gas safety certificate', eicr: 'Electrical installation condition report (EICR)', epc: 'Energy performance certificate (EPC)', h2r: 'How to Rent guide', pi: 'Deposit protection prescribed information', keys: 'Keys handed over and recorded', alarms: 'Smoke and CO alarms tested on day one' };
 const REC_CERT = { gsc: 'gsc', eicr: 'eicr', epc: 'epc', h2r: 'h2r', statement: 'statement', pi: 'deposit' }, readKey = x => x ? `${x.reading}\n${x.date || ''}` : '';
 function recNow(P) {
   const out = {}, put = (k, v) => { if (v) out[k] = v; }, docs = P.p.tenancy?.docs || {}, comp = P.p.compliance || {};
@@ -3778,7 +3780,7 @@ async function renderInventory(P, prefs) {
   <h2>Where things are</h2><table class="wt"><tbody>${UTILITY_TYPES.filter(t => !t.meter).map(t => { const k = 'l.' + t.key; return R[k] || recSince(k) ? `<tr><td>${t.label}</td><td>${esc(recVal(P, k, R[k]))}${recSince(k)}</td></tr>` : ''; }).join('')}</tbody></table>
   <h2>Keys and fobs handed over</h2><table class="wt"><thead><tr><th>Key</th><th>Number</th></tr></thead><tbody>${T.keysN || T.keysWhat || since('keysN', 'keysWhat') ? `<tr id="invkeys"><td>Keys handed over</td><td>${esc([T.keysN, T.keysWhat].filter(Boolean).join(': '))}${since('keysN', 'keysWhat')}</td></tr>` : ''}${R['d.keys'] || recSince('d.keys') ? `<tr><td>${REC_DOCS.keys}</td><td>${R['d.keys'] || ''}${recSince('d.keys')}</td></tr>` : ''}${T.keysN || T.keysWhat ? '' : ['Front door', 'Back door', 'Window keys', 'Other'].map(k => `<tr><td>${k}</td><td class="blank"></td></tr>`).join('')}</tbody></table>
   <h2>Safety and documents given to the tenant</h2><table class="wt"><thead><tr><th>Item</th><th>Date</th><th>Given</th></tr></thead><tbody>
-  ${['statement', 'gsc', 'eicr', 'epc', ...(T.start && T.start < RRA_START || R['d.h2r'] ? ['h2r'] : []), ...(T.start && T.start < RRA_START || R['d.info'] ? ['info'] : []), 'pi'].map(k => given(k, k === 'statement' && !(T.start && T.start < RRA_START) ? 'Written information about the tenancy' : REC_DOCS[k], dmy(R['c.' + REC_CERT[k]]))).join('')}
+  ${['statement', 'gsc', 'eicr', 'epc', ...(T.start && T.start < RRA_START || R['d.h2r'] ? ['h2r'] : []), ...(T.start && T.start < RRA_START || R['d.info'] ? ['info'] : []), ...['rhw2', 'w26'].filter(k => R['d.' + k] || recSince('d.' + k)), 'pi'].map(k => given(k, k === 'statement' && !(T.start && T.start < RRA_START) ? 'Written information about the tenancy' : REC_DOCS[k], dmy(R['c.' + REC_CERT[k]]))).join('')}
   ${R['d.alarms'] || recSince('d.alarms') ? given('alarms', REC_DOCS.alarms) : given('', 'Smoke alarms tested and working at check-in') + given('', 'CO alarm tested and working at check-in')}</tbody></table>
   ${(AL => AL.length ? `<h2>Smoke, heat and CO alarms</h2><table class="wt" id="invalarms"><thead><tr><th>Alarm</th><th>Where</th><th>Expiry</th><th>Tested working on</th>${inWales(P.p) ? '<th>Mains-wired and interlinked</th>' : ''}</tr></thead><tbody>${AL.map(a => `<tr data-alarm="${esc(a.id)}"><td>${alarmType(a.type)}</td><td>${esc(a.place)}</td><td class="${a.expiry ? '' : 'blank'}">${a.expiry ? dmy(a.expiry) : ''}${alarmExpired(a, invDate || today()) ? ' <b class="bad">Expired</b>' : ''}</td><td class="${a.tested ? '' : 'blank'}">${a.tested ? dmy(a.tested) : ''}</td>${inWales(P.p) ? `<td>${a.mains ? 'Yes' : ''}</td>` : ''}</tr>`).join('')}</tbody></table>${inWales(P.p) && !AL.some(a => a.mains) ? '<p class="small" id="invmains">No alarm is recorded as mains-wired and interlinked.</p>' : ''}` : '')(L?.alarms || (L ? [] : alarmList(P)))}
   ${rooms.map(r => {
@@ -4885,13 +4887,13 @@ const TEN_DOCS = [['statement', 'Written statement of tenancy terms given (on or
 // this was written, so the screen says to check there
 const RRA_START = '2026-05-01';
 const tenDocs = (t, wales) => { const L = TEN_DOCS.filter(([k]) => !['statement', 'h2r'].includes(k)), rest = L.slice(0, 3), after = L.slice(3);
-  if (wales) return [['statement', 'Written statement of the occupation contract given'], ...rest, ...after.filter(([k]) => k !== 'info')];
+  if (wales) return [['statement', 'Written statement of the occupation contract given'], ['rhw2', `${RHW2} given`], ...(t?.start && t.start < LEGAL.wales2026.from ? [['w26', `${W26} given (contract running on 1 June 2026)`]] : []), ...rest, ...after.filter(([k]) => k !== 'info')];
   return t?.start && t.start < RRA_START ? [['statement', 'Written statement of tenancy terms given'], ...rest, ['h2r', 'How to Rent guide given at the start'], ['info', 'Information Sheet given (tenancy agreed before 1 May 2026)'], ...after]
     : [['statement', 'Written information given before the tenancy was agreed'], ...rest, ...after]; };
 // a tick on the list: when and how it was given. Kept beside the ticks (docs stays true/false, so older copies read it as before)
 const DOC_HOW = [['email', 'email'], ['hand', 'hand'], ['post', 'post']];
 // v57: only papers are "given" by email, hand or post. Alarms, readings, keys and the signed inventory are things done, on a day
-const DOC_PAPER = new Set(['statement', 'gsc', 'eicr', 'epc', 'h2r', 'info', 'pi']), DOC_BEFORE = new Set(['statement', 'gsc', 'eicr', 'epc']);
+const DOC_PAPER = new Set(['statement', 'gsc', 'eicr', 'epc', 'h2r', 'info', 'pi', 'rhw2', 'w26']), DOC_BEFORE = new Set(['statement', 'gsc', 'eicr', 'epc']);
 const docAt = (t, k) => t?.docsAt?.[k] || null, docAtTxt = x => x ? `${x.date ? dmy(x.date) : 'date not recorded'}${x.how ? ` by ${({ email: 'email', hand: 'hand', post: 'post' })[x.how] || esc(x.how)}` : ''}` : '';
 // v58 (H-F): up to v57 ticking this took the day the deposit was protected without asking. The date stays, and is asked about until somebody has said (docsAt.pi.asked)
 const piGuess = t => { const x = docAt(t, 'pi'); return !!t?.docs?.pi && !!x?.date && x.date === t.depProtected && !x.asked; };
@@ -4903,7 +4905,9 @@ async function piDay(t) {
 }
 const CERT_FOR = { gsc: ['gsc', 'gas safety certificate'], eicr: ['eicr', 'EICR'], epc: ['epc', 'EPC'] };
 const SCHEMES = ['DPS', 'TDS', 'mydeposits'];
-const RTR_HOW = ['Online check (share code)', 'Manual check of original documents', 'Identity service provider (digital check)'];
+const RTR_HOW = ['Online check (share code)', 'Manual check of original documents', 'Digital check by a registered provider'];
+// one saved with an older choice keeps showing it
+const rtrHowOpts = v => `<option value="">—</option>${[...RTR_HOW, ...(v && !RTR_HOW.includes(v) ? [v] : [])].map(x => `<option ${v === x ? 'selected' : ''}>${esc(x)}</option>`).join('')}`;
 // v55: the deposit at the end. t.depEnd = { s: '' proposed | agreed | disputed, on, ref }. Agreed: back to the tenant within 10 days (check the scheme's rules on GOV.UK)
 // the current tenancy's, and any ended with the deposit agreed but not yet recorded as returned: the reminder outlives End tenancy (CTO v55 check F7)
 const depTens = p => [{ t: p.tenancy || {}, inv: p.inv, past: false }, ...(Array.isArray(p.pastTen) ? p.pastTen : []).filter(x => x?.id).map(t => ({ t, inv: t.inv, past: true }))], depRets = p => depTens(p).map(x => ({ ...x, by: depRetBy(x.t, x.inv) })).filter(x => x.by);
@@ -5006,9 +5010,45 @@ function depositCheck(t, wales = false) {
   return due < today() ? { tone: 'bad', due, what: 'Deposit not protected', sub: `Overdue: the deadline was ${dmy(due)}`, m: `Deposit overdue. Protect the deposit and serve the prescribed information now: it had to be done by ${dmy(due)} (30 days, counting the day you received it). ${claim}.` }
     : { tone: 'warn', due, what: 'Deposit not protected', sub: `Protect it by ${dmy(due)}`, m: `Protect the deposit and serve the prescribed information by ${dmy(due)} (30 days, counting the day you received it). ${chk}` };
 }
-function tenancyChecks(P) { return [...tenancyChecks0(P), ...(t => { const e = inWales(P.p) ? '' : t.rtrEnds, out = []; // no right to rent checks in Wales
-  if (/^\d{4}-\d{2}-\d{2}$/.test(e || '') && e <= addDays(today(), 28)) out.push(['warn', `Right to rent: permission ${e < today() ? 'ended' : 'ends'} ${dmy(e)}. Do a follow-up check${e < today() ? ' now' : ' before then'}. Check what is needed on GOV.UK.`]);
-  return out; })(P.p.tenancy || {})]; }
+// v59 (letting M4, M6, M7, M8): every paper by its own deadline, by country, worked out in one place for Tenancy, Home and the calendar file. The days and dates are
+// LEGAL's. { key, home: still something to do, over, due, what, sub, m: Tenancy's sentence, cal: the calendar's, ask: a certificate to ask about }
+const isDay = v => /^\d{4}-\d{2}-\d{2}$/.test(v || ''), ONGOING = { gsc: ['gas safety record', 12], eicr: ['electrical report', 60] };
+// a gas or electrical record dated after the start. Given: t.given[k] = { issued, date }, or the first copy's own date where that is later than the record
+const certNew = (p, k) => { const t = p.tenancy || {}, v = (p.compliance || {})[k] || {}, W = inWales(p); if (!isDay(t.start) || t.endedAt || v.s === 'na' || !isDay(v.date) || v.date <= t.start || v.date > today()) return null;
+  const g = t.given?.[k], first = docAt(t, k)?.date || '', day = g?.issued === v.date && isDay(g.date) ? g.date : isDay(first) && first >= v.date && t.docs?.[k] ? first : '', w14 = W && k === 'eicr';
+  // Which it was, a renewal or the first one, can't be told from one date: a copy given before it, or a date past the old one's whole life, makes it a renewal
+  const renewal = !!(t.docs?.[k] && isDay(first) && first < v.date) || v.date > addMonths(t.start, ONGOING[k][1]) || t.certWas?.[k] === 'earlier';
+  return { k, date: v.date, given: day, by: w14 ? addDays(v.date, LEGAL.eicrRenewalWales.days - 1) : addDays(v.date, LEGAL[k === 'gsc' ? 'gasRenewal' : 'eicrRenewal'].days), rule: w14 ? '14 days counting the inspection' : k === 'gsc' ? '28 days from the check' : '28 days from the inspection', chk: k === 'gsc' ? 'HSE' : W ? 'GOV.WALES' : 'GOV.UK', firstLate: !renewal && !w14, none: t.certWas?.[k] === 'none' }; };
+// Right to rent, adult by adult: t.rtrs = [{ id, name, date, how, ends }]. The three household boxes (rtr, rtrHow, rtrEnds) stay for one adult, for old records and for older
+// phones, and are kept in step (rtrStep). A name on the agreement with no row yet has one with a fixed id, so two phones filling it in fill in the same one
+const rtrRows = t => { const L = (Array.isArray(t?.rtrs) ? t.rtrs : []).filter(x => x?.id), names = tenNames(t); if (!L.length && names.length < 2) return [];
+  const has = n => L.some(x => nameKey(x.name) === nameKey(n)); const at = x => { const i = names.findIndex(n => nameKey(n) === nameKey(x.name)); return i < 0 ? 99 : i; };
+  return [...L, ...names.filter(n => !has(n)).map(n => ({ id: 'n-' + nameKey(n).replace(/ /g, '-'), name: n, blank: true }))].sort((a, b) => at(a) - at(b)); };
+const rtrAdults = t => { const L = rtrRows(t), one = { id: '', name: '', date: t?.rtr || '', how: t?.rtrHow || '', ends: t?.rtrEnds || '' }; return !L.length || L.every(x => x.blank) && (one.date || one.ends) ? [one] : L; };
+function rtrStep(t) { const L = rtrRows(t); if (!L.length) return; if (L.every(x => isDay(x.date))) { t.rtr = L.map(x => x.date).sort().pop(); const hows = new Set(L.map(x => x.how || '')); t.rtrHow = hows.size === 1 ? L[0].how || '' : t.rtrHow || ''; t.rtrEnds = L.map(x => x.ends).filter(isDay).sort()[0] || ''; }
+  else { const e = L.map(x => x.ends).filter(isDay).sort()[0]; if (e && !(isDay(t.rtrEnds) && t.rtrEnds < e)) t.rtrEnds = e; } }
+function paperDue(p) {
+  const t = p.tenancy || {}, W = inWales(p), now = today(), out = [], start = t.start; if (!isDay(start) || t.endedAt) return out;
+  const by = d => `${d < now ? 'Was due' : 'Due'} by ${dmy(d)}`;
+  const doc = (k, L, what, due, chk, how, cal) => { const x = docAt(t, k), at = x?.date || '', on = !!t.docs?.[k];
+    if (!on) out.push({ key: k, home: true, over: due < now, due, what, sub: `${by(due)} (check ${chk})`, m: `${what}: ${due < now ? 'was due' : 'due'} by ${dmy(due)}, and not ticked as given. ${how}Check ${chk}.`, cal });
+    else if (isDay(at) && L.from && at < L.from && k === 'info') out.push({ key: k, m: `${what}: dated ${dmy(at)}, before it was published on ${dmy(L.from)}. Check the date.` });
+    else if (isDay(at) && at > due) out.push({ key: k, over: true, m: `${what}: given ${dmy(at)}, after it was due by ${dmy(due)}. Check ${chk}.` }); };
+  if (!W && start < RRA_START) doc('info', LEGAL.infoSheet, 'Information Sheet', LEGAL.infoSheet.by, 'GOV.UK', `${INFO_PDF} `, 'Give the tenant the Information Sheet by today, as the PDF itself and not a link (check GOV.UK)');
+  if (W) { const n = start >= LEGAL.rhw2.from; doc('rhw2', LEGAL.rhw2, RHW2, n ? addDays(start, LEGAL.rhw2.days - 1) : LEGAL.rhw2.by, 'GOV.WALES', n ? 'That is 14 days counting the occupation date. ' : '', `${RHW2}: last day to give it (check GOV.WALES)`);
+    if (start < LEGAL.wales2026.from) doc('w26', LEGAL.wales2026, W26, LEGAL.wales2026.by, 'GOV.WALES', '', `${W26}: last day to give it (check GOV.WALES)`); }
+  for (const k of ['gsc', 'eicr']) { const c = certNew(p, k), n = ONGOING[k][0]; if (!c) continue;
+    if (c.firstLate) out.push({ key: 'was-' + k, ask: c.none ? '' : k, home: !c.none, over: c.none, due: c.date, what: `${cap1(n)} dated after move-in`, sub: `${dmy(c.date)}, after the start on ${dmy(start)}. Was there an earlier one? Answer on Tenancy`, m: `The ${n} is dated ${dmy(c.date)}, after the tenancy started on ${dmy(start)}. The tenant should have one before they move in (check ${c.chk}).${c.none ? ' Recorded here as the first one.' : ' Was there an earlier one?'}` });
+    if (!c.given) out.push({ key: 'new-' + k, home: true, over: c.by < now, due: c.by, what: `Copy of the new ${n}`, sub: `${c.by < now ? 'Was due' : 'Due'} by ${dmy(c.by)}: ${c.rule} (check ${c.chk})`, m: `Give the tenant a copy of the new ${n} of ${dmy(c.date)}: ${c.by < now ? 'was due' : 'due'} by ${dmy(c.by)}, ${c.rule} (check ${c.chk}). Add the day you gave it under Move-in paperwork.`, cal: `Last day to give the tenant a copy of the new ${n} (${c.rule}; check ${c.chk})` });
+    else if (c.given > c.by) out.push({ key: 'new-' + k, over: true, m: `Copy of the new ${n}: given ${dmy(c.given)}, after it was due by ${dmy(c.by)} (${c.rule}; check ${c.chk}).` }); }
+  if (!W) { const L = rtrAdults(t), whole = L.length === 1 && !L[0].id, no = t.tenants ? L.filter(x => !isDay(x.date)) : [], who = x => x.name && (L.length > 1 || x.id) ? `Right to rent, ${x.name}` : 'Right to rent';
+    if (no.length) { const names = whole ? tenNames(t) : no.map(x => x.name || 'another adult'); out.push({ key: 'rtrno', home: true, over: start <= now, due: start, what: 'Right to rent check', sub: `No check recorded for ${andList(names)}`, m: `Right to rent: no check recorded for ${andList(names)}. Every adult who will live there is checked before the tenancy starts (check GOV.UK).`, cal: `Right to rent: no check recorded yet for ${andList(names)}. The tenancy starts today` }); }
+    for (const x of L) { if (isDay(x.ends) && isDay(x.date) && x.date <= start && x.date < addDays(start, -LEGAL.rightToRentTimed.days)) out.push({ key: 'rtr28-' + x.id, home: start > now, due: start, what: who(x), sub: `Checked ${dmy(x.date)}, more than 28 days before the start: check again (check GOV.UK)`, m: `${who(x)}: checked ${dmy(x.date)}, more than 28 days before the tenancy started on ${dmy(start)}. GOV.UK says a time-limited check is done no more than 28 days before the tenancy is agreed. ${start > now ? 'Do it again nearer the day' : 'Check your dates'}.` });
+      if (isDay(x.ends)) { const e = x.ends, gone = e < now, soon = e <= addDays(now, 28); out.push({ key: 'rtrend' + (x.id && '-' + x.id), home: soon, over: gone, due: e, what: who(x), sub: `Permission ${gone ? 'ended' : 'ends'} ${dmy(e)}: do a follow-up check${gone ? ' now' : ' before then'} (check GOV.UK)`, m: soon ? `${who(x)}: permission ${gone ? 'ended' : 'ends'} ${dmy(e)}. Do a follow-up check${gone ? ' now' : ' before then'}. Check what is needed on GOV.UK.` : '', tone: 'warn', cal: `${who(x)}: permission ends. Do a follow-up check before this date (check GOV.UK)`, alarm: 28 }); } } }
+  return out;
+}
+const INFO_PDF = 'GOV.UK says to give the PDF itself or a printed copy, to every tenant named: a link to it is not valid.', RHW2 = "Notice of the landlord's address (form RHW2)", W26 = 'Written statement of the June 2026 changes';
+function tenancyChecks(P) { return [...tenancyChecks0(P), ...paperDue(P.p).filter(x => x.m).map(x => [x.tone || (x.over ? 'bad' : 'warn'), x.m, !!x.over && x.tone !== 'warn', x.ask])]; }
 function tenancyChecks0(P) {
   const t = P.p.tenancy || {}, out = [];
   const old = pastTen(P).filter(x => x.deleteAfter && x.deleteAfter <= today()).length;
@@ -5065,13 +5105,19 @@ async function renderInspection(P, prefs, id) {
     <footer class="pfoot">${footWho(prefs)}Inspection · ${esc(P.p.address)}</footer></article>`;
   document.getElementById('doprint').onclick = () => { printPage(`${P.p.address} - Inspection ${x.date}`); };
 }
+// one adult a row. A name that comes from the agreement is the agreement's to change; one added here can be typed and taken off
+const rtrHtml = t => `<div id="rtrs"><b>Right to rent, each adult${gl('rtr')}</b>${rtrRows(t).every(x => x.blank) && (t.rtr || t.rtrEnds) ? `<p class="hint" id="rtrhouse">One check is recorded for the household: ${[t.rtr ? dmy(t.rtr) : 'no date', t.rtrHow, t.rtrEnds && `permission ends ${dmy(t.rtrEnds)}`].filter(Boolean).map(esc).join(', ')}. Add each adult's own check below.</p>` : ''}
+    ${rtrRows(t).map(x => { const named = tenNames(t).some(n => nameKey(n) === nameKey(x.name)), who = x.name || 'this adult'; return `<div class="rtrrow" data-rtr="${esc(x.id)}">${named ? `<b>${esc(x.name)}</b>` : `<div class="rtrname"><label>Adult's name<input data-rf="name" value="${esc(x.name || '')}"></label><button type="button" class="x" data-rtrdel aria-label="Take ${esc(who)} off">${ic('trash-2')}</button></div>`}
+      <div class="row2"><label>Checked on<input type="date" data-rf="date" value="${esc(x.date || '')}"></label><label>Permission ends<input type="date" data-rf="ends" value="${esc(x.ends || '')}"></label></div><label>How it was checked<select data-rf="how">${rtrHowOpts(x.how)}</select></label></div>`; }).join('')}<p class="hint">Permission ends: only if it is time-limited.</p></div>`;
+// a gas or electrical record dated after the start: the day the tenant got their copy of that one. The first copy's own date is left as it was
+const regiveHtml = (p, k) => { const c = certNew(p, k); return !c || c.given && p.tenancy.given?.[k]?.issued !== c.date ? '' : `<label class="regive">New ${ONGOING[k][0]} of ${dmy(c.date)}: copy given on<input type="date" data-regive="${k}" value="${esc(c.given)}"></label>`; };
 async function tabLet(P, el) {
   const t = P.p.tenancy || (P.p.tenancy = { docs: {} }), W = inWales(P.p);
   const inp = (k, label, extra = '') => `<label>${label}<input data-t="${k}" value="${esc(t[k] ?? '')}" ${extra}></label>`;
   const rentDefault = P.p.deal?.rent ? num(P.p.deal.rent) : '';
   el.innerHTML = `
   ${countryHtml(P.p)}${P.p.status === 'let' ? '' : `<div class="callout i">${ic('info')}<span>Fill this in when you find a tenant. <button type="button" class="btn small" id="setlet">Mark the property as Let</button></span></div>`}
-  ${tenancyChecks(P).map(([tone, m]) => `<div class="callout ${tone === 'bad' ? 'r' : 'a'}">${ic('triangle-alert')}<span>${esc(m)}</span></div>`).join('')}
+  ${tenancyChecks(P).map(([tone, m, , ask]) => `<div class="callout ${tone === 'bad' ? 'r' : 'a'}">${ic('triangle-alert')}<span>${esc(m)}${ask ? `<span class="btnrow"><button type="button" class="btn small" data-certwas="${ask}" data-v="earlier">Yes, this is a renewal</button><button type="button" class="btn small" data-certwas="${ask}" data-v="none">No, this is the first</button></span>` : ''}</span></div>`).join('')}
   <a class="todo-row certlink" href="#/p/${P.p.id}/checks/certs"><b>${ic('clipboard-check')}</b><span>Certificates: dates and expiry<br><small>${LET_CERTS.map(([k, l]) => { const v = (P.p.compliance || {})[k] || {}, dd = certDue(COMPLIANCE.find(c => c.key === k), v); return `${l[0].toUpperCase() + l.slice(1)}: ${v.s === 'na' ? 'N/A' : dd ? dd.over ? `<span class="bad">overdue ${dmy(dd.due)}</span>` : `due ${dmy(dd.due)}` : v.s === 'done' ? 'done, no date' : 'not recorded'}${k === 'epc' && epcLow(P.p) ? `, <span class="bad">rated ${epcLow(P.p)}, below E</span>` : ''}`; }).join(' · ')}</small></span>${ic('chevron-right')}</a>
   <form id="tenf" class="form">
     <h3>${W ? 'Contract holder' : 'Tenant'}</h3><div class="formcard">
@@ -5079,8 +5125,8 @@ async function tabLet(P, el) {
     ${lockAt(P.p.inv) ? '<p class="hint" id="tenlock">The check-in is locked. If you change the name, start date, deposit, keys or documents given here, the inventory keeps what was there and lists the change with today\'s date.</p>' : ''}
     ${inp('tenants', W ? 'Contract holder name(s)' : 'Tenant name(s)')}
     <div class="row2">${inp('phone', 'Phone', 'type="tel"')}${inp('email', 'Email', 'type="email"')}</div>
-    ${W ? `<div class="row2">${inp('start', 'Occupation date (contract start)', 'type="date"')}</div>` : `<div class="row2">${inp('start', 'Tenancy start', 'type="date"')}${glWrap(inp('rtr', 'Right to rent checked', 'type="date"'), 'rtr')}</div>
-    <div class="row2"><label>How it was checked<select data-t="rtrHow"><option value="">—</option>${RTR_HOW.map(x => `<option ${t.rtrHow === x ? 'selected' : ''}>${x}</option>`).join('')}</select></label>${inp('rtrEnds', 'Permission ends (if time-limited)', 'type="date"')}</div>`}
+    ${W ? `<div class="row2">${inp('start', 'Occupation date (contract start)', 'type="date"')}</div>` : `<div class="row2">${inp('start', 'Tenancy start', 'type="date"')}${rtrRows(t).length ? '' : glWrap(inp('rtr', 'Right to rent checked', 'type="date"'), 'rtr')}</div>
+    ${rtrRows(t).length ? rtrHtml(t) : `<div class="row2"><label>How it was checked<select data-t="rtrHow">${rtrHowOpts(t.rtrHow)}</select></label>${inp('rtrEnds', 'Permission ends (if time-limited)', 'type="date"')}</div>`}<button type="button" class="btn small" id="rtradd">${ic('plus', 's')} Another adult will live there</button>`}
     <div class="row2">${inp('keysN', 'Number of keys handed over', 'inputmode="numeric" placeholder="e.g. 4"')}${inp('keysWhat', 'Which keys', 'placeholder="e.g. 2 front, 1 back, 1 window"')}</div></div>
     <h3>Rent and deposit</h3><div class="formcard">
     <div class="row2">${inp('rent', 'Rent £/month', `inputmode="decimal" placeholder="${rentDefault || ''}"`)}${inp('rentDay', 'Rent due day', 'inputmode="numeric" placeholder="e.g. 1"')}</div>
@@ -5091,7 +5137,7 @@ async function tabLet(P, el) {
     ${rentNoticeBy(t) ? `<p class="hint" id="rentnotice">${esc(rentNoticeTxt(P.p, t))}. It is on Home and in the calendar file from 14 days before.</p>` : ''}${rentRevEarly(t) ? `<p class="hint warn" id="rentearly">The review is less than a year after ${t.rentLastUp && t.rentLastUp === rentRevEarly(t) ? 'the last increase' : 'the tenancy started'} (${dmy(rentRevEarly(t))}). An increase usually can't take effect that soon: check ${W ? 'GOV.WALES' : 'GOV.UK'}.</p>` : ''}
     ${rentSaid?.at === location.hash && num(t.rent) === rentSaid.month ? `<p class="hint rentsaid" role="status">${esc(rentSaid.txt)}</p>` : ''}${num(t.rent) && !W ? `<p class="hint" id="depcap">${(({ n, cap }) => `${n}-week deposit cap at this rent in England: ${rateTxt(cap)}${n > 5 ? " (6 weeks' rent, as the rent is £50,000 a year or more)" : ''}`)(depCap(num(t.rent)))}. Holding deposit cap: ${rateTxt(rentWeeks(num(t.rent), 1))}.</p>` : ''}${W ? '<p class="hint" id="depwales">The deposit still goes into an approved scheme. Check GOV.WALES for any limits that apply.</p>' : ''}</div>
     <h3>Licence</h3><div class="formcard">${W ? `<div class="row2" id="rsw">${inp('rswReg', 'Rent Smart Wales registration number')}${inp('rswLic', 'Rent Smart Wales licence number')}</div>${inp('licenceNo', 'Council licence number (if in a licensing area)')}` : glWrap(inp('licenceNo', 'Selective licence number (if in a licensing area)'), 'licence')}</div>
-    <h3>Move-in paperwork</h3><div class="formcard tenchk">${tenDocs(t, W).map(([k, l]) => glWrap(`<label class="tick"><input type="checkbox" data-doc="${k}" ${t.docs?.[k] ? 'checked' : ''}> ${l}</label>${t.docs?.[k] ? (x => `<div class="row2 docat" data-docrow="${k}"><label>${k === 'pi' ? 'Served on' : DOC_PAPER.has(k) ? 'Given on' : 'Done on'}<input type="date" data-docat="${k}" data-f="date" value="${esc(x.date || '')}"></label>${DOC_PAPER.has(k) ? `<label>How<select data-docat="${k}" data-f="how">${DOC_HOW.map(([v, l]) => `<option value="${v}" ${(x.how || '') === v ? 'selected' : ''}>By ${l}</option>`).join('')}</select></label>` : ''}</div>`)(docAt(t, k) || {}) : ''}${k === 'pi' && piGuess(t) ? `<div class="hint warn" id="piask">This date was filled in by the app. Is it the day you served it?<div class="btnrow"><button type="button" class="btn small" data-pi="yes">Yes, ${dmy(docAt(t, 'pi').date)}</button><button type="button" class="btn small" data-pi="no">Change</button></div></div>` : ''}${k === 'inv' && !t.docs?.inv ? signedSay(P) : ''}`, glFind(l)[0])).join('')}
+    <h3>Move-in paperwork</h3><div class="formcard tenchk">${tenDocs(t, W).map(([k, l]) => glWrap(`<label class="tick"><input type="checkbox" data-doc="${k}" ${t.docs?.[k] ? 'checked' : ''}> ${l}</label>${t.docs?.[k] ? (x => `<div class="row2 docat" data-docrow="${k}"><label>${k === 'pi' ? 'Served on' : DOC_PAPER.has(k) ? 'Given on' : 'Done on'}<input type="date" data-docat="${k}" data-f="date" value="${esc(x.date || '')}"></label>${DOC_PAPER.has(k) ? `<label>How<select data-docat="${k}" data-f="how">${DOC_HOW.map(([v, l]) => `<option value="${v}" ${(x.how || '') === v ? 'selected' : ''}>By ${l}</option>`).join('')}</select></label>` : ''}</div>`)(docAt(t, k) || {}) : ''}${k === 'pi' && piGuess(t) ? `<div class="hint warn" id="piask">This date was filled in by the app. Is it the day you served it?<div class="btnrow"><button type="button" class="btn small" data-pi="yes">Yes, ${dmy(docAt(t, 'pi').date)}</button><button type="button" class="btn small" data-pi="no">Change</button></div></div>` : ''}${k === 'inv' && !t.docs?.inv ? signedSay(P) : ''}${k === 'info' ? `<p class="hint" id="infopdf">${INFO_PDF}</p>` : ''}${ONGOING[k] ? regiveHtml(P.p, k) : ''}`, glFind(l)[0])).join('')}
       ${W ? '<p class="hint" id="docsrule">In Wales: the written statement of the occupation contract, the safety certificates and the EPC, and the deposit information. Check GOV.WALES for the current list and deadlines.</p>' : `<p class="hint" id="docsrule">This list follows the tenancy start date: ${t.start && t.start < RRA_START ? 'a tenancy that started before' : 'tenancies from'} 1 May 2026${t.start && t.start < RRA_START ? ' keeps How to Rent and needs the Information Sheet' : ' get written information before the tenancy is agreed, with no How to Rent guide'}. Check the current list on GOV.UK.</p>`}</div>
     ${inp('notes', 'Notes')}
   </form>
@@ -5120,6 +5166,12 @@ async function tabLet(P, el) {
   // v58: marked agreed, but one of them signed that they don't. Nothing is changed until one of these is tapped
   el.querySelectorAll('[data-depfix]').forEach(b => b.onclick = async () => { const x = b.dataset.dt ? pastTen(P).find(y => y.id === b.dataset.dt) : P.p.tenancy; if (!x) return; const keep = b.dataset.depfix === 'keep';
     x.depEnd = keep ? { ...x.depEnd, kept: today() } : { ...x.depEnd, s: 'disputed', on: today(), signed: 'seen' }; await saveProp(P, [b.dataset.dt ? 'pastTen' : 'tenancy']); toast(keep ? 'Kept as agreed' : 'Set to disputed'); render(); });
+  // v59: was a gas or electrical record dated after the start a renewal, or the first one? And right to rent rows
+  el.querySelectorAll('[data-certwas]').forEach(b => b.onclick = async () => { const T = P.p.tenancy ||= { docs: {} }; T.certWas = { ...(T.certWas || {}), [b.dataset.certwas]: b.dataset.v }; await saveProp(P, ['tenancy']); toast('Saved'); render(); });
+  // the first tap of Another adult gives the one tenant a row of their own, with what the household boxes held
+  const ra = document.getElementById('rtradd'); if (ra) ra.onclick = async () => { const T = P.p.tenancy ||= { docs: {} }, one = tenNames(T)[0], L = rtrRows(T).filter(x => !x.blank);
+    T.rtrs = [...(!rtrRows(T).length && one ? [{ id: 'n-' + nameKey(one).replace(/ /g, '-'), name: one, date: T.rtr || '', how: T.rtrHow || '', ends: T.rtrEnds || '' }] : L), { id: uid(), name: '', date: '', how: '', ends: '' }]; await saveProp(P, ['tenancy']); await render(); [...document.querySelectorAll('[data-rf=name]')].pop()?.focus(); };
+  el.querySelectorAll('[data-rtrdel]').forEach(b => b.onclick = async () => { const T = P.p.tenancy, id = b.closest('[data-rtr]').dataset.rtr, x = T.rtrs.find(y => y.id === id); if (x?.date && !await sure({ title: `Take ${x.name || 'this adult'} off?`, body: 'Their right to rent check goes from the tenancy record.', ok: 'Take off' })) return; T.rtrs = T.rtrs.filter(y => y.id !== id); rtrStep(T); await saveProp(P, ['tenancy']); render(); });
   let tenSaving = Promise.resolve(); // tapping End straight after typing saves that box first
   document.getElementById('endten')?.addEventListener('change', e => { if (!e.target.dataset.dep || !depSet(P.p.tenancy ||= { docs: {} }, e.target)) return; tenSaving = saveProp(P, ['tenancy']).then(() => {
     const o = document.getElementById('depodd'), say = depOdd(P.p.tenancy); if (o) { o.textContent = say; o.hidden = !say; } else if (say) document.getElementById('tenendb')?.insertAdjacentHTML('beforebegin', `<p class="hint warn" id="depodd">${say}</p>`); toast('Saved'); }); });
@@ -5153,6 +5205,11 @@ async function tabLet(P, el) {
     const dl = docChange(P, 'pi', { ...docAt(T, 'pi'), date: day, asked: true }); if (!day) routeState.focusDoc = 'pi'; await saveProp(P, dl ? ['tenancy', 'inv'] : ['tenancy']); toast(dl ? 'Saved, and listed as a change on the inventory' : 'Saved'); render(); });
   document.getElementById('tenf').onchange = async e => {
     const x = e.target, k = x.dataset.t, t = P.p.tenancy ||= { docs: {} }; let listed = false;
+    if (x.dataset.rf) { const id = x.closest('[data-rtr]').dataset.rtr, f = x.dataset.rf, row = rtrRows(t).find(y => y.id === id); if (!row) return; const was = row[f] || '';
+      if (f === 'date' && !sureOf(dateDoubt('rtr', x.value, t.start))) { x.value = was; return; }
+      const { blank, ...r } = row, y = { ...r, [f]: x.value.trim() }; t.rtrs = [...(t.rtrs || []).filter(z => z.id !== id), y]; rtrStep(t); await saveProp(P, ['tenancy']); toast('Saved'); if (f !== 'how') render(); return; }
+    if (x.dataset.regive) { const k = x.dataset.regive, c = certNew(P.p, k); if (!c) return; if (x.value && (x.value > today() ? !sureOf(`${dmy(x.value)} is in the future.`) : x.value < c.date && !sureOf(`${dmy(x.value)} is before the new record's own date, ${dmy(c.date)}.`))) { x.value = c.given; return; }
+      t.given = { ...(t.given || {}), [k]: { issued: c.date, date: x.value } }; await saveProp(P, ['tenancy']); toast('Saved'); render(); return; }
     if (x.dataset.docat) { const k = x.dataset.docat; if (x.dataset.f === 'date' && x.value > today() && !sureOf(`${dmy(x.value)} is in the future.`)) { x.value = docAt(t, k)?.date || ''; return; }
       // v57.1: in Wales the written statement is due after the occupation date, within 14 days counting it, so "due before" doesn't apply: ask only when it is later than that
       // v58 (letting M2): the same 14 days for the EICR there, and 14 from the day of an inspection done after the occupation date
@@ -5180,14 +5237,14 @@ async function tabLet(P, el) {
       else if (x.checked && k === 'pi') { wDate = await piDay(t); if (wDate == null) { x.checked = false; return; } if (!wDate) routeState.focusDoc = 'pi'; }
       else if (x.checked && t.start && today() > t.start && !docAt(t, k)?.date) {
         const lab = (tenDocs(t, inWales(P.p)).find(([q]) => q === k) || [, 'This'])[1], verb = DOC_PAPER.has(k) ? 'given' : k === 'alarms' ? 'tested' : 'done', early = k === 'statement' && !inWales(P.p) && t.start >= RRA_START; // v58 (letting M1): England, the written information
-        const ch = await choose(`<h3>${k === 'alarms' ? 'When were the alarms tested?' : `When was this ${verb}?`}</h3><p><b>${esc(lab)}</b>. The tenancy started on ${dmy(t.start)}. Choose the day it was ${verb}, so the record shows what happened.${early ? ' GOV.UK says the tenant must have it before the tenancy is agreed, so the start date is already late.' : ''}</p>`, [...(early ? [['other', "Before it was agreed: I'll type the day"]] : []), ['start', `On the start date, ${dmy(t.start)}${early ? ' (late)' : ''}`], ['today', `Today, ${dmy(today())} (after the start)`], ...(early ? [] : [['other', "Another day: I'll type it"]])], { noDefault: true });
+        const ch = await choose(`<h3>${k === 'alarms' ? 'When were the alarms tested?' : `When was this ${verb}?`}</h3><p><b>${esc(lab)}</b>. The tenancy started on ${dmy(t.start)}. Choose the day it was ${verb}, so the record shows what happened.${early ? ' GOV.UK says the tenant must have it before the tenancy is agreed, so the start date is already late.' : ''}</p>`, [...(early ? [['other', "Before it was agreed: I'll type the day"]] : []), ...(k === 'info' || k === 'w26' ? [] : [['start', `On the start date, ${dmy(t.start)}${early ? ' (late)' : ''}`]]), ['today', `Today, ${dmy(today())}${k === 'info' || k === 'w26' ? '' : ' (after the start)'}`], ...(early ? [] : [['other', "Another day: I'll type it"]])], { noDefault: true });
         if (!ch) { x.checked = false; return; } wDate = ch === 'start' ? t.start : ch === 'today' ? today() : ''; if (ch === 'other') routeState.focusDoc = k; }
       const was = recNow(P); (t.docs ||= {})[k] = x.checked; if (!x.checked && t.docsAt) { t.docsAt = { ...t.docsAt }; delete t.docsAt[k]; }
       if (x.checked) t.docsAt = { ...(t.docsAt || {}), [k]: { date: wDate != null ? wDate : today(), ...(DOC_PAPER.has(k) ? { how: 'email' } : {}), ...(k === 'pi' ? { asked: true } : {}) } }; listed = recChange(P, was); }
     else if (k) { if (!sureOf(dateDoubt(k, x.value, t.start) || (k === 'start' && x.value && t.rtr > x.value ? dateDoubt('rtr', t.rtr, x.value) : ''))) { x.value = t[k] || ''; return; }
       const v = ['rent', 'deposit'].includes(k) ? decNum(x.value) || '' : x.value; listed = tenChange(P, k, v); t[k] = v; }
     await saveProp(P, listed ? ['tenancy', 'inv'] : ['tenancy']); if (listed) toast('Saved, and listed as a change on the inventory');
-    if (['rent', 'deposit', 'depReceived', 'depProtected', 'start', 'rentReview', 'rentLastUp'].includes(x.dataset.t) || x.dataset.doc) render(); else if (!listed) toast('Saved');
+    if (['rent', 'deposit', 'depReceived', 'depProtected', 'start', 'rentReview', 'rentLastUp', 'tenants', 'rtr', 'rtrEnds'].includes(x.dataset.t) || x.dataset.doc) render(); else if (!listed) toast('Saved');
   };
   document.getElementById('tenf').addEventListener('focusin', e => { if (tenEdit && e.target.dataset.t !== tenEdit.k && 'd.' + (e.target.dataset.doc || e.target.dataset.docat) !== tenEdit.k) tenEdit = null; }); // another box: the next change to the first is a new one
 }

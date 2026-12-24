@@ -147,7 +147,7 @@ const part = async (n, f) => { try { await f(); } catch (e) { ok(`${n}: ran to t
     await A.ctx.close();
   });
   await part('4 and 5 due list', async () => {
-    const A = await app(), pg = A.pg, ten = (r, p) => ({ tenants: 'T', start: day(-40), rent: 1000, deposit: 1000, depReceived: day(r), ...(p ? { depProtected: day(p) } : {}), docs: {} }), cert = { gsc: { date: day(-10) }, eicr: { date: day(-10) }, epc: { date: day(-10) } };
+    const A = await app(), pg = A.pg, /* v59: with a right to rent check, and certificates from before the start, as each of those is now tracked too */ ten = (r, p) => ({ tenants: 'T', start: day(-40), rtr: day(-45), rent: 1000, deposit: 1000, depReceived: day(r), ...(p ? { depProtected: day(p) } : {}), docs: {} }), cert = { gsc: { date: day(-50) }, eicr: { date: day(-50) }, epc: { date: day(-10) } };
     const P = (id, address, o) => A.put('properties', let_({ id, address, compliance: cert, tenancy: { docs: {} }, ...o }));
     await P('late', '1 Late Road', { tenancy: ten(-40, -5) }); await P('over', '2 Over Road', { tenancy: ten(-33) }); await P('good', '3 Good Road', { tenancy: { ...ten(-40, -39), docs: { pi: true }, docsAt: { pi: { date: day(-39), how: 'email' } } } }); /* v58: protected and served, else it stays on the list */ await P('soon', '4 Soon Road', { tenancy: ten(-10) });
     await P('none', '5 Bare Road', { compliance: { eicr: { s: 'na' } } }); await P('gas', '6 Gas Road', { compliance: { ...cert, gsc: { date: day(-400) } } }); await P('view', '7 View Road', { status: 'viewing', compliance: {} }); for (let i = 0; i < 6; i++) await P('s' + i, `Upcoming ${i} Road`, { compliance: { ...cert, gsc: { date: day(-340 + i) } } });
