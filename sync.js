@@ -172,13 +172,17 @@ async function sendFile(store, x, me) {
   if (store === 'photos' && x.thumb instanceof Blob) await upload(me, `${x.id}_t.jpg`, x.thumb);
   await db.patch(store, x.id, { uploaded: true }, { guard: true });
 }
+// The list of deleted photos' and voice notes' files to purge is one settings record. Rows go up 4 at a time (v55), so each read-change-write
+// of it waits for the one before: run at once, they overwrote each other and only some of the files were listed (CTO v55 check F1)
+let trashQ = Promise.resolve();
+const trashEdit = fn => (trashQ = trashQ.catch(() => {}).then(async () => { const tr = (await db.get('settings', 'fileTrash'))?.items || [], out = await fn(tr); if (out) await db.put('settings', { id: 'fileTrash', items: out }); }));
 // what goes up for a queued item (undefined = nothing there any more). Photo and audio files go before their row
 async function rowFor(it, me) {
   if (it.deleted) {
     // the row keeps the last copy (recoverable with SQL; a property's without the people in it) and when it was deleted; photo and audio files are kept 30 days, then purged
     const last = it.last && it.store === 'properties' ? noPeople(it.last) : it.last; // again here: it may be queued by an older version, or be another device's copy
     const files = it.store === 'photos' ? [`${me}/${it.id}.jpg`, `${me}/${it.id}_t.jpg`] : it.store === 'voice' ? AUDIO_EXT.map(e => `${me}/${it.id}.${e}`) : [];
-    if (files.length) { const tr = (await db.get('settings', 'fileTrash'))?.items || []; await db.put('settings', { id: 'fileTrash', items: [...tr.filter(t => !(t.store === it.store && t.id === it.id)), { store: it.store, id: it.id, files, at: tr.find(t => t.store === it.store && t.id === it.id)?.at || new Date().toISOString() }] }); } // a retry after a failed push must not add it twice
+    if (files.length) await trashEdit(tr => [...tr.filter(t => !(t.store === it.store && t.id === it.id)), { store: it.store, id: it.id, files, at: tr.find(t => t.store === it.store && t.id === it.id)?.at || new Date().toISOString() }]); // a retry after a failed push must not add it twice
     return { owner: me, store: it.store, id: it.id, property_id: last?.propertyId || (it.store === 'properties' ? it.id : null), data: last ? { ...last, deletedAt: it.at, ...(it.with ? { deletedWith: it.with } : {}) } : null, deleted: true };
   }
   const x = await db.get(it.store, it.id); if (!x) return;
@@ -321,9 +325,11 @@ async function purgeFiles() {
   const tr = (await db.get('settings', 'fileTrash'))?.items || [], cut = Date.now() - 30 * 864e5;
   const back = []; for (const x of tr) if (x.id && await db.get(x.store, x.id)) back.push(x); // restored since (Undo or backup): keep its files
   const due = tr.filter(x => Date.parse(x.at) < cut && !back.includes(x));
-  if (!due.length) { if (back.length) await db.put('settings', { id: 'fileTrash', items: tr.filter(x => !back.includes(x)) }); return; }
+  // take out only the entries dealt with here, from the list as it is now (another delete may have been added meanwhile)
+  const drop = L => trashEdit(cur => cur.filter(x => !L.some(y => y.store === x.store && y.id === x.id && y.at === x.at)));
+  if (!due.length) { if (back.length) await drop(back); return; }
   const r = await api(`/storage/v1/object/${BUCKET}`, { method: 'DELETE', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ prefixes: due.flatMap(x => x.files) }) });
-  if (r.ok) await db.put('settings', { id: 'fileTrash', items: tr.filter(x => !due.includes(x) && !back.includes(x)) });
+  await drop(r.ok ? [...due, ...back] : back);
 }
 // ---------- pull ----------
 // c is one sync's notes: me (user id), back (properties that outlived a delete), files (downloads still to do), changed

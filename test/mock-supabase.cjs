@@ -58,6 +58,12 @@ let browser; const launch = async () => browser ||= await chromium.launch(), clo
 async function phone(cloud, name = 'A') {
   const ctx = await (await launch()).newContext({ ...devices['iPhone 14'], serviceWorkers: 'block' }), ph = { name, ctx, offline: false, errs: [], dialogs: [], yes: true };
   await ctx.route(url => !LOCAL.test(url.href), route => { if (HOST.test(route.request().url())) return cloud.answer(route, ph); cloud.stray.push(route.request().url()); return route.abort(); });
+  // v56: the app's own dialogs for what can't be undone (dialog.sure) are answered the way the browser's are: ph.yes taps the red button or Cancel,
+  // ph.word is typed first where a word is asked for (empty, like an empty prompt, unless a test sets it). ph.sureAuto = false leaves them for the test to answer
+  await ctx.exposeBinding('__psSure', (src, text) => { ph.dialogs.push(text); return ph.sureAuto === false ? null : { yes: ph.yes, word: ph.word ?? '' }; });
+  await ctx.addInitScript(() => { new MutationObserver(async () => { const d = document.querySelector('dialog.sure[open]:not([data-asked])'); if (!d) return; d.dataset.asked = '1';
+    const a = await window.__psSure(d.innerText.replace(/\s+/g, ' ').trim()); if (!a) return; const w = d.querySelector('input[name=w]'); if (w) { w.value = a.word; w.dispatchEvent(new Event('input', { bubbles: true })); }
+    const y = d.querySelector('[data-yes]'); (a.yes && !y.disabled ? y : d.querySelector('[data-no]')).click(); }).observe(document, { childList: true, subtree: true, attributes: true, attributeFilter: ['open'] }); });
   const pg = ph.pg = await ctx.newPage(); pg.on('pageerror', e => ph.errs.push(e.message)); pg.on('dialog', d => { ph.dialogs.push(d.message()); return ph.yes ? d.accept() : d.dismiss(); });
   await pg.goto(U); await pg.waitForTimeout(400);
   ph.run = (f, a) => pg.evaluate(`(async a => { const { db } = await import('/db.js'), S = await import('/sync.js'); return (${f})(a, { db, S }); })(${JSON.stringify(a ?? null)})`);

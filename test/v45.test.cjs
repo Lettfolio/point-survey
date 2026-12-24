@@ -45,7 +45,10 @@ const fine = { walls: 'ok' }, nums = t => t.match(/-?£[\d,]+|\d+(?:\.\d+)?%/g) 
        Offer: 8,847 / 5% = 176,940 to put in; less 22,700 = 154,240 = P + .05P + .02(P - 125,000), so P = 156,740 / 1.07 = 146,486, shown as £146,000 */
     const A = await app(), pg = A.pg; await A.put('properties', prop({ price: 100000, deal: { ...btl, fund: 'cash' } })); await A.open('p/p1/deal', '#cashin'); const t = await A.text('#tab');
     ok('1 cash: £129,440 in, £737 a month, 6.8% (v55: was £127,700 and 6.9% before 6 months of empty bills, £1,740)', /Cash you need £129,440/.test(await A.text('#cashin')) && /£737/.test(await A.text('#mprofit')) && /6\.8%/.test(t), t.slice(0, 900));
-    ok('1 cash: offer up to £144,500 (v55: was £146,000)', /£144,500/.test(await A.text('#maxoffer')), await A.text('#maxoffer'));
+    /* v56: the empty months count in proportion to the works (none at 5% of the price, all at 15%), not all of them past 10%. At £145,000 the £20,000
+       of works are 13.8% of the price: 88% of the 6 months, £1,530 of bills. Cash in 145,000 + 7,650 + 22,700 + 1,530 = 176,880; 5% of it is £8,844, under the
+       £8,847 a year, so the deal still works at the £145,000 price limit (the top is about £145,050) */
+    ok('1 cash: the numbers work up to the £145,000 price limit (v56: empty months in proportion to the works; v55: offer up to £144,500, v45: £146,000)', /numbers work at your price limit £145,000/.test(await A.text('#maxoffer')), await A.text('#maxoffer'));
     ok('1 cash: no mortgage inputs or stress test', await pg.locator('#stress,[data-d=refiRate],[data-d=deposit]').count() === 0 && !/Mortgage interest/.test(t));
     await A.ctx.close();
   });
