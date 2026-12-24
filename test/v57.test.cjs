@@ -594,7 +594,7 @@ const NATIVE = () => {
   // ---------- the four review-bot comments on PR 55 ----------
   await part('R review comments', async () => {
     const t = read('app.js'), sw = read('native/ios/App/App/CapacitorView.swift'), css = read('styles.css');
-    const hi = t.slice(t.indexOf('function hiRes'), t.indexOf('function hiRes') + 2500);
+    const hi = t.slice(t.indexOf('function hiRes'), t.indexOf('const toBlob =', t.indexOf('function hiRes'))); // v58.1: the whole function (its comments grew past a fixed length)
     ok('R 5039865510 hiRes: hiRun is cleared inside the run, before its promise settles (no .finally that can wipe a newer run)', /finally \{ if \(hiRun === run\) hiRun = null; \}/.test(hi) && !/hiRun\)\.finally|\.finally\(\(\) => \{ if \(hiRun/.test(hi), hi.slice(0, 600));
     ok('R 5039865649 camera: going to the background ends the session (didEnterBackground observer closes it)', /didEnterBackgroundNotification/.test(sw) && /close\(true\)/.test(sw));
     ok('R 5039865660 camera: a normal finish reports `at` as the last prompt, not past the end', /at = prompts\.count - 1|prompts\.count - 1/.test(sw));

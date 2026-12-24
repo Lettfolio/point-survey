@@ -493,11 +493,15 @@ function hiRes() {
         const id = img.dataset.hi; let url = hiUrls.get(id);
         if (!url) {
           const b = hiBlobs.get(id); if (!(b instanceof Blob) || hiSkip.has(id)) continue;
-          let bm = null;
-          try { bm = await createImageBitmap(b); url = URL.createObjectURL(await toBlob(scaled(bm, HI_PX), .85)); }
+          // v58.1: the photo is decoded by an image element, not createImageBitmap. WebKit reads a Blob for createImageBitmap through a loader of its own,
+          // and a read still under way when the page starts to go (a reload, or the app being closed) is refused and logged as a page error
+          // ("Cannot load blob:… due to access control checks", CI: v56 check 12, the one photo of a check-out report left by a reload at once).
+          // An image's load is simply called off with the page. Its address is withdrawn as soon as the picture is drawn into the copy
+          let im = null, tmp = '';
+          try { tmp = URL.createObjectURL(b); im = new Image(); im.decoding = 'async'; im.src = tmp; await im.decode(); url = URL.createObjectURL(await toBlob(scaled(im, HI_PX), .85)); }
           catch { // v58.1: a photo that can't be read ends this pass (the page may be going: see hiStop); the rest are tried again shortly, without it
             hiSkip.add(id); if (gen === hiGen) setTimeout(() => { if (gen === hiGen && document.querySelector('img[data-hi]')) hiRes(); }, 400); break; }
-          finally { bm?.close?.(); }
+          finally { im?.removeAttribute('src'); if (tmp) URL.revokeObjectURL(tmp); } // the load is called off first, then its address withdrawn; the full-size picture goes
           if (gen !== hiGen) { URL.revokeObjectURL(url); break; } // the reports were left while it was made
           hiUrls.set(id, url); hiBlobs.delete(id);
         }
@@ -510,7 +514,7 @@ function hiRes() {
 }
 const toBlob = (c, q) => new Promise((res, rej) => c.toBlob(b => b ? res(b) : rej(new Error('Could not encode image')), 'image/jpeg', q));
 function scaled(src, max) {
-  const w = src.width, h = src.height, s = Math.min(1, max / Math.max(w, h));
+  const w = src.naturalWidth || src.width, h = src.naturalHeight || src.height, s = Math.min(1, max / Math.max(w, h));
   const c = document.createElement('canvas'); c.width = Math.round(w * s); c.height = Math.round(h * s);
   const x = c.getContext('2d'); x.fillStyle = '#fff'; x.fillRect(0, 0, c.width, c.height); // transparent PNGs (plans) would turn black as JPEG
   x.drawImage(src, 0, 0, c.width, c.height);

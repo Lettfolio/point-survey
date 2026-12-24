@@ -43,9 +43,9 @@ const booted = pg => pg.waitForFunction(() => !!document.querySelector('.hello, 
   await pg.close(); pg = await ctx.newPage(); await pg.goto(URL); await pg.waitForTimeout(2500);
   ok('opens online while the update check fails', await booted(pg), seen);
   await ctx.setOffline(true);
-  await pg.close(); pg = await ctx.newPage(); await pg.goto(URL).catch(() => {}); await pg.waitForTimeout(2500);
+  let gotoErr = ''; await pg.close(); pg = await ctx.newPage(); await pg.goto(URL).catch(e => { gotoErr = String(e.message || e).split('\n')[0].slice(0, 200); }); await pg.waitForTimeout(2500);
   // counted in every browser (review on PR 56): if CI's WebKit can't open a brand-new tab offline, that shows as a failure and is listed in test/README.md
-  ok('opens offline after that', await booted(pg), seen);
+  ok('opens offline after that', await booted(pg), seen); if (gotoErr) console.log('DIAG offline new tab: ' + gotoErr);
   await ctx.setOffline(false); fs.rmSync(block, { force: true });
   await pg.close(); pg = await ctx.newPage(); await pg.goto(URL); await pg.waitForTimeout(3000); await pg.reload(); await pg.waitForTimeout(2000);
   ok('the new release arrives whole', (await pg.evaluate(() => window.__extra || 'none')) === 'next');

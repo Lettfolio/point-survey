@@ -353,7 +353,7 @@ const HOUSE = o => prop({ status: 'viewing', price: 95000, ...o, deal: { gdv: 15
     await nap(300); ok('12 F2 and says so after saving', /Only that property and your Settings are in the file/.test(await A.text('#bkok')), await A.text('#bkok')); await A.ctx.close();
     // a clean phone: the file brings the company details, price list and deal targets back
     const B = await app('B'); await B.open('settings', '#imp'); const fc = B.pg.waitForEvent('filechooser'); await B.pg.click('#imp'); await (await fc).setFiles(file); await B.pg.waitForSelector('#rsmiss'); await B.pg.click('#rsmiss');
-    await B.until(async () => (await B.all('properties')).length === 1);
+    await B.until(async () => (await B.all('properties')).length === 1 && !!(await B.get('settings', 'rates')) && !!(await B.get('settings', 'prefs'))); // v58.1: the settings are written after the property (Chromium read them too soon once)
     const br = await B.get('settings', 'rates'), bp = await B.get('settings', 'prefs');
     ok('12 F2 restored into a clean profile, the price list, company details and deal targets come back', br?.values?.paint === 55 && bp?.values?.company === 'Point Property Management Ltd' && bp.values.deal?.minRoi === 6, { br, bp });
     await B.open('settings', '#sf'); ok('12 F2 and Settings shows them', await B.pg.inputValue('#sf [name=company]') === 'Point Property Management Ltd'); await B.ctx.close();
