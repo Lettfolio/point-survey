@@ -1283,6 +1283,8 @@ body:has(.wbar) .fab { bottom: calc(var(--safe-b) + 104px); }
 .has-wbar { padding-bottom: calc(var(--safe-b) + 180px); }
 details.fold > summary { display: grid; grid-template-columns: 1fr auto; column-gap: 8px; row-gap: 2px; }
 details.fold > summary > b { grid-column: 1; }
+details.fold > summary > h3.foldh { grid-column: 1; margin: 0; font-size: 1rem; font-weight: 700; letter-spacing: 0; font-family: inherit; } /* v57.1: Deal's rows keep a real heading */
+.foldgl { margin: 0 0 8px; color: var(--muted); font-size: .9rem; display: flex; align-items: center; gap: 6px; }
 details.fold > summary > .muted { grid-column: 1; }
 details.fold > summary::after { grid-column: 2; grid-row: 1 / span 2; align-self: center; margin-left: 0; }
 p.owed { margin: 4px 0 12px; line-height: 1.45; } p.owed b { font-size: 1.25rem; } p.owed.bad b { color: var(--bad); }
@@ -1354,4 +1356,20 @@ h2.h4 { margin: 18px 0 8px; font-family: inherit; font-size: .72rem; font-weight
 @media (max-width: 600px) {
   dialog.modal.qasheet { margin: auto 0 0; width: 100%; max-width: 100%; border-radius: 24px 24px 0 0; border-bottom: 0; padding-bottom: calc(18px + env(safe-area-inset-bottom)); max-height: 92vh; }
   dialog.modal.qasheet::before { content: ''; display: block; width: 40px; height: 5px; border-radius: 3px; background: var(--line-2); margin: -6px auto 10px; }
+}
+/* v57.1 (investor NEW 1): saved scenarios. Wide screens keep the table, with a name column that doesn't shrink to one letter a line;
+   on a phone each scenario is a card: name, verdict, then the figures two to a line, each with its label */
+.scentab td.sname { min-width: 9.5em; }
+@media (max-width: 640px) {
+  #scen .tablewrap { overflow: visible; }
+  .scentab, .scentab tbody { display: block; width: 100%; }
+  .scentab thead { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; }
+  .scentab tr { display: grid; grid-template-columns: 1fr 1fr; gap: 6px 14px; padding: 12px 0; border-bottom: 1px solid var(--line-2); }
+  .scentab tr:last-child { border-bottom: 0; }
+  .scentab td { display: block; border: 0; padding: 0; min-width: 0; text-align: left; }
+  .scentab td.sname { grid-column: 1 / -1; min-width: 0; font-weight: 650; }
+  .scentab td.sname small { font-weight: 400; }
+  .scentab td[data-l]::before { content: attr(data-l); display: block; font-size: .8rem; color: var(--muted); }
+  .scentab td.n { font-variant-numeric: tabular-nums; }
+  .scentab td.sbtn { grid-column: 1 / -1; display: flex; gap: 8px; }
 }

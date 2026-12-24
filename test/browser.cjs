@@ -9,9 +9,33 @@ const BROWSER = String(process.env.BROWSER || 'chromium').toLowerCase(), type = 
 const OPEN_FOLDS = () => { const sel = 'details.dsec, details.chkgrp, details.certrow, details.bhow';
   const go = () => { for (const d of document.querySelectorAll(sel)) if (!d.open && !d.dataset.auto) { d.dataset.auto = '1'; d.open = true; } };
   new MutationObserver(go).observe(document, { childList: true, subtree: true }); };
+// WebKit in CI (v57.1): a throwaway (private) WebKit context refuses Blobs in IndexedDB ("Error preparing Blob/File data to be stored in
+// object store"), and the app keeps every photo as a Blob, so under WebKit each "context" is a persistent one with its own empty temporary
+// profile folder (deleted when it closes). That is how the phone keeps its data too. PS_PERSIST=1 does the same in Chromium, to try this path
+// where WebKit can't be downloaded. The suites only use browser.newContext() and browser.close(), so those are all this stands in for.
+const fs = require('fs'), os = require('os'), path = require('path');
+const PERSIST = isWebKit || process.env.PS_PERSIST === '1';
+const folds = async c => { if (process.env.PS_FOLDS !== 'shut') await c.addInitScript(OPEN_FOLDS); return c; };
 async function launch(o = {}) {
-  const b = await type.launch(isWebKit ? { ...o, args: undefined } : o), nc = b.newContext.bind(b); // Chromium's command-line flags mean nothing to WebKit
-  b.newContext = async (opts = {}) => { const c = await nc(opts); if (process.env.PS_FOLDS !== 'shut') await c.addInitScript(OPEN_FOLDS); return c; };
+  const lo = isWebKit ? { ...o, args: undefined } : o; // Chromium's command-line flags mean nothing to WebKit
+  if (PERSIST) return persistent(lo);
+  const b = await type.launch(lo), nc = b.newContext.bind(b);
+  b.newContext = async (opts = {}) => folds(await nc(opts));
+  return b;
+}
+function persistent(lo) {
+  const open = new Set();
+  const b = {
+    async newContext(opts = {}) {
+      const { defaultBrowserType, ...co } = opts, dir = fs.mkdtempSync(path.join(os.tmpdir(), 'ps-profile-'));
+      const c = await type.launchPersistentContext(dir, { ...lo, ...co }), shut = c.close.bind(c);
+      for (const p of c.pages()) await p.close().catch(() => {}); // it opens with a blank page; a new context has none
+      c.close = async (...a) => { open.delete(c); try { await shut(...a); } finally { fs.rmSync(dir, { recursive: true, force: true }); } };
+      open.add(c); return folds(c);
+    },
+    async close() { for (const c of [...open]) await c.close().catch(() => {}); },
+    contexts: () => [...open], isConnected: () => true, browserType: () => type, version: () => 'persistent'
+  };
   return b;
 }
 module.exports = { chromium: { launch, name: () => type.name() }, webkit: pw.webkit, devices: pw.devices, request: pw.request, BROWSER, isWebKit };

@@ -1,6 +1,7 @@
 # Runs the test suites (test/run-all.sh) on each pull request and each push to main, on an emulated iPhone 14.
 #   chromium (two jobs): every suite, split in half by SHARD so the wall time stays short
-#   webkit: the core suites in WebKit, the engine iPhones use (v57). BROWSER=webkit switches the suites' browser; checks that need
+#   webkit: the core suites in WebKit, the engine iPhones use (v57). Each browser context is a persistent one with a temporary profile
+#           (test/browser.cjs, v57.1): WebKit's throwaway contexts refuse photos (Blobs) in IndexedDB. BROWSER=webkit switches the suites' browser; checks that need
 #           Chromium-only tools (CPU throttling, heap figures through the DevTools protocol) say so and are skipped there. Failures that
 #           are WebKit's own and accepted are listed in test/README.md with the reason for each
 # Nothing here talks to Supabase: test/mock-supabase.cjs answers for it and blocks every other request.
@@ -74,8 +75,10 @@ jobs:
         with:
           node-version: 24
 
-      - name: Cache the Playwright browsers
-        uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830 # v4.3.0
+      # v57.1: restore and save are separate steps, so the WebKit download is kept even when a suite fails (actions/cache saves only on success)
+      - name: Restore the Playwright browsers
+        id: pwcache
+        uses: actions/cache/restore@0057852bfaa89a56745cba8c7296529d2fc39830 # v4.3.0
         with:
           path: ~/.cache/ms-playwright
           key: pw-webkit-${{ runner.os }}-${{ hashFiles('test/package-lock.json') }}
@@ -92,6 +95,13 @@ jobs:
           BROWSER: webkit
           LOGS: ${{ runner.temp }}/test-logs
         run: bash test/run-all.sh app sync sw-release v54 v55 v56 v57
+
+      - name: Save the Playwright browsers
+        if: always() && steps.pwcache.outputs.cache-hit != 'true'
+        uses: actions/cache/save@0057852bfaa89a56745cba8c7296529d2fc39830 # v4.3.0
+        with:
+          path: ~/.cache/ms-playwright
+          key: pw-webkit-${{ runner.os }}-${{ hashFiles('test/package-lock.json') }}
 
       - name: Keep the logs of a failed run
         if: failure()

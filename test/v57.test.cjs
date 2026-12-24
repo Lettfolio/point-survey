@@ -41,7 +41,7 @@ const NATIVE = () => {
       discardFile: async o => { window.__ps.push(['discardFile', o.name]); },
       shareFile: async o => { window.__ps.push(['shareFile', o.name]); return { shared: true }; } },
     PSCamera: { capture: async o => { window.__cam.push({ n: o.shots.length, run: o.run }); const shots = []; const keep = window.__runs[o.run] = [];
-        for (let at = o.start || 0; at < o.shots.length; at++) { if (window.__dieAfter != null && shots.length >= window.__dieAfter) throw new Error('The app was closed'); window.__shutter++; const x = { i: at, path: jpeg }; shots.push(x); keep.push(x); }
+        for (let at = o.start || 0; at < o.shots.length; at++) { if (window.__dieAfter != null && shots.length >= window.__dieAfter) throw new Error('The app was closed'); window.__shutter++; const x = { i: at, path: window.__camPath || jpeg }; shots.push(x); keep.push(x); }
         return { shots, at: o.shots.length - 1, closed: false }; },
       leftover: async o => ({ shots: window.__runs[o.run] || [] }), clear: async o => { window.__cleared.push(o.run); delete window.__runs[o.run]; } } } };
 };
@@ -184,18 +184,26 @@ const NATIVE = () => {
   await part('16 Wales finished', async () => {
     const A = await app(), pg = A.pg; await A.put('properties', prop({ status: 'let', address: '1 Cardiff Road', postcode: 'CF10 1AA', tenancy: { tenants: 'Sam Obi', start: day(-20), rent: 800, deposit: 900, docs: {} } }));
     await A.open('p/p1/let', 'main'); await A.openAll(); const lt = await A.text('main');
-    ok('16 a Wales property shows "Written statement due by" the occupation date plus 14 days', new RegExp(`Written statement due by ${dmyOf(day(-6)).replace(/ /g, '\\s')}`).test(lt) || lt.includes(dmyOf(day(-6))), lt.slice(0, 1200));
+    ok('16 a Wales property shows "Written statement due by" the occupation date plus 13 days (v57.1: s.31(1) counts the occupation date as day 1)', lt.includes(dmyOf(day(-7))), lt.slice(0, 1200));
     await A.open('', 'main'); ok('16 and on Home', /[Ww]ritten statement/.test(await A.text('main')), (await A.text('main')).slice(0, 600));
     await A.open('p/p1/print/inventory'); const inv = await A.text('article'); ok('16 the inventory PDF uses the Let tab\'s Wales words', /contract holder/i.test(inv) && !/\bTenant\(s\)/.test(inv), inv.slice(0, 500));
     ok('16 no page errors', !A.errs.length, A.errs); await A.ctx.close();
   });
 
   await part('17 focus after quick add', async () => {
-    const A = await app(), pg = A.pg; await A.put('properties', HOUSE({ status: 'works', builders: [{ id: 'b1', name: 'Ace', lump: 10000 }], contractor: 'b1' })); await A.put('rooms', room());
-    await A.open('p/p1/overview'); await pg.focus('#qaplus'); await pg.keyboard.press('Enter'); await pg.waitForSelector('[data-qa=payment]'); await pg.focus('[data-qa=payment]'); await pg.keyboard.press('Enter');
-    await pg.waitForSelector('dialog[open] [name=amount]'); await pg.fill('dialog[open] [name=amount]', '250'); await pg.keyboard.press('Enter');
-    await A.until(async () => ((await A.prop()).payments || []).length === 1); await A.until(async () => pg.evaluate(() => document.activeElement?.id === 'qaplus'), 4000);
-    ok('17 keyboard: "+", Payment, 250, Enter: focus is on #qaplus', await pg.evaluate(() => document.activeElement?.id), await pg.evaluate(() => document.activeElement?.outerHTML?.slice(0, 80)));
+    // v57.1: on the demo house (where the reviewer saw the race), by keyboard only, for a payment, a receipt and a snag: some time after the save the
+    // "+" is both focused and shown (body.kb hid it while the field had focus, so the old focus call did nothing)
+    const A = await app(), pg = A.pg; const pid = await A.demo();
+    for (const [job, tab, fill] of [['payment', 'overview', '250'], ['receipt', 'builders', '12.40'], ['snag', 'works', 'Socket loose']]) {
+      // the race made certain: the app takes body.kb off 50 ms after a field loses focus; here that timer is stretched to 1.5 s, so the save and redraw
+      // always finish first, as they did on the reviewer's runs
+      await A.open(`p/${pid}/${tab}`); await pg.evaluate(() => { const st = window.setTimeout; window.setTimeout = (f, ms, ...a) => st(f, ms === 50 ? 1500 : ms, ...a); }); await pg.focus('#qaplus'); await pg.keyboard.press('Enter'); await pg.waitForSelector(`[data-qa=${job}]`); await pg.focus(`[data-qa=${job}]`); await pg.keyboard.press('Enter');
+      const field = job === 'snag' ? 'desc' : 'amount'; await pg.waitForSelector(`dialog[open] [name=${field}]`); await pg.locator(`dialog[open] [name=${field}]`).focus(); await pg.keyboard.type(fill); await pg.keyboard.press('Enter');
+      await A.until(async () => !(await pg.locator('dialog[open]').count())); await nap(400);
+      const st = await pg.evaluate(() => { const b = document.getElementById('qaplus'), r = b?.getBoundingClientRect(); return { id: document.activeElement?.id || document.activeElement?.tagName, shown: !!b && getComputedStyle(b).display !== 'none' && r.width > 0, kb: document.body.classList.contains('kb') }; });
+      ok(`17 keyboard on the demo, ${job} from ${tab}: 400 ms after saving, focus is on the "+" and the "+" is shown`, st.id === 'qaplus' && st.shown && !st.kb, st);
+    }
+    await A.open(`p/${pid}/overview`);
     const css = read('styles.css'); ok('17 the green line under a focused heading shows only under :focus-visible', !/h1:focus[^-]|h2:focus[^-]/.test(css.replace(/:focus-visible/g, '')) || /:is\(h1, h2\)[^{]*:focus-visible/.test(css), '');
     await pg.click('.tabs a[href$="/works"]').catch(() => {}); await nap(400);
     const sh = await pg.evaluate(() => { const h = document.activeElement; return h && /H1|H2/.test(h.tagName) ? getComputedStyle(h).boxShadow : 'no heading'; });
@@ -279,7 +287,7 @@ const NATIVE = () => {
     ok('2 the portfolio spreadsheet says 4.97', row && row[H.indexOf('Return %')] === '4.97', row); await B.ctx.close();
     ok('2 with no rate-checked date, Deal says the rate is not checked', await pg.locator('#dealrate').count() === 1, await A.text('#tab'));
     await A.put('settings', { id: 'prefs', values: { rateChecked: day(0) } }); await A.open('p/p1/deal', '.verdict'); ok('2 set today\'s date and it goes', await pg.locator('#dealrate').count() === 0);
-    await A.put('settings', { id: 'prefs', values: {} }); await A.open('p/p1/print/deal'); ok('2 the lender summary says so too', /not checked/i.test(await A.text('#dsrate')));
+    await A.put('settings', { id: 'prefs', values: {} }); await A.open('p/p1/print/deal'); ok('2 the lender summary says so too', /not (yet )?checked/i.test(await A.text('#dsrate')), await A.text('#dsrate').catch(() => ''));
     await A.patch('properties', 'p1', { status: 'viewing', deal: { ...(await A.prop()).deal, fund: 'btl', worksManual: 40000 } }); await A.open('p/p1/deal', '.verdict'); await A.openAll();
     ok('2 buy-to-let says "Months empty while the works are done"', /Months empty while the works are done/.test(await A.text('#tab')));
     await A.patch('properties', 'p1', { deal: { ...(await A.prop()).deal, fund: 'bridge', bridgeMin: 9 } }); await A.open('p/p1/print/deal');
@@ -376,7 +384,7 @@ const NATIVE = () => {
       ok('9 crack only: an engineer\'s inspection, no £2,400 roof line', cw && cw.some(x => /Structural engineer's inspection/.test(x.desc || '')) && !cw.some(x => x.key === 'offshoot'), cw?.map(x => x.key + ':' + x.desc));
     } else ok('9 the offshoot check shows for a pre-1919 terrace', false, await C.pg.$$eval('[data-k]', L => L.map(x => x.dataset.k).filter(k => /Older/.test(k))));
     await C.ctx.close();
-    ok('9 the chimney line says "plus scaffold or roof access"', /Chimney stack: repoint, rebed or cap pots, plus scaffold or roof access/.test(read('data.js')));
+    ok('9 the chimney line is honest about access (v57.1: access is its own line, see Z5)', /Chimney stack: repoint, rebed or cap pots \(access is its own line\)/.test(read('data.js')) && /key: 'chimaccess'/.test(read('data.js')));
     ok('9 no page errors', !A.errs.length, A.errs); await A.ctx.close();
   });
 
@@ -437,7 +445,7 @@ const NATIVE = () => {
     await pg.evaluate(() => { window.__dieAfter = 3; }); await pg.click('#wcamb'); await A.until(async () => (await A.all('photos')).filter(p => p.roomId === 'r2').length >= 3, 8000); await nap(500);
     ok('24 a plugin that dies after shot 3 leaves 3 photos saved', (await A.all('photos')).filter(p => p.roomId === 'r2').length === 3, (await A.all('photos')).filter(p => p.roomId === 'r2').length);
     await A.open('p/p1/print/deal'); await pg.click('#doprint'); await nap(200); ok('24 Save PDF says "Making the PDF…" while the phone draws it', /Making the PDF/.test((await pg.locator('.toast').allInnerTexts()).join(' ')) || (await pg.evaluate(() => window.__ps)).some(x => x[0] === 'printPage'));
-    const B = await app('B', new Cloud(), () => { navigator.storage.estimate = async () => ({ usage: 95e8, quota: 100e8 }); }); await B.open('settings', '#bkhead'); await B.until(async () => B.pg.locator('#storewarn:not([hidden])').count(), 3000);
+    const B = await app('B', new Cloud(), () => { const est = async () => ({ usage: 95e8, quota: 100e8 }); try { navigator.storage.estimate = est; } catch {} if (navigator.storage?.estimate !== est) Object.defineProperty(navigator, 'storage', { configurable: true, value: { estimate: est, persist: async () => true, persisted: async () => true } }); }); /* v57.1: WebKit may have no navigator.storage to change */ await B.open('settings', '#bkhead'); await B.until(async () => B.pg.locator('#storewarn:not([hidden])').count(), 3000);
     ok('24 with storage at 95%, Settings warns', /Storage nearly full/.test(await B.text('#storewarn')), await B.pg.locator('#storewarn').innerHTML()); await B.ctx.close();
     const sw = read('native/ios/App/App/CapacitorView.swift'), ios = read('.github/workflows/ios.yml');
     ok('24 Swift: the PDF is drawn by a UIPrintPageRenderer subclass, to a file, without KVC', /class A4Renderer: UIPrintPageRenderer/.test(sw) && /UIGraphicsBeginPDFContextToFile/.test(sw) && !/setValue\(.*forKey: "paperRect"/.test(sw));
@@ -446,6 +454,130 @@ const NATIVE = () => {
     ok('24 the iOS workflow sets MARKETING_VERSION from RELEASE (ps-v57 gives 1.57)', /MARKETING_VERSION/.test(ios) && /RELEASE/.test(ios) && /1\.\$/.test(ios) || /MARKETING_VERSION=1\./.test(ios), ios.slice(0, 300));
     { const line = (ios.match(/^\s*V=\$\(grep.*$/m) || [''])[0].trim(); let v = ''; try { v = require('child_process').execFileSync('bash', ['-ec', line + '; echo $V'], { cwd: require('path').join(__dirname, '..') }).toString().trim(); } catch (e) {} ok('24 the version step really runs and gives 57', v === '57', line + ' -> ' + v); }
     ok('24 no page errors', !A.errs.length, A.errs); await A.ctx.close();
+  });
+
+  // ---------- v57.1: the five re-checks of v57 ----------
+  await part('Z1 scenarios keep what they were saved with, and read on a phone', async () => {
+    const A = await app(), pg = A.pg; await A.put('properties', HOUSE({ budget: 40000, deal: { worksSource: 'budget', worksManual: '' } })); await A.put('rooms', room());
+    await A.open('p/p1/deal', '.verdict'); await A.openAll(); await pg.click('#scensave'); await pg.waitForSelector('#askf'); await pg.fill('#askf [name=t]', 'On budget'); await pg.click('#askf .primary');
+    await A.until(async () => ((await A.prop()).scenarios || []).length === 1); const sc = (await A.prop()).scenarios[0];
+    ok('Z1 a saved scenario stores the works figure in use (£40,000, the budget) and the Settings defaults under it', sc.works === 40000 && /budget/.test(sc.worksIs || '') && typeof sc.prefsDeal === 'object', sc);
+    const row = async () => { await A.open('p/p1/deal', '.verdict'); await A.openAll(); return A.text('#scentab tbody tr'); };
+    const r1 = await row(); ok('Z1 the row says "works £40,000 (works budget)"', /works £40,000 \(works budget\)/.test(r1), r1);
+    await A.patch('properties', 'p1', { budget: 45000 }); const r2 = await row();
+    const fig = t => (t.match(/Left in\s*(£[\d,]+)/) || t.match(/(£[\d,]+)/g) || []).toString();
+    ok('Z1 the property\'s budget goes to £45,000: the saved row doesn\'t move (investor NEW 2)', r1.replace(/\s+/g, ' ') === r2.replace(/\s+/g, ' '), [r1, r2, fig(r1)]);
+    const live = await A.text('#dealwork'); ok('Z1 while the live deal does use £45,000', /45,000/.test(await A.text('#tab')), live.slice(0, 200));
+    const lay = await pg.evaluate(() => { const r = document.querySelector('#scentab tbody tr'), n = r.querySelector('td.sname'); return { disp: getComputedStyle(r).display, nameW: n.getBoundingClientRect().width, rowH: r.getBoundingClientRect().height, wrap: document.querySelector('#scen .tablewrap').scrollWidth <= document.querySelector('#scen .tablewrap').clientWidth + 1, label: getComputedStyle(r.querySelector('td[data-l="Left in"]'), '::before').content }; });
+    ok('Z1 on a 390 px phone each scenario is a card: the name runs the full width, figures carry their labels, no sideways scroll (investor NEW 1)', lay.disp === 'grid' && lay.nameW > 250 && lay.rowH < 400 && lay.wrap && /Left in/.test(lay.label), lay);
+    await pg.setViewportSize({ width: 1024, height: 800 }); const wide = await pg.evaluate(() => [getComputedStyle(document.querySelector('#scentab tbody tr')).display, document.querySelector('#scentab td.sname').getBoundingClientRect().width]);
+    ok('Z1 on a wide screen it is still a table, the name column not squeezed', wide[0] === 'table-row' && wide[1] >= 140, wide); await pg.setViewportSize({ width: 390, height: 664 });
+    await A.open('p/p1/deal', '.verdict'); const sumScen = await pg.evaluate(() => [...document.querySelectorAll('details.dsec > summary')].find(s => /Saved scenarios/.test(s.textContent))?.querySelector('small')?.textContent || '');
+    ok('Z1 the shut "Saved scenarios" row counts 1 for one scenario (not the heading row too)', sumScen.trim() === '1', sumScen);
+    ok('Z1 no page errors', !A.errs.length, A.errs); await A.ctx.close();
+  });
+
+  await part('Z2 Deal fold rows: headings, money, "…", no button in a summary', async () => {
+    const A = await app(), pg = A.pg; await A.put('properties', HOUSE({ comps: [{ id: 'c1', address: '3 Near Street', price: 140000, date: day(-60) }] })); await A.put('rooms', room());
+    await A.open('p/p1/deal', '.verdict'); const S = await pg.$$eval('details.dsec > summary', L => L.map(s => ({ h: s.querySelector('h3')?.textContent.trim() || '', say: s.querySelector('small')?.textContent || '', btn: s.querySelectorAll('button, a').length })));
+    ok('Z2 every Deal fold row keeps a real h3 inside its summary (UX new 2)', S.length >= 5 && S.every(x => x.h), S.map(x => x.h));
+    ok('Z2 no button inside any summary: the Comparables "?" moved into the box (UX new 3)', S.every(x => !x.btn) && await pg.locator('details.dsec .foldgl button').count() >= 1, S.filter(x => x.btn));
+    const says = S.map(x => x.say).join(' | ');
+    ok('Z2 summaries print money as money: "£2,000", "£150,000", no bare "2000" or "150000"', /£2,000/.test(says) && /£150,000/.test(says) && !/(^|[^\d,£.])\d{4,}(?![\d,%])/.test(says.replace(/\d{1,2} \w{3} \d{4}/g, '')), says);
+    ok('Z2 short names, not labels cut mid-word: no "% of end val", "£ a mon" or "(£40,000" left hanging', !/% of end val\b|£ a mon\b|\(£[\d,]+$|\(LTV \d/.test(says) && /Refinance LTV 75%/.test(says) && /Bridge rate 0\.69% a month/.test(says), says);
+    ok('Z2 Workings says its all-in cost', S.some(x => /Workings/.test(x.h) && /^All-in cost £/.test(x.say)), S.find(x => /Workings/.test(x.h)));
+    ok('Z2 no page errors', !A.errs.length, A.errs); await A.ctx.close();
+  });
+
+  await part('Z3 portfolio values a house on its bridge at today\'s value', async () => {
+    const A = await app(), pg = A.pg; await pg.evaluate(() => localStorage.setItem('ps-homeview', 'numbers'));
+    await A.put('properties', HOUSE({ status: 'works', price: 92000, completion: day(-30) })); await A.put('properties', HOUSE({ id: 'p2', address: '2 Offer Road', status: 'offer' }));
+    await A.open('', '#pfcsv'); let f = await A.file('#pfcsv'), H = f.rows[0], at = (n, c) => f.rows.find(r => r[0] === n)?.[H.indexOf(c)];
+    ok('Z3 on its bridge: value is the price paid, £92,000, "Price", LTV on that (investor NEW 3)', at('1 Test Street', 'Value £') === '92000' && at('1 Test Street', 'Value is') === 'Price' && at('1 Test Street', 'LTV %') === '70', [at('1 Test Street', 'Value £'), at('1 Test Street', 'Value is'), at('1 Test Street', 'LTV %')]);
+    ok('Z3 the card says "value (price)" with the end value after works under it', /value \(price\)/.test(await A.text('main')) && /£150,000 after works/.test(await A.text('main')), (await A.text('main')).slice(0, 800));
+    await A.open('p/p1/deal', '.verdict'); await A.openAll(); await pg.fill('#vnow', '100000'); await pg.locator('#vnow').dispatchEvent('change'); await A.until(async () => num0((await A.prop()).valueNow) === 100000);
+    await A.open('', '#pfcsv'); f = await A.file('#pfcsv'); H = f.rows[0];
+    ok('Z3 a typed value for today is used instead: £100,000, "Value today"', at('1 Test Street', 'Value £') === '100000' && at('1 Test Street', 'Value is') === 'Value today', [at('1 Test Street', 'Value £'), at('1 Test Street', 'Value is')]);
+    await A.open('p/p1/print/deal'); ok('Z3 the lender summary, which is about the refinance, still values it at the end value', /£150,000/.test(await A.text('article')) && /end value after the works/.test(await A.text('article')));
+    await A.patch('properties', 'p1', { refi: { date: day(-1), loan: 105000, rate: 5.49, valuation: 140000 } }); await A.open('', '#pfcsv'); f = await A.file('#pfcsv'); H = f.rows[0];
+    ok('Z3 after the refinance the recorded valuation takes over (£140,000)', at('1 Test Street', 'Value £') === '140000', at('1 Test Street', 'Value £'));
+    ok('Z3 no page errors', !A.errs.length, A.errs); await A.ctx.close();
+  });
+
+  await part('Z4 Wales: statement due, a late tick, mains-wired per storey', async () => {
+    const A = await app(), pg = A.pg; await A.put('properties', prop({ status: 'let', address: '1 Cardiff Road', postcode: 'CF10 1AA', tenancy: { tenants: 'Sam Obi', start: day(-20), rent: 800, deposit: 900, docs: {} } })); await A.put('rooms', room());
+    await A.open('p/p1/let', 'main'); await A.openAll(); let lt = await A.text('main');
+    ok('Z4 due date is the occupation date + 13 days (s.31(1) counts the occupation date as day 1)', lt.includes(dmyOf(day(-7))) && !lt.includes(`by ${dmyOf(day(-6))}`), lt.slice(0, 900));
+    await pg.locator('[data-doc=statement]').click(); await pg.waitForSelector('#choose');
+    ok('Z4 ticking it after the 14 days asks which day it was given, with no default (no coloured button, Cancel focused)', await pg.locator('#choose .primary').count() === 0 && await pg.evaluate(() => document.activeElement?.dataset.choose === ''), await A.text('dialog[open]'));
+    await pg.click('[data-choose=today]'); await A.until(async () => (await A.prop()).tenancy?.docs?.statement === true);
+    ok('Z4 "Today" saves today, not the occupation date', (await A.prop()).tenancy.docsAt?.statement?.date === day(0), (await A.prop()).tenancy.docsAt);
+    await A.open('p/p1/let', 'main'); await A.openAll(); lt = await A.text('main');
+    ok('Z4 and the overdue warning stays: given late, after it was due', /Given \d+ \w+ \d{4}, after it was due by/i.test(lt), lt.slice(0, 900));
+    await A.open('', 'main'); ok('Z4 Home still lists it', /Written statement/.test(await A.text('main')));
+    await A.open('p/p1/let', '[data-docrow=statement]'); await A.openAll(); A.dialogs.length = 0;
+    await pg.fill('[data-docrow=statement] input[data-f=date]', day(-15)); await pg.locator('[data-docrow=statement] input[data-f=date]').dispatchEvent('change'); await A.until(async () => (await A.prop()).tenancy.docsAt?.statement?.date === day(-15));
+    ok('Z4 a date inside the 14 days: no "due before" question (England\'s rule isn\'t applied to Wales)', !A.dialogs.some(d => /due before/.test(d)), A.dialogs);
+    await A.open('p/p1/let', 'main'); await A.openAll(); ok('Z4 and the warning goes', !/Written statement of the occupation contract (was )?due|after it was due/.test(await A.text('main')));
+    A.dialogs.length = 0; await pg.fill('[data-docrow=statement] input[data-f=date]', day(-2)); await pg.locator('[data-docrow=statement] input[data-f=date]').dispatchEvent('change'); await A.until(async () => (await A.prop()).tenancy.docsAt?.statement?.date === day(-2));
+    ok('Z4 a date after the 14 days asks "Given late?" in Wales words', A.dialogs.some(d => /more than 14 days after the occupation date/.test(d)), A.dialogs);
+    await A.put('rooms', room({ id: 'r2', name: 'Landing', floor: 'First', order: 1 }));
+    await A.put('utilities', { id: 'p1:alarms', propertyId: 'p1', type: 'alarms', alarms: [{ id: 'a1', type: 'smoke', place: 'Hall', floor: 'Ground', mains: true, expiry: '2033-01-01', tested: day(-21) }, { id: 'a2', type: 'smoke', place: 'Landing', floor: 'First', expiry: '2033-01-01', tested: day(-21) }] });
+    await A.open('p/p1/utilities', 'main'); let w = await pg.locator('#almains').textContent().catch(() => '');
+    ok('Z4 one storey with a mains-wired alarm and one without: the warning names the first floor (letting new 4)', /first floor/.test(w) && !/ground/.test(w), w);
+    ok('Z4 each alarm has a storey to choose in Wales', await pg.locator('[data-al] select[data-af=floor]').count() === 2);
+    await A.put('utilities', { id: 'p1:alarms', propertyId: 'p1', type: 'alarms', alarms: [{ id: 'a1', type: 'smoke', place: 'Hall', floor: 'Ground', mains: true }, { id: 'a2', type: 'smoke', place: 'Landing', floor: 'First', mains: true }] });
+    await A.open('p/p1/utilities', 'main'); ok('Z4 one on each storey: no warning', await pg.locator('#almains').count() === 0);
+    ok('Z4 no page errors', !A.errs.length, A.errs); await A.ctx.close();
+  });
+
+  await part('Z5 the small ones', async () => {
+    const D = await demo(), dp = D.pg; const data = read('data.js'), src = read('app.js');
+    ok('Z5 chimney: the stack line no longer claims scaffold at £750, and access is its own line at a Liverpool price', !/Chimney stack[^']*plus scaffold/.test(data) && /key: 'chimaccess'[^\n]*rate: (\d+)/.test(data) && +data.match(/key: 'chimaccess'[^\n]*rate: (\d+)/)[1] >= 600);
+    await D.open(`p/${D.pid}/works`, '#wbudget'); const asb = await D.text('#asbsug').catch(() => '');
+    ok('Z5 Works asbestos call-out offers the £400 survey you arrange, in survey words', /Add asbestos survey \(£400, you arrange this\)/.test(asb) && /refurbishment and demolition survey/.test(asb) && !/£250/.test(asb), asb);
+    ok('Z5 both condition hints mention Skim', (src.match(/Tired, Skim or Replace/g) || []).length === 2 && !/Tired or Replace/.test(src));
+    await D.open(`p/${D.pid}/buy`, '#tab'); const b = await D.text('#tab');
+    ok('Z5 a bought house\'s tracker has no "Next" and no "days since accepted" (investor NEW 4)', !/Next: Offer accepted/.test(b) && !/set the date the offer was accepted/.test(b) && /Bought/.test(await D.text('#buydone')), b.slice(0, 300));
+    await D.open(`p/${D.pid}/overview`); ok('Z5 and the Overview tile doesn\'t say "Next: Offer accepted"', !/Next: Offer accepted/.test(await D.text('main')));
+    ok('Z5 the valuation PDF writes a space after "Previous valuation"', /<span>Previous valuation<\/span> No\./.test(src));
+    // Builders: one work-done figure, extras done counted
+    const A = await app(), pg = A.pg; const W = (id, key) => ({ id, propertyId: 'p1', roomId: 'r1', key, qty: 10, rate: 10, status: 'quoted', created: `2026-01-0${id.slice(1)}T00:00:00.000Z` });
+    await A.put('properties', prop({ builders: [{ id: 'b1', name: 'Ace', lines: { w1: { p: 1000 }, w2: { p: 2000 }, w3: { p: 3000 }, w4: { p: 4000 } } }], contractor: 'b1', contract: { stages: [{ id: 's1', name: 'Strip-out complete', pct: 50 }, { id: 's2', name: 'Practical completion', pct: 50 }], retentionPct: 5, retentionMonths: 6, variations: [{ id: 'v1', desc: 'Joist ends', amount: 300, status: 'agreed', done: true }] }, payments: [{ id: 'y1', date: day(-1), amount: 1000, builderId: 'b1', desc: 'Deposit' }] }));
+    await A.put('rooms', room()); for (const [i, k] of [['w1', 'paint'], ['w2', 'skimw'], ['w3', 'carpet'], ['w4', 'kitchen']]) await A.put('works', W(i, k));
+    await A.patch('works', 'w1', { prog: 100, status: 'done' }); await A.patch('works', 'w2', { prog: 50 }); await A.patch('works', 'w3', { prog: 25 });
+    await A.open('p/p1/builders', '#ctr'); await A.openAll(); const wd = await A.text('#workdone'), ow = await A.text('#owed');
+    ok('Z5 Builders: work done counts the £300 extra done (£2,750 + £300 = £3,050), as the valuation does (surveyor N2)', /Work done £3,050/.test(wd) && /including £300 of agreed extras done/.test(wd), wd);
+    ok('Z5 and Payments gives the same work-done figure, not a second "% of the works marked done" (surveyor N1)', /work done £3,050/.test(ow) && !/of the works marked done/.test(ow), ow);
+    // lender summary rate row
+    await A.put('properties', HOUSE({ id: 'p9' })); await A.put('settings', { id: 'prefs', values: {} }); await A.open('p/p9/print/deal');
+    const rr = await pg.$eval('#dsrate', e => e.closest('tr').innerText.replace(/\s+/g, ' ').trim());
+    ok('Z5 lender summary: "Rate, interest-only (not yet checked with lenders) 6.44%" on one row (investor NEW 6)', /^Rate, interest-only \(not yet checked with lenders\) [\d.]+%$/.test(rr), rr);
+    ok('Z5 no page errors', !A.errs.length && !D.errs.length, [A.errs, D.errs]); await A.ctx.close();
+  });
+
+  await part('Z6 check-in lock: 0 own photos said first, the safe choice is the coloured one', async () => {
+    const A = await app(), pg = A.pg; const TEN1 = { tenants: 'Sam Obi', start: day(-5), rent: 800, deposit: 900, docs: {} };
+    await A.put('properties', prop({ status: 'let', tenancy: TEN1, inv: { date: day(-5), rooms: { r1: [{ id: 'i1', name: 'Walls', c: 'Good', cl: 'Clean' }] }, out: { date: '', items: {} } } })); await A.put('rooms', room());
+    await A.photo({ id: 'ph1', propertyId: 'p1', roomId: 'r1', stage: 'after', created: new Date().toISOString() });
+    await A.open('p/p1/inventory', '#invlock'); A.sureAuto = false; A.yes = false; A.dialogs.length = 0;
+    await pg.click('#invlock'); await pg.waitForSelector('#choose'); await pg.click('[data-choose=date]'); await pg.waitForSelector('dialog.sure[open]');
+    const btn = await pg.evaluate(() => { const d = document.querySelector('dialog.sure[open]'); return { no: d.querySelector('[data-no]').className, yes: d.querySelector('[data-yes]').className, focus: document.activeElement?.hasAttribute('data-no') }; });
+    ok('Z6 "Check-in after the tenancy started?": "Mark the photos instead" is the coloured, focused button; the date change is plain (letting new 6)', /primary/.test(btn.no) && !/primary|danger/.test(btn.yes) && btn.focus, btn);
+    await pg.click('dialog.sure[open] [data-no]'); await A.until(async () => A.dialogs.some(d => /Lock the check-in record/.test(d)), 4000);
+    ok('Z6 the lock question then says the check-in will have 0 photos of its own (1 marked added after) (letting new 3)', A.dialogs.some(d => /0 photos of its own \(1 marked added after check-in\)/.test(d)), A.dialogs);
+    ok('Z6 no page errors', !A.errs.length, A.errs); await A.ctx.close();
+  });
+
+  await part('Z7 the single-photo camera keeps its file until the photo is saved', async () => {
+    const A = await app('A', new Cloud(), NATIVE), pg = A.pg; await A.put('properties', HOUSE({ status: 'works' })); await A.put('rooms', room());
+    await A.open('p/p1/overview'); await pg.click('#qaplus'); await pg.waitForSelector('[data-qa=photo]'); await pg.click('[data-qa=photo]');
+    await A.until(async () => (await A.all('photos')).length === 1); await nap(300);
+    ok('Z7 a quick-add photo is saved, then its run is cleared', (await A.all('photos')).length === 1 && (await pg.evaluate(() => window.__cleared)).length === 1, await pg.evaluate(() => window.__cleared));
+    await A.open('p/p1/overview'); await pg.evaluate(() => { window.__camPath = 'data:image/jpeg;base64,' + btoa('not a picture at all, so it cannot be decoded'); window.__cleared = []; }); A.dialogs.length = 0;
+    await pg.click('#qaplus'); await pg.waitForSelector('[data-qa=photo]'); await pg.click('[data-qa=photo]'); await A.until(async () => A.dialogs.length > 0, 4000); await nap(300);
+    ok('Z7 when the save fails, the shot is not cleared from the phone (engineering new 8)', A.dialogs.some(d => /Saved 0 of 1/.test(d)) && (await pg.evaluate(() => window.__cleared)).length === 0, [A.dialogs, await pg.evaluate(() => window.__cleared)]);
+    await A.ctx.close();
   });
 
   // ---------- the four review-bot comments on PR 55 ----------

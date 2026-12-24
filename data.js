@@ -65,7 +65,8 @@ export const WORK_ITEMS = [
   { key: 'yard',     desc: 'Yard / boundary wall repairs',             unit: 'item', q: 'each', rate: 800,  trade: 'Builder',     scope: 'house' },
   // Outside the house (offered in the Exterior room and under Whole house)
   { key: 'scaffold', desc: 'Scaffold to one elevation',                unit: 'each', q: 'each', rate: 900,  trade: 'Scaffolder',  scope: 'ext' },
-  { key: 'chimney',  desc: 'Chimney stack: repoint, rebed or cap pots, plus scaffold or roof access', unit: 'item', q: 'each', rate: 750, trade: 'Roofer',      scope: 'ext' },
+  { key: 'chimney',  desc: 'Chimney stack: repoint, rebed or cap pots (access is its own line)', unit: 'item', q: 'each', rate: 750, trade: 'Roofer',      scope: 'ext' },
+  { key: 'chimaccess', desc: 'Chimney access: scaffold, or a tower and roof ladder (leave out if scaffold is already up)', unit: 'item', q: 'each', rate: 800, trade: 'Scaffolder', scope: 'ext' }, // v57.1: £600–£1,000 on a Liverpool terrace before any work on the stack
   { key: 'flashing', desc: 'Renew lead flashings',                     unit: 'item', q: 'each', rate: 450,  trade: 'Roofer',      scope: 'ext' },
   { key: 'reroof',   desc: 'Strip and re-slate main roof',             unit: 'm²', q: 'manual', rate: 95,  trade: 'Roofer',      scope: 'ext' },
   { key: 'flatroof', desc: 'Rear extension flat roof (GRP)',           unit: 'm²', q: 'manual', rate: 110, trade: 'Roofer',      scope: 'ext' },
