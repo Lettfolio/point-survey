@@ -19,7 +19,7 @@ async function app(name = 'A', cloud = new Cloud(), init) {
   A.demo = async () => { await pg.goto(U0); await pg.waitForSelector('#demo'); await pg.click('#demo'); await pg.waitForFunction(() => location.hash.includes('/p/')); await nap(1500); return (await A.all('properties'))[0].id; };
   A.draw = async () => { await pg.waitForSelector('.signpad canvas'); await pg.evaluate(async () => { await new Promise(r => requestAnimationFrame(() => requestAnimationFrame(r))); const c = document.querySelector('.signpad canvas'), b = c.getBoundingClientRect(), fire = (t, [x, y]) => c.dispatchEvent(new PointerEvent(t, { pointerId: 7, pointerType: 'touch', isPrimary: true, bubbles: true, cancelable: true, clientX: b.left + x * b.width, clientY: b.top + y * b.height }));
     const l = [[.1, .6], [.25, .2], [.35, .7], [.5, .25], [.62, .65], [.85, .35]]; fire('pointerdown', l[0]); for (let i = 1; i < l.length; i++) for (let k = 1; k <= 8; k++) fire('pointermove', [l[i - 1][0] + (l[i][0] - l[i - 1][0]) * k / 8, l[i - 1][1] + (l[i][1] - l[i - 1][1]) * k / 8]); fire('pointerup', l.at(-1)); }); };
-  A.sign = async (sel, who) => { await pg.locator(sel).first().click(); await pg.waitForSelector('#signf'); await pg.fill('#signf [name=name]', who); await A.draw(); await pg.click('#signf .primary'); await pg.waitForSelector('#signf', { state: 'detached' }); };
+  A.sign = async (sel, who) => { await pg.locator(sel).first().click(); await pg.waitForSelector('#signf'); await pg.fill('#signf [name=name]', who); await A.draw(); if (await pg.locator('#signf [name=say]').count() && !await pg.locator('#signf [name=say]:checked').count()) await pg.check('#signf [name=say][value=none]'); await pg.click('#signf .primary'); await pg.waitForSelector('#signf', { state: 'detached' }); };
   return A;
 }
 const part = async (n, f) => { if (process.env.ONLY && !n.startsWith(process.env.ONLY)) return; try { await f(); } catch (e) { ok(`${n}: ran to the end`, false, e.stack.slice(0, 700)); } };
@@ -83,7 +83,8 @@ const letP = o => prop({ status: 'let', tenancy: TEN, inv: { date: day(-20), roo
   await part('5 one budget wording', async () => {
     const A = await demo(), pg = A.pg, id = (await A.all('properties'))[0].id;
     await A.open(`p/${id}/works`, '.bline'); const w = await pg.locator('.bline').allInnerTexts();
-    ok('5 Works: our estimate and the contract on their own labelled lines', w.length >= 2 && w.some(x => /^Our estimate: £[\d,]+, £[\d,]+ (over|under) the £40,000 budget\.$/.test(x)) && w.some(x => /^Contract( plus extras[^:]*)?: £[\d,]+, £[\d,]+ (over|under) the £40,000 budget\.$/.test(x)) && w.some(x => /^Contract with \d+% contingency: /.test(x)), w);
+    // v57 (item 18): the contract with contingency is now the headline itself, one verdict, so it has no line of its own; the other two sit under "How we got here"
+    ok('5 Works: our estimate and the contract on their own labelled lines', w.length >= 2 && w.some(x => /^Our estimate: £[\d,]+, £[\d,]+ (over|under) the £40,000 budget\.$/.test(x)) && w.some(x => /^Contract( plus extras[^:]*)?: £[\d,]+, £[\d,]+ (over|under) the £40,000 budget\.$/.test(x)) && !w.some(x => /^Contract with \d+% contingency: /.test(x)) && await pg.locator('.bline[data-bl=head]').count() === 1, w);
     await A.open(`p/${id}/costs`, '#wbudget'); const c = await A.text('#wbudget');
     ok('5 Costs names the basis the same way', /Our estimate: £/.test(c) && /Contract[^:]*: £/.test(c), c);
     await A.open(`p/${id}/deal`, '#dealbudget'); const d = await A.text('#dealbudget');
@@ -111,16 +112,17 @@ const letP = o => prop({ status: 'let', tenancy: TEN, inv: { date: day(-20), roo
     const A = await demo(), pg = A.pg, id = (await A.all('properties'))[0].id;
     await A.open(`p/${id}/works`, '#tab'); ok('7 demo: the Artex note brings the suggestion', await pg.locator('#asbsug').count() === 1 && /Artex/.test(await A.text('#asbsug')), await A.text('#tab'));
     await A.open(`p/${id}/report`, '#tab'); ok('7 and a red readiness line', /Asbestos test not in the schedule/.test(await A.text('#tab')));
-    await A.open(`p/${id}/works`, '#addasb'); await pg.click('#addasb'); await A.until(async () => (await A.all('works')).some(w => w.key === 'asbestos'));
-    const w = (await A.all('works')).find(w => w.key === 'asbestos'); ok('7 adding it puts "Asbestos test" at £250 in the works', w && +w.rate === 250, w);
+    await A.open(`p/${id}/works`, '#addasb'); await pg.click('#addasb'); await A.until(async () => (await A.all('works')).some(w => w.key === 'asbsurvey'));
+    // v57 (item 8): the suggestion is now the refurbishment and demolition survey at £400, which the client arranges (was "Asbestos test" at £250)
+    const w = (await A.all('works')).find(w => w.key === 'asbsurvey'); ok('7 adding it puts the asbestos survey at £400 in the works (v57: was "Asbestos test" at £250)', w && +w.rate === 400, w);
     await A.open(`p/${id}/works`, '#tab'); ok('7 and the suggestion goes', !await pg.locator('#asbsug').count());
     await A.open(`p/${id}/report`, '#tab'); ok('7 and so does the readiness line', !/Asbestos test not in the schedule/.test(await A.text('#tab')));
-    await A.open(`p/${id}/print/sow`); const t = await A.text('article.print'), a = t.indexOf('Asbestos test'), s = t.search(/Strip-out and clearance/);
+    await A.open(`p/${id}/print/sow`); const t = await A.text('article.print'), a = t.indexOf('asbestos survey'), s = t.search(/Strip-out and clearance/);
     ok('7 the programme lists it before strip-out', a >= 0 && s > 0 && /Surveys and tests before strip-out/.test(t) && t.indexOf('Surveys and tests before strip-out') < s, [a, s]);
     const B = await app(); await B.put('properties', HOUSE()); await B.open('p/p1/checks', '[data-k]');
     const k = 'Legal and other|Asbestos suspects (artex, tiles, boards)'; await B.pg.evaluate(k => document.querySelector(`[data-k="${CSS.escape(k)}"]`).scrollIntoView(), k);
-    await B.pg.locator(`[data-k="${k}"] .tri button[data-s=issue]`).click(); const bw = await B.until(async () => (await B.all('works')).find(w => w.key === 'asbestos'));
-    ok('7 flagging the check suggests the £250 asbestos test', bw && +bw.rate === 250, await B.all('works')); await B.ctx.close();
+    await B.pg.locator(`[data-k="${k}"] .tri button[data-s=issue]`).click(); const bw = await B.until(async () => (await B.all('works')).find(w => w.key === 'asbsurvey'));
+    ok('7 flagging the check suggests the £400 asbestos survey (v57: was the £250 test)', bw && +bw.rate === 400, await B.all('works')); await B.ctx.close();
   });
 
   await part('8 damp in the checklist', async () => {
@@ -182,10 +184,11 @@ const letP = o => prop({ status: 'let', tenancy: TEN, inv: { date: day(-20), roo
 
   await part('13 given ticks', async () => {
     const A = await app(), pg = A.pg; await A.put('properties', letP({ tenancy: { ...TEN, docs: {} }, inv: null })); await A.open('p/p1/let', '[data-doc=gsc]');
+    A.chooseAnswer = 'start'; // v58: ticked after the start, the app asks which day, with no default; this answers "On the start date"
     A.yes = false; A.dialogs.length = 0; await pg.locator('[data-doc=gsc]').check(); await A.until(async () => (await A.prop()).tenancy.docs?.gsc); A.yes = true;
     ok('13 ticking gas with no certificate asks "Add it first?"', A.dialogs.some(d => /There's no gas safety certificate recorded under Certificates\. Add it first\?/i.test(d)), A.dialogs);
-    const p = await A.prop(); ok('13 the tick takes today, by email', p.tenancy.docsAt?.gsc?.date === day(0) && p.tenancy.docsAt.gsc.how === 'email', p.tenancy.docsAt);
-    await pg.waitForSelector('[data-docrow=gsc]'); ok('13 the date and method can be changed', await pg.locator('[data-docrow=gsc] input[type=date]').inputValue() === day(0) && await pg.locator('[data-docrow=gsc] select').count() === 1);
+    const p = await A.prop(); ok('13 ticked after the start it asks which day (v58: no default); "On the start date" saves the start, by email', A.chosen.some(t => /When was this given/.test(t)) && p.tenancy.docsAt?.gsc?.date === TEN.start && p.tenancy.docsAt.gsc.how === 'email', [A.chosen, p.tenancy.docsAt]);
+    await pg.waitForSelector('[data-docrow=gsc]'); ok('13 the date and method can be changed', await pg.locator('[data-docrow=gsc] input[type=date]').inputValue() === TEN.start && await pg.locator('[data-docrow=gsc] select').count() === 1);
     await pg.locator('[data-doc=gsc]').click(); await A.until(async () => !(await A.prop()).tenancy.docs?.gsc); A.dialogs.length = 0; await pg.locator('[data-doc=gsc]').click(); await A.until(async () => /#\/p\/p1\/checks\/certs/.test(await pg.evaluate(() => location.hash)));
     ok('13 OK takes you to Certificates and leaves it unticked', /checks\/certs/.test(await pg.evaluate(() => location.hash)) && !(await A.prop()).tenancy.docs?.gsc, await pg.evaluate(() => location.hash));
     await A.put('properties', letP({ tenancy: { ...TEN, docs: { gsc: true, pi: true }, docsAt: { gsc: { date: day(-20), how: 'hand' }, pi: { date: day(-14), how: 'email' } }, depReceived: day(-60), depProtected: day(-50) } }));
@@ -236,12 +239,18 @@ const letP = o => prop({ status: 'let', tenancy: TEN, inv: { date: day(-20), roo
 
   await part('17 accessibility', async () => {
     const A = await demo(), pg = A.pg, id = (await A.all('properties'))[0].id; await A.open(`p/${id}/builders`, 'nav.tabs'); await nap(400);
-    await pg.locator('nav.tabs a', { hasText: /^Works$/ }).first().click(); await A.until(async () => /\/works$/.test(await pg.evaluate(() => location.hash))); await nap(500);
-    const s = await pg.evaluate(() => ({ title: document.title, focus: document.activeElement?.tagName, cur: document.querySelectorAll('nav.tabs [aria-current="page"]').length, curTxt: document.querySelector('nav.tabs [aria-current="page"]')?.textContent.trim(), nav: [...document.querySelectorAll('nav')].map(n => n.getAttribute('aria-label')) }));
+    // v58.1: the events of the tap are recorded (for the DIAG line if it fails), and the check waits for Works to be drawn and its heading focused,
+    // not a fixed pause after the address changes (WebKit in CI)
+    await pg.evaluate(() => { const L = window.__clk = []; for (const t of ['pointerdown', 'mousedown', 'mouseup', 'click']) document.addEventListener(t, e => L.push(`${t}:${e.target.closest?.('a')?.textContent.trim() || e.target.tagName}`), true);
+      addEventListener('click', e => L.push(`click done, prevented ${e.defaultPrevented}`)); addEventListener('hashchange', () => L.push('hash ' + location.hash.split('/').pop())); });
+    await pg.locator('nav.tabs a', { hasText: /^Works$/ }).first().click();
+    await pg.waitForFunction(() => /^Works · /.test(document.title) && document.activeElement?.tagName === 'H1', null, { timeout: 8000 }).catch(() => {});
+    const s = await pg.evaluate(() => ({ hash: location.hash.split('/').pop(), clk: window.__clk, title: document.title, focus: document.activeElement?.tagName, cur: document.querySelectorAll('nav.tabs [aria-current="page"]').length, curTxt: document.querySelector('nav.tabs [aria-current="page"]')?.textContent.trim(), nav: [...document.querySelectorAll('nav')].map(n => n.getAttribute('aria-label')) }));
     ok('17 after tapping Works: title has Works and the address, focus on the h1', /^Works · /.test(s.title) && s.focus === 'H1', s);
     ok('17 exactly one chip has aria-current="page"', s.cur === 1 && s.curTxt === 'Works', s);
     ok('17 the navs are named', s.nav.includes('Sections') && s.nav.includes('Property'), s.nav);
     ok('17 a hidden h2 names the section', /Works/.test(await pg.locator('#tabname').textContent()));
+    if (!/^Works · /.test(s.title) || s.focus !== 'H1') console.log('DIAG 17 ' + JSON.stringify(s));
     const one = sel => pg.locator(sel).evaluateAll(L => L.map(g => [...g.querySelectorAll(':scope > button')].filter(b => b.getAttribute('aria-pressed') === 'true').length));
     const groups = {}; groups.works = await one('#wst');
     await A.open(`p/${id}/plan`, '#tab'); groups.plan = await one('.seg[aria-label=Floor]');
@@ -279,11 +288,11 @@ const letP = o => prop({ status: 'let', tenancy: TEN, inv: { date: day(-20), roo
     const A = await app(), pg = A.pg; await A.put('properties', HOUSE({ status: 'works' })); await A.put('rooms', room());
     await A.run(async (_, { db }) => { const one = 280 * 1024; for (let i = 0; i < 400; i++) { const b = new Uint8Array(one); crypto.getRandomValues(b.subarray(0, 65536)); b[0] = 0xff; b[1] = 0xd8; await db.put('photos', { id: 'bp' + i, propertyId: 'p1', roomId: 'r1', stage: 'before', prompt: '', created: new Date().toISOString(), blob: new Blob([b], { type: 'image/jpeg' }), thumb: null }); } });
     ok('19 400 photos of 280 KB are on the phone', (await pg.evaluate(async () => { const { db } = await import('/db.js'); return (await db.all('photos')).length; })) === 400);
-    const cdp = await A.ctx.newCDPSession(pg); await cdp.send('Performance.enable'); await pg.evaluate(() => { if (window.gc) gc(); });
-    let peak = 0, run = true; const poll = (async () => { while (run) { const m = (await cdp.send('Performance.getMetrics')).metrics.find(x => x.name === 'JSHeapUsedSize'); peak = Math.max(peak, m?.value || 0); await nap(40); } })();
+    const WK = require('./browser.cjs').isWebKit, cdp = WK ? null : await A.ctx.newCDPSession(pg); if (cdp) await cdp.send('Performance.enable'); await pg.evaluate(() => { if (window.gc) gc(); }); // v57: heap figures come from Chromium's DevTools protocol, so in WebKit the heap limit is skipped (the backup and restore still run)
+    let peak = 0, run = !!cdp; const poll = (async () => { while (run) { const m = (await cdp.send('Performance.getMetrics')).metrics.find(x => x.name === 'JSHeapUsedSize'); peak = Math.max(peak, m?.value || 0); await nap(40); } })();
     await A.open('settings', '#exp'); await pg.click('#exp'); await pg.waitForSelector('#shareb', { timeout: 120000 }); const [dl] = await Promise.all([pg.waitForEvent('download', { timeout: 120000 }), pg.click('#shareb')]); run = false; await poll;
     const file = path.join(os.tmpdir(), `ps-v54-${process.pid}-point-survey-backup.json`); await dl.saveAs(file); const size = fs.statSync(file).size;
-    ok('19 the backup completes with the heap under 250 MB', size > 400 * 280 * 1024 && peak < 250 * 1048576, { peakMB: Math.round(peak / 1048576), sizeMB: Math.round(size / 1048576) });
+    ok(`19 the backup completes with the heap under 250 MB${WK ? ' (heap not measured: skipped in WebKit)' : ''}`, size > 400 * 280 * 1024 && (WK || peak < 250 * 1048576), { peakMB: Math.round(peak / 1048576), sizeMB: Math.round(size / 1048576) });
     const head = fs.readFileSync(file, { encoding: 'utf8' }).slice(0, 200); ok('19 a Point Survey backup file (version 2 from v55: one record a line)', /^\{"app":"point-survey","version":[12],/.test(head), head.slice(0, 80));
     const B = await app('B'); await B.open('settings', '#imp'); const fc = B.pg.waitForEvent('filechooser'); await B.pg.click('#imp'); await (await fc).setFiles(file); await B.pg.waitForSelector('#rsmiss', { timeout: 120000 }); await B.pg.click('#rsmiss');
     const n = await B.until(async () => { const c = await B.pg.evaluate(async () => { const { db } = await import('/db.js'); return [(await db.all('photos')).length, (await db.all('properties')).length, (await db.all('rooms')).length]; }); return c[0] === 400 && c; }, 120000);
@@ -292,7 +301,8 @@ const letP = o => prop({ status: 'let', tenancy: TEN, inv: { date: day(-20), roo
     fs.unlinkSync(file);
     const big = path.join(os.tmpdir(), 'point-survey-backup-2026-12-01.json'); const fd = fs.openSync(big, 'w'); fs.ftruncateSync(fd, 600 * 1048576); fs.closeSync(fd);
     B.dialogs.length = 0; await B.open('settings', '#imp'); const fc2 = B.pg.waitForEvent('filechooser'); await B.pg.click('#imp'); await (await fc2).setFiles(big); await B.until(async () => B.dialogs.length, 20000);
-    ok('19 a 600 MB file named point-survey-backup: "too big to restore on this phone", not "isn\'t a backup"', /too big to restore on this phone/.test(B.dialogs[0] || '') && !/isn't a Point Survey backup/.test(B.dialogs[0] || ''), B.dialogs);
+    // v57 (item 22): big files now stream, so 600 MB of zeros named like a backup is read and found damaged at the start, not refused as too big
+    ok('19 a 600 MB file named point-survey-backup: "damaged at the start", not "isn\'t a backup"', /damaged at the start/.test(B.dialogs[0] || '') && !/isn't a Point Survey backup/.test(B.dialogs[0] || ''), B.dialogs);
     fs.unlinkSync(big);
     await A.ctx.close(); await B.ctx.close();
   });
@@ -335,7 +345,8 @@ const letP = o => prop({ status: 'let', tenancy: TEN, inv: { date: day(-20), roo
     ok('21 only the last 20 are kept', await pg.evaluate(() => { const L = JSON.parse(localStorage.getItem('ps-errors')); return L.length === 20 && L.at(-1).msg === 'newest'; }));
     await A.open('settings', '#errlog'); await pg.locator('#errlog summary').click(); A.dialogs.length = 0; await pg.click('#errclear'); await nap(300); ok('21 and they can be cleared', await pg.evaluate(() => !JSON.parse(localStorage.getItem('ps-errors') || '[]').length));
     ok('21 RELEASE and VERSION are the same release together', (src.match(/const RELEASE = '(ps-v\d+)'/) || [])[1] === (fs.readFileSync(path.join(root, 'sw.js'), 'utf8').match(/const VERSION = '(ps-v\d+)'/) || [, 'none'])[1]); // v55: v55.test checks the number
-    ok('21 no page errors on the demo phone', !A.errs.filter(e => !/on purpose|newest|test failure/.test(e)).length, A.errs);
+    const bad21 = A.errs.filter(e => !/on purpose|newest|test failure/.test(e));
+    ok('21 no page errors on the demo phone', !bad21.length, A.errs); if (bad21.length) console.log('DIAG 21 ' + JSON.stringify({ n: bad21.length, at: [...new Set(bad21.map(e => e.match(/\[at ([^\]]*)\]$/)?.[1]))], first: bad21.slice(0, 3) }));
     await A.ctx.close();
   });
 

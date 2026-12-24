@@ -1,6 +1,12 @@
-# Runs every test suite (test/run-all.sh) in Chromium on each pull request and each push to main, on an emulated iPhone 14.
+# Runs the test suites (test/run-all.sh) on each pull request and each push to main, on an emulated iPhone 14.
+#   chromium (two jobs): every suite, split in half by SHARD so the wall time stays short; the first job also runs v56 with the rows shut (v58)
+#   webkit: the core suites in WebKit, the engine iPhones use (v57). Each browser context is a persistent one with a temporary profile
+#           (test/browser.cjs, v57.1): WebKit's throwaway contexts refuse photos (Blobs) in IndexedDB. BROWSER=webkit switches the suites' browser; checks that need
+#           Chromium-only tools (CPU throttling, heap figures through the DevTools protocol) say so and are skipped there. Failures that
+#           are WebKit's own and accepted are listed in test/README.md with the reason for each
 # Nothing here talks to Supabase: test/mock-supabase.cjs answers for it and blocks every other request.
-# Playwright comes from test/package-lock.json, so the version is the one the tests were written against.
+# Playwright comes from test/package-lock.json, so the version is the one the tests were written against. On a failure each suite's
+# full output is uploaded as an artifact (test-logs-<job>), to download from the run's page.
 name: Tests
 
 on:
@@ -17,9 +23,14 @@ concurrency:
   cancel-in-progress: true
 
 jobs:
-  test:
+  chromium:
     runs-on: ubuntu-latest
-    timeout-minutes: 60
+    timeout-minutes: 40
+    strategy:
+      fail-fast: false
+      matrix:
+        shard: ['1/2', '2/2']
+    name: chromium (${{ matrix.shard }})
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
 
@@ -27,14 +38,85 @@ jobs:
         with:
           node-version: 24
 
+      - name: Cache the Playwright browsers
+        uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830 # v4.3.0
+        with:
+          path: ~/.cache/ms-playwright
+          key: pw-chromium-${{ runner.os }}-${{ hashFiles('test/package-lock.json') }}
+
       - name: Install Playwright and Chromium
         working-directory: test
         run: |
           npm ci --ignore-scripts
           npx playwright install --with-deps chromium
 
-      - name: Run every suite
+      - name: Run the suites (half of them)
         env:
           PORT: 8123
+          SHARD: ${{ matrix.shard }}
+          LOGS: ${{ runner.temp }}/test-logs
         run: bash test/run-all.sh
 
+      # v58 (engineering 7): one core suite again with the folded rows as the app draws them (shut). The other suites open every row first,
+      # so a fault that only shows with the rows shut would pass them; v57 checks the rows themselves shut, and this runs v56 that way too
+      - name: Run a core suite with the rows shut
+        if: always() && matrix.shard == '1/2'
+        env:
+          PORT: 8123
+          PS_FOLDS: shut
+          LOGS: ${{ runner.temp }}/test-logs/rows-shut
+        run: bash test/run-all.sh v56
+
+      - name: Keep the logs of a failed run
+        if: failure()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: test-logs-chromium-${{ strategy.job-index }}
+          path: ${{ runner.temp }}/test-logs
+          retention-days: 14
+
+  webkit:
+    runs-on: ubuntu-latest
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
+        with:
+          node-version: 24
+
+      # v57.1: restore and save are separate steps, so the WebKit download is kept even when a suite fails (actions/cache saves only on success)
+      - name: Restore the Playwright browsers
+        id: pwcache
+        uses: actions/cache/restore@0057852bfaa89a56745cba8c7296529d2fc39830 # v4.3.0
+        with:
+          path: ~/.cache/ms-playwright
+          key: pw-webkit-${{ runner.os }}-${{ hashFiles('test/package-lock.json') }}
+
+      - name: Install Playwright and WebKit
+        working-directory: test
+        run: |
+          npm ci --ignore-scripts
+          npx playwright install --with-deps webkit
+
+      - name: Run the core suites in WebKit
+        env:
+          PORT: 8124
+          BROWSER: webkit
+          LOGS: ${{ runner.temp }}/test-logs
+        run: bash test/run-all.sh app sync sw-release v54 v55 v56 v57
+
+      - name: Save the Playwright browsers
+        if: always() && steps.pwcache.outputs.cache-hit != 'true'
+        uses: actions/cache/save@0057852bfaa89a56745cba8c7296529d2fc39830 # v4.3.0
+        with:
+          path: ~/.cache/ms-playwright
+          key: pw-webkit-${{ runner.os }}-${{ hashFiles('test/package-lock.json') }}
+
+      - name: Keep the logs of a failed run
+        if: failure()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: test-logs-webkit
+          path: ${{ runner.temp }}/test-logs
+          retention-days: 14

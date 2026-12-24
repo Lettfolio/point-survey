@@ -34,7 +34,11 @@ const fine = { walls: 'ok' }, nums = t => t.match(/-?£[\d,]+|\d+(?:\.\d+)?%/g) 
     ok('1 mortgage: one plain sentence says it', /At £100,000 this makes about £362 a month after costs, an? 7\.6% return on the £57,440 you put in/.test(await A.text('.verdict')), await A.text('.verdict'));
     /* The highest price: at P the cash is .25P + .05P + 2,700 + 20,000 + .0075P = .3075P + 22,700 and the year is 8,847 - .045P; 5% of the cash is .015375P + 1,135, so P = 7,712 / .060375 = 127,735 at a flat 5%.
        Above £125,000 stamp duty is 7%, 2% x (P - 125,000) more: 7,712 + 125 = 7,837 over .061375 = 127,690, shown rounded down to £127,500 */
+    // v57 (item 1): a house being worked on is owned, so it has no "offer up to": the figure is checked at viewing, then the house goes back to Works
+    ok('1 mortgage: no offer limit on a house already owned (v57)', await pg.locator('#maxoffer').count() === 0);
+    await A.patch('properties', 'p1', { status: 'viewing' }); await A.open('p/p1/deal', '#cashin');
     ok('1 mortgage: offer up to £123,500 (v55: was £127,500)', /£123,500/.test(await A.text('#maxoffer')), await A.text('#maxoffer'));
+    await A.patch('properties', 'p1', { status: 'works' }); await A.open('p/p1/deal', '#cashin'); t = await A.text('#tab');
     ok('1 mortgage: no bridge or refinance words or inputs', !/bridg|refinanc|left in|GDV/i.test((await pg.evaluate(() => { const c = document.querySelector('#tab').cloneNode(true); c.querySelectorAll('#fundwhy, #habitable').forEach(x => x.remove()); return c.innerText; })).replace(/Bridge, then refinance/, '')) /* v55: the line on lenders and a habitable house, and the one saying why a bridge gives another verdict, name the bridge on purpose */ && await pg.locator('[data-d=bridgeLtv],[data-d=refiLtv],[data-d=target]').count() === 0, t.match(/.{30}(bridg|refinanc|left in|GDV).{30}/gi));
     ok('1 mortgage: the verdict is on profit and return', await A.verdict() === 'GO', await A.verdict());
     await A.set('[data-d=rent]', '600'); ok('1 mortgage: a rent below the stress test says so', await A.sees('#stress', /doesn't cover this mortgage/), await A.text('#stress'));
@@ -43,7 +47,7 @@ const fine = { walls: 'ok' }, nums = t => t.match(/-?£[\d,]+|\d+(?:\.\d+)?%/g) 
   await part('1 cash', async () => {
     /* The same house for cash: 100,000 + 5,000 + 2,700 + 20,000 = 127,700. Year 4,347 + 4,500 interest = 8,847: 737 a month, 6.9%
        Offer: 8,847 / 5% = 176,940 to put in; less 22,700 = 154,240 = P + .05P + .02(P - 125,000), so P = 156,740 / 1.07 = 146,486, shown as £146,000 */
-    const A = await app(), pg = A.pg; await A.put('properties', prop({ price: 100000, deal: { ...btl, fund: 'cash' } })); await A.open('p/p1/deal', '#cashin'); const t = await A.text('#tab');
+    const A = await app(), pg = A.pg; await A.put('properties', prop({ status: 'viewing', price: 100000, deal: { ...btl, fund: 'cash' } })); await A.open('p/p1/deal', '#cashin'); const t = await A.text('#tab');
     ok('1 cash: £129,440 in, £737 a month, 6.8% (v55: was £127,700 and 6.9% before 6 months of empty bills, £1,740)', /Cash you need £129,440/.test(await A.text('#cashin')) && /£737/.test(await A.text('#mprofit')) && /6\.8%/.test(t), t.slice(0, 900));
     /* v56: the empty months count in proportion to the works (none at 5% of the price, all at 15%), not all of them past 10%. At £145,000 the £20,000
        of works are 13.8% of the price: 88% of the 6 months, £1,530 of bills. Cash in 145,000 + 7,650 + 22,700 + 1,530 = 176,880; 5% of it is £8,844, under the
@@ -56,7 +60,7 @@ const fine = { walls: 'ok' }, nums = t => t.match(/-?£[\d,]+|\d+(?:\.\d+)?%/g) 
     const c = new Cloud(), A = await app('A', c), pg = A.pg; await A.put('properties', prop({ price: 82000, deal: { gdv: 135000, rent: 825, worksSource: 'manual', worksManual: 28000 } }));
     await A.open('p/p1/deal', '.verdict'); const was = nums(await A.text('#tab'));
     // the figures v44 gave for this deal, checked by hand by a test user
-    ok('1 bridge: the same figures as v44', ['£124,364', '£63,588', '£23,114', '£1,544', '6.7%', '£83,500'].every(x => was.includes(x)), was);
+    ok('1 bridge: the same figures as v44 (v57: less the £83,500 max price, which a house already owned no longer shows)', ['£124,364', '£63,588', '£23,114', '£1,544', '6.7%'].every(x => was.includes(x)) && !was.includes('£83,500'), was);
     ok('1 bridge: nothing is chosen for a property that had no choice', await pg.locator('#fund').inputValue() === 'bridge' && !(await A.prop()).deal.fund);
     await A.open('settings', '[name=d_fund]'); await A.set('[name=d_fund]', 'cash'); await pg.locator('form:has([name=d_fund]) button.primary').last().click().catch(() => {}); await nap(300);
     await A.open('p/p1/deal', '.verdict'); ok('1 bridge: the Settings default does not move it', JSON.stringify(nums(await A.text('#tab'))) === JSON.stringify(was) && await pg.locator('#fund').inputValue() === 'bridge', nums(await A.text('#tab')));

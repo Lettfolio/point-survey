@@ -1,7 +1,7 @@
 // v36 "trust the numbers": unsized works lines hold the verdict, feet and inches with fractions, late extras in stage payments,
 // portfolio = Deal with recorded costs, double counts, scan review sheet (wide opening, floor step, untick, Undo), plan PDF pages.
 //   cd point-survey && python3 -m http.server 8123 &   then   node test/v36.test.cjs
-const { chromium, devices } = require('playwright');
+const { chromium, devices } = require('./browser.cjs'); // v57: BROWSER=webkit runs it in WebKit
 const fs = require('fs'), os = require('os'), path = require('path');
 const U = (process.env.PS_URL || process.env.URL || `http://localhost:${process.env.PORT || 8123}/`);
 let fails = 0; const ok = (name, cond, got) => { console.log(`${cond ? 'PASS' : 'FAIL'}  ${name}${cond ? '' : '  got: ' + JSON.stringify(got)}`); if (!cond) fails++; };

@@ -156,7 +156,7 @@ a.card:active { background: var(--sunk); }
 .hero img { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover; }
 .hero::after { content: ""; position: absolute; inset: 0; background: linear-gradient(180deg, rgba(8, 26, 23, .05) 0%, rgba(8, 26, 23, .82) 100%); }
 .hero > div { position: relative; z-index: 1; }
-.hero h2 { margin: 6px 0 2px; font-size: 1.3rem; line-height: 1.2; letter-spacing: -.015em; }
+.hero h2, .hero .haddr { margin: 6px 0 2px; font-size: 1.3rem; line-height: 1.2; letter-spacing: -.015em; font-weight: 700; opacity: 1; }
 .hero p { margin: 0; opacity: .85; font-size: .88rem; }
 .hero .pill { background: rgba(255, 255, 255, .92); }
 .hero .pill.passed { color: #4a5955; }
@@ -498,22 +498,22 @@ body.kb .bnav, body.kb .wbar, body.kb .rbar, body.kb .wfoot { display: none; }
 .print { background: #fff; max-width: 900px; margin: 0 auto; padding: 28px 28px 20px; font-size: 12.5px; line-height: 1.45; color: #22302d; }
 .phead { background: var(--ink); color: #fff; padding: 20px 22px 18px; border-radius: 6px; margin-bottom: 18px; position: relative; overflow: hidden; }
 .phead::after { content: ""; position: absolute; right: -40px; top: -40px; width: 180px; height: 180px; border-radius: 50%; background: rgba(255, 255, 255, .05); }
-.phead .brand { display: flex; align-items: center; gap: 8px; font-size: 10px; letter-spacing: .16em; color: #6ee7b7; font-weight: 700; margin-bottom: 8px; }
-.phead .brand i { font-style: normal; display: inline-grid; place-items: center; width: 20px; height: 20px; border-radius: 5px; background: #fff; color: var(--ink); font-size: 11px; letter-spacing: 0; font-weight: 800; }
+.phead .brand { display: flex; align-items: center; gap: 8px; font-size: .625rem; letter-spacing: .16em; color: #6ee7b7; font-weight: 700; margin-bottom: 8px; }
+.phead .brand i { font-style: normal; display: inline-grid; place-items: center; width: 20px; height: 20px; border-radius: 5px; background: #fff; color: var(--ink); font-size: .6875rem; letter-spacing: 0; font-weight: 800; }
 .phead h1 { margin: 0 0 4px; color: #fff; font-size: 22px; letter-spacing: -.015em; line-height: 1.2; }
 .phead p { margin: 2px 0 0; color: #cfe3dc; font-size: 12px; }
 .phead .addr { color: #fff; font-size: 15px; font-weight: 600; }
 .print h2 { color: var(--ink); font-size: 15px; letter-spacing: -.005em; border-bottom: 2px solid var(--ink); padding-bottom: 5px; margin: 26px 0 10px; display: flex; align-items: baseline; gap: 8px; }
-.print h2 small { color: #5b6b67; font-weight: 500; font-size: 11px; }
+.print h2 small { color: #5b6b67; font-weight: 500; font-size: .6875rem; }
 .print h3 { font-size: 13px; margin: 18px 0 6px; color: #1d2b29; } .print h3 small { color: #5b6b67; font-weight: 400; }
-.print .small, .print .small li { font-size: 10.5px; color: #4a5955; }
+.print .small, .print .small li { font-size: .6562rem; color: #4a5955; }
 .print ul.small { padding-left: 18px; } .print ul.small li { margin: 3px 0; }
 .pstats { display: grid; grid-template-columns: repeat(4, 1fr); gap: 8px; margin: 0 0 12px; }
-.pstats div { background: #f6faf8; border-radius: 6px; padding: 10px 12px; font-size: 10.5px; color: #4a5955; }
+.pstats div { background: #f6faf8; border-radius: 6px; padding: 10px 12px; font-size: .6562rem; color: #4a5955; }
 .pstats b { display: block; font-size: 17px; color: var(--ink); letter-spacing: -.01em; font-variant-numeric: tabular-nums; }
 .wt { width: 100%; border-collapse: collapse; margin: 6px 0; font-variant-numeric: tabular-nums; }
 .wt th, .wt td { border-bottom: 1px solid #e4ece8; padding: 6px 8px; text-align: left; vertical-align: top; }
-.wt thead th { background: #f6faf8; color: #3a4a47; font-size: 10.5px; font-weight: 700; text-transform: uppercase; letter-spacing: .04em; border-bottom: 1.5px solid #cfdbd6; }
+.wt thead th { background: #f6faf8; color: #3a4a47; font-size: .6562rem; font-weight: 700; text-transform: uppercase; letter-spacing: .04em; border-bottom: 1.5px solid #cfdbd6; }
 .wt tbody tr:nth-child(even) td { background: #f9fcfa; }
 .wt td.blank { min-width: 90px; border: 1px solid #cfdbd6; background: #fff !important; }
 .wt.tot { width: 50%; margin-left: auto; margin-top: 12px; }
@@ -521,37 +521,37 @@ body.kb .bnav, body.kb .wbar, body.kb .rbar, body.kb .wfoot { display: none; }
 .wt.tot tr:last-child th { background: var(--ink); color: #fff; font-size: 13px; }
 .wt .n, .wt th.n { text-align: right; white-space: nowrap; }
 .wt tr.tot th { background: var(--ink); color: #fff; }
-.wt td.sub { background: #f6faf8; font-size: 10.5px; color: #5b6b67; }
+.wt td.sub { background: #f6faf8; font-size: .6562rem; color: #5b6b67; }
 .plans { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; }
 .plans figure { margin: 0; border: 1px solid #e4ece8; border-radius: 6px; padding: 8px; }
-.plans figcaption { text-align: center; font-size: 10.5px; color: #5b6b67; margin-top: 4px; }
+.plans figcaption { text-align: center; font-size: .6562rem; color: #5b6b67; margin-top: 4px; }
 .pgrid { display: grid; grid-template-columns: repeat(4, 1fr); gap: 5px; margin: 8px 0; }
 .pgrid img { width: 100%; aspect-ratio: 4/3; object-fit: cover; border-radius: 3px; display: block; }
 .pgrid.three { grid-template-columns: repeat(3, 1fr); }
-.pgrid figure { margin: 0; } .pgrid figcaption { font-size: 9px; color: #5b6b67; margin-top: 2px; }
+.pgrid figure { margin: 0; } .pgrid figcaption { font-size: .6rem; color: #5b6b67; margin-top: 2px; }
 .cmp2 { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; margin: 10px 0; break-inside: avoid; }
 .cmp2 figure { margin: 0; } .cmp2 img { width: 100%; aspect-ratio: 4/3; object-fit: cover; border-radius: 4px; display: block; }
-.cmp2 figcaption { font-size: 10px; color: #4a5955; margin-top: 3px; font-weight: 600; text-transform: uppercase; letter-spacing: .05em; }
-.cmp2 .lbl { grid-column: 1/-1; font-size: 11.5px; font-weight: 600; margin: 0; color: #1d2b29; }
+.cmp2 figcaption { font-size: .625rem; color: #4a5955; margin-top: 3px; font-weight: 600; text-transform: uppercase; letter-spacing: .05em; }
+.cmp2 .lbl { grid-column: 1/-1; font-size: .7188rem; font-weight: 600; margin: 0; color: #1d2b29; }
 .room-sec { break-inside: avoid-page; }
-.chip { display: inline-block; font-size: 9.5px; font-weight: 700; padding: 2px 7px; border-radius: 99px; white-space: nowrap; letter-spacing: .02em; }
+.chip { display: inline-block; font-size: .6rem; font-weight: 700; padding: 2px 7px; border-radius: 99px; white-space: nowrap; letter-spacing: .02em; }
 .chip.essential, .chip.red { background: #fde3e2; color: #a3201d; } .chip.recommended { background: #fff0d6; color: #8a5200; } .chip.optional { background: #dcfce7; color: #047857; }
 .gantt { overflow-x: auto; margin: 8px 0; }
-.gantt table { border-collapse: collapse; font-size: 10.5px; min-width: 100%; }
+.gantt table { border-collapse: collapse; font-size: .6562rem; min-width: 100%; }
 .gantt th, .gantt td { border: 1px solid var(--line); padding: 3px 4px; text-align: left; }
 .gantt th { background: var(--sunk); color: var(--text-2); font-weight: 600; white-space: nowrap; }
 .gantt td:first-child { white-space: nowrap; background: var(--card); }
 .gantt td.on { background: var(--brand); } .gantt td.on.par { background: #6ee7b7; }
 .gantt td.lag { background: repeating-linear-gradient(45deg, #d1fae5, #d1fae5 3px, transparent 3px, transparent 6px); }
 .kpis { display: grid; grid-template-columns: repeat(3, 1fr); gap: 8px; margin: 12px 0; }
-.kpi { background: #f6faf8; border-radius: 6px; padding: 10px 12px; font-size: 10.5px; color: #4a5955; position: relative; }
+.kpi { background: #f6faf8; border-radius: 6px; padding: 10px 12px; font-size: .6562rem; color: #4a5955; position: relative; }
 .kpi span { display: block; font-size: 19px; font-weight: 700; color: var(--ink); letter-spacing: -.015em; margin-bottom: 1px; }
 .kpi.g span { color: var(--ok); } .kpi.a span { color: var(--warn); } .kpi.r span { color: var(--bad); }
 .kpi.g, .kpi.a, .kpi.r { box-shadow: inset 3px 0 0 var(--ok); } .kpi.a { box-shadow: inset 3px 0 0 #f59e0b; } .kpi.r { box-shadow: inset 3px 0 0 var(--bad); }
 .two { display: grid; grid-template-columns: 1.2fr 1fr; gap: 14px; align-items: start; }
 .sowr h3 { display: flex; gap: 8px; align-items: baseline; } .sowr h3 .rtot { margin-left: auto; color: var(--ink); font-variant-numeric: tabular-nums; }
-.print .callout { font-size: 11px; }
-.pfoot { margin-top: 28px; border-top: 1px solid #e4ece8; padding-top: 8px; font-size: 9.5px; color: #5b6b67; text-align: center; }
+.print .callout { font-size: .6875rem; }
+.pfoot { margin-top: 28px; border-top: 1px solid #e4ece8; padding-top: 8px; font-size: .6rem; color: #5b6b67; text-align: center; }
 .snagimg { width: 90px; height: 68px; object-fit: cover; border-radius: 3px; }
 .print .nw, .wt .nw { white-space: nowrap; }
 .snagt td.sign { min-width: 80px; border-bottom: 1px solid #999; }
@@ -615,7 +615,7 @@ h3 > .ic.s { color: var(--muted); }
 /* v13.1 */
 .print img.sthumb { width: 90px; height: auto; border-radius: 4px; }
 .claimph { margin: 6px 0 0; } .claimph img { width: 150px; max-width: 100%; height: auto; border-radius: 4px; display: block; } .claimph figcaption { font-size: .8em; color: #555; }
-.print .pgrid figcaption.pcap { font-size: 9px; color: #555; margin: 2px 0 0; line-height: 1.3; }
+.print .pgrid figcaption.pcap { font-size: .6rem; color: #555; margin: 2px 0 0; line-height: 1.3; }
 .pgrid figure { margin: 0; }
 .cert-due { font-size: 13px; margin: 2px 0 0; }
 .cert-due.bad { color: var(--bad, #b42318); font-weight: 600; }
@@ -689,7 +689,7 @@ details.lines[open] > summary::after, details.invroom[open] > summary::after, .s
 /* ================= v16: dark look with gradient tiles (App Store style) =================
    Screen only. Printed reports reset to the light palette below. */
 body { background: var(--bg); }
-h2, h3, .hello h2, .tile b, .hero h2 { font-family: var(--font-d); }
+h2, h3, .hello h2, .tile b, .hero h2, .hero .haddr { font-family: var(--font-d); }
 h3 { font-size: 1.22rem; font-weight: 750; letter-spacing: -.015em; margin-top: 28px; }
 h4, .sectlabel { color: var(--muted); }
 
@@ -878,7 +878,7 @@ pre, code { white-space: pre-wrap; word-break: break-word; }
   :root { color-scheme: light; }
   html, body { background: #fff !important; }
   @page { size: A4; margin: 16mm 15mm 18mm; @bottom-right { content: "Page " counter(page) " of " counter(pages); font: 8.5pt -apple-system, "Segoe UI", sans-serif; color: #5b6b67; } }
-  .print { font-size: 11.5px; line-height: 1.55; }
+  .print { font-size: .7188rem; line-height: 1.55; }
   .print h2 { margin: 30px 0 12px; }
   .print h3 { margin: 22px 0 8px; break-after: avoid; }
   .print .kpis, .print .gantt, .print .ready, .print table.keep { break-inside: avoid; }
@@ -889,7 +889,7 @@ pre, code { white-space: pre-wrap; word-break: break-word; }
 }
 .print .phead { padding: 26px 26px 22px; margin-bottom: 22px; }
 .print .phead h1 { font-size: 24px; margin-bottom: 8px; }
-.print .phead .meta { display: flex; flex-wrap: wrap; gap: 4px 18px; margin-top: 10px; font-size: 11px; color: #cfe3dc; }
+.print .phead .meta { display: flex; flex-wrap: wrap; gap: 4px 18px; margin-top: 10px; font-size: .6875rem; color: #cfe3dc; }
 .print .phead .meta b { color: #fff; font-weight: 600; }
 .print .kpis { gap: 10px; margin: 0 0 8px; }
 .print .kpi { padding: 12px 14px; }
@@ -898,7 +898,7 @@ pre, code { white-space: pre-wrap; word-break: break-word; }
 .print .wt { margin: 8px 0 4px; }
 .print .wt th, .print .wt td { padding: 7px 9px; }
 .print .wt td small { color: #5b6b67; }
-.print .toc { display: grid; grid-template-columns: 1fr 1fr; gap: 2px 22px; margin: 14px 0 4px; padding: 12px 14px; border: 1px solid #e4ece8; border-radius: 6px; font-size: 11px; color: #3a4a47; }
+.print .toc { display: grid; grid-template-columns: 1fr 1fr; gap: 2px 22px; margin: 14px 0 4px; padding: 12px 14px; border: 1px solid #e4ece8; border-radius: 6px; font-size: .6875rem; color: #3a4a47; }
 .print .toc b { color: var(--ink); margin-right: 6px; }
 .print .room-sec { margin: 0 0 26px; padding-top: 2px; }
 .print .room-sec h3 { border-bottom: 1px solid #cfdbd6; padding-bottom: 6px; margin-top: 0; }
@@ -970,7 +970,7 @@ ul.terms li { margin: 3px 0; }
 /* agreement PDF: signature lines */
 .sigs { display: grid; grid-template-columns: 1fr 1fr; gap: 24px; margin-top: 22px; }
 .sigl { border-bottom: 1px solid #5b6b67; height: 34px; position: relative; }
-.sigl span { position: absolute; bottom: -18px; left: 0; font-size: 10px; color: #5b6b67; }
+.sigl span { position: absolute; bottom: -18px; left: 0; font-size: .625rem; color: #5b6b67; }
 
 /* ---------- v27: touch targets and motion ---------- */
 /* Fitts's law: every tap target at least 44px tall */
@@ -1107,7 +1107,7 @@ summary { padding: 12px 0; }
 .tile-ic { top: 12px; right: auto; left: 14px; width: 36px; height: 36px; border-radius: 11px; } .tile-ic .ic { width: 20px; height: 20px; }
 @media (max-width: 360px) { .tile { padding-left: 12px; padding-right: 8px; } .tile b { font-size: 1.08rem; } }
 .hero span.pill { background: #0b211d; color: #fff; }
-.hero h2 { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; overflow: hidden; }
+.hero h2, .hero .haddr { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; overflow: hidden; }
 .todo-row.more { width: 100%; border: 0; font: inherit; font-size: .93rem; font-weight: 600; color: var(--brand-2); text-align: left; cursor: pointer; }
 /* photo viewer: the photo takes the full width with Close over its corner, and can be pinched */
 dialog.modal:has(> .vwrap) > .mclose { margin: 8px 8px -52px 0; }
@@ -1188,10 +1188,10 @@ button.block-link { width: 100%; font-family: inherit; text-align: left; cursor:
 .wrow, .wroom > summary, .whatif p, .prop-top { flex-wrap: wrap; } .wrow .wname, .wroom > summary b { flex: 1 1 7rem; }
 .wrow .wtot { margin-left: auto; }
 /* small print: 11px or more on screen. The printed reports keep their own sizes */
-.stat small, .tabs small { font-size: max(12px, .75rem); } main.pad :is(.seg, .chips) small { font-size: max(11px, .78em); } main.pad .wt th { font-size: 11px; }
-main.pad .gantt table { font-size: 12px; } main.pad .gantt small { font-size: 11px; }
+.stat small, .tabs small { font-size: max(12px, .75rem); } main.pad :is(.seg, .chips) small { font-size: max(11px, .78em); } main.pad .wt th { font-size: .6875rem; }
+main.pad .gantt table { font-size: 12px; } main.pad .gantt small { font-size: .6875rem; }
 .tri button b { font-size: max(11px, .7rem); }
-.pad .cmpq th { font-size: 12px; } .pad .cmpq small { font-size: 11px; }
+.pad .cmpq th { font-size: 12px; } .pad .cmpq small { font-size: .6875rem; }
 #stdlist label.tick { display: flex; gap: 10px; align-items: center; } #stdlist label.tick span { flex: 1; min-width: 0; } #stdlist summary { min-height: 44px; display: flex; align-items: center; }
 
 /* ---------- v46: signatures, spreadsheets, the deal summary, portfolio totals ---------- */
@@ -1213,7 +1213,7 @@ main.pad .signimg { background: #fff; border-radius: 8px; padding: 4px 8px; max-
 .dsum .dsline { margin: 4px 0; } .print.dsum .wt { margin: 4px 0; } .print.dsum .wt th, .print.dsum .wt td { padding: 3px 7px; }
 .print.dsum .phead { padding: 14px 20px 12px; margin-bottom: 12px; } .print.dsum .phead h1 { font-size: 20px; margin-bottom: 3px; } .print.dsum .pfoot { margin-top: 12px; }
 @media (max-width: 520px) { .dsum .dstop, .dsum .dsgrid { grid-template-columns: 1fr; } }
-@media print { .print.dsum { font-size: 10px; line-height: 1.32; } .dsum .pstats { grid-template-columns: repeat(4, 1fr); margin-bottom: 4px; } .dsum .pstats div { padding: 7px 10px; } .dsum .dstop img { height: 118px; } .print.dsum h2 { font-size: 12px; margin: 9px 0 4px; } .print.dsum .wt th, .print.dsum .wt td { padding: 2.5px 7px; } .print.dsum .small { margin: 5px 0; } .print.dsum .phead { padding: 11px 18px 10px; margin-bottom: 10px; } .print.dsum .phead .brand { margin-bottom: 4px; } }
+@media print { .print.dsum { font-size: .625rem; line-height: 1.32; } .dsum .pstats { grid-template-columns: repeat(4, 1fr); margin-bottom: 4px; } .dsum .pstats div { padding: 7px 10px; } .dsum .dstop img { height: 118px; } .print.dsum h2 { font-size: 12px; margin: 9px 0 4px; } .print.dsum .wt th, .print.dsum .wt td { padding: 2.5px 7px; } .print.dsum .small { margin: 5px 0; } .print.dsum .phead { padding: 11px 18px 10px; margin-bottom: 10px; } .print.dsum .phead .brand { margin-bottom: 4px; } }
 
 /* ---------- v47: what a size was read as, and a form put back as it was ---------- */
 .ftread { margin: 6px 0; font-size: .95rem; line-height: 1.5; color: var(--text-2); } .ftread span { display: block; } .ftread[hidden] { display: none; }
@@ -1248,8 +1248,10 @@ a.tap44 { display: inline-flex; align-items: center; min-height: 44px; padding: 
 .pill.let { color: var(--brand-2); }
 .logo .ic { width: 60%; height: 60%; }
 /* the heading a new screen puts focus on: no ring round it, but a quiet accent line under it, so focus is never invisible and text stays clear in screenshots (v55) */
-h1[tabindex="-1"]:focus, h2[tabindex="-1"]:focus { outline: none; box-shadow: inset 0 -2px 0 var(--brand); }
-@media print { h1[tabindex="-1"]:focus, h2[tabindex="-1"]:focus { box-shadow: none; } }
+/* v57: the line shows only when focus came by keyboard (:focus-visible), not after a tap */
+h1[tabindex="-1"]:focus, h2[tabindex="-1"]:focus { outline: none; }
+h1[tabindex="-1"]:focus-visible, h2[tabindex="-1"]:focus-visible { outline: none; box-shadow: inset 0 -2px 0 var(--brand); }
+@media print { h1[tabindex="-1"]:focus-visible, h2[tabindex="-1"]:focus-visible { box-shadow: none; } }
 
 /* ---------- v55: smaller bars, the quick add ---------- */
 /* the section chips scroll away with the page, and fade at the edge when there are more to the side */
@@ -1281,6 +1283,9 @@ body:has(.wbar) .fab { bottom: calc(var(--safe-b) + 104px); }
 .has-wbar { padding-bottom: calc(var(--safe-b) + 180px); }
 details.fold > summary { display: grid; grid-template-columns: 1fr auto; column-gap: 8px; row-gap: 2px; }
 details.fold > summary > b { grid-column: 1; }
+details.fold > summary > h3.foldh { grid-column: 1; margin: 0; font-size: 1rem; font-weight: 700; letter-spacing: 0; font-family: inherit; } /* v57.1: Deal's rows keep a real heading */
+details.fold > summary > h2.foldh { grid-column: 1; margin: 0; font-size: 1rem; font-weight: 700; letter-spacing: 0; font-family: inherit; display: flex; align-items: center; gap: 6px; } /* v58: Settings rows keep their h2 */
+.foldgl { margin: 0 0 8px; color: var(--muted); font-size: .9rem; display: flex; align-items: center; gap: 6px; }
 details.fold > summary > .muted { grid-column: 1; }
 details.fold > summary::after { grid-column: 2; grid-row: 1 / span 2; align-self: center; margin-left: 0; }
 p.owed { margin: 4px 0 12px; line-height: 1.45; } p.owed b { font-size: 1.25rem; } p.owed.bad b { color: var(--bad); }
@@ -1305,7 +1310,8 @@ fieldset.signsay label.tick { min-height: 44px; display: flex; align-items: cent
 .ts-big .bnav a .ic { width: 22px; height: 22px; }
 .ts-big .has-bnav { padding-bottom: calc(var(--safe-b) + 7.5rem); }
 .ts-big body:has(.bnav, .rbar, .wfoot, .v3bar) .toast { bottom: calc(var(--safe-b) + 7.5rem); }
-@media (max-width: 300px) { .bnav { left: 2px; right: 2px; padding: 3px; } .bnav a { font-size: 10px; overflow-wrap: anywhere; line-height: 1.1; text-align: center; padding: 6px 0 5px; min-width: 0; } .bnav a .ic { width: 20px; height: 20px; } }
+/* v57 (PR 55 review): the narrow-screen bar also wins over the larger-text rules above, which are more specific */
+@media (max-width: 300px) { .bnav, .ts-big .bnav { left: 2px; right: 2px; padding: 3px; } .bnav a, .ts-big .bnav a { font-size: .625rem; overflow-wrap: anywhere; line-height: 1.1; text-align: center; padding: 6px 0 5px; min-width: 0; min-height: 44px; } .bnav a .ic, .ts-big .bnav a .ic { width: 20px; height: 20px; } }
 .ts-big .seg button, .ts-big .chips button { white-space: normal; }
 /* the logo: Settings preview, and on a white tile at the top of each PDF */
 .logorow { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; margin-top: 10px; }
@@ -1316,8 +1322,8 @@ fieldset.signsay label.tick { min-height: 44px; display: flex; align-items: cent
 .vrow > span { flex: 1; min-width: 0; }
 .vrow select { width: auto; min-width: 92px; flex: none; margin: 0; }
 /* the agreement's standard terms */
-.print .tterms { border: 1px solid #d4a017; background: #fff8e1; color: #3d2f00; padding: 8px 10px; border-radius: 6px; font-size: 11px; }
-.print ol.terms { padding-left: 18px; font-size: 11px; } .print ol.terms li { margin: 0 0 5px; }
+.print .tterms { border: 1px solid #d4a017; background: #fff8e1; color: #3d2f00; padding: 8px 10px; border-radius: 6px; font-size: .6875rem; }
+.print ol.terms { padding-left: 18px; font-size: .6875rem; } .print ol.terms li { margin: 0 0 5px; }
 /* dialogs of our own (v56): a red button for what can't be undone */
 .btn.danger { background: #b91c1c; color: #fff; border-color: #b91c1c; }
 .sure p { white-space: pre-line; }
@@ -1328,3 +1334,43 @@ fieldset.signsay label.tick { min-height: 44px; display: flex; align-items: cent
 .btnrow > select { min-width: 0; max-width: 100%; flex: 1 1 auto; width: auto; }
 .stbtns { flex-wrap: nowrap; } .stbtns .btn { flex: 1 1 0; min-width: 0; white-space: normal; padding-left: 8px; padding-right: 8px; }
 @media (max-width: 300px) { .stbtns { flex-wrap: wrap; } .stbtns .btn { flex-basis: 100%; } }
+
+/* ---------- v57 ---------- */
+/* the Works headline's "How we got here": a row that opens, 44 px to tap */
+.stat details.bhow { margin-top: 4px; }
+.stat details.bhow > summary { min-height: 44px; display: flex; align-items: center; cursor: pointer; color: var(--brand); font-size: .82rem; }
+.stat details.bhow small.bline { margin-top: 0; }
+/* v57: walls and ceilings have a fourth choice, Skim */
+.tri3 button.on.skim { background: var(--warn-soft); color: var(--warn); box-shadow: inset 0 0 0 1px var(--warn-line); }
+.tri3.tri4 button { min-width: 52px; padding: 6px 8px; }
+@media (max-width: 420px) { .tri3.tri4 { width: 100%; } .tri3.tri4 button { flex: 1; min-width: 0; } }
+/* v57: Settings and Edit section headings are h2 (no skipped levels), drawn as before */
+h2.h3 { margin: 28px 0 10px; font-size: 1.22rem; font-weight: 750; color: var(--text); letter-spacing: -.015em; display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+h2.h3 > .ic.s { color: var(--muted); } h2.h3 small { font-weight: 500; } h2.h3 .dot { display: inline-block; margin-left: 6px; vertical-align: middle; box-shadow: none; }
+h2.h4 { margin: 18px 0 8px; font-family: inherit; font-size: .72rem; font-weight: 700; color: var(--muted); text-transform: uppercase; letter-spacing: .07em; }
+.formcard > h2.h4:first-child { margin-top: 12px; }
+.pad > h2.h3:first-child { margin-top: 4px; }
+/* v57: the "+" shrinks to 48 px at Larger text or on a very narrow screen, so it covers less */
+.ts-huge .fab { width: 48px; height: 48px; } .ts-huge .fab .ic { width: 24px; height: 24px; }
+@media (max-width: 240px) { .fab { width: 48px; height: 48px; } .fab .ic { width: 24px; height: 24px; } }
+/* v57: quick add is a bottom sheet on phones, with a grabber */
+@media (max-width: 600px) {
+  dialog.modal.qasheet { margin: auto 0 0; width: 100%; max-width: 100%; border-radius: 24px 24px 0 0; border-bottom: 0; padding-bottom: calc(18px + env(safe-area-inset-bottom)); max-height: 92vh; }
+  dialog.modal.qasheet::before { content: ''; display: block; width: 40px; height: 5px; border-radius: 3px; background: var(--line-2); margin: -6px auto 10px; }
+}
+/* v57.1 (investor NEW 1): saved scenarios. Wide screens keep the table, with a name column that doesn't shrink to one letter a line;
+   on a phone each scenario is a card: name, verdict, then the figures two to a line, each with its label */
+.scentab td.sname { min-width: 9.5em; }
+@media (max-width: 640px) {
+  #scen .tablewrap { overflow: visible; }
+  .scentab, .scentab tbody { display: block; width: 100%; }
+  .scentab thead { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; }
+  .scentab tr { display: grid; grid-template-columns: 1fr 1fr; gap: 6px 14px; padding: 12px 0; border-bottom: 1px solid var(--line-2); }
+  .scentab tr:last-child { border-bottom: 0; }
+  .scentab td { display: block; border: 0; padding: 0; min-width: 0; text-align: left; }
+  .scentab td.sname { grid-column: 1 / -1; min-width: 0; font-weight: 650; }
+  .scentab td.sname small { font-weight: 400; }
+  .scentab td[data-l]::before { content: attr(data-l); display: block; font-size: .8rem; color: var(--muted); }
+  .scentab td.n { font-variant-numeric: tabular-nums; }
+  .scentab td.sbtn { grid-column: 1 / -1; display: flex; gap: 8px; }
+}

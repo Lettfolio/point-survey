@@ -13,7 +13,9 @@ async function app(name = 'A', cloud = new Cloud(), init) {
   const A = await phone(cloud, name); const pg = A.pg; pg.setDefaultTimeout(15000);
   A.native = []; pg.on('dialog', d => A.native.push(d.message())); // the browser's own pop-ups: none of the v56 flows should raise one
   if (init) { await A.ctx.addInitScript(init); await pg.reload(); await nap(300); }
-  A.open = async (h, sel) => { await pg.goto(U0 + '#/' + h); await pg.reload(); await pg.waitForSelector(sel || (/^p\/\w+\/print/.test(h) ? 'article.print' : /^p\//.test(h) ? '#tab > :not([hidden])' : 'main')); };
+  // v58: CI also runs this suite with the rows shut (PS_FOLDS=shut). What a check waits for is then opened the way a person would: the rows around it
+  A.open = async (h, sel) => { await pg.goto(U0 + '#/' + h); await pg.reload(); const s = sel || (/^p\/\w+\/print/.test(h) ? 'article.print' : /^p\//.test(h) ? '#tab > :not([hidden])' : 'main');
+    await pg.waitForSelector(s, { state: 'attached' }); await pg.evaluate(s => { for (let d = document.querySelector(s)?.closest('details'); d; d = d.parentElement?.closest('details')) d.open = true; }, s); await pg.waitForSelector(s); };
   A.text = async s => (await pg.locator(s).first().innerText()).replace(/\s+/g, ' ');
   A.prop = (id = 'p1') => A.get('properties', id);
   A.until = async (f, ms = 6000) => { const t = Date.now(); let v; do { v = await f(); if (v) return v; await nap(60); } while (Date.now() - t < ms); return v; };
@@ -149,7 +151,7 @@ const HOUSE = o => prop({ status: 'viewing', price: 95000, ...o, deal: { gdv: 15
     await A.patch('works', 'w4', { status: 'done' }); await A.open('p/p1/builders', '#ctr');
     ok('4 a line marked done elsewhere still counts as 100%', /Work done £6,750 of £10,000/.test(await A.text('#workdone')), await A.text('#workdone'));
     await A.open('p/p1/print/valuation'); const v = await A.text('article');
-    ok('4 the valuation PDF is dated, one table of lines, and the sums: work done, less retention, less paid, due', /Interim valuation/.test(v) && new RegExp(`Valued ${new Date().getDate()} `).test(v) && await pg.locator('#valt tbody tr').count() === 5 && /Value of work done £6,750 Less retention 5% −£338 Less paid to date −£4,000 Due on this valuation £2,412/.test(await A.text('#valsum')), await A.text('#valsum'));
+    ok('4 the valuation PDF is dated, one table of lines, and the sums: work done, less retention, less paid, due', /Interim valuation/.test(v) && new RegExp(`Valued ${new Date().getDate()} `).test(v) && await pg.locator('#valt tbody tr:not(.vgrp):not(.vsub)').count() === 5 /* v57: lines are grouped by stage with subtotal rows */ && /Value of work done £6,750 Less retention 5% −£338 Less paid to date −£4,000 Due on this valuation £2,412/.test(await A.text('#valsum')), await A.text('#valsum'));
     await A.patch('works', 'w4', { status: 'quoted' }); await A.open('p/p1/print/valuation');
     ok('4 paid ahead, the PDF says nothing is due and by how much it is ahead', /Paid ahead of the work £1,388/.test(await A.text('#valsum')) && /Nothing is due/.test(await A.text('#valahead')), await A.text('#valsum'));
     ok('4 no page errors', !A.errs.length, A.errs); await A.ctx.close();
@@ -235,6 +237,9 @@ const HOUSE = o => prop({ status: 'viewing', price: 95000, ...o, deal: { gdv: 15
     await pg.keyboard.press('Enter'); await nap(200); ok('8 and Enter with the wrong word erases nothing', (await A.all('properties')).length === 1 && await pg.locator('dialog.sure[open]').count() === 1);
     await pg.click('dialog.sure [data-no]'); await nap(300); ok('8 Cancel closes it and says nothing was erased', await pg.locator('dialog.sure').count() === 0 && (await A.all('properties')).length === 1 && /Nothing erased/.test(await pg.locator('.toast').innerText()));
     await pg.locator('#erase').evaluate(e => e.click()); await pg.waitForSelector('dialog.sure[open] [name=w]'); await pg.keyboard.type('ERASE'); await pg.keyboard.press('Enter');
+    // v58.1: erasing ends by opening the app afresh (location.replace, no hash). Waits for that page and its Home screen, so nothing below runs in
+    // the page being left (WebKit in CI: "Execution context was destroyed" on the next database write)
+    await pg.waitForURL(u => !u.hash, { timeout: 15000, waitUntil: 'load' }); await pg.waitForSelector('#demo', { timeout: 15000 });
     await A.until(async () => !(await A.all('properties').catch(() => [1])).length, 8000);
     ok('8 by keyboard: typing ERASE and Enter erases the phone', !(await A.all('properties')).length);
     await A.put('properties', prop()); await A.put('rooms', room()); await A.put('rooms', room({ id: 'r2', name: 'Back room', order: 1 }));
@@ -303,12 +308,12 @@ const HOUSE = o => prop({ status: 'viewing', price: 95000, ...o, deal: { gdv: 15
     ok('10 Undo gives a light tap too', (await pa.evaluate(() => window.__haptic)).length >= 1);
     const sw = read('native/ios/App/App/CapacitorView.swift');
     ok('10 the taps come from our own Swift plugin (PSDevice: haptic, textScale), registered with the others', /registerPluginInstance\(DevicePlugin\(\)\)/.test(sw) && /jsName = "PSDevice"/.test(sw) && /CAPPluginMethod\(name: "haptic"/.test(sw) && /CAPPluginMethod\(name: "textScale"/.test(sw) && /UIImpactFeedbackGenerator\(style: \.light\)/.test(sw));
-    ok('10 no page errors', !A.errs.length && !D.errs.length, [A.errs, D.errs]); await A.ctx.close();
+    ok('10 no page errors', !A.errs.length && !D.errs.length, [A.errs, D.errs]); if (A.errs.length || D.errs.length) console.log('DIAG 10 ' + JSON.stringify({ n: [A.errs.length, D.errs.length], first: [...A.errs, ...D.errs].slice(0, 3) })); await A.ctx.close();
   });
 
   await part('11 standing rules and old data', async () => {
     const a = read('app.js'), sw = read('sw.js'), html = read('index.html');
-    ok('11 VERSION in sw.js and RELEASE in app.js are both ps-v56', /const VERSION = 'ps-v56'/.test(sw) && /const RELEASE = 'ps-v56'/.test(a));
+    ok('11 VERSION in sw.js and RELEASE in app.js match, ps-v56 or later (v57 moved both on)', (v => !!v && +v >= 56 && new RegExp(`const RELEASE = 'ps-v${v}'`).test(a))(sw.match(/const VERSION = 'ps-v(\d+)'/)?.[1]));
     ok('11 no inline handlers or eval', !/\son[a-z]+="/i.test(html) && !/<[^>]+\son(click|load|change|input|error)=/i.test(a) && !/\beval\(|new Function\(/.test(a));
     ok('11 no other scanning app named', !/polycam|magicplan|canvas\.io|scaniverse|cubicasa|roomscan\s?pro/i.test(a + read('native/ios/App/App/CapacitorView.swift')));
     ok('11 SDLT on the purchase price only, still', /const sdltBase = price; \/\/ SDLT on the purchase price only/.test(a));
@@ -348,7 +353,7 @@ const HOUSE = o => prop({ status: 'viewing', price: 95000, ...o, deal: { gdv: 15
     await nap(300); ok('12 F2 and says so after saving', /Only that property and your Settings are in the file/.test(await A.text('#bkok')), await A.text('#bkok')); await A.ctx.close();
     // a clean phone: the file brings the company details, price list and deal targets back
     const B = await app('B'); await B.open('settings', '#imp'); const fc = B.pg.waitForEvent('filechooser'); await B.pg.click('#imp'); await (await fc).setFiles(file); await B.pg.waitForSelector('#rsmiss'); await B.pg.click('#rsmiss');
-    await B.until(async () => (await B.all('properties')).length === 1);
+    await B.until(async () => (await B.all('properties')).length === 1 && !!(await B.get('settings', 'rates')) && !!(await B.get('settings', 'prefs'))); // v58.1: the settings are written after the property (Chromium read them too soon once)
     const br = await B.get('settings', 'rates'), bp = await B.get('settings', 'prefs');
     ok('12 F2 restored into a clean profile, the price list, company details and deal targets come back', br?.values?.paint === 55 && bp?.values?.company === 'Point Property Management Ltd' && bp.values.deal?.minRoi === 6, { br, bp });
     await B.open('settings', '#sf'); ok('12 F2 and Settings shows them', await B.pg.inputValue('#sf [name=company]') === 'Point Property Management Ltd'); await B.ctx.close();
@@ -390,7 +395,7 @@ const HOUSE = o => prop({ status: 'viewing', price: 95000, ...o, deal: { gdv: 15
     await A.open('p/p1/let'); const dep = await A.text('#depend');
     ok('12 F4 the Let tab gives the deductions and the over-the-deposit warning to the penny', /Proposed deductions £1,264\.28 from a £865 deposit/.test(dep) && /\(£1,264\.28\) are more than the deposit \(£865\)/.test(dep), dep);
     // sign it: the quote photo is held with the signed record
-    await A.open('p/p1/inventory'); await pg.click('[data-im=out]'); A.yes = true; await pg.click('[data-sign=landlord]'); await pg.waitForSelector('#signf'); await pg.fill('#signf [name=name]', 'Dan Agent'); await draw(pg); await pg.click('#signf .primary'); await pg.waitForSelector('#signf', { state: 'detached' }); await nap(500);
+    await A.open('p/p1/inventory'); await pg.click('[data-im=out]'); A.yes = true; await pg.click('[data-sign=landlord]'); await pg.waitForSelector('#signf'); await pg.fill('#signf [name=name]', 'Dan Agent'); await draw(pg); if (await pg.locator('#signf [name=say]').count() && !await pg.locator('#signf [name=say]:checked').count()) await pg.check('#signf [name=say][value=none]'); await pg.click('#signf .primary'); await pg.waitForSelector('#signf', { state: 'detached' }); await nap(500);
     const p = await A.prop(), held = await A.run(async (p, { S }) => S.heldPhoto(p, 'pq'), p);
     ok('12 F8 signed, the quote photo is in the signed record and held (can\'t be deleted)', p.inv.out.rec?.photos?.some(x => x.id === 'pq' && x.stage === 'quote') && held === true, p.inv.out.rec?.photos);
     await A.open('p/p1/print/checkout'); ok('12 F8 the signed report still prints it, and not as a check-out photo', await pg.locator('[data-claimrow=i2] figure.claimph img').count() === 1 && !(await pg.locator('.pgrid img[data-hi=pq], [data-pair] img[data-hi=pq]').count()));
@@ -433,7 +438,8 @@ const HOUSE = o => prop({ status: 'viewing', price: 95000, ...o, deal: { gdv: 15
     const s2 = await allHi(2); ok('12 hiRes after one print with nothing to upgrade, a later report still gets its new photo at 1000 px, not the 360 px thumbnail', !!s2, await sizes());
     // F9: leaving the reports lets the 1000 px copies go
     await pg.evaluate(() => { window.__rev = 0; const r = URL.revokeObjectURL; URL.revokeObjectURL = u => { window.__rev++; return r.call(URL, u); }; });
-    await go('#/p/p1/overview'); const rev = await pg.evaluate(() => window.__rev);
+    // v58: they are let go once the next screen is drawn and nothing can still load them (WebKit refuses a withdrawn address), so this waits for that
+    await go('#/p/p1/overview'); const rev = await A.until(async () => { const n = await pg.evaluate(() => window.__rev); return n >= 2 && n; }, 6000) || await pg.evaluate(() => window.__rev);
     ok('12 F9 leaving the reports releases the 1000 px copies', rev >= 2, rev);
     await go('#/p/p1/print/after'); ok('12 F9 and opening a report again makes them again', !!await allHi(2), await sizes());
     ok('12 F9 no page errors', !A.errs.length, A.errs); await A.ctx.close();
@@ -469,7 +475,7 @@ const HOUSE = o => prop({ status: 'viewing', price: 95000, ...o, deal: { gdv: 15
   await part('12 Swift: share and camera clean up', async () => {
     const sw = read('native/ios/App/App/CapacitorView.swift'), pres = sw.slice(sw.indexOf('private func present(_ url: URL'), sw.indexOf('let sheet = UIActivityViewController'));
     ok('12 Swift: when the share sheet can\'t open, the written file is removed before it rejects', /guard let host = top, host\.view\.window != nil else \{\s*try\? FileManager\.default\.removeItem\(at: url\)\s*call\.reject/.test(pres), pres);
-    ok('12 Swift: the camera cleans up if taken away other than by Done (stops, answers once with the shots)', /override func viewDidDisappear[\s\S]{0,400}session\.stopRunning\(\)[\s\S]{0,200}finish\?\(shots, at, true\); finish = nil/.test(sw));
+    ok('12 Swift: the camera cleans up if taken away other than by Done (stops, answers once with the shots)', /override func viewDidDisappear[\s\S]{0,400}stop\(\)[\s\S]{0,200}finish\?\(shots, at, true\); finish = nil/.test(sw) && /private func stop\(\) \{[\s\S]{0,80}session\.stopRunning\(\)/.test(sw));
   });
 
   if (demoA) await demoA.ctx.close();
