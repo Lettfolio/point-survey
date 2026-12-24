@@ -39,8 +39,8 @@ const view = o => prop({ status: 'viewing', price: 100000, deal: btl, checks: an
     t = await see({ checks: answers(2) }); ok('1 two of 33: held', await A.verdict() === 'MAYBE' && /only 2 of 33 viewing checks have been answered/.test(t), t);
     t = await see({ checks: answers(16) }); ok('1 16 of 33 is under half: held', await A.verdict() === 'MAYBE', t); t = await see({ checks: answers(17) }); ok('1 17 of 33 is over half: GO', await A.verdict() === 'GO', t);
     const def = { id: 'd1', element: 'Lintels and structure', roomId: null, desc: 'Bay is dropping', sev: 3, created: '2026-12-01T00:00:00.000Z', cost: 4000 };
-    t = await see({ defects: [def] }); ok('1 an urgent defect holds it even with a price', await A.verdict() === 'MAYBE' && /1 urgent defect is still open/.test(t), t);
-    t = await see({ defects: [{ ...def, cost: undefined }] }); ok('1 with no price it is said once', /1 urgent defect is not priced/.test(t) && !/still open/.test(t), t);
+    t = await see({ defects: [def] }); ok('1 an urgent defect holds it even with a price', await A.verdict() === 'MAYBE' && /1 urgent problem is still open/.test(t), t);
+    t = await see({ defects: [{ ...def, cost: undefined }] }); ok('1 with no price it is said once', /1 urgent problem is not priced/.test(t) && !/still open/.test(t), t);
     t = await see({ defects: [{ ...def, done: true }] }); ok('1 dealt with: GO', await A.verdict() === 'GO', t); t = await see({ defects: [{ ...def, sev: 2 }] }); ok('1 an ordinary repair does not hold it', await A.verdict() === 'GO', t);
     for (const o of [{ status: 'bought' }, { status: 'works' }, { status: 'let' }, { status: 'viewing', owned: true }]) { t = await see({ ...o, checks: { [KNOT]: { s: 'issue' } }, defects: [def] }); ok(`1 not nagged once it is yours: ${JSON.stringify(o)}`, await A.verdict() === 'GO' && !/Held|marked on|still open/.test(t), t); }
     t = await see({ deal: { ...btl, rent: 300 }, checks: answers(33, { [KNOT]: { s: 'issue' } }) }); ok('1 a NO stays a NO, and still mentions it', await A.verdict() === 'NO' && /Also, there's a problem marked on .Japanese knotweed/.test(t), t);

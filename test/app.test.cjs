@@ -48,7 +48,7 @@ let b;
 
   // stage tabs
   await patch({ status: 'accepted' }); await go('overview'); await pg.reload(); await pg.waitForTimeout(700); const T = await tabs();
-  ok('Offer accepted shows Defects and Utilities', ['Defects', 'Utilities'].every(x => T.includes(x)), T);
+  ok('Offer accepted shows Problems and Utilities', ['Problems', 'Utilities'].every(x => T.includes(x)), T);
   await patch({ status: 'viewing' }); await go('overview'); await pg.reload(); await pg.waitForTimeout(700);
   await pg.click('#moretabs'); await pg.waitForTimeout(300); await pg.reload(); await pg.waitForTimeout(700);
   ok('"More" survives a reload', (await tabs()).includes('Fewer'), await tabs());

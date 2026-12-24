@@ -1,7 +1,7 @@
 import { db, onPlan, uid, setOnChange, STORES, nowIso } from './db.js';
 import { syncConfigured, onSyncState, state as syncState, signIn, signOut, syncNow, scheduleSync, stopSync, resumeSync, initSync, merge3, same as alike, heldPhoto, secondStep } from './sync.js';
 import { CONFIG } from './config.js';
-import { ROOM_TYPES, TERRACE_PRESET, WORK_ITEMS, UTILITY_TYPES, VIEWING_CHECKS, COMPLIANCE, ROOM_MIN, AGE_BANDS, HOUSE_TYPES, WALL_TYPES } from './data.js';
+import { ROOM_TYPES, TERRACE_PRESET, WORK_ITEMS, UTILITY_TYPES, VIEWING_CHECKS, COMPLIANCE, ROOM_MIN, AGE_BANDS, HOUSE_TYPES, WALL_TYPES, LEGAL } from './data.js';
 
 // Line icons from Lucide (ISC licence, see vendor/LUCIDE-LICENSE.txt), inlined so they work offline.
 const ICONS = {
@@ -69,7 +69,7 @@ const ICONS = {
 const ic = (name, cls = '') => `<svg class="ic ${cls}" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${ICONS[name] || ''}</svg>`;
 
 const $app = document.getElementById('app');
-const RELEASE = 'ps-v58'; // the same as VERSION in sw.js, which checks it: a release whose files don't all match is not installed. Bump both
+const RELEASE = 'ps-v59'; // the same as VERSION in sw.js, which checks it: a release whose files don't all match is not installed. Bump both
 const APP_VERSION = RELEASE.slice(4); // the version shown comes from sw.js; this is for when there is none
 // Ask the running service worker for its VERSION ('ps-v19' -> '19'); falls back when there is none
 function swVersion() {
@@ -148,7 +148,7 @@ const asbSeen = P => [...P.rooms.filter(r => ASB_WORDS.test(r.notes || '')).map(
 const ASB_WARN = 'Possible asbestos. Do not drill, sand or strip until the survey result is in.', isAsbTest = w => w.key === 'asbestos' || w.key === 'asbsurvey' || /asbestos (test|survey)/i.test(w.desc || '');
 const asbIn = (P, r) => ASB_WORDS.test(r.notes || '') || P.works.some(w => w.roomId === r.id && !isAsbTest(w) && ASB_WORDS.test(`${w.desc || ''} ${w.spec || ''}`)) || (P.p.defects || []).some(d => d.roomId === r.id && !d.done && ASB_WORDS.test(`${d.desc || ''} ${d.notes || ''}`));
 const asbOpen = P => !P.works.some(w => isAsbTest(w) && w.status === 'done') && (asbSeen(P).length > 0 || P.rooms.some(r => asbIn(P, r)) || P.works.some(w => !isAsbTest(w) && ASB_WORDS.test(`${w.desc || ''} ${w.spec || ''}`)));
-const DISTURB = new Set(['strip', 'clear', 'hackoff', 'skimc', 'ceilpb', 'rewire', 'skimw']);
+const DISTURB = new Set(['strip', 'ripkitchen', 'ripbath', 'clear', 'hackoff', 'skimc', 'ceilpb', 'rewire', 'skimw']);
 const ASB_CHECK = 'Legal and other|Asbestos suspects (artex, tiles, boards)';
 // N/A on the check, with no note or problem naming the materials, answers it: a red line that can't be cleared teaches people to ignore red lines
 const asbNeed = P => factsOf(P.p).age !== '2000' && !hasAsbTest(P) && !(P.p.checks?.[ASB_CHECK]?.s === 'na' && !asbSeen(P).length) && (asbSeen(P).length > 0 || P.p.checks?.[ASB_CHECK]?.s === 'issue' || P.works.some(w => DISTURB.has(w.key) || /\bceiling|strip[- ]?out/i.test(w.desc || '')));
@@ -698,6 +698,7 @@ async function loadProp(pid) {
   const [p, rooms, photos, utils, works] = await Promise.all([
     db.get('properties', pid), db.byProp('rooms', pid), db.byProp('photos', pid), db.byProp('utilities', pid), db.byProp('works', pid)]);
   if (!p) return null;
+  for (const o of [p.checks, p.compliance]) for (const k of Object.keys(o || {})) if (o[k] == null) delete o[k]; // v59: an empty entry saved by an older version counts as not answered
   rooms.sort((a, b) => (a.order ?? 0) - (b.order ?? 0));
   photos.sort((a, b) => (a.created || '').localeCompare(b.created || ''));
   works.sort((a, b) => (a.created || a.id).localeCompare(b.created || b.id));
@@ -1011,20 +1012,22 @@ async function backupDue() {
 const tryProp = (p, fn, or) => { try { return fn(p); } catch (e) { console.error('Property', p?.id, e); return or; } };
 const byNew = (a, b) => String(b.created || '').localeCompare(String(a.created || ''));
 const badCard = p => `<div class="card prop-bad" data-bad="${esc(p.id)}" data-q="${esc(String(p.address || '').slice(0, 300).toLowerCase())}"><b>${esc(String(p.address || 'A property').slice(0, 120))}</b><p class="muted">This property can't be shown: its record is damaged. The others are not affected. Back up in Settings before you delete it, in case it can be put right.</p><button type="button" class="btn danger small" data-baddel="${esc(p.id)}">${ic('trash-2', 's')} Delete this property</button></div>`;
+let homeSt = ''; // v59: the Home tile that is on, so its houses are still the ones shown after opening one
 async function renderHome() {
   const props = (await db.all('properties')).filter(p => !p.deleted).sort(byNew);
   // v55: counted, and one cover read each, not every photo on the phone
   const pcs = new Map(await Promise.all(props.map(async p => [p.id, [await db.count('photos', p.id).catch(() => 0), await db.cover(p.id).catch(() => null)]])));
   const stale = (await backupDue()).due;
   const alarmsBy = new Map((await db.all('utilities').catch(() => [])).filter(u => u.type === 'alarms' && Array.isArray(u.alarms)).map(u => [u.propertyId, alarmList({ utils: [u] })])); // v57: alarm expiry on Home
-  const groups = [['Pipeline', ['viewing', 'offer', 'accepted']], ['In works', ['bought', 'works']], ['Let', ['let']]];
+  const groups = PF_GROUPS.slice(1, 4).map(([k, l, ss]) => [l, ss, k]);
   const view = props.length > 1 && localStorage.getItem('ps-homeview') === 'numbers' ? 'numbers' : 'cards';
   const pf = view === 'numbers' ? await portfolioHtml(props) : '';
   const hour = new Date().getHours();
-  $app.innerHTML = topbar('Point Survey', null, `${syncBadge()}<a class="icon-btn${stale || syncState.second ? ' todo' : ''}" href="#/settings" aria-label="${stale ? 'Settings: a backup is due' : syncState.second ? 'Settings: finish signing in' : 'Settings'}">${ic('settings')}</a>`) + `
+  const inG = (p, k) => PF_GROUPS.find(g => g[0] === k)?.[2]?.includes(p.status), nG = k => props.filter(p => inG(p, k)).length, tile = () => view === 'numbers' ? routeState.pfSt : homeSt; if (homeSt && !nG(homeSt)) homeSt = '';
+  $app.innerHTML = topbar('Point Survey', null, `${syncBadge()}<a class="icon-btn" href="#/new" aria-label="New property">${ic('plus')}</a><a class="icon-btn${stale || syncState.second ? ' todo' : ''}" href="#/settings" aria-label="${stale ? 'Settings: a backup is due' : syncState.second ? 'Settings: finish signing in' : 'Settings'}">${ic('settings')}</a>`) + `
   <main class="pad">
     <div class="hello"><h2>Good ${hour < 12 ? 'morning' : hour < 18 ? 'afternoon' : 'evening'}</h2><p>${props.length ? `${props.length} propert${props.length === 1 ? 'y' : 'ies'} on this phone` : 'Viewings, refurbs and reports in one place'}</p></div>
-    ${props.length > 1 ? `<div class="summary">${groups.map(([l, ss]) => `<div><b>${props.filter(p => ss.includes(p.status)).length}</b>${l}</div>`).join('')}</div>` : ''}
+    ${props.length > 1 ? `<div class="summary" role="group" aria-label="Show only">${groups.map(([l, , k]) => `<button type="button" data-hf="${k}" aria-pressed="${tile() === k}" ${nG(k) ? '' : 'disabled'}><b>${nG(k)}</b>${l}</button>`).join('')}</div>` : ''}
     ${(() => { const all = props.flatMap(p => tryProp(p, () => dueOf(p, alarmsBy.get(p.id) || []).map(d => ({ ...d, p })), [])), reg = all.filter(d => d.what === 'Landlord register' && d.due === '9996');
       // let houses not on the landlord register, with no date to register by: one line between them, not one each (v54)
       const due = (reg.length > 1 ? [...all.filter(d => !reg.includes(d)), { p: reg[0].p, to: 'checks/certs', what: 'Landlord register', n: reg.length, due: '9996', sub: `${reg.length} let houses not registered yet: ${andList(reg.slice(0, 3).map(d => d.p.address || 'a property'))}${reg.length > 3 ? ' and more' : ''}. Add each number once registered` }] : all).sort((a, b) => String(a.due).localeCompare(String(b.due))), now = due.filter(d => d.over), later = due.filter(d => !d.over), keep = later.length > 4 ? 3 : 4;
@@ -1035,12 +1038,13 @@ async function renderHome() {
     ${view === 'numbers' ? pf : ''}
     ${view === 'numbers' ? '' : `${props.length > 4 ? `<label class="search">${ic('search', 's')}<input id="q" type="search" placeholder="Search address or postcode" aria-label="Search properties"></label>` : ''}
     ${props.length ? '' : `<div class="empty">${ic('house')}<b>No properties yet</b><p>Add one before a viewing. Everything saves on this phone as you go and works without signal.</p></div>`}
+    <div class="callout" id="hfline" hidden></div>
     <div class="cards">
     ${props.map(q => tryProp(q, p => {
       const [pc, cover] = pcs.get(p.id) || [0, null];
       const soon = p.viewDate && p.viewDate >= today() ? `Viewing ${dmy(p.viewDate)}` : '';
       const dsa = p.status === 'accepted' ? daysSinceAccepted(p) : null, nx = p.status === 'accepted' ? nextMilestone(p) : null;
-      return `<a class="card prop st-${esc(p.status || 'viewing')}" href="#/p/${p.id}" data-q="${esc(`${p.address} ${p.postcode || ''} ${p.agent || ''}`.toLowerCase())}">${cover ? `<img class="cover" src="${photoUrl(cover)}" alt="">` : `<span class="nocover">${ic('house')}</span>`}
+      return `<a class="card prop st-${esc(p.status || 'viewing')}${cover ? '' : ' slim'}" href="#/p/${p.id}" data-st="${esc(p.status || '')}" data-q="${esc(`${p.address} ${p.postcode || ''} ${p.agent || ''}`.toLowerCase())}">${cover ? `<img class="cover" src="${photoUrl(cover)}" alt="">` : ''}
         <div class="prop-b"><div class="prop-top"><b>${esc(p.address)}</b><span class="pill ${p.status}">${esc(statusLabel(p.status))}</span></div>
         <div class="prop-meta">${[esc(p.postcode || ''), p.price ? gbp(p.price) : '', `${pc} photo${pc === 1 ? '' : 's'}`].filter(Boolean).join(' · ')}</div>
         ${soon || dsa !== null ? `<div class="tags">${soon ? `<span class="tag warn">${ic('calendar-plus')}${soon}</span>` : ''}${dsa !== null ? `<span class="tag">${ic('handshake')}Day ${dsa} since accepted${nx ? ' · next: ' + esc(nx[1].split(',')[0]) : ''}</span>` : ''}</div>` : ''}</div></a>`;
@@ -1059,7 +1063,11 @@ async function renderHome() {
   const px = document.getElementById('pfcsv'); if (px) px.onclick = () => portfolioCsv();
   const ps = document.getElementById('pfsort'); if (ps) ps.onchange = () => { routeState.pfSort = ps.value; render(); };
   const qi = document.getElementById('q');
-  if (qi) qi.oninput = () => { const v = qi.value.trim().toLowerCase(); let n = 0; document.querySelectorAll('.card.prop, .card.prop-bad').forEach(c => { const hit = !v || c.dataset.q.includes(v); c.hidden = !hit; n += hit; }); document.getElementById('qnone').hidden = n > 0; };
+  const sift = () => { const v = (qi?.value || '').trim().toLowerCase(), ss = PF_GROUPS.find(g => g[0] === homeSt)?.[2]; let n = 0; document.querySelectorAll('.card.prop, .card.prop-bad').forEach(c => { const hit = (!v || c.dataset.q.includes(v)) && (!ss || !c.dataset.st || ss.includes(c.dataset.st)); c.hidden = !hit; n += hit; }); const none = document.getElementById('qnone'); if (none) none.hidden = n > 0 || !v && !homeSt; const hl = document.getElementById('hfline'); if (hl) { hl.hidden = !homeSt; if (homeSt) { hl.innerHTML = `<b>${esc(PF_GROUPS.find(g => g[0] === homeSt)[1])}: ${n} of ${props.length}</b> <button type="button" class="btn small" id="hfall">Show all</button>`; hl.querySelector('#hfall').onclick = () => { homeSt = ''; sift(); }; } }
+    document.querySelectorAll('[data-hf]').forEach(b => b.setAttribute('aria-pressed', String(tile() === b.dataset.hf))); };
+  if (qi) qi.oninput = sift;
+  document.querySelectorAll('[data-hf]').forEach(b => b.onclick = () => { const k = b.dataset.hf; if (view === 'numbers') { routeState.pfSt = tile() === k ? 'all' : k; return render(); } homeSt = homeSt === k ? '' : k; sift(); if (homeSt) (document.querySelector('.hello ~ .seg') || document.getElementById('hfline'))?.scrollIntoView({ block: 'start', behavior: matchMedia('(prefers-reduced-motion: reduce)').matches ? 'auto' : 'smooth' }); });
+  if (homeSt && view === 'cards') sift();
 }
 // Portfolio numbers: every property's deal figures side by side, and the cash tied up in the ones you own
 const PF_GROUPS = [['all', 'All', null], ['pipe', 'Pipeline', ['viewing', 'offer', 'accepted']], ['works', 'In works', ['bought', 'works']], ['let', 'Let', ['let']], ['passed', 'Passed', ['passed']]];
@@ -1068,7 +1076,14 @@ const isOwned = p => ['bought', 'works', 'let'].includes(p.status);
 // value: a recorded valuation, else the end value typed on the Deal tab, else the price. loan: the one you have, else the one planned. rec: both are real, not planned
 // o.endValue: the lender summary, which is about the refinance, keeps the end value after the works as the value
 const inWorks = (p, simple) => !!simple && !p.owned && ['bought', 'works'].includes(p.status) && !jobDone(p);
-function pfRow(p, c, spent, owed = 0, o = {}) {
+// v59 (investor 2): the cash really in so far: the price less what a lender put in, the costs logged under Costs, and the works paid for (less the share a bridge pays
+// back). need: the cash the deal ties up before the refinance, or in all for a mortgage or cash. Nothing still marked due is counted
+function cashSoFar(p, c, spent, A = {}) {
+  const { a, d, simple } = c, price = dealPrice(p), lent = simple ? a.refiLoan : a.bridgeLoan - a.worksLoan, back = simple ? 0 : Math.min(a.worksLoan, spent * Math.min(100, Math.max(0, num(d.bridgeWorks))) / 100);
+  const L = [[lent > 0 ? `Price, less the ${gbp(lent)} ${simple ? 'mortgage' : 'bridge'}` : 'Price', price - lent], ['Purchase costs logged', num(A.purchase)], ['Works paid for', spent], back > 0 && ['Less what the bridge pays towards them', -back], ['Holding costs logged', num(A.holding)], ['Finance costs logged', num(A.finance)]].filter(x => x && (Math.round(x[1]) || /^Price/.test(x[0])));
+  const total = L.reduce((t, x) => t + x[1], 0), need = simple ? a.leftIn : a.peak; return { L: withOdd(L, total), total, need, find: Math.max(0, need - total) };
+}
+function pfRow(p, c, spent, owed = 0, o = {}, A = {}) {
   const { a, d } = c, price = dealPrice(p), ready = c.hasGdv && !!price, val = num(p.refi?.valuation), netOk = c.hasRent && (ready || a.loanBy === 'actual' || d.fund === 'cash'); // with no end value and no real loan the mortgage is unknown, so the net is too
   // v57.1 (investor NEW 3): a house on its bridge is worth what it is worth today, not after the works: a value typed for today, or the price paid, until the refinance
   // v58 (investor 3): so is one bought with cash or a mortgage while the works are still going on (a house you already owned keeps the value typed for it)
@@ -1082,7 +1097,8 @@ function pfRow(p, c, spent, owed = 0, o = {}) {
   const owned = isOwned(p), loanNow = preRefi ? a.bridgeLoan : real ? num(p.refi?.loan) || a.refiLoan : noLoan ? 0 : a.refiLoan, rateNow = real && num(p.refi?.rate) ? num(p.refi.rate) : num(d.refiRate);
   const pay = !owned && !real ? 0 : preRefi ? bridgeY / 12 : loanNow > 0 && rateNow > 0 ? loanNow * rateNow / 100 / 12 : 0, debt = preRefi ? a.bridgeLoan : a.refiLoan;
   const atPrice = onSite && !!valNow && !(num(p.valueNow) > 0); // v59 (PR 58 review): the price paid isn't a value anybody recorded, so the reminder still names the house
-  return { p, c, spent, owed, preRefi, atPrice, inNow: preRefi ? a.peak : ready ? a.leftIn : 0, back: preRefi && ready ? a.peak - a.leftIn : 0, backBy: preRefi && p.completion && num(d.months) ? addMonths(p.completion, num(d.months)) : '', lender: real ? p.refi?.lender || '' : '', rateNow: pay && !preRefi ? rateNow : '', pay, cover: pay && !preRefi && num(d.rent) ? num(d.rent) / pay : 0, ready, netOk, earning, costly, profit, profitOk: isOwned(p) && hold || (!costly && netOk), value, valueBy: val ? 'Valuation' : valNow ? num(p.valueNow) > 0 ? 'Value today' : 'Price' : num(d.gdv) ? 'End value, planned' : value ? 'Price' : '', endAfter: valNow && num(d.gdv) ? num(d.gdv) : 0, loan: loanOk ? debt : 0, loanOk, loanBy: !loanOk ? '' : preRefi ? 'Bridge' : real ? 'Actual' : noLoan ? 'None' : 'Planned', hold, equity: value - debt, ltv: hold ? debt / value : 0, planLtv: hold ? a.refiLoan / value : 0, rec: hold && (!!val || !!valNow && !atPrice) && (real || noLoan || preRefi),
+  return { p, c, spent, owed, preRefi, atPrice, inNow: preRefi ? a.peak : ready ? a.leftIn : 0, back: preRefi && ready ? a.peak - a.leftIn : 0, backBy: preRefi && p.completion && num(d.months) ? addMonths(p.completion, num(d.months)) : '', lender: real ? p.refi?.lender || '' : '', rateNow: pay && !preRefi ? rateNow : '', pay, cover: pay && !preRefi && num(d.rent) ? num(d.rent) / pay : 0, ready, netOk, earning, costly, profit, profitOk: isOwned(p) && hold || (!costly && netOk), value, valueBy: val ? 'Valuation' : valNow ? num(p.valueNow) > 0 ? 'Value today' : 'Price' : num(d.gdv) ? 'End value, planned' : value ? 'Price' : '', endAfter: valNow && num(d.gdv) ? num(d.gdv) : 0, loan: loanOk ? debt : 0, loanOk, loanBy: !loanOk ? '' : preRefi ? noBridge(d) ? 'None' : 'Bridge' : real ? 'Actual' : noLoan ? 'None' : 'Planned', hold, equity: value - debt, ltv: hold ? debt / value : 0, planLtv: hold ? a.refiLoan / value : 0, rec: hold && (!!val || !!valNow && !atPrice) && (real || noLoan || preRefi),
+    soFar: preRefi || inWorks(p, c.simple) && isOwned(p) && !!price ? cashSoFar(p, c, spent, A) : null,
     roi: !ready || !c.hasRent ? '' : a.leftIn > 0 ? parseFloat(pcR(a.roi, c.simple ? num(d.minRoi) / 100 : null)) : a.net > 0 ? 'All out' : '', // v57: as the screen prints it (4.97, not 5.0)
     roiS: !ready || !c.hasRent ? '' : a.leftIn > 0 ? pcR(a.roi, c.simple ? num(d.minRoi) / 100 : null) : a.net > 0 ? 'All out' : '', yld: c.hasRent && price ? Number((a.gross * 100).toFixed(1)) : '' };
 }
@@ -1091,8 +1107,8 @@ async function portfolioRows(props, prefs) {
   const rows = props.map(q => tryProp(q, p => {
     const P = { p, rooms: rooms.filter(r => r.propertyId === p.id), works: works.filter(w => w.propertyId === p.id), photos: [], utils: [] };
     const spent = spentOf(P, receipts.filter(x => x.propertyId === p.id));
-    const c = dealCalc(P, prefs, spent, actualsOf(receipts.filter(x => x.propertyId === p.id && !isWorksCost(x)))), owed = Math.max(0, contractSum(P) - sumAmt(paidPays(p).filter(x => !x.builderId || x.builderId === p.contractor)));
-    return pfRow(p, c, spent, owed);
+    const A = actualsOf(receipts.filter(x => x.propertyId === p.id && !isWorksCost(x))), c = dealCalc(P, prefs, spent, A), owed = Math.max(0, contractSum(P) - sumAmt(paidPays(p).filter(x => !x.builderId || x.builderId === p.contractor)));
+    return pfRow(p, c, spent, owed, {}, A);
   }, null)), good = rows.filter(Boolean);
   good.bad = props.filter((p, i) => !rows[i]); // left out of every total, and named
   return good;
@@ -1125,8 +1141,8 @@ async function portfolioCsv() {
   if (!rows.length) return toast('No properties to export yet');
   const dep = p => { const t = p.tenancy || {}, x = depositCheck(t, inWales(p)); return !(num(t.deposit) > 0) ? '' : x ? x.what === 'Deposit not protected' && day(x.due) && x.due < '9000' ? `Not protected: ${x.tone === 'bad' ? 'was due' : 'due by'} ${x.due}` : x.what : `Protected ${day(t.depProtected)}`.trim(); };
   const cert = (p, c) => { const v = (p.compliance || {})[c.key] || {}, dd = certDue(c, v); return dd ? dd.due : v.s === 'na' ? 'N/A' : v.s === 'done' ? 'Done, no date' : ''; };
-  const head = ['Address', 'Postcode', 'Status', 'Price £', 'Price is', 'Works budget £', 'Works in the deal £', 'Works spent £', 'Value £', 'Value is', 'Loan £', 'Loan is', 'Equity £', 'LTV %', 'Rent £ a month', 'Profit £ a month', 'Yield on all-in cost %', 'Return %', 'Money left in £', 'Paid for with', 'Verdict', 'Limit that meets the targets £', 'Completion', 'Mortgage or refinance date', 'Fixed rate ends', ...certs.map(c => `${certName(c)} expires`), 'Deposit', 'Profit is', 'Works note', 'Limit note', 'Cash in now £', 'Lender', 'Mortgage rate %', 'Mortgage payment £ a month', 'Rent cover %', 'Cash this needs before refinance £', 'Back at refinance £', 'To find at refinance £'];
-  const line = r => { const { p, c } = r; return [p.address, p.postcode, statusLabel(p.status), dealPrice(p) || '', dealPrice(p) ? { asking: 'Asking', paid: 'Paid', agreed: 'Agreed', offer: 'Offered, not agreed', mine: 'Your figure' }[priceIs(p)] : '', num(p.budget) || '', Math.round(c.works), Math.round(r.spent), r0(r.value, r.value), r.valueBy, r0(r.loanOk, r.loan), r.loanBy, r0(r.hold, r.equity), r.hold ? Number((r.ltv * 100).toFixed(1)) : '', num(c.d.rent) || '', r0(r.profitOk, r.profit), r.yld, r.roi, r0(r.ready, c.a.leftIn), FUNDS.find(f => f[0] === c.d.fund)[1], VERDICT[c.rag] || '', isOwned(p) || !c.meets ? '' : c.maxOffer || '', day(p.completion), day(p.refi?.date), day(p.refi?.productEnd), ...certs.map(x => cert(p, x)), dep(p), !r.profitOk ? '' : !isOwned(p) ? 'Planned' : !r.hold ? 'Not in the total: no value yet' : r.costly ? 'Costs only: no rent yet' : 'After rent and costs', worksWhy(c), isOwned(p) ? '' : capSay(c), isOwned(p) && !r.preRefi && r.ready ? Math.round(r.inNow) : '', r.lender, r.rateNow, r.pay ? Math.round(r.pay) : '', r.cover ? Math.round(r.cover * 100) : '', r.preRefi ? Math.round(r.inNow) : '', r.preRefi && r.ready && r.back >= 0 ? Math.round(r.back) : '', r.back < 0 ? Math.round(-r.back) : '']; };
+  const head = ['Address', 'Postcode', 'Status', 'Price £', 'Price is', 'Works budget £', 'Works in the deal £', 'Works spent £', 'Value £', 'Value is', 'Loan £', 'Loan is', 'Equity £', 'LTV %', 'Rent £ a month', 'Profit £ a month', 'Yield on all-in cost %', 'Return %', 'Money left in £', 'Paid for with', 'Verdict', 'Limit that meets the targets £', 'Completion', 'Mortgage or refinance date', 'Fixed rate ends', ...certs.map(c => `${certName(c)} expires`), 'Deposit', 'Profit is', 'Works note', 'Limit note', 'Cash in now £', 'Lender', 'Mortgage rate %', 'Mortgage payment £ a month', 'Rent cover %', 'Cash this needs before refinance £', 'Back at refinance £', 'To find at refinance £', 'Cash in so far £', 'Still to find before refinance £'];
+  const line = r => { const { p, c } = r; return [p.address, p.postcode, statusLabel(p.status), dealPrice(p) || '', dealPrice(p) ? { asking: 'Asking', paid: 'Paid', agreed: 'Agreed', offer: 'Offered, not agreed', mine: 'Your figure' }[priceIs(p)] : '', num(p.budget) || '', Math.round(c.works), Math.round(r.spent), r0(r.value, r.value), r.valueBy, r0(r.loanOk, r.loan), r.loanBy, r0(r.hold, r.equity), r.hold ? Number((r.ltv * 100).toFixed(1)) : '', num(c.d.rent) || '', r0(r.profitOk, r.profit), r.yld, r.roi, r0(r.ready, c.a.leftIn), FUNDS.find(f => f[0] === c.d.fund)[1], VERDICT[c.rag] || '', isOwned(p) || !c.meets ? '' : c.maxOffer || '', day(p.completion), day(p.refi?.date), day(p.refi?.productEnd), ...certs.map(x => cert(p, x)), dep(p), !r.profitOk ? '' : !isOwned(p) ? 'Planned' : !r.hold ? 'Not in the total: no value yet' : r.costly ? 'Costs only: no rent yet' : 'After rent and costs', worksWhy(c), isOwned(p) ? '' : capSay(c), isOwned(p) && !r.preRefi && r.ready ? Math.round(r.inNow) : '', r.lender, r.rateNow, r.pay ? Math.round(r.pay) : '', r.cover ? Math.round(r.cover * 100) : '', r.preRefi ? Math.round(r.inNow) : '', r.preRefi && r.ready && r.back >= 0 ? Math.round(r.back) : '', r.back < 0 ? Math.round(-r.back) : '', r.soFar ? Math.round(r.soFar.total) : '', r.preRefi ? Math.round(r.soFar.find) : '']; };
   const at = (o) => head.map((h, i) => i ? o[h] ?? '' : `Total, the ${T.own.length} you own`);
   await saveCsv([head, ...rows.map(line), [], at({ 'Value £': T.value, 'Loan £': T.debt, 'Equity £': T.equity, 'LTV %': T.value ? Number((T.ltv * 100).toFixed(1)) : '', 'Rent £ a month': T.rent, 'Profit £ a month': T.H.length ? T.profit : '' }),
     ...(T.H.length > 1 ? [['The profit total is added up in pence, then rounded once, so it can be £1 away from the rows added up.']] : []), ...(T.out.length ? [[`Left out of the value, debt and profit totals, as there is no value yet: ${T.out.map(r => r.p.address).join(', ')}`]] : []),
@@ -1146,7 +1162,7 @@ async function portfolioHtml(props) {
   const owedAll = owned.reduce((t, r) => t + r.owed, 0);
   const roiTxt = r => r.roiS === '' ? '—' : r.roiS;
   return `${rows.bad.length ? `<p class="hint warn" id="pfbad">Left out of these figures, as the record is damaged: ${rows.bad.map(p => esc(String(p.address || 'a property').slice(0, 120))).join('; ')}. See Properties.</p>` : ''}${pfTotalsHtml(rows, props.filter(p => !rows.bad.includes(p)))}<div class="stats">
-    ${(pre => pre.length ? `<div class="stat" id="pfnow"><span>${gbp(pre.reduce((t, r) => t + r.inNow, 0))}</span>cash ${pre.length === 1 ? 'this needs' : `these ${pre.length} need`} before refinance<br><small>${(when => [[pre.filter(r => r.back > 0), 'back'], [pre.filter(r => r.back < 0), 'to find']].filter(([L, w]) => L.length || w === 'back' && !pre.some(r => r.back < 0)).map(([L, w]) => `<span class="${w === 'back' ? '' : 'bad'}" data-refi="${w === 'back' ? 'back' : 'find'}">${gbp(Math.abs(L.reduce((t, r) => t + r.back, 0)))} ${w} at refinance</span>`).join('<br>') + when)(pre.length === 1 && pre[0].backBy ? ` (${new Date(pre[0].backBy + 'T12:00:00').toLocaleDateString('en-GB', { month: 'short', year: 'numeric' })})` : '')}</small></div>` : '')(owned.filter(r => r.preRefi))}
+    ${(pre => pre.length ? `<div class="stat" id="pfnow"><span>${gbp(pre.reduce((t, r) => t + r.inNow, 0))}</span>cash ${pre.length === 1 ? 'this needs' : `these ${pre.length} need`} before refinance<br><small>${(when => [[pre.filter(r => r.back > 0), 'back'], [pre.filter(r => r.back < 0), 'to find']].filter(([L, w]) => L.length || w === 'back' && !pre.some(r => r.back < 0)).map(([L, w]) => `<span class="${w === 'back' ? '' : 'bad'}" data-refi="${w === 'back' ? 'back' : 'find'}">${gbp(Math.abs(L.reduce((t, r) => t + r.back, 0)))} ${w} at refinance</span>`).join('<br>') + when)(pre.length === 1 && pre[0].backBy ? ` (${new Date(pre[0].backBy + 'T12:00:00').toLocaleDateString('en-GB', { month: 'short', year: 'numeric' })})` : '')}<br><span data-refi="sofar">${gbp(pre.reduce((t, r) => t + r.soFar.total, 0))} in so far, ${gbp(pre.reduce((t, r) => t + r.soFar.find, 0))} still to find</span></small></div>` : '')(owned.filter(r => r.preRefi))}
     <div class="stat"><span>${gbp(leftIn)}</span>cash left in ${owned.some(r => r.preRefi) ? 'after refinance' : 'owned properties'}${noGdv ? `<br><small>${noGdv} without an end value</small>` : ''}${noPaid ? `<br><small>leaving out ${noPaid} with no purchase price</small>` : ''}</div>
     <div class="stat"><span>${gbp(rentY)}</span>rent a year (let)${lets.length ? `<br><small>${netIn.length ? gbp(T.profit) + ' net cash a month' : ''}${noNet ? `${netIn.length ? ', leaving out ' : 'Net cash needs an end value: '}${noNet}${netIn.length ? ' without an end value' : ' missing'}` : ''}</small>` : ''}</div>
     <div class="stat ${owedAll ? '' : 'good'}"><span>${gbp(owedAll)}</span>still to pay builders</div></div>
@@ -1165,7 +1181,7 @@ const isStandalone = () => window.Capacitor?.isNativePlatform?.() || matchMedia(
 // key: [title, explanation, words that find it in checklist, paperwork and works text]
 const GLOSS = {
   verdict: ['Go, maybe or no', 'GO means the figures meet the targets shown under it. MAYBE means it misses them but could be put right, or that something is still unknown or a problem has been flagged. NO means it is well short. It judges the money, not whether you should buy.'],
-  fund: ['How you pay for it', 'Bridge: a short-term loan buys the house, then a normal mortgage replaces it once the work is done. Buy-to-let mortgage: an ordinary landlord mortgage from the day you buy. Cash: no loan at all.'],
+  fund: ['How you pay for it', 'Bridge: a short-term loan buys the house, then a normal mortgage replaces it once the work is done. Buy-to-let mortgage: an ordinary landlord mortgage from the day you buy. Cash: no loan at all. Cash, then refinance: your own money buys the house and pays for the works, then a mortgage on the finished value gives some of it back.'],
   allin: ['All-in cost', 'Everything the house costs you: the price, stamp duty, fees, works, bills while it is empty and the cost of the loans.'],
   peak: ['Cash needed before refinance', 'The most of your own money the deal ties up before the new mortgage pays some of it back. It leaves out bridge interest that is only paid at the end.'],
   cashneeded: ['Cash you need', 'Your own money to buy the house and do it up: the deposit (or the whole price if you pay cash), stamp duty, legal and survey fees, and the works with contingency.'],
@@ -1377,7 +1393,7 @@ async function deleteProperty(p) {
 }
 
 // ---------- property view ----------
-const TABS = [['overview', 'Overview'], ['rooms', 'Rooms'], ['plan', 'Plan'], ['works', 'Works'], ['builders', 'Builders'], ['costs', 'Costs'], ['buy', 'Purchase'], ['deal', 'Deal'], ['utilities', 'Utilities'], ['checks', 'Checks'], ['defects', 'Defects'], ['snags', 'Snags'], ['inventory', 'Inventory'], ['let', 'Tenancy'], ['photos', 'Photos'], ['report', 'Reports']];
+const TABS = [['overview', 'Overview'], ['rooms', 'Rooms'], ['plan', 'Plan'], ['works', 'Works'], ['builders', 'Builders'], ['costs', 'Costs'], ['buy', 'Purchase'], ['deal', 'Deal'], ['utilities', 'Utilities'], ['checks', 'Checks'], ['defects', 'Problems'], ['snags', 'Snags'], ['inventory', 'Inventory'], ['let', 'Tenancy'], ['photos', 'Photos'], ['report', 'Reports']];
 // tabs are grouped under a bottom bar so everything is one thumb-tap away
 const GROUPS = [
   { k: 'survey', l: 'Survey', i: 'house', tabs: ['overview', 'rooms', 'plan', 'utilities', 'checks', 'defects'] },
@@ -1543,7 +1559,7 @@ async function tabOverview(P, el) {
   if (allChecks - answered > 0 && !after) go('checks', allChecks - answered, 'viewing checks not answered');
   const unpriced = unpricedIssues(P);
   if (unpriced) go('checks', unpriced, `flagged issue${unpriced > 1 ? 's' : ''} not in the works yet`, 'bad');
-  { const nd = openDefects(P).filter(d => d.sev >= 2 && !defectWorks(P, d).length).length; if (nd) go('defects', nd, `defect${nd > 1 ? 's' : ''} not in the works yet`, 'bad'); }
+  { const nd = openDefects(P).filter(d => d.sev >= 2 && !defectWorks(P, d).length).length; if (nd) go('defects', nd, `problem${nd > 1 ? 's' : ''} not in the works yet`, 'bad'); }
   if (issues > unpriced) go('checks', issues, `issue${issues > 1 ? 's' : ''} flagged on the checklist`, 'bad');
   if (UTILITY_TYPES.length - utilDone > 0 && tabShown(P.p, 'utilities') && !quiet) go('utilities', UTILITY_TYPES.length - utilDone, `utilit${UTILITY_TYPES.length - utilDone > 1 ? 'ies' : 'y'} not located yet`);
   if (tabShown(P.p, 'buy') && P.p.status === 'accepted') {
@@ -1562,7 +1578,7 @@ async function tabOverview(P, el) {
   const openSnags = after ? (await db.byProp('snags', P.p.id).catch(() => [])).filter(x => x.status === 'open').length : 0;
   const od = []; // overdue: these go first, and are never behind "Show all"
   if (tabShown(P.p, 'let')) for (const [tone, m, late] of tenancyChecks(P)) { go('let', '', m, tone === 'bad' ? 'bad' : '', 'door-open'); if (late) od.push(next.pop()); }
-  { const u = openDefects(P).filter(d => d.sev === 3).length; if (u) go('defects', u, `urgent defect${u > 1 ? 's' : ''} logged`, 'bad'); }
+  { const u = openDefects(P).filter(d => d.sev === 3).length; if (u) go('defects', u, `urgent problem${u > 1 ? 's' : ''} logged`, 'bad'); }
   if (openSnags) go('snags', openSnags, `open snag${openSnags > 1 ? 's' : ''}`, 'bad');
   { const oc = overdueCerts(P); if (oc.length) { go('checks/certs', oc.length, `certificate${oc.length > 1 ? 's' : ''} overdue: ${oc.map(certName).join(', ')}`, 'bad'); od.push(next.pop()); } }
   { const none = noCerts(P.p); if (none) { go('checks/certs', '', none, 'bad', 'triangle-alert'); od.push(next.pop()); } if (epcLow(P.p)) { go('checks/certs', '', `EPC rated ${epcLow(P.p)}: ${EPC_LOW}`, 'bad', 'triangle-alert'); od.push(next.pop()); } }
@@ -1594,7 +1610,7 @@ async function tabOverview(P, el) {
   ${(() => { /* v55: a tile with nothing in it yet isn't shown */ const T = [
     (t.total || budget) && !quiet && worksHead(t, BM, budget, prefs.contingency, 'works estimate'),
     gia && `<div class="stat"><span>${f1(gia)} m²</span>internal area<br><small>${GA.all ? `${Math.round(gia * 10.764)} ft² · sum of rooms` : `measured so far (${GA.part})`}</small></div>`,
-    flagged && `<div class="stat bad" id="flagged"><span>${flagged}</span>issue${flagged === 1 ? '' : 's'} flagged${defN ? `<br><small>${issues ? `${issues} on the checklist, ` : ''}${defN} defect${defN === 1 ? '' : 's'}${urgentN ? ` (${urgentN} urgent)` : ''}</small>` : ''}</div>`,
+    flagged && `<div class="stat bad" id="flagged"><span>${flagged}</span>issue${flagged === 1 ? '' : 's'} flagged${defN ? `<br><small>${issues ? `${issues} on the checklist, ` : ''}${defN} problem${defN === 1 ? '' : 's'}${urgentN ? ` (${urgentN} urgent)` : ''}</small>` : ''}</div>`,
     (photoPc || utilDone) && !quiet && `<div class="stat ${!missing && !unsized ? 'good' : ''}"><span>${photoPc}%</span>${STAGE_WORD[pStage]} photos${tabShown(P.p, 'utilities') ? `<br><small>${utilDone}/${UTILITY_TYPES.length} utilities found</small>` : ''}</div>`].filter(Boolean);
     return T.length ? `<div class="stats" id="ovstats">${T.join('')}` : '<div hidden>'; })()}
   </div>
@@ -1652,7 +1668,7 @@ async function tabRooms(P, el) {
   };
 }
 
-const sizedTag = has => `<span class="tag ${has ? 'ok' : 'warn'}" id="sizedtag">${ic('ruler')}${has ? 'Sized' : 'No size'}</span>`;
+const sizedTag = has => `<span class="tag ${has ? 'ok' : 'warn'}" id="sizedtag" role="img" aria-label="${has ? 'Sized' : 'No size'}">${ic('ruler')}<span class="wide">${has ? 'Sized' : 'No size'}</span><span class="slim">${has ? '✓' : '?'}</span></span>`;
 async function renderRoom(P, rid) {
   const r = P.rooms.find(x => x.id === rid);
   if (!r) { location.hash = `#/p/${P.p.id}/rooms`; return; }
@@ -1679,6 +1695,7 @@ async function renderRoom(P, rid) {
         ${ftinHtml()}
         ${['hall', 'landing'].includes(r.type) ? `<label>Stairwell height m (floor to the highest ceiling over the stairs)<input name="stairH" ${sizeKb()} value="${esc(sizeOut(r.stairH || ''))}" placeholder="e.g. 4.8"></label>` : ''}
         <div class="dimout" id="dimout"></div>
+        ${r.type !== 'external' && heightGuess(r) && dnum(r.height) > 0 ? `<label class="tick" id="hmeasl"><input type="checkbox" id="hmeas"> I measured the height: it is ${esc(sizeOut(r.height))}${ftIn() ? '' : ' m'}</label>` : ''}
         <details><summary>More: name, type, floor, irregular area, windows, doors</summary>
           <label>Name<input name="name" value="${esc(r.name)}"></label>
           <div class="row2"><label>Type<select name="type">${Object.entries(ROOM_TYPES).map(([k, v]) => `<option value="${k}" ${r.type === k ? 'selected' : ''}>${v.label}</option>`).join('')}</select></label>
@@ -1696,7 +1713,7 @@ async function renderRoom(P, rid) {
     </section>
     <section>
       <h3>Photos</h3>
-      <div class="seg" role="group" aria-label="Photo stage">${STAGES.map(([k, l]) => `<button data-stage="${k}" aria-pressed="${k === stage}" class="${k === stage ? 'on' : ''}">${l} <small>${rp.filter(p => p.stage === k).length}</small></button>`).join('')}</div>
+      <div class="seg phstages" role="group" aria-label="Photo stage">${STAGES.map(([k, l]) => `<button data-stage="${k}" aria-pressed="${k === stage}" class="${k === stage ? 'on' : ''}">${l} <small>${rp.filter(p => p.stage === k).length}</small></button>`).join('')}</div>
       <div class="prompts">
         ${prompts.map(pr => { const ph = sp.filter(p => p.prompt === pr); return `
           <div class="prompt ${ph.length ? 'done' : ''}">
@@ -1747,12 +1764,13 @@ async function renderRoom(P, rid) {
     if (dd.big) { document.getElementById('dimout').innerHTML = `<span class="bad">Check the units: ${ftIn() ? 'this looks too big for a room' : 'sizes are in metres (e.g. 3.65), and this looks too big'}. It's left out of totals and works quantities until it's fixed.</span>`; return; }
     let warn = dnum(x.height) > 5 ? `<span class="warn">Height looks too big for metres, so 2.4 m is used.</span>` : Math.max(dd.L, dd.W) > 6.5 ? `<span class="warn">Over 6.5 m a side is unusual for a terrace room: check ${ftIn() ? 'the size' : `it's in metres. For feet, type 12'6" or 12ft`}.</span>` : '';
     if (!warn && isBed && dd.has) warn = dd.floor < ROOM_MIN.single ? `<span class="bad">Below ${ROOM_MIN.single} m² minimum for a bedroom</span>` : dd.floor < ROOM_MIN.double ? `<span class="warn">Single bedroom size (under ${ROOM_MIN.double} m² for a double)</span>` : `<span class="okc">Double bedroom size</span>`;
-    document.getElementById('dimout').innerHTML = dd.has ? `<b>${f1(dd.floor)} m²</b> (${Math.round(dd.floor * 10.764)} ft²) · walls ${f1(dd.walls)} m² · ${dd.scanned && !dd.rawScan ? 'skirting' : 'perimeter'} ${f1(dd.perim)} m${dd.scanned ? ` <span class="tag ok">${ic('box')}${dd.rawScan ? 'Scanned shape' : 'Scanned: less doors and windows'}</span>` : ''} ${warn ? '<br>' + warn : ''}${dnum(x.height) === dnum(r.height) && heightGuess(r) ? `<br><span class="muted" id="hguess">The height is assumed (${f1(dnum(r.height) > 0 && dnum(r.height) <= 5 ? dnum(r.height) : 2.4)} m) until you type it.</span>` : ''}` : '<span class="muted">Enter length and width</span>';
+    document.getElementById('dimout').innerHTML = dd.has ? `<b>${f1(dd.floor)} m²</b> (${Math.round(dd.floor * 10.764)} ft²) · walls ${f1(dd.walls)} m² · ${dd.scanned && !dd.rawScan ? 'skirting' : 'perimeter'} ${f1(dd.perim)} m${dd.scanned ? ` <span class="tag ok">${ic('box')}${dd.rawScan ? 'Scanned shape' : 'Scanned: less doors and windows'}</span>` : ''} ${warn ? '<br>' + warn : ''}${dnum(x.height) === dnum(r.height) && heightGuess(r) ? `<br><span class="muted" id="hguess">The height is assumed (${f1(dnum(r.height) > 0 && dnum(r.height) <= 5 ? dnum(r.height) : 2.4)} m) until you type it or tick it below.</span>` : ''}` : '<span class="muted">Enter length and width</span>';
   };
   showDims();
   form.oninput = showDims; drawn.set(form, formVals(form));
   form.onchange = async e => {
-    if (e?.target?.name === 'height') r.hOk = !!e.target.value.trim();
+    if (e?.target?.id === 'hmeas') { r.hOk = e.target.checked; await saveRec('rooms', r); showDims(); return toast(r.hOk ? 'Height measured' : 'Height assumed again'); } // v59: a height that really is the figure the app started with
+    if (e?.target?.name === 'height') { r.hOk = !!e.target.value.trim(); document.getElementById('hmeasl')?.remove(); }
     if (['length', 'width', 'areaOverride'].includes(e?.target?.name)) r.sizeOk = true; // floor size typed on site (height alone doesn't confirm the plan's length and width)
     const conv = [];
     for (const k of ['length', 'width', 'height', ...(ftIn() ? ['stairH'] : [])]) { const el = form.querySelector(`[name=${k}]`); if (e?.detail === 'typing' && el === document.activeElement) continue; /* 12' may be on its way to 12'6 */ const m = el && typedFt(el.value); if (m != null) { conv.push(`${typedFtTxt(el.value)} = ${m.toFixed(2)} m`); el.value = sizeOut(m.toFixed(2)); } }
@@ -1823,7 +1841,7 @@ async function deleteRoom(P, r) {
   const keepW = w => ['quoted', 'done'].includes(w.status) || builders.some(b => lineUsed(b.lines?.[w.id]) || num(b.quote?.[r.id]) > 0) || receipts.some(x => x.workId === w.id) || defects.some(d => d.id === w.defectId || d.workId === w.id || (d.workIds || []).includes(w.id));
   const ph = photos.filter(here), ws = works.filter(here), gonePh = ph.filter(x => !keepPh(x)), goneW = ws.filter(w => !keepW(w)), keptW = ws.filter(keepW), keptPh = ph.filter(keepPh), notes = voice.filter(here);
   const goes = [gonePh.length && many(gonePh.length, 'photo'), goneW.length && many(goneW.length, 'planned works item')].filter(Boolean).join(' and ');
-  const stays = [keptW.length && `${many(keptW.length, 'works item')} (quoted, done, priced, or for a receipt or defect)`, keptPh.length && `${many(keptPh.length, 'photo')} of receipts, snags, defects, utilities or a locked inventory`, notes.length && many(notes.length, 'voice note')].filter(Boolean);
+  const stays = [keptW.length && `${many(keptW.length, 'works item')} (quoted, done, priced, or for a receipt or problem)`, keptPh.length && `${many(keptPh.length, 'photo')} of receipts, snags, problems, utilities or a locked inventory`, notes.length && many(notes.length, 'voice note')].filter(Boolean);
   if (!await sure({ title: `Delete ${r.name}${goes ? ` with its ${goes}` : ''}?`, body: stays.length ? `Kept under Whole house: ${stays.join('; ')}.` : '', ok: 'Delete room' })) return;
   // Safari can lose a Blob read from IndexedDB once its record is deleted: copy the files into memory first
   for (const x of gonePh) for (const k of ['blob', 'thumb']) if (x[k] instanceof Blob) { try { x[k] = new Blob([await x[k].arrayBuffer()], { type: x[k].type }); } catch {} }
@@ -1920,6 +1938,7 @@ async function addWork(P, key, roomId, rates, extra = {}) {
 }
 function newWork(P, key, roomId, rates, extra = {}) {
   const t = ITEM[key], auto = ['floor', 'walls', 'wc', 'perim'].includes(t.q);
+  if (key === 'gloss' && !extra.qty) { const r = P.rooms?.find(r => r.id === roomId); extra = { ...extra, qty: r ? Math.round(dims(r).perim * 10) / 10 || 1 : 1 }; } // v59: a phone on an older version doesn't know this key and reads the typed quantity
   return { id: uid(), created: new Date().toISOString() + String(++workSeq).padStart(4, '0'), propertyId: P.p.id, roomId, key, desc: t.desc, unit: t.unit, qtyMode: auto ? 'auto' : 'manual', qty: typedSize(key) ? '' : 1, rate: rates[key], status: 'planned', trade: t.trade, ...extra };
 }
 // ---------- condition taps: OK / Tired / Replace per element, which build the room's works ----------
@@ -1931,12 +1950,12 @@ const COND_EL = {
   walls:    { l: 'Walls', tired: ['paint'], skim: ['skimw', 'paint'], replace: ['hackoff', 'paint'], rl: 'Replaster' },
   ceiling:  { l: 'Ceiling', tired: ['paint'], skim: ['skimc', 'paint'], replace: ['ceilpb', 'paint'], rl: 'Replaster' },
   floor:    { l: 'Floor', tired: ['$floor'], replace: ['subfloor', '$floor'] },
-  joinery:  { l: 'Door and skirting', tired: ['skirting'], replace: ['door', 'skirting'] },
+  joinery:  { l: 'Door and skirting', tired: ['skirting', 'gloss'], replace: ['door', 'skirting', 'gloss'] },
   heating:  { l: 'Radiator', tired: ['rad'], replace: ['rad'] },
   electrics:{ l: 'Sockets and lights', tired: ['light'], replace: ['light', ['socket', 2]] },
   window:   { l: 'Window', tired: [CX('Window repairs: seals, handles, easing', 120, 'Windows')], replace: ['window'] },
-  kitchen:  { l: 'Kitchen units', tired: [CX('Kitchen refresh: new doors and worktops', 1800, 'Kitchen')], replace: ['kitchen', 'fan'] },
-  bathroom: { l: 'Bathroom suite', tired: [CX('Bathroom refresh: reseal, regrout, new taps', 600, 'Plumber')], replace: ['bathroom', ['tiling', 8], 'fan'] },
+  kitchen:  { l: 'Kitchen units', tired: [CX('Kitchen refresh: new doors and worktops', 1800, 'Kitchen')], replace: ['ripkitchen', 'kitchen', 'fan'] },
+  bathroom: { l: 'Bathroom suite', tired: [CX('Bathroom refresh: reseal, regrout, new taps', 600, 'Plumber')], replace: ['ripbath', 'bathroom', ['tiling', 8], 'fan'] },
   roof:     { l: 'Roof', tired: ['roof'], replace: [['reroof', 45], 'scaffold'] },
   chimney:  { l: 'Chimney', tired: ['chimney', 'chimaccess'], replace: ['chimney', 'chimaccess', 'flashing'] },
   brick:    { l: 'Brickwork and pointing', tired: [['repoint', 10]], replace: [['repoint', 30]] },
@@ -2025,12 +2044,12 @@ function bindCond(P, root, after) {
 const sizeFromPlan = r => !r.sizeOk && dims(r).has && (r.sizeSrc === 'plan' || /agent plan|measure on site|estimated from the agent/i.test(r.notes || ''));
 
 const STD = {
-  hall: ['skimw', 'skimc', 'paint', 'lvt', 'skirting', 'light', 'alarm', 'stairc', 'handrail'],
-  living: ['skimw', 'skimc', 'paint', 'carpet', 'skirting', 'door', 'rad', ['socket', 2], 'light'],
-  kitchen: ['skimw', 'skimc', 'paint', 'lvt', 'skirting', 'door', 'kitchen', 'fan', 'alarm'],
-  bathroom: ['skimc', 'paint', 'lvt', 'door', 'bathroom', 'fan', 'tiling'],
-  bedroom: ['skimw', 'skimc', 'paint', 'carpet', 'skirting', 'door', 'rad', ['socket', 2], 'light'],
-  landing: ['skimw', 'skimc', 'paint', 'carpet', 'skirting', 'light', 'alarm'],
+  hall: ['skimw', 'skimc', 'paint', 'lvt', 'skirting', 'gloss', 'light', 'alarm', 'stairc', 'handrail'],
+  living: ['skimw', 'skimc', 'paint', 'carpet', 'skirting', 'door', 'gloss', 'rad', ['socket', 2], 'light'],
+  kitchen: ['ripkitchen', 'kitchen', 'skimw', 'skimc', 'paint', 'lvt', 'skirting', 'door', 'gloss', 'fan', 'alarm'],
+  bathroom: ['ripbath', 'bathroom', 'skimc', 'paint', 'lvt', 'door', 'gloss', 'fan', 'tiling'],
+  bedroom: ['skimw', 'skimc', 'paint', 'carpet', 'skirting', 'door', 'gloss', 'rad', ['socket', 2], 'light'],
+  landing: ['skimw', 'skimc', 'paint', 'carpet', 'skirting', 'gloss', 'light', 'alarm'],
   utility: ['skimw', 'paint', 'lvt'],
   cellar: ['strip', 'paint'], loft: [],
   external: ['scaffold', 'roof', 'chimney', 'chimaccess', 'gutters', 'yard'],
@@ -2041,11 +2060,11 @@ const STD = {
 // leaves nothing to skim, nor does overboarding a ceiling; new gutters or a re-roof leave none to repair. Counting both doubles the cost.
 // spec: a kitchen or bathroom only covers what its own spec says it includes, so one with no spec yet covers nothing
 const inSpec = re => x => String(x.spec || '').split(/[.;\n]/).some(s => re.test(s) && !/\b(exclud|excl\b|not incl|without|no |by others|separate)/i.test(s));
-const FITOUT = { tiling: inSpec(/\btil(ed|es|ing)\b/i), fan: inSpec(/\bextract(or|ion)\b/i), lvt: inSpec(/\b(lvt|vinyl|flooring)\b/i), towelrail: inSpec(/\btowel (rail|radiator|warmer)/i), rad: x => inSpec(/\bradiators?\b/i)({ spec: String(x.spec || '').replace(/towel (rail )?radiator/gi, 'towel rail') }) };
+const FITOUT = { ripkitchen: inSpec(/\b(strip(ping)? out|rip(ping)? out|remov(e|al|ing))\b/i), ripbath: inSpec(/\b(strip(ping)? out|rip(ping)? out|remov(e|al|ing))\b/i), tiling: inSpec(/\btil(ed|es|ing)\b/i), fan: inSpec(/\bextract(or|ion)\b/i), lvt: inSpec(/\b(lvt|vinyl|flooring)\b/i), towelrail: inSpec(/\btowel (rail|radiator|warmer)/i), rad: x => inSpec(/\bradiators?\b/i)({ spec: String(x.spec || '').replace(/towel (rail )?radiator/gi, 'towel rail') }) };
 const NOT_HABITABLE = ['hall', 'landing', 'utility', 'cellar', 'loft', 'external']; // the heating spec puts radiators in habitable rooms: one anywhere else is on top of it
-const COVERS = { rewire: { keys: ['socket', 'light', 'alarm', 'cu', 'eicr'], room: false, what: 'the full rewire' }, hackoff: { keys: ['skimw'], room: true, what: 'hacking off and replastering' },
+const COVERS = { strip: { keys: ['ripkitchen', 'ripbath'], room: true, what: 'stripping out the room' }, rewire: { keys: ['socket', 'light', 'alarm', 'cu', 'eicr'], room: false, what: 'the full rewire' }, hackoff: { keys: ['skimw'], room: true, what: 'hacking off and replastering' },
   ceilpb: { keys: ['skimc'], room: true, what: 'overboarding and skimming the ceiling' }, castgut: { keys: ['gutters'], room: false, what: 'replacing the gutters' }, reroof: { keys: ['roof', 'chimaccess'], room: false, what: 'the re-roof' }, scaffold: { keys: ['chimaccess'], room: false, what: 'the scaffold already priced' },
-  bathroom: { keys: ['tiling', 'fan', 'lvt', 'towelrail', 'rad'], room: true, spec: FITOUT, what: 'the bathroom spec' }, kitchen: { keys: ['tiling', 'fan', 'lvt', 'rad'], room: true, spec: FITOUT, what: 'the kitchen spec' },
+  bathroom: { keys: ['ripbath', 'tiling', 'fan', 'lvt', 'towelrail', 'rad'], room: true, spec: FITOUT, what: 'the bathroom spec' }, kitchen: { keys: ['ripkitchen', 'tiling', 'fan', 'lvt', 'rad'], room: true, spec: FITOUT, what: 'the kitchen spec' },
   ch: { keys: ['rad', 'towelrail'], room: false, spec: FITOUT, skip: (w, type) => w.key === 'rad' && NOT_HABITABLE.includes(type), what: 'the central heating spec' } };
 function coveredBy(works, w, type = '') { // type: the kind of room w is in
   for (const [by, c] of Object.entries(COVERS)) if (c.keys.includes(w.key) && !c.skip?.(w, type) && works.some(x => x.key === by && (!c.room || x.roomId === w.roomId) && (!c.spec || c.spec[w.key](x)))) return by;
@@ -2081,6 +2100,19 @@ function stdItems(P, r, added = []) {
 }
 async function addStandardPack(P, r, rates) { const list = stdItems(P, r); for (const x of list) await addWork(P, x.key, r.id, rates, x.extra); return list.length; }
 // What "Add standard items" would add and cost, to choose from before anything is added
+// v59 (surveyor M3): skips by what comes out. A rough count of 8-yard skips: a kitchen fills about one, a bathroom half, plaster hacked off one for every 60 m² of wall
+const SKIP_EACH = { bathroom: .5, ripbath: .5, door: .05, window: .1, baywin: .3, yard: .5 }, SKIP_PER = { hackoff: 60, strip: 40, skirting: 150, subfloor: 30, reroof: 30 };
+function skipsFor(P, works = P.works) {
+  const rb = Object.fromEntries(P.rooms.map(r => [r.id, r])), has = (k, id) => works.some(w => w.key === k && w.roomId === id); let n = 0;
+  for (const w of works) { const q = workQty(w, rb[w.roomId]), k = w.key;
+    if (k === 'ripkitchen' || k === 'kitchen' && !has('ripkitchen', w.roomId)) n += q; else if (k === 'bathroom' && has('ripbath', w.roomId)) continue; else if (SKIP_EACH[k]) n += q * SKIP_EACH[k]; else if (SKIP_PER[k]) n += q / SKIP_PER[k]; }
+  return Math.max(1, Math.ceil(n - 1e-6));
+}
+// an estimate already made is told, never changed on its own; a skip already quoted or done is left alone
+function skipShort(P) {
+  const all = P.works.filter(w => w.key === 'skip'), line = all.find(w => !w.roomId) || all[0], have = all.reduce((t, w) => t + num(w.qty), 0), need = skipsFor(P);
+  return line && all.every(planned) && have < need ? { line, have, need, qty: num(line.qty) + need - have } : null;
+}
 function previewStd(P, list, rates, prefs, add) {
   const rb = Object.fromEntries(P.rooms.map(r => [r.id, r])), rows = list.map(x => { const w = newWork(P, x.key, x.roomId, rates, x.extra), q = workQty(w, rb[x.roomId]); return { x, w, q, cost: lineCost(w, rb[x.roomId]) }; }), T0 = worksTotals(P, prefs), now = T0.total;
   const m = modal(`<h3>Add standard items?</h3><p id="stdsum" role="status"></p><p class="hint">Untick what the house doesn't need. Nothing is added until you tap Add.</p>
@@ -2138,6 +2170,7 @@ async function tabWorks(P, el) {
   ${asbNeed(P) && asbSeen(P).length ? `<div class="callout r" id="asbsug"><b>Asbestos survey before strip-out.</b> ${esc(andList([...new Set(asbSeen(P))].slice(0, 3)))} mention${asbSeen(P).length === 1 ? 's' : ''} Artex, polystyrene tiles or boards. Until about 2000 these could contain asbestos: have a refurbishment and demolition survey done (UKAS-accredited) before anyone drills, sands or strips them.<br><button class="btn small" id="addasb">${ic('plus', 's')} Add asbestos survey (${gbp(num(rates.asbsurvey ?? ITEM.asbsurvey.rate))}, you arrange this)</button></div>` : ''}
   ${(() => { const ov = overlaps(P); if (!ov.length) return ''; const cost = ov.reduce((t, o) => t + lineCost(o.w, roomById[o.w.roomId]), 0);
     return `<div class="callout r"><b>${ov.length} item${ov.length === 1 ? ' is' : 's are'} counted twice (${gbp(cost)}).</b> ${overlapTxt(ov)}.<br><button class="btn small" id="dedupe">${eitherOf(P, ov).length ? 'Choose which to keep' : `Remove the ${ov.length} duplicate${ov.length === 1 ? '' : 's'}`}</button></div>`; })()}
+  ${(() => { const s = skipShort(P); return s ? `<div class="callout a" id="skiphint"><b>You'll need about ${s.need} skips, not ${s.have}.</b> A rough count from what is coming out: a kitchen fills about one, a bathroom half, and hacked-off plaster one for every 60 m² of wall.<br><button class="btn small">Change it to ${s.need}</button></div>` : ''; })()}
   ${P.works.length ? '' : `<div class="empty" style="margin-top:14px">${ic('hammer')}<b>No schedule yet</b><p>Generate one from the rooms you've measured, then delete what you don't need.</p></div>`}
   <button class="btn ${P.works.length ? 'tint' : 'primary big'} block" id="genall">${ic('sparkles')} ${P.works.length ? 'Add standard items to rooms missing them' : 'Generate a full schedule from the rooms'}</button>
   <p class="hint">Rates are rough Liverpool guide prices: replace them with your builders' prices, or change the defaults in Settings. Quantities marked <i>auto</i> come from the room sizes.</p>
@@ -2164,6 +2197,7 @@ async function tabWorks(P, el) {
   const wbar = el.querySelector('.wbar'), totCard = el.querySelector('.stats');
   if (wbar && totCard && window.IntersectionObserver) new IntersectionObserver(([e]) => { wbar.hidden = e.isIntersecting; }).observe(totCard);
   document.getElementById('addasb')?.addEventListener('click', async e => { e.currentTarget.disabled = true; await addWork(P, 'asbsurvey', null, rates); scheduleSync(); toast('Asbestos survey added: you arrange this, before strip-out'); render(); });
+  document.querySelector('#skiphint button')?.addEventListener('click', async e => { e.currentTarget.disabled = true; const s = skipShort(P); if (s) { s.line.qty = s.qty; s.line.qtyMode = 'manual'; await saveRec('works', s.line); scheduleSync(); } render(); });
   const dd = document.getElementById('dedupe');
   if (dd) dd.onclick = async () => {
     const G = eitherOf(P), pick = G.length ? await askEither(P, G) : {}; if (!pick) return;
@@ -2179,6 +2213,7 @@ async function tabWorks(P, el) {
     const haveH = new Set(P.works.filter(w => !w.roomId).map(w => w.key)), list = [];
     for (const k of HOUSE_STD) if (!haveH.has(k) && !coveredBy([...P.works, ...list], { key: k, roomId: null })) list.push({ key: k, roomId: null, extra: {} });
     const house = [...list]; for (const r of P.rooms) list.push(...stdItems(P, r, house));
+    const sk = list.find(x => x.key === 'skip'); if (sk) { const n = skipsFor(P, [...P.works, ...list.map(x => newWork(P, x.key, x.roomId, rates, x.extra))]); if (n > 1) sk.extra = { qty: n }; }
     const add = async items => { const was = new Set(P.works.map(w => w.id)); for (const x of items) await addWork(P, x.key, x.roomId, rates, { ...x.extra, bulk: true }); render(); await undoAdded(P, was, `${items.length} item${items.length === 1 ? '' : 's'} added. Delete what you don't need.`); };
     if (!P.works.length) return add(list);
     if (list.length) previewStd(P, list, rates, prefs, add); else toast('Nothing to add: the standard items are already in');
@@ -2479,7 +2514,8 @@ async function tabChecks(P, el) {
     <div class="row2"><select data-f="s" aria-label="Status">${[['', 'To do'], ['done', 'Done'], ['na', 'N/A']].map(([s, l]) => `<option value="${s}" ${(v.s || '') === s ? 'selected' : ''}>${l}</option>`).join('')}</select>
     <label class="cdate"><small>${c.months ? 'Issue date (on the certificate)' : c.key === 'prs' ? 'Date registered' : 'Date done'}</small><input type="date" data-f="date" value="${esc(v.date || '')}"></label></div>
     ${c.months ? `<div class="row2"><label class="cdate"><small>Reference number</small><input data-f="ref" value="${esc(v.ref || '')}"></label><label class="cdate"><small>Expires (only if sooner than ${c.months / 12} yr${c.months > 12 ? 's' : ''})</small><input type="date" data-f="expiry" value="${esc(v.expiry || '')}"></label></div>` : ''}
-    ${rsw ? `<div class="row2" id="prsf"><label class="cdate"><small>Rent Smart Wales registration number</small><input data-f="ref" value="${esc(v.ref || '')}"></label><label class="cdate"><small>Licence number</small><input data-f="lic" value="${esc(v.lic || '')}"></label></div><div class="row2"><label class="cdate"><small>Renewal due</small><input type="date" data-f="renew" value="${esc(v.renew || '')}"></label></div><p class="small muted">Check GOV.WALES and Rent Smart Wales for what applies.</p>` : ''}${c.key === 'prs' && !rsw ? `<div class="row2" id="prsf"><label class="cdate"><small>Registration number</small><input data-f="ref" value="${esc(v.ref || '')}"></label><label class="cdate"><small>Renewal due</small><input type="date" data-f="renew" value="${esc(v.renew || '')}"></label></div><label class="cdate"><small>Register by (the date for your area: check GOV.UK)</small><input type="date" data-f="by" value="${esc(v.by || '')}"></label>` : ''}
+    ${rsw ? `<div class="row2" id="prsf"><label class="cdate"><small>Rent Smart Wales registration number</small><input data-f="ref" value="${esc(v.ref || '')}"></label><label class="cdate"><small>Licence number</small><input data-f="lic" value="${esc(v.lic || '')}"></label></div><div class="row2"><label class="cdate"><small>Renewal due</small><input type="date" data-f="renew" value="${esc(v.renew || '')}"></label></div><p class="small muted">Check GOV.WALES and Rent Smart Wales for what applies.</p>` : ''}${c.key === 'prs' && !rsw ? `<div class="row2" id="prsf"><label class="cdate"><small>Registration number</small><input data-f="ref" value="${esc(v.ref || '')}"></label><label class="cdate"><small>Renewal due</small><input type="date" data-f="renew" value="${esc(v.renew || '')}"></label></div><div class="row2"><label class="cdate"><small>Region</small><select id="prsregion" data-f="region"><option value="">—</option>${Object.keys(LEGAL.register.regions).map(r => `<option ${v.region === r ? 'selected' : ''}>${r}</option>`).join('')}</select></label><label class="cdate"><small>Register by</small><input type="date" data-f="by" value="${esc(v.by || '')}"></label></div>
+    <p class="small muted" id="prswin">${(w => w ? `${esc(v.region)}: the window is ${dmy(w[0])} to ${dmy(w[1])}. ` : 'Choose the region to fill in its last day. ')(LEGAL.register.regions[v.region])}Dates read ${dmy(LEGAL.register.read)}, check GOV.UK. Gas, electrical and energy performance certificates are needed on the register within 28 days of registering.</p>` : ''}
     ${c.key === 'epc' ? `<div class="row2"><label class="cdate"><small>Rating</small><select data-f="rating" aria-label="EPC rating"><option value="">—</option>${'ABCDEFG'.split('').map(x => `<option ${v.rating === x ? 'selected' : ''}>${x}</option>`).join('')}</select></label><label class="cdate"><small>Floor area on the EPC (m²)</small><input data-f="area" inputmode="decimal" value="${esc(v.area || '')}"></label></div>${epcNote(v, P)}` : ''}
     <p class="cert-due ${dd?.over ? 'bad' : dd?.soon ? 'warn' : ''}">${certDueTxt(dd)}</p></div></div></details>`; }).join('')}
   <p class="hint">For certificates, enter the date it was issued, not the expiry: the app works out when it's due. This is a reminder list, not legal advice.</p>`;
@@ -2543,9 +2579,10 @@ async function tabChecks(P, el) {
       // a newer certificate: the old one's expiry goes, or it would still set the due date
       const mon = COMPLIANCE.find(x => x.key === cr.dataset.c)?.months, old = isDate && !!v.expiry && !!wasOn && e.target.value > wasOn && v.expiry <= addMonths(wasOn, mon || 0);
       if (old) { v.expiry = ''; const xp = cr.querySelector('[data-f="expiry"]'); if (xp) xp.value = ''; }
+      if (e.target.dataset.f === 'region') { const w = LEGAL.register.regions[v.region]; if (w) v.by = w[1]; } // v59: the last day of its window
       if (isDate && e.target.value && !v.s) { v.s = 'done'; cr.querySelector('select').value = 'done'; }
       await saveProp(P, ['compliance']); toast(old ? 'Saved. The old expiry date is cleared' : 'Saved');
-      if (['rating', 'area'].includes(e.target.dataset.f)) return render();
+      if (['rating', 'area', 'region'].includes(e.target.dataset.f)) return render();
       const c = COMPLIANCE.find(x => x.key === cr.dataset.c), dd = certDue(c, v), o = cr.querySelector('.cert-due'); cr.className = `chk comp ${v.s || ''}`;
       if (o) { o.textContent = certDueTxt(dd); o.className = `cert-due ${dd?.over ? 'bad' : dd?.soon ? 'warn' : ''}`; } }
   };
@@ -3139,14 +3176,15 @@ async function renderPrint(P, mode, arg) {
   if (mode === 'deal') return renderDealSum(P, prefs);
   if (mode === 'contract') return renderContractPrint(P, prefs);
   if (mode === 'valuation') return renderValuation(P, prefs);
+  if (mode === 'final') return renderFinal(P, prefs);
   // "Measured floor plan" only when every room's size came from a scan: otherwise it's a layout with sizes, and it says so (v54)
   const allScanned = mode === 'plan' && (ins => ins.length > 0 && ins.every(r => r.sizeSrc === 'scan' && dims(r).has))(P.rooms.filter(r => r.type !== 'external'));
   const title = { builder: 'Builder pack: schedule of works for pricing', owner: 'Property survey and works report', after: 'Before and after', plan: allScanned ? 'Measured floor plan' : 'Room layout and sizes' }[mode];
   const roomPhotos = (r, stages) => P.photos.filter(p => p.roomId === r.id && stages.includes(p.stage));
   const todo = prices ? P.works : P.works.filter(w => !packOut(w)), doneW = prices ? [] : P.works.filter(w => w.status === 'done'), otherW = prices ? [] : P.works.filter(w => w.status !== 'done' && forSpecialist(w)); // a builder prices only what's left to do
   const lineNo = new Map(packLines(P, prices).map(l => [l.w.id, l.no]));
-  const wTable = (ws, room) => ws.length ? `<table class="wt"><thead><tr><th>No.</th><th>Item</th><th>Qty</th><th>Unit</th>${prices ? '<th>Rate</th><th>Total</th>' : '<th>Price</th>'}</tr></thead><tbody>
-    ${ws.map(w => { const q = workQty(w, room); return `<tr><td>${lineNo.get(w.id)}</td><td>${esc(printDesc(w))}${w.spec ? `<br><small>${esc(w.spec)}</small>` : ''}</td><td class="${needsSize(w, q) ? '' : 'nw'}">${qtyTxt(w, q)}</td><td>${esc(w.unit)}</td>${prices ? `<td>${rateTxt(w.rate)}</td><td>${gbp(lineCost(w, room))}</td>` : '<td class="blank"></td>'}</tr>`; }).join('')}</tbody></table>` : '';
+  const wTable = (ws, room) => ws.length ? `<table class="wt"><thead><tr><th>No.</th><th>Item</th><th>Qty</th><th>Unit</th>${prices ? '<th class="n">Rate</th><th class="n">Total</th>' : '<th>Price</th>'}</tr></thead><tbody>
+    ${ws.map(w => { const q = workQty(w, room); return `<tr><td>${lineNo.get(w.id)}</td><td>${esc(printDesc(w))}${w.spec ? `<br><small>${esc(w.spec)}</small>` : ''}</td><td class="${needsSize(w, q) ? '' : 'nw'}">${qtyTxt(w, q)}</td><td>${esc(w.unit)}</td>${prices ? `<td class="n">${rateTxt(w.rate)}</td><td class="n">${gbp(lineCost(w, room))}</td>` : '<td class="blank"></td>'}</tr>`; }).join('')}</tbody></table>` : '';
   let body = '';
   if (mode === 'plan') {
     const inside = P.rooms.filter(r => r.type !== 'external'), scanned = inside.filter(r => r.sizeSrc === 'scan' && dims(r).has).length;
@@ -3176,10 +3214,10 @@ async function renderPrint(P, mode, arg) {
     const issues = Object.entries(P.p.checks || {}).filter(([, c]) => c.s === 'issue');
     const snagRows = (await db.byProp('snags', P.p.id).catch(() => [])).filter(x => x.status === 'open').sort((a, b) => ({ r: 0, a: 1, g: 2 }[a.rag] ?? 3) - ({ r: 0, a: 1, g: 2 }[b.rag] ?? 3));
     const dlog = openDefects(P).sort((a, b) => (b.sev - a.sev) || ELEMENTS.indexOf(a.element) - ELEMENTS.indexOf(b.element));
-    const defectsHtml = (issues.length || dlog.length ? `<h2>Defects found on survey</h2>${!prices ? '<p class="small">Please include these in your price, or list them separately if they are not covered by the schedule below.</p>' : ''}
-    ${dlog.length ? `<table class="wt"><thead><tr><th>Rating</th><th>Element</th><th>Where</th><th>Defect</th><th>Photo</th></tr></thead><tbody>${dlog.map(x => { const ph = P.photos.find(q => q.id === x.photoId); return `<tr><td><b>${x.sev}</b> ${sevOf(x.sev)[0]}</td><td>${esc(x.element)}</td><td>${esc(P.rooms.find(r => r.id === x.roomId)?.name || 'Whole house')}</td><td>${esc(x.desc)}${(ws => ws.some(w => todo.includes(w) && !isLook(w)) || prices && ws.length ? ' <small>(in the schedule)</small>' : ws.some(w => w.status !== 'done' && isLook(w)) ? ' <small>(being looked into first: the repair is not in the schedule)</small>' : ws.length ? ' <small>(already done)</small>' : '')(defectWorks(P, x))}</td><td>${ph ? `<img class="sthumb" ${hi(ph)}>` : ''}</td></tr>`; }).join('')}</tbody></table><p class="small">Ratings: 3 serious or urgent, 2 needs repair, 1 monitor.</p>` : ''}
+    const defectsHtml = (issues.length || dlog.length ? `<h2>Problems found on survey</h2>${!prices ? '<p class="small">Please include these in your price, or list them separately if they are not covered by the schedule below.</p>' : ''}
+    ${dlog.length ? `<table class="wt"><thead><tr><th>Rating</th><th>Element</th><th>Where</th><th>Problem</th><th>Photo</th></tr></thead><tbody>${dlog.map(x => { const ph = P.photos.find(q => q.id === x.photoId); return `<tr><td><b>${x.sev}</b> ${sevOf(x.sev)[0]}</td><td>${esc(x.element)}</td><td>${esc(P.rooms.find(r => r.id === x.roomId)?.name || 'Whole house')}</td><td>${esc(x.desc)}${(ws => ws.some(w => todo.includes(w) && !isLook(w)) || prices && ws.length ? ' <small>(in the schedule)</small>' : ws.some(w => w.status !== 'done' && isLook(w)) ? ' <small>(being looked into first: the repair is not in the schedule)</small>' : ws.length ? ' <small>(already done)</small>' : '')(defectWorks(P, x))}</td><td>${ph ? `<img class="sthumb" ${hi(ph)}>` : ''}</td></tr>`; }).join('')}</tbody></table><p class="small">Ratings: 3 serious or urgent, 2 needs repair, 1 monitor.</p>` : ''}
     ${issues.length ? `<ul>${issues.map(([k, c]) => `<li><b>${esc(k.split('|')[1])}</b>${c.note ? ': ' + esc(c.note) : ''}</li>`).join('')}</ul>` : ''}
-` : '') + (prices && snagRows.length ? `<h2>Open snags</h2><table class="wt"><thead><tr><th>Priority</th><th>Room</th><th>Defect</th><th>Photo</th></tr></thead><tbody>${snagRows.map(x => { const ph = P.photos.find(q => q.id === x.photoId); return `<tr><td>${{ r: 'Must fix', a: 'Fix soon', g: 'Cosmetic' }[x.rag] || ''}</td><td>${esc(P.rooms.find(r => r.id === x.roomId)?.name || 'General')}</td><td>${esc(x.desc || '')}${x.trade ? ` <small>(${esc(x.trade)})</small>` : ''}</td><td>${ph ? `<img class="sthumb" ${hi(ph)}>` : ''}</td></tr>`; }).join('')}</tbody></table>` : '');
+` : '') + (prices && snagRows.length ? `<h2>Open snags</h2><table class="wt"><thead><tr><th>Priority</th><th>Room</th><th>Snag</th><th>Photo</th></tr></thead><tbody>${snagRows.map(x => { const ph = P.photos.find(q => q.id === x.photoId); return `<tr><td>${{ r: 'Must fix', a: 'Fix soon', g: 'Cosmetic' }[x.rag] || ''}</td><td>${esc(P.rooms.find(r => r.id === x.roomId)?.name || 'General')}</td><td>${esc(x.desc || '')}${x.trade ? ` <small>(${esc(x.trade)})</small>` : ''}</td><td>${ph ? `<img class="sthumb" ${hi(ph)}>` : ''}</td></tr>`; }).join('')}</tbody></table>` : '');
     const askTo = [prefs.preparer, prefs.contact].filter(Boolean).join(', ');
     const gaps = !prices ? packGaps(P, prefs) : [];
     const brief = !prices ? `${gaps.length ? `<div class="callout r noprint"><b>Not ready to send.</b> Add ${gaps.join(', ').replace(/, ([^,]*)$/, ' and $1')}, or the builder will have to ask. Dates and access are on the <a href="#/p/${P.p.id}/report">Reports tab</a>.</div>` : ''}${packChecks(P).map(x => `<div class="callout r noprint">${x}</div>`).join('')}${askTo || P.p.quoteBy || P.p.access ? `<div class="kv">${askTo ? `<div><span>Return prices to</span>${esc(askTo)}</div>` : ''}${P.p.quoteBy ? `<div><span>Prices back by</span>${dmy(P.p.quoteBy)}</div>` : ''}${P.p.access ? `<div><span>Access and keys</span>${esc(P.p.access)}</div>` : ''}</div>` : ''}` : '';
@@ -3277,10 +3315,11 @@ function dueOf(p, alarms = []) {
   for (const { t, inv, past } of depTens(p)) if (depClash(t, inv)) out.push({ to: 'let', over: true, due: t.depEnd.on || '9998', what: 'Deposit at the end', sub: `${past ? `${t.tenants || 'Past tenant'}, tenancy ended. ` : ''}${depClash(t, inv)}` });
   for (const { t, by, past } of depRets(p)) out.push({ to: 'let', over: by < today(), due: by, what: 'Return the deposit', sub: `${past ? `${t.tenants || 'Past tenant'}, tenancy ended: agreed` : 'Agreed'} ${dmy(t.depEnd.on)}: ${inWales(p) ? RET_WALES : `return it by ${dmy(by)}`}` });
   if (p.status === 'let' || p.tenancy?.tenants || p.tenancy?.start) for (const a of alarms) if (a.expiry && a.expiry <= addDays(today(), 30)) out.push({ to: 'utilities', over: a.expiry < today(), due: a.expiry, what: `${alarmName(a)} alarm`, sub: a.expiry < today() ? `Expired ${dmy(a.expiry)}: replace it` : `Expires ${dmy(a.expiry)}: replace it before then` });
+  for (const x of paperDue(p)) if (x.home) out.push({ to: 'let', over: !!x.over, due: x.due, what: x.what, sub: x.sub });
   if (walesDue(p)) out.push({ to: 'let', over: walesDue(p) < today() || !!walesLate(p), due: walesDue(p), what: 'Written statement (Wales)', sub: `${walesSay(p)}: 14 days counting the occupation date (check GOV.WALES)` });
   { const t = p.tenancy || {}, by = rentNoticeBy(t); if (by && !t.endedAt && today() >= addDays(by, -14) && today() <= t.rentReview) out.push({ to: 'let', over: by < today(), due: by, what: 'Rent increase notice', sub: rentNoticeTxt(p, t) }); }
   { const sn = p.inv?.sent; if (lockAt(p.inv) && sn?.date && !p.tenancy?.endedAt) { const by = addDays(sn.date, 7); if (by >= today()) out.push({ to: 'inventory', over: false, due: by, what: "Tenant's comments on the inventory", sub: `Sent ${dmy(sn.date)}: comments by ${dmy(by)}` }); } }
-  if (prsDue(p)) { const by = comp.prs?.by; out.push({ to: 'checks/certs', over: !!by && by < today(), due: /^\d{4}-\d{2}-\d{2}$/.test(by || '') ? by : '9996', what: 'Landlord register', sub: inWales(p) ? 'Rent Smart Wales: no registration number recorded yet. Add it, or mark it done (check GOV.WALES)' : by ? `Not registered yet: register by ${dmy(by)}` : 'Not registered yet: add the number once registered, or the date to register by (check GOV.UK for your area)' }); }
+  if (prsDue(p)) { const by = comp.prs?.by; out.push({ to: 'checks/certs', over: !!by && by < today(), due: /^\d{4}-\d{2}-\d{2}$/.test(by || '') ? by : '9996', what: 'Landlord register', sub: inWales(p) ? 'Rent Smart Wales: no registration number recorded yet. Add it, or mark it done (check GOV.WALES)' : by ? `Not registered yet: register by ${dmy(by)}` : 'Not registered yet: add the number once registered, or choose its region for the date to register by (check GOV.UK)' }); }
   return out;
 }
 // v57: a rent review needs the notice served about two months before it (England: Form 4A). The wording points to GOV.UK / GOV.WALES and doesn't state the law
@@ -3317,7 +3356,8 @@ function calEvents(P, prefs) {
   if (num(tn.deposit) && tn.depReceived && !(tn.depProtected && tn.docs?.pi)) add('deposit', depositBy(tn.depReceived), tn.depProtected ? 'Last day to serve the deposit prescribed information' : 'Last day to protect the deposit and serve the prescribed information', 7); // v58: until both are done
   if (rentNoticeBy(tn) && !tn.endedAt) add('rentnotice', rentNoticeBy(tn), rentNoticeTxt(p, tn), 14); // v57: the notice date, not the review date
   add('inspnext', inspOf(tn)[0]?.next, 'Next property inspection: give the tenant written notice first', 7);
-  if (!inWales(p)) add('rtrend', tn.rtrEnds, 'Right to rent: permission ends. Do a follow-up check before this date (check GOV.UK)', 28);
+  for (const x of paperDue(p)) if (x.cal) add(x.key, x.due, x.cal, x.alarm || 7); // v59: the papers and right to rent, each on its own day
+  if (!isDay(tn.start) && !inWales(p)) add('rtrend', tn.rtrEnds, 'Right to rent: permission ends. Do a follow-up check before this date (check GOV.UK)', 28);
   for (const { t, by, past } of depRets(p)) add(past ? 'depret-' + t.id : 'depret', by, `Return the deposit${past ? ` to ${t.tenants || 'the past tenant'}` : ''}: ${inWales(p) ? `agreed ${dmy(t.depEnd.on)}, ${RET_WALES}` : '10 days from agreement (check the scheme rules)'}`, 2);
   for (const a of alarmList(P)) if (a.expiry && a.expiry >= today()) add('alarm-' + a.id, a.expiry, `${alarmName(a)} alarm expires: replace it`, 30); // v57
   if (walesDue(P.p) && !P.p.tenancy?.docs?.statement) add('wstmt', walesDue(P.p), 'Wales: written statement of the occupation contract due (14 days counting the occupation date; check GOV.WALES)', 3);
@@ -3383,7 +3423,7 @@ async function renderRefi(P, prefs) {
   // Works done and works planned are two lists, each under its own name. The money says which figure it is, so this pack and the deal summary can sit side by side
   const done = P.works.filter(w => w.status === 'done'), toDo = P.works.filter(w => w.status !== 'done'), allDone = !!done.length && !toDo.length, past = !done.length && (P.p.status === 'let' || !!P.p.contract?.pcDate);
   const M = moneyOf(P, Rall), c = dealCalc(P, prefs, await worksSpent(P), actualsOf(Rall.filter(x => !isWorksCost(x)))), est = worksTotals(P, prefs), mrow = (l, v, id) => `<tr${id ? ` id="${id}"` : ''}><td>${l}</td><td class="n">${gbp(v)}</td></tr>`;
-  const tradeTable = L => { const by = {}; for (const w of L) (by[w.trade || 'Other'] ||= []).push(printDesc(w)); return `<table class="wt"><thead><tr><th>Trade</th><th>Work</th></tr></thead><tbody>${Object.entries(by).map(([t, ws]) => `<tr><td>${esc(t)}</td><td>${esc([...new Set(ws)].join('; '))}</td></tr>`).join('')}</tbody></table>`; };
+  const tradeTable = L => { const by = {}; for (const w of L) (by[w.trade || 'Other'] ||= []).push(printDesc(w)); return `<table class="wt"><thead><tr><th>Trade</th><th>Work</th></tr></thead><tbody>${Object.entries(by).map(([t, ws]) => `<tr><td class="nw">${esc(t)}</td><td>${esc([...new Set(ws)].join('; '))}</td></tr>`).join('')}</tbody></table>`; };
   const vars = (P.p.contract?.variations || []).filter(v => v.status === 'agreed');
   const comps = P.p.comps || [];
   const missingAfter = P.rooms.filter(r => !P.photos.some(p => p.roomId === r.id && p.stage === 'after'));
@@ -3452,7 +3492,7 @@ async function renderDealSum(P, prefs) {
   const GA = areaOf(P.rooms), gia = GA.v, epc = P.p.compliance?.epc || {}, rent = num(d.rent), letNow = isLetAt(P.p), real = a.loanBy === 'actual', cash = d.fund === 'cash' && !real, sums = x => x.map(([l, v, n]) => `<tr><td>${l}${n ? ` <small>${n}</small>` : ''}</td><td class="n">${gbp(v)}</td></tr>`).join(''), tot = (l, v) => `<tr class="tot"><th>${l}</th><th class="n">${v}</th></tr>`;
   const of = (st, ext) => P.photos.filter(x => x.stage === st && x.roomId && (!ext || P.rooms.find(y => y.id === x.roomId)?.type === 'external')).pop(), pic = of('after', 1) || of('before', 1) || of('viewing', 1) || of('after') || of('viewing');
   const comps = (P.p.comps || []).slice().sort((x, y) => String(y.date || '').localeCompare(String(x.date || ''))), sized = comps.filter(x => num(x.area)), avg = sized.length ? sized.reduce((t, x) => t + num(x.price) / num(x.area), 0) / sized.length : 0;
-  const cover = num(d.stressCover) || 125, need = a.stress, fund = cash ? 'Cash. No loan.' : simple && real ? 'Buy-to-let mortgage, already in place.' : simple ? `Buy-to-let mortgage, ${price ? pc1(1 - a.refiLoan / price) : `${num(d.deposit)}%`} deposit.` : `Bridge of ${gbp(a.bridgeLoan)} (${num(d.bridgeLtv)}% of the price${a.worksLoan ? `, plus ${gbp(a.worksLoan)} towards the works` : ''}) at ${num(d.bridgeRate)}% a month for ${num(d.months)} months${a.intMonths > num(d.months) ? `, interest for ${a.intMonths} months (minimum)` : ''}, then a buy-to-let mortgage.`;
+  const cover = num(d.stressCover) || 125, need = a.stress, fund = cash ? 'Cash. No loan.' : simple && real ? 'Buy-to-let mortgage, already in place.' : simple ? `Buy-to-let mortgage, ${price ? pc1(1 - a.refiLoan / price) : `${num(d.deposit)}%`} deposit.` : noBridge(d) ? 'Bought with cash, then a buy-to-let mortgage.' : `Bridge of ${gbp(a.bridgeLoan)} (${num(d.bridgeLtv)}% of the price${a.worksLoan ? `, plus ${gbp(a.worksLoan)} towards the works` : ''}) at ${num(d.bridgeRate)}% a month for ${num(d.months)} months${a.intMonths > num(d.months) ? `, interest for ${a.intMonths} months (minimum)` : ''}, then a buy-to-let mortgage.`;
   const gaps = [!price && !P.p.owned && 'the price', !c.hasGdv && 'the end value', !c.hasRent && 'the rent', (c.noWorks || c.worksBlank) && !P.p.owned && 'a works figure', !comps.length && 'comparable sales', !(prefs.company || prefs.preparer) && 'your name or company in Settings', !prefs.contact && 'your contact details in Settings'].filter(Boolean);
   const row = (l, v) => v ? `<tr><td>${l}</td><td>${v}</td></tr>` : '', cost = costRows(P, c), wLine = cost.L.find(x => x[0] === 'Works'), monthly = monthRows(c), back = a.leftIn < 0 ? `${gbp(-a.leftIn)} comes back` : gbp(a.leftIn);
   if (wLine) wLine[2] = `(${[c.gap && `includes ${gbp(c.gap)} your builder hasn't priced`, c.contractLow && `the builder's contract is ${gbp(c.contractLow)}`, `${gbp(spentW)} spent so far`].filter(Boolean).join('; ')})`; // the refinance pack shows what is spent: said here too, so the two can sit side by side
@@ -3495,7 +3535,7 @@ const keepOf = (o, ks) => Object.fromEntries(ks.filter(k => o[k] !== undefined).
 const whoOf = prefs => keepOf(prefs, ['company', 'preparer', 'contact']); // whose name and contact details a report carries
 const roomMeta = r => keepOf(r, ['id', 'name', 'type', 'floor', 'length', 'width', 'height', 'areaOverride']), photoMeta = p => keepOf(p, ['id', 'roomId', 'itemId', 'stage', 'prompt', 'caption', 'created', 'taken', 'takenSrc', 'markedFrom']);
 const TEN_LOCK = { tenants: 'Tenant name', start: 'Tenancy start date', deposit: 'Deposit', scheme: 'Deposit scheme', depRef: 'Deposit reference', keysN: 'Number of keys handed over', keysWhat: 'Which keys' };
-const tenKeep = P => keepOf(P.p.tenancy || {}, Object.keys(TEN_LOCK)), tenVal = (k, v) => !v ? '' : k === 'start' ? dmy(v) : k === 'deposit' ? gbp(num(v)) : String(v);
+const tenKeep = P => keepOf(P.p.tenancy || {}, Object.keys(TEN_LOCK)), tenVal = (k, v) => !v ? '' : k === 'start' ? dmy(v) : k === 'deposit' ? gbpp(num(v)) : String(v);
 // prefs: the landlord or agent it is locked for. Left out where a copy is worked out for an old lock, which never held them
 function mkLock(P, at, had = () => true, prefs) {
   const inv = P.p.inv;
@@ -3526,7 +3566,7 @@ function corrLog(P, f, k, from, to) {
 // two of them can be compared: m. a check-in reading and its date, l. a room and a place, s. serial and supply numbers, d. a document given, c. a certificate's date.
 // lock.rec holds it as it was at the lock (v49 on); a later change adds { f: 'rec', k, from, to }. A lock with none prints today's until something is changed, as for
 // the tenancy details (recAt says when). A renewed certificate isn't a correction, so c. is kept but never listed
-const REC_DOCS = { info: 'Information Sheet (tenancy agreed before 1 May 2026)', statement: 'Written statement of tenancy terms', gsc: 'Gas safety certificate', eicr: 'Electrical installation condition report (EICR)', epc: 'Energy performance certificate (EPC)', h2r: 'How to Rent guide', pi: 'Deposit protection prescribed information', keys: 'Keys handed over and recorded', alarms: 'Smoke and CO alarms tested on day one' };
+const REC_DOCS = { rhw2: "Notice of the landlord's address (form RHW2)", w26: 'Written statement of the June 2026 changes', info: 'Information Sheet (tenancy agreed before 1 May 2026)', statement: 'Written statement of tenancy terms', gsc: 'Gas safety certificate', eicr: 'Electrical installation condition report (EICR)', epc: 'Energy performance certificate (EPC)', h2r: 'How to Rent guide', pi: 'Deposit protection prescribed information', keys: 'Keys handed over and recorded', alarms: 'Smoke and CO alarms tested on day one' };
 const REC_CERT = { gsc: 'gsc', eicr: 'eicr', epc: 'epc', h2r: 'h2r', statement: 'statement', pi: 'deposit' }, readKey = x => x ? `${x.reading}\n${x.date || ''}` : '';
 function recNow(P) {
   const out = {}, put = (k, v) => { if (v) out[k] = v; }, docs = P.p.tenancy?.docs || {}, comp = P.p.compliance || {};
@@ -3781,7 +3821,7 @@ async function renderInventory(P, prefs) {
   ${CX.length ? `<p class="small"><b>${CX.length} correction${CX.length === 1 ? ' has' : 's have'} been made since the record was locked.</b> Each is shown under the entry it corrects and listed in the addendum.</p>` : ''}${TC.length ? `<p class="small" id="tcnote">The tenant has commented ${TC.length === 1 ? 'once' : TC.length + ' times'}: see the addendum.</p>` : ''}
   ${inv.sent?.date ? `<p class="small" id="sentnote">Sent to the tenant on <b>${dmy(inv.sent.date)}</b>${inv.sent.how ? ` by ${({ email: 'email', hand: 'hand', post: 'post' })[inv.sent.how] || esc(inv.sent.how)}` : ''}.</p>` : ''}
   ${at ? `<p class="small" id="invfroz">The ${L.who ? 'address, landlord, ' : ''}tenancy details, check-in date, items and photographs${L.rec && !L.recAt ? ', meter readings and documents given' : ''} are as they were when the record was locked.${L.rec ? L.recAt ? ` Meter readings and the documents given are as they stood on ${dmy(L.recAt)}: see the addendum.` : '' : ' It was locked by an earlier version of the app, so meter readings and the documents given print as they are now.'}${isSetO(L.docs) ? '' : docCh ? ' The dates the papers were given were not sealed when this record was locked: each is shown as it stood before the first change listed for it.' : ' The dates the papers were given were not sealed when this record was locked; they are shown as recorded now.'}</p>` : ''}
-  <h2>${WW.h}</h2><table class="wt inv" id="invten"><tbody><tr><td>${WW.who}</td><td class="${T.tenants ? '' : 'blank'}">${esc(T.tenants || '')}${since('tenants')}</td></tr><tr><td>${WW.start} date</td><td class="${T.start ? '' : 'blank'}">${dmy(T.start)}${since('start')}</td></tr>${T.deposit || since('deposit', 'scheme', 'depRef') ? `<tr><td>Deposit</td><td>${T.deposit ? gbp(num(T.deposit)) : ''}${T.scheme ? ' protected with ' + esc(T.scheme) : ''}${T.depRef ? ', ref ' + esc(T.depRef) : ''}${since('deposit', 'scheme', 'depRef')}</td></tr>` : ''}${(w => `<tr><td>Landlord / agent</td><td class="${w ? '' : 'blank'}">${w}</td></tr>`)([prefs.company || prefs.preparer, prefs.contact].filter(Boolean).map(esc).join(' · '))}</tbody></table>
+  <h2>${WW.h}</h2><table class="wt inv" id="invten"><tbody><tr><td>${WW.who}</td><td class="${T.tenants ? '' : 'blank'}">${esc(T.tenants || '')}${since('tenants')}</td></tr><tr><td>${WW.start} date</td><td class="${T.start ? '' : 'blank'}">${dmy(T.start)}${since('start')}</td></tr>${T.deposit || since('deposit', 'scheme', 'depRef') ? `<tr><td>Deposit</td><td>${T.deposit ? gbpp(num(T.deposit)) : ''}${T.scheme ? ' protected with ' + esc(T.scheme) : ''}${T.depRef ? ', ref ' + esc(T.depRef) : ''}${since('deposit', 'scheme', 'depRef')}</td></tr>` : ''}${(w => `<tr><td>Landlord / agent</td><td class="${w ? '' : 'blank'}">${w}</td></tr>`)([prefs.company || prefs.preparer, prefs.contact].filter(Boolean).map(esc).join(' · '))}</tbody></table>
   <h2>Meter readings at check-in</h2>
   <table class="wt"><thead><tr><th>Meter</th><th>Location</th><th>Serial</th><th>Reading</th><th>Date</th></tr></thead><tbody>
   ${meters.map(t => { const v = p => recVal(P, p + '.' + t.key, R[p + '.' + t.key]), [rd, day] = String(R['m.' + t.key] || '').split('\n'), s = p => recSince(p + '.' + t.key);
@@ -3789,7 +3829,7 @@ async function renderInventory(P, prefs) {
   <h2>Where things are</h2><table class="wt"><tbody>${UTILITY_TYPES.filter(t => !t.meter).map(t => { const k = 'l.' + t.key; return R[k] || recSince(k) ? `<tr><td>${t.label}</td><td>${esc(recVal(P, k, R[k]))}${recSince(k)}</td></tr>` : ''; }).join('')}</tbody></table>
   <h2>Keys and fobs handed over</h2><table class="wt"><thead><tr><th>Key</th><th>Number</th></tr></thead><tbody>${T.keysN || T.keysWhat || since('keysN', 'keysWhat') ? `<tr id="invkeys"><td>Keys handed over</td><td>${esc([T.keysN, T.keysWhat].filter(Boolean).join(': '))}${since('keysN', 'keysWhat')}</td></tr>` : ''}${R['d.keys'] || recSince('d.keys') ? `<tr><td>${REC_DOCS.keys}</td><td>${R['d.keys'] || ''}${recSince('d.keys')}</td></tr>` : ''}${T.keysN || T.keysWhat ? '' : ['Front door', 'Back door', 'Window keys', 'Other'].map(k => `<tr><td>${k}</td><td class="blank"></td></tr>`).join('')}</tbody></table>
   <h2>Safety and documents given to the tenant</h2><table class="wt"><thead><tr><th>Item</th><th>Date</th><th>Given</th></tr></thead><tbody>
-  ${['statement', 'gsc', 'eicr', 'epc', ...(T.start && T.start < RRA_START || R['d.h2r'] ? ['h2r'] : []), ...(T.start && T.start < RRA_START || R['d.info'] ? ['info'] : []), 'pi'].map(k => given(k, k === 'statement' && !(T.start && T.start < RRA_START) ? 'Written information about the tenancy' : REC_DOCS[k], dmy(R['c.' + REC_CERT[k]]))).join('')}
+  ${['statement', 'gsc', 'eicr', 'epc', ...(T.start && T.start < RRA_START || R['d.h2r'] ? ['h2r'] : []), ...(T.start && T.start < RRA_START || R['d.info'] ? ['info'] : []), ...['rhw2', 'w26'].filter(k => R['d.' + k] || recSince('d.' + k)), 'pi'].map(k => given(k, k === 'statement' && !(T.start && T.start < RRA_START) ? 'Written information about the tenancy' : REC_DOCS[k], dmy(R['c.' + REC_CERT[k]]))).join('')}
   ${R['d.alarms'] || recSince('d.alarms') ? given('alarms', REC_DOCS.alarms) : given('', 'Smoke alarms tested and working at check-in') + given('', 'CO alarm tested and working at check-in')}</tbody></table>
   ${(AL => AL.length ? `<h2>Smoke, heat and CO alarms</h2><table class="wt" id="invalarms"><thead><tr><th>Alarm</th><th>Where</th><th>Expiry</th><th>Tested working on</th>${inWales(P.p) ? '<th>Mains-wired and interlinked</th>' : ''}</tr></thead><tbody>${AL.map(a => `<tr data-alarm="${esc(a.id)}"><td>${alarmType(a.type)}</td><td>${esc(a.place)}</td><td class="${a.expiry ? '' : 'blank'}">${a.expiry ? dmy(a.expiry) : ''}${alarmExpired(a, invDate || today()) ? ' <b class="bad">Expired</b>' : ''}</td><td class="${a.tested ? '' : 'blank'}">${a.tested ? dmy(a.tested) : ''}</td>${inWales(P.p) ? `<td>${a.mains ? 'Yes' : ''}</td>` : ''}</tr>`).join('')}</tbody></table>${inWales(P.p) && !AL.some(a => a.mains) ? '<p class="small" id="invmains">No alarm is recorded as mains-wired and interlinked.</p>' : ''}` : '')(L?.alarms || (L ? [] : alarmList(P)))}
   ${rooms.map(r => {
@@ -3837,7 +3877,7 @@ async function renderRepair(P, prefs, id) {
     <tr><td>What's wrong</td><td>${esc(d.desc)}${d.cause && DAMP_CAUSES[d.cause] ? `<br><small>Likely cause: ${esc(DAMP_CAUSES[d.cause][0])}</small>` : ''}</td></tr><tr><td>Rating</td><td><b>${sevOf(d.sev)[0]}</b>: ${esc(sevOf(d.sev)[1])}</td></tr>${d.done ? `<tr><td>Status</td><td>Dealt with ${dmy(d.doneAt)}</td></tr>` : ''}</tbody></table>
     ${ph ? `<div class="repairph">${photoFig(ph)}</div>` : ''}
     <h2>Work to put it right</h2>
-    ${ws.length ? `<table class="wt"><thead><tr><th>Work</th><th>Trade</th><th class="n">Estimated cost</th></tr></thead><tbody>${ws.map(w => `<tr><td>${esc(printDesc(w))}${w.status === 'done' ? ' <small>(done)</small>' : ''}</td><td>${esc(w.trade || '')}</td><td class="n">${cost(w) ? gbp(cost(w)) : 'To be priced'}</td></tr>`).join('')}
+    ${ws.length ? `<table class="wt"><thead><tr><th>Work</th><th>Trade</th><th class="n">Estimated cost</th></tr></thead><tbody>${ws.map(w => `<tr><td>${esc(printDesc(w))}${w.status === 'done' ? ' <small>(done)</small>' : ''}</td><td class="nw">${esc(w.trade || '')}</td><td class="n">${cost(w) ? gbp(cost(w)) : 'To be priced'}</td></tr>`).join('')}
     ${ws.length > 1 ? `<tr class="tot"><th>Total${un ? ' so far' : ''}</th><th></th><th class="n">${gbp(ws.reduce((t, w) => t + cost(w), 0))}</th></tr>` : ''}</tbody></table>` : '<p class="small">No work has been listed or priced yet.</p>'}
     <footer class="pfoot">${footWho(prefs)}Repair report · ${esc(P.p.address)}</footer>
   </article>`;
@@ -3938,7 +3978,7 @@ async function renderSettings() {
     <div class="row2">${glWrap(`<label>Contingency %<input name="contingency" inputmode="decimal" value="${esc(prefs.contingency)}"></label>`, 'contingency')}
     <label>Labour £ per trade-day<input name="dayRate" inputmode="decimal" value="${esc(prefs.dayRate)}"></label></div>
     <p class="hint">The day rate sets how long the programme takes.</p></div>`)}
-    ${sFold('lend', `<h2 class="h3 foldh">${ic('pound-sterling', 's')} Lending and targets</h2>`, `${FUNDS.find(([k]) => k === (prefs.deal.fund || 'bridge'))[1]} · ${rateStale(prefs) ? 'mortgage rate not checked in 90 days' : `rate ${num({ ...DEAL_DEFAULTS, ...prefs.deal }.refiRate)}%`}`, `<div class="formcard">${glWrap(`<label>New properties are paid for with<select name="d_fund">${FUNDS.map(([k, l]) => `<option value="${k}" ${(prefs.deal.fund || 'bridge') === k ? 'selected' : ''}>${l}</option>`).join('')}</select></label>`, 'fund')}<p class="hint">Properties you already have keep their own choice: change it at the top of their Deal tab.</p>
+    ${sFold('lend', `<h2 class="h3 foldh">${ic('pound-sterling', 's')} Lending and targets</h2>`, `${FUNDS.find(([k]) => k === (prefs.deal.fund || 'bridge'))[1]} · ${rateStale(prefs) ? 'mortgage rate not checked in 90 days' : `rate ${num({ ...DEAL_DEFAULTS, ...prefs.deal }.refiRate)}%`}`, `<div class="formcard">${glWrap(`<label>New properties are paid for with<select name="d_fund">${FUNDS.filter(([k]) => k !== 'cashrefi' || prefs.deal.fund === k).map(([k, l]) => `<option value="${k}" ${(prefs.deal.fund || 'bridge') === k ? 'selected' : ''}>${l}</option>`).join('')}</select></label>`, 'fund')}<p class="hint">Properties you already have keep their own choice: change it at the top of their Deal tab.</p>
     <p class="hint">The figures below are used by every property's Deal tab unless you change them there.</p>
     ${(() => { const dv = { ...DEAL_DEFAULTS, ...prefs.deal }; const f = ([k, l, g]) => glWrap(`<label>${l}<input name="d_${k}" inputmode="decimal" value="${esc(dv[k])}"></label>`, g); const rows = []; for (let i = 0; i < DEAL_SETTINGS.length; i += 2) rows.push(`<div class="row2">${DEAL_SETTINGS.slice(i, i + 2).map(f).join('')}</div>`); return rows.join(''); })()}
     ${DEAL_FLAGS.map(([k, l, g]) => glWrap(`<label class="tick"><input type="checkbox" name="d_${k}" ${prefs.deal[k] ?? DEAL_DEFAULTS[k] ? 'checked' : ''}> ${l}</label>`, g)).join('')}
@@ -4273,7 +4313,7 @@ const PHASES = [
   { k: 'handover', short: '7 Handover', label: 'Certificates, clean and handover', min: 2 },
   { k: 'external', short: 'External', label: 'External works (runs alongside)', parallel: true },
 ];
-const PHASE_OF = { strip: 'strip', clear: 'strip', skip: 'strip', roof: 'external', gutters: 'external', yard: 'external', frontdoor: 'external', backdoor: 'external',
+const PHASE_OF = { strip: 'strip', ripkitchen: 'strip', ripbath: 'strip', gloss: 'decor', clear: 'strip', skip: 'strip', roof: 'external', gutters: 'external', yard: 'external', frontdoor: 'external', backdoor: 'external',
   scaffold: 'external', chimney: 'external', chimaccess: 'external', flashing: 'external', reroof: 'external', flatroof: 'external', castgut: 'external', repoint: 'external', lintel: 'first', ground: 'external', render: 'external',
   damp: 'first', subfloor: 'first', rewire: 'first', cu: 'first', ch: 'first', boiler: 'first', socket: 'first', light: 'first', alarm: 'first', fan: 'first', loftins: 'first', window: 'first',
   hackoff: 'plaster', skimw: 'plaster', skimc: 'plaster', ceilpb: 'plaster', kitchen: 'second', bathroom: 'second', tiling: 'second', door: 'second', skirting: 'second', rad: 'second',
@@ -4281,7 +4321,7 @@ const PHASE_OF = { strip: 'strip', clear: 'strip', skip: 'strip', roof: 'externa
   baywin: 'first', asbestos: 'pre', asbsurvey: 'pre', coalarm: 'second', towelrail: 'second', handrail: 'second', stairc: 'floor',
   makegood: 'plaster', stairpl: 'plaster', fd30: 'second', eshower: 'second', cylinder: 'strip', offshoot: 'external', alleygate: 'external', skippermit: 'strip', bcfee: 'pre', mould: 'decor', licfee: 'handover' };
 // share of an item's price that is labour on site (drives duration)
-const LAB = { skippermit: 0, bcfee: 0, licfee: 0, kitchen: .3, bathroom: .4, window: .3, frontdoor: .25, backdoor: .25, door: .4, carpet: .25, lvt: .35, boiler: .35, rad: .4, cu: .5, clear: .8, skip: 0, epc: 0, eicr: 0, gsc: 0, clean: .9 };
+const LAB = { ripkitchen: .8, ripbath: .8, skippermit: 0, bcfee: 0, licfee: 0, kitchen: .3, bathroom: .4, window: .3, frontdoor: .25, backdoor: .25, door: .4, carpet: .25, lvt: .35, boiler: .35, rad: .4, cu: .5, clear: .8, skip: 0, epc: 0, eicr: 0, gsc: 0, clean: .9 };
 const phaseOf = w => w.phase || PHASE_OF[w.key] || 'second';
 // England and Wales bank holidays, moved to the next working day when they fall on a weekend
 const HOLIDAYS = new Set(['2026-12-25', '2026-12-28', '2027-01-01', '2027-03-26', '2027-03-29', '2027-05-03', '2027-05-31', '2027-08-30', '2027-12-27', '2027-12-28',
@@ -4349,7 +4389,7 @@ function ganttHtml(prog) {
     if (x.start <= we && x.end >= w) return 'on';
     if (x.lagEnd && x.end < we && x.lagEnd >= w) return 'lag';
     return ''; };
-  return `<div class="gantt" tabindex="0" role="region" aria-label="Programme chart, week by week: scroll sideways for later weeks"><table><thead><tr><th>Phase</th>${weeks.map((w, i) => `<th>W${i + 1}<br><small>${dshort(w)}</small></th>`).join('')}</tr></thead><tbody>
+  return `<div class="gantt" tabindex="0" role="region" aria-label="Programme chart, week by week: scroll sideways for later weeks"><table><thead><tr><th>Phase</th>${weeks.map((w, i) => `<th class="${i % Math.ceil(weeks.length / 15) ? 'skip' : 'lead'}">W${i + 1}<br><small>${dshort(w)}</small></th>`).join('')}</tr></thead><tbody>
   ${prog.phases.map(x => `<tr><td><b>${esc(x.short)}</b><br><small>${x.days} day${x.days > 1 ? 's' : ''}${x.lag ? ` + ${x.lag} ${x.lagLabel}` : ''}</small></td>${weeks.map(w => `<td class="${cell(x, w)} ${x.parallel ? 'par' : ''}"></td>`).join('')}</tr>`).join('')}
   </tbody></table></div>`;
 }
@@ -4466,8 +4506,8 @@ async function renderSow(P, rates, prefs) {
     ${prog.phases.length ? `<h2 class="pbb">2. Programme</h2>
     <p class="small">Working days, Monday to Friday, excluding bank holidays. Durations estimated from the labour content of each phase at ${gbp(prefs.dayRate)} per trade-day; trades within a phase work alongside each other. Confirm with the contractor's programme.</p>
     ${ganttHtml(prog)}
-    <table class="wt"><thead><tr><th>Phase</th><th>Start</th><th>Finish</th><th class="n">Days</th><th>Trades</th><th class="n">Cost</th></tr></thead><tbody>
-    ${prog.phases.map(x => `<tr><td>${esc(x.label)}${x.lag ? `<br><small>+ ${x.lag} days ${x.lagLabel}</small>` : ''}</td><td>${dshort(x.start)}</td><td>${dshort(x.end)}</td><td class="n">${x.days}</td><td>${Object.keys(x.trades).map(esc).join(', ')}</td><td class="n">${gbp(x.cost)}</td></tr>`).join('')}</tbody></table>
+    <table class="wt prog"><thead><tr><th>Phase</th><th>Start</th><th>Finish</th><th class="n">Days</th><th>Trades</th><th class="n">Cost</th></tr></thead><tbody>
+    ${prog.phases.map(x => `<tr><td>${esc(x.label)}${x.lag ? `<br><small>+ ${x.lag} days ${x.lagLabel}</small>` : ''}</td><td class="nw">${dshort(x.start)}</td><td class="nw">${dshort(x.end)}</td><td class="n">${x.days}</td><td>${Object.keys(x.trades).map(esc).join(', ')}</td><td class="n">${gbp(x.cost)}</td></tr>`).join('')}</tbody></table>
     ${(CF => CF ? `<section class="whole" id="cashflow"><h3>Spend by month (contract stages)</h3>
     <p class="small">For bridge drawdowns and cash planning. Each stage payment to ${esc(CF.who)} falls in the month its work is due to finish; the ${gbp(CF.ret)} retention is paid ${num(CF.c.retentionMonths) || 3} months after completion. Contingency is not in the contract: it is shown on its own, if needed.</p>
     <table class="wt"><thead><tr><th>Month</th><th>Paid for</th><th class="n">Spend</th><th class="n">Cumulative</th></tr></thead><tbody>
@@ -4476,7 +4516,7 @@ async function renderSow(P, rates, prefs) {
     <p class="small">For bridge drawdowns and cash planning. Assumes trades are paid as work is done.</p>
     <table class="wt"><thead><tr><th>Month</th><th class="n">Spend</th><th class="n">Cumulative</th></tr></thead><tbody>
     ${(() => { let c = 0, shown = 0; return Object.keys(prog.months).sort().map((m, i, all) => { c += prog.months[m]; const to = i === all.length - 1 ? t.total : Math.round(c), here = to - shown; shown = to; return `<tr><td>${monthName(m)}</td><td class="n">${gbp(here)}</td><td class="n">${gbp(to)}</td></tr>`; }).join(''); })()}</tbody></table></section>`)(contractFlow(P, prefs, prog))}` : ''}
-    <h2 class="pbb">3. Detailed schedule of works</h2>
+    <h2>3. Detailed schedule of works</h2>
     <p class="small">Quantities measured on site and approximate; contractors to verify before ordering. Rates are estimates unless marked quoted.</p>
     ${roomSections.map(x => { const ph = photosFor(x.r), d = x.r ? dims(x.r) : null; return `<section class="room-sec"><h3>${esc(x.name)} <small>${d && d.lw ? `${f2(d.L)} × ${f2(d.W)} × ${heightTxt(x.r, d, ' m')}` : d && d.has ? f1(d.floor) + ' m²' : ''}</small><span class="rtot">${gbp(x.ws.reduce((s, w) => s + line(w), 0))}</span></h3>
       ${x.r?.notes ? `<p class="small cond"><b>Notes:</b> ${esc(x.r.notes)}</p>` : ''}${x.r ? dampTxt(x.r) : ''}${table(x.ws)}
@@ -4484,7 +4524,7 @@ async function renderSow(P, rates, prefs) {
     ${materials(P).length ? `<h3>Materials estimate</h3><p class="small">Rough take-off from the measured rooms, including waste allowances.</p>${materialsHtml(P)}` : ''}
     <h2 class="pbb">4. Risks and issues</h2>
     ${issues.length ? `<p class="small">Flagged on the viewing checklist. "In the schedule" means works to deal with it are priced above.</p><table class="wt"><thead><tr><th>Issue</th><th>Note</th><th>In the schedule</th></tr></thead><tbody>${issues.map(([k, c]) => { const cw = CHECK_WORKS[k] && cwOf(P, k), inS = cw && cw.some(x => cwPriced(P, k, x)); return `<tr><td>${esc(k.split('|')[1])}<br><small>${esc(k.split('|')[0])}</small></td><td>${esc(c.note || '')}</td><td>${inS ? '<span class="chip done">Priced</span>' : cw ? '<span class="chip red">Not priced</span>' : '<small>Not a works item</small>'}</td></tr>`; }).join('')}</tbody></table>` : '<p class="small">No issues flagged on the viewing checklist.</p>'}
-    ${openDefects(P).length ? `<h3>Defects logged on survey</h3><table class="wt"><thead><tr><th>Rating</th><th>Element</th><th>Defect</th></tr></thead><tbody>${openDefects(P).sort((a, b) => b.sev - a.sev).map(x => `<tr><td><span class="chip ${x.sev === 3 ? 'red' : x.sev === 2 ? 'recommended' : 'optional'}">${x.sev} ${sevOf(x.sev)[0]}</span></td><td>${esc(x.element)}<br><small>${esc(P.rooms.find(r => r.id === x.roomId)?.name || 'Whole house')}</small></td><td>${esc(x.desc)}</td></tr>`).join('')}</tbody></table>` : ''}
+    ${openDefects(P).length ? `<h3>Problems logged on survey</h3><table class="wt"><thead><tr><th>Rating</th><th>Element</th><th>Problem</th></tr></thead><tbody>${openDefects(P).sort((a, b) => b.sev - a.sev).map(x => `<tr><td><span class="chip ${x.sev === 3 ? 'red' : x.sev === 2 ? 'recommended' : 'optional'}">${x.sev} ${sevOf(x.sev)[0]}</span></td><td>${esc(x.element)}<br><small>${esc(P.rooms.find(r => r.id === x.roomId)?.name || 'Whole house')}</small></td><td>${esc(x.desc)}</td></tr>`).join('')}</tbody></table>` : ''}
     <h2>5. Assumptions and exclusions</h2>
     <ul class="small">
       <li id="sowrates">Rates as at ${monYr(await ratesAt())}. Prices are planning estimates from guide rates for Liverpool and must be replaced by contractor quotations. Figures are the total payable: where a contractor is VAT registered, their quote should include VAT, as it cannot be reclaimed.</li>
@@ -4502,12 +4542,12 @@ async function renderSow(P, rates, prefs) {
 }
 
 // Save notes while typing (not only on blur), and flush when the app is hidden or the phone locks.
-const AUTOSAVE = '#rf input, #rf textarea, #qn, .util input:not([type=date]), .cnote, #wnote, .witem [data-f=spec]';
+const AUTOSAVE = '#rf input, #rf textarea, #qn, .util input:not([type=date]), .cnote, #wnote, .witem [data-f=spec], #dealf input[data-d]:not([type=checkbox])'; // v59: and the Deal figures
 let saveTimer;
 document.addEventListener('input', e => {
   if (!e.target.matches?.(AUTOSAVE)) return;
   clearTimeout(saveTimer);
-  const t = e.target; saveTimer = setTimeout(() => { if (t.isConnected) t.dispatchEvent(new CustomEvent('change', { bubbles: true, detail: 'typing' })); }, 800);
+  const t = e.target; saveTimer = setTimeout(() => { if (t.isConnected && !(t.matches(NUM_BOX) && (notNum(t) || t.matches(RENT_BOX) && /[a-z]/i.test(t.value)))) t.dispatchEvent(new CustomEvent('change', { bubbles: true, detail: 'typing' })); }, 800);
 });
 // Every other field saves when you leave it, so on hiding, whatever is part-typed is saved as if you had
 let typing = null;
@@ -4660,7 +4700,7 @@ async function tabSnags(P, el) {
       <div class="snag-b">${st === 'signed' ? `<b>${esc(s.desc)}</b>` : `<button type="button" class="snagedit" data-act="edit" aria-label="Edit: ${esc(s.desc)}"><b>${esc(s.desc)}</b>${ic('pencil', 's')}</button>`}<div class="muted">${esc(room(s.roomId))}${s.trade ? ' · ' + esc(s.trade) : ''} · ${dmy(s.created)}${s.due && s.status !== 'signed' ? ` · <span class="${s.due < today() ? 'bad' : ''}">fix by ${dmy(s.due)}</span>` : ''}</div>
       ${af ? `<div class="snagaf"><img src="${photoUrl(af)}" data-view="${af.id}" alt=""><small class="okc">After</small></div>` : ''}
       <div class="btnrow">${s.status === 'signed' ? `<span class="tag ok">${ic('check')}Signed off ${dmy(s.signedAt)}</span>` : s.status === 'fixed' ? `<button class="btn small primary" data-act="sign">Sign off</button>${af ? '' : `<button class="btn small" data-act="after">${ic('camera', 's')} After photo</button>`}<button class="btn small" data-act="reopen">Reopen</button>` : `<button class="btn small primary" data-act="fixed">Mark fixed</button><button class="btn small" data-act="fixedph">${ic('camera', 's')} Fixed, with photo</button>`}<button class="x" data-act="del" aria-label="Delete snag">${ic('trash-2')}</button></div></div></div>`; };
-  el.innerHTML = `<p class="hint">Log defects during works and at handover. Must fix means before letting.</p>
+  el.innerHTML = `<p class="hint">Log snags during works and at handover. Must fix means before letting.</p>
   <form id="snf" class="form inline">
     <label>What's wrong?<input name="desc" placeholder="e.g. socket loose" required></label>
     <div class="row2"><select name="roomId" aria-label="Room"><option value="">General</option>${P.rooms.map(r => `<option value="${r.id}" ${keep.roomId === r.id ? 'selected' : ''}>${esc(r.name)}</option>`).join('')}</select>
@@ -4669,7 +4709,7 @@ async function tabSnags(P, el) {
     <div class="btnrow grow"><button class="btn primary" name="act" value="photo">${ic('camera')} Add with photo</button><button class="btn" name="act" value="nophoto">Add without</button></div>
   </form>
   ${[['open', 'Open'], ['fixed', 'Fixed, awaiting sign-off'], ['signed', 'Signed off']].map(([k, l]) => group(k).length ? `<h3>${l} <span class="pill plain ${k === 'open' ? 'bought' : k === 'signed' ? 'let' : ''}">${group(k).length}</span></h3><div class="cards">${group(k).map(card).join('')}</div>` : '').join('')}
-  ${snags.length ? `<a class="btn block" href="#/p/${P.p.id}/print/snags">${ic('file-text')} Snagging list PDF for the builder</a>` : `<div class="empty" style="margin-top:14px">${ic('clipboard-check')}<b>No snags logged</b><p>Add defects as you find them during works and at handover.</p></div>`}`;
+  ${snags.length ? `<a class="btn block" href="#/p/${P.p.id}/print/snags">${ic('file-text')} Snagging list PDF for the builder</a>` : `<div class="empty" style="margin-top:14px">${ic('clipboard-check')}<b>No snags logged</b><p>Add snags as you find them during works and at handover.</p></div>`}`;
   const f = document.getElementById('snf'), drop = keepDraft(f, `snag:${P.p.id}`);
   f.onsubmit = async e => {
     e.preventDefault(); const fd = Object.fromEntries(new FormData(f));
@@ -4896,13 +4936,13 @@ const TEN_DOCS = [['statement', 'Written statement of tenancy terms given (on or
 // this was written, so the screen says to check there
 const RRA_START = '2026-05-01';
 const tenDocs = (t, wales) => { const L = TEN_DOCS.filter(([k]) => !['statement', 'h2r'].includes(k)), rest = L.slice(0, 3), after = L.slice(3);
-  if (wales) return [['statement', 'Written statement of the occupation contract given'], ...rest, ...after.filter(([k]) => k !== 'info')];
+  if (wales) return [['statement', 'Written statement of the occupation contract given'], ['rhw2', `${RHW2} given`], ...(t?.start && t.start < LEGAL.wales2026.from ? [['w26', `${W26} given (contract running on 1 June 2026)`]] : []), ...rest, ...after.filter(([k]) => k !== 'info')];
   return t?.start && t.start < RRA_START ? [['statement', 'Written statement of tenancy terms given'], ...rest, ['h2r', 'How to Rent guide given at the start'], ['info', 'Information Sheet given (tenancy agreed before 1 May 2026)'], ...after]
     : [['statement', 'Written information given before the tenancy was agreed'], ...rest, ...after]; };
 // a tick on the list: when and how it was given. Kept beside the ticks (docs stays true/false, so older copies read it as before)
 const DOC_HOW = [['email', 'email'], ['hand', 'hand'], ['post', 'post']];
 // v57: only papers are "given" by email, hand or post. Alarms, readings, keys and the signed inventory are things done, on a day
-const DOC_PAPER = new Set(['statement', 'gsc', 'eicr', 'epc', 'h2r', 'info', 'pi']), DOC_BEFORE = new Set(['statement', 'gsc', 'eicr', 'epc']);
+const DOC_PAPER = new Set(['statement', 'gsc', 'eicr', 'epc', 'h2r', 'info', 'pi', 'rhw2', 'w26']), DOC_BEFORE = new Set(['statement', 'gsc', 'eicr', 'epc']);
 const docAt = (t, k) => t?.docsAt?.[k] || null, docAtTxt = x => x ? `${x.date ? dmy(x.date) : 'date not recorded'}${x.how ? ` by ${({ email: 'email', hand: 'hand', post: 'post' })[x.how] || esc(x.how)}` : ''}` : '';
 // v58 (H-F): up to v57 ticking this took the day the deposit was protected without asking. The date stays, and is asked about until somebody has said (docsAt.pi.asked)
 const piGuess = t => { const x = docAt(t, 'pi'); return !!t?.docs?.pi && !!x?.date && x.date === t.depProtected && !x.asked; };
@@ -4914,7 +4954,9 @@ async function piDay(t) {
 }
 const CERT_FOR = { gsc: ['gsc', 'gas safety certificate'], eicr: ['eicr', 'EICR'], epc: ['epc', 'EPC'] };
 const SCHEMES = ['DPS', 'TDS', 'mydeposits'];
-const RTR_HOW = ['Online check (share code)', 'Manual check of original documents', 'Identity service provider (digital check)'];
+const RTR_HOW = ['Online check (share code)', 'Manual check of original documents', 'Digital check by a registered provider'];
+// one saved with an older choice keeps showing it
+const rtrHowOpts = v => `<option value="">—</option>${[...RTR_HOW, ...(v && !RTR_HOW.includes(v) ? [v] : [])].map(x => `<option ${v === x ? 'selected' : ''}>${esc(x)}</option>`).join('')}`;
 // v55: the deposit at the end. t.depEnd = { s: '' proposed | agreed | disputed, on, ref }. Agreed: back to the tenant within 10 days (check the scheme's rules on GOV.UK)
 // the current tenancy's, and any ended with the deposit agreed but not yet recorded as returned: the reminder outlives End tenancy (CTO v55 check F7)
 const depTens = p => [{ t: p.tenancy || {}, inv: p.inv, past: false }, ...(Array.isArray(p.pastTen) ? p.pastTen : []).filter(x => x?.id).map(t => ({ t, inv: t.inv, past: true }))], depRets = p => depTens(p).map(x => ({ ...x, by: depRetBy(x.t, x.inv) })).filter(x => x.by);
@@ -4944,7 +4986,7 @@ function depEndHtml(P) {
     <div class="row2"><label>Where it stands<select data-de="s"><option value="">Proposed to the tenant</option><option value="agreed" ${d.s === 'agreed' ? 'selected' : ''}>Agreed</option><option value="disputed" ${d.s === 'disputed' ? 'selected' : ''}>Disputed</option></select></label>${d.s ? `<label>${d.s === 'agreed' ? 'Agreed on' : 'Disputed on'}<input type="date" data-de="on" value="${esc(d.on || '')}"></label>` : ''}</div>
     ${clash ? depFix(clash) : ''}${!d.s && said.need > 1 && said.yes + said.strays.length && !said.no.length ? `<p class="hint" id="agreedn">${said.yes} of ${said.need} agreed. ${said.yes < said.need ? `It stays Proposed until everyone named has signed “I agree”.${esc(straySay(said.strays))}${said.strays.length ? ' If they have all agreed, choose Agreed above.' : ''}` : 'Choose Agreed above.'}</p>` : ''}
     ${d.note && d.s === 'agreed' ? `<p class="hint" id="depnote">The tenant signed that they didn't agree. Changed since: ${esc(d.note)}</p>` : ''}
-    ${d.s === 'disputed' ? `<label>Scheme case reference<input data-de="ref" value="${esc(d.ref || '')}"></label><p class="hint">The scheme's dispute service decides. Send it the check-in, the check-out report and the claim summary.</p>` : ''}
+    ${d.s === 'disputed' ? `<label>Scheme case reference<input data-de="ref" value="${esc(d.ref || '')}"></label><p class="hint">The scheme's dispute service decides. Send it the ${inWales(P.p) ? 'signed occupation contract' : 'signed tenancy agreement'}, the check-in, the check-out report with its photos, the claim summary, invoices or quotes for each charge, and any letters, emails or messages about it.</p>` : ''}
     ${by ? `<p class="hint" id="retby">${inWales(P.p) ? `Return the deposit: agreed on <b>${dmy(d.on)}</b>, ${RET_WALES}. It is on Home and in the calendar file.` : `Return the deposit by <b>${dmy(by)}</b>: 10 days from agreement. It is on Home and in the calendar file. Check the scheme's rules on GOV.UK.`}</p>` : ''}</div>`;
 }
 // Housing Act 2004 s.213: within 30 days beginning with the day it was received, so that day is day 1
@@ -5023,9 +5065,45 @@ function depositCheck(t, wales = false) {
   return due < today() ? { tone: 'bad', due, what: 'Deposit not protected', sub: `Overdue: the deadline was ${dmy(due)}`, m: `Deposit overdue. Protect the deposit and serve the prescribed information now: it had to be done by ${dmy(due)} (30 days, counting the day you received it). ${claim}.` }
     : { tone: 'warn', due, what: 'Deposit not protected', sub: `Protect it by ${dmy(due)}`, m: `Protect the deposit and serve the prescribed information by ${dmy(due)} (30 days, counting the day you received it). ${chk}` };
 }
-function tenancyChecks(P) { return [...tenancyChecks0(P), ...(t => { const e = inWales(P.p) ? '' : t.rtrEnds, out = []; // no right to rent checks in Wales
-  if (/^\d{4}-\d{2}-\d{2}$/.test(e || '') && e <= addDays(today(), 28)) out.push(['warn', `Right to rent: permission ${e < today() ? 'ended' : 'ends'} ${dmy(e)}. Do a follow-up check${e < today() ? ' now' : ' before then'}. Check what is needed on GOV.UK.`]);
-  return out; })(P.p.tenancy || {})]; }
+// v59 (letting M4, M6, M7, M8): every paper by its own deadline, by country, worked out in one place for Tenancy, Home and the calendar file. The days and dates are
+// LEGAL's. { key, home: still something to do, over, due, what, sub, m: Tenancy's sentence, cal: the calendar's, ask: a certificate to ask about }
+const isDay = v => /^\d{4}-\d{2}-\d{2}$/.test(v || ''), ONGOING = { gsc: ['gas safety record', 12], eicr: ['electrical report', 60] };
+// a gas or electrical record dated after the start. Given: t.given[k] = { issued, date }, or the first copy's own date where that is later than the record
+const certNew = (p, k) => { const t = p.tenancy || {}, v = (p.compliance || {})[k] || {}, W = inWales(p); if (!isDay(t.start) || t.endedAt || v.s === 'na' || !isDay(v.date) || v.date <= t.start || v.date > today()) return null;
+  const g = t.given?.[k], first = docAt(t, k)?.date || '', day = g?.issued === v.date && isDay(g.date) ? g.date : isDay(first) && first >= v.date && t.docs?.[k] ? first : '', w14 = W && k === 'eicr';
+  // Which it was, a renewal or the first one, can't be told from one date: a copy given before it, or a date past the old one's whole life, makes it a renewal
+  const renewal = !!(t.docs?.[k] && isDay(first) && first < v.date) || v.date > addMonths(t.start, ONGOING[k][1]) || t.certWas?.[k] === 'earlier';
+  return { k, date: v.date, given: day, by: w14 ? addDays(v.date, LEGAL.eicrRenewalWales.days - 1) : addDays(v.date, LEGAL[k === 'gsc' ? 'gasRenewal' : 'eicrRenewal'].days), rule: w14 ? '14 days counting the inspection' : k === 'gsc' ? '28 days from the check' : '28 days from the inspection', chk: k === 'gsc' ? 'HSE' : W ? 'GOV.WALES' : 'GOV.UK', firstLate: !renewal && !w14, none: t.certWas?.[k] === 'none' }; };
+// Right to rent, adult by adult: t.rtrs = [{ id, name, date, how, ends }]. The three household boxes (rtr, rtrHow, rtrEnds) stay for one adult, for old records and for older
+// phones, and are kept in step (rtrStep). A name on the agreement with no row yet has one with a fixed id, so two phones filling it in fill in the same one
+const rtrRows = t => { const L = (Array.isArray(t?.rtrs) ? t.rtrs : []).filter(x => x?.id), names = tenNames(t); if (!L.length && names.length < 2) return [];
+  const has = n => L.some(x => nameKey(x.name) === nameKey(n)); const at = x => { const i = names.findIndex(n => nameKey(n) === nameKey(x.name)); return i < 0 ? 99 : i; };
+  return [...L, ...names.filter(n => !has(n)).map(n => ({ id: 'n-' + nameKey(n).replace(/ /g, '-'), name: n, blank: true }))].sort((a, b) => at(a) - at(b)); };
+const rtrAdults = t => { const L = rtrRows(t), one = { id: '', name: '', date: t?.rtr || '', how: t?.rtrHow || '', ends: t?.rtrEnds || '' }; return !L.length || L.every(x => x.blank) && (one.date || one.ends) ? [one] : L; };
+function rtrStep(t) { const L = rtrRows(t); if (!L.length) return; if (L.every(x => isDay(x.date))) { t.rtr = L.map(x => x.date).sort().pop(); const hows = new Set(L.map(x => x.how || '')); t.rtrHow = hows.size === 1 ? L[0].how || '' : t.rtrHow || ''; t.rtrEnds = L.map(x => x.ends).filter(isDay).sort()[0] || ''; }
+  else { const e = L.map(x => x.ends).filter(isDay).sort()[0]; if (e && !(isDay(t.rtrEnds) && t.rtrEnds < e)) t.rtrEnds = e; } }
+function paperDue(p) {
+  const t = p.tenancy || {}, W = inWales(p), now = today(), out = [], start = t.start; if (!isDay(start) || t.endedAt) return out;
+  const by = d => `${d < now ? 'Was due' : 'Due'} by ${dmy(d)}`;
+  const doc = (k, L, what, due, chk, how, cal) => { const x = docAt(t, k), at = x?.date || '', on = !!t.docs?.[k];
+    if (!on) out.push({ key: k, home: true, over: due < now, due, what, sub: `${by(due)} (check ${chk})`, m: `${what}: ${due < now ? 'was due' : 'due'} by ${dmy(due)}, and not ticked as given. ${how}Check ${chk}.`, cal });
+    else if (isDay(at) && L.from && at < L.from && k === 'info') out.push({ key: k, m: `${what}: dated ${dmy(at)}, before it was published on ${dmy(L.from)}. Check the date.` });
+    else if (isDay(at) && at > due) out.push({ key: k, over: true, m: `${what}: given ${dmy(at)}, after it was due by ${dmy(due)}. Check ${chk}.` }); };
+  if (!W && start < RRA_START) doc('info', LEGAL.infoSheet, 'Information Sheet', LEGAL.infoSheet.by, 'GOV.UK', `${INFO_PDF} `, 'Give the tenant the Information Sheet by today, as the PDF itself and not a link (check GOV.UK)');
+  if (W) { const n = start >= LEGAL.rhw2.from; doc('rhw2', LEGAL.rhw2, RHW2, n ? addDays(start, LEGAL.rhw2.days - 1) : LEGAL.rhw2.by, 'GOV.WALES', n ? 'That is 14 days counting the occupation date. ' : '', `${RHW2}: last day to give it (check GOV.WALES)`);
+    if (start < LEGAL.wales2026.from) doc('w26', LEGAL.wales2026, W26, LEGAL.wales2026.by, 'GOV.WALES', '', `${W26}: last day to give it (check GOV.WALES)`); }
+  for (const k of ['gsc', 'eicr']) { const c = certNew(p, k), n = ONGOING[k][0]; if (!c) continue;
+    if (c.firstLate) out.push({ key: 'was-' + k, ask: c.none ? '' : k, home: !c.none, over: c.none, due: c.date, what: `${cap1(n)} dated after move-in`, sub: `${dmy(c.date)}, after the start on ${dmy(start)}. Was there an earlier one? Answer on Tenancy`, m: `The ${n} is dated ${dmy(c.date)}, after the tenancy started on ${dmy(start)}. The tenant should have one before they move in (check ${c.chk}).${c.none ? ' Recorded here as the first one.' : ' Was there an earlier one?'}` });
+    if (!c.given) out.push({ key: 'new-' + k, home: true, over: c.by < now, due: c.by, what: `Copy of the new ${n}`, sub: `${c.by < now ? 'Was due' : 'Due'} by ${dmy(c.by)}: ${c.rule} (check ${c.chk})`, m: `Give the tenant a copy of the new ${n} of ${dmy(c.date)}: ${c.by < now ? 'was due' : 'due'} by ${dmy(c.by)}, ${c.rule} (check ${c.chk}). Add the day you gave it under Move-in paperwork.`, cal: `Last day to give the tenant a copy of the new ${n} (${c.rule}; check ${c.chk})` });
+    else if (c.given > c.by) out.push({ key: 'new-' + k, over: true, m: `Copy of the new ${n}: given ${dmy(c.given)}, after it was due by ${dmy(c.by)} (${c.rule}; check ${c.chk}).` }); }
+  if (!W) { const L = rtrAdults(t), whole = L.length === 1 && !L[0].id, no = t.tenants ? L.filter(x => !isDay(x.date)) : [], who = x => x.name && (L.length > 1 || x.id) ? `Right to rent, ${x.name}` : 'Right to rent';
+    if (no.length) { const names = whole ? tenNames(t) : no.map(x => x.name || 'another adult'); out.push({ key: 'rtrno', home: true, over: start <= now, due: start, what: 'Right to rent check', sub: `No check recorded for ${andList(names)}`, m: `Right to rent: no check recorded for ${andList(names)}. Every adult who will live there is checked before the tenancy starts (check GOV.UK).`, cal: `Right to rent: no check recorded yet for ${andList(names)}. The tenancy starts today` }); }
+    for (const x of L) { if (isDay(x.ends) && isDay(x.date) && x.date <= start && x.date < addDays(start, -LEGAL.rightToRentTimed.days)) out.push({ key: 'rtr28-' + x.id, home: start > now, due: start, what: who(x), sub: `Checked ${dmy(x.date)}, more than 28 days before the start: check again (check GOV.UK)`, m: `${who(x)}: checked ${dmy(x.date)}, more than 28 days before the tenancy started on ${dmy(start)}. GOV.UK says a time-limited check is done no more than 28 days before the tenancy is agreed. ${start > now ? 'Do it again nearer the day' : 'Check your dates'}.` });
+      if (isDay(x.ends)) { const e = x.ends, gone = e < now, soon = e <= addDays(now, 28); out.push({ key: 'rtrend' + (x.id && '-' + x.id), home: soon, over: gone, due: e, what: who(x), sub: `Permission ${gone ? 'ended' : 'ends'} ${dmy(e)}: do a follow-up check${gone ? ' now' : ' before then'} (check GOV.UK)`, m: soon ? `${who(x)}: permission ${gone ? 'ended' : 'ends'} ${dmy(e)}. Do a follow-up check${gone ? ' now' : ' before then'}. Check what is needed on GOV.UK.` : '', tone: 'warn', cal: `${who(x)}: permission ends. Do a follow-up check before this date (check GOV.UK)`, alarm: 28 }); } } }
+  return out;
+}
+const INFO_PDF = 'GOV.UK says to give the PDF itself or a printed copy, to every tenant named: a link to it is not valid.', RHW2 = "Notice of the landlord's address (form RHW2)", W26 = 'Written statement of the June 2026 changes';
+function tenancyChecks(P) { return [...tenancyChecks0(P), ...paperDue(P.p).filter(x => x.m).map(x => [x.tone || (x.over ? 'bad' : 'warn'), x.m, !!x.over && x.tone !== 'warn', x.ask])]; }
 function tenancyChecks0(P) {
   const t = P.p.tenancy || {}, out = [];
   const old = pastTen(P).filter(x => x.deleteAfter && x.deleteAfter <= today()).length;
@@ -5050,7 +5128,7 @@ async function inspForm(P, x) {
     <div class="row2"><label>Notice given on<input type="datetime-local" name="notice" value="${esc(x?.notice || '')}"></label><label>Who inspected<input name="who" value="${esc(x ? x.who || '' : prefs.preparer || '')}"></label></div>
     <p class="hint warn" id="inotice" role="status">${inspNotice(x?.date, x?.time, x?.notice, inWales(P.p))}</p>
     <label>Notes<textarea name="notes" rows="3" placeholder="e.g. clean and well kept, small leak under the sink">${esc(x?.notes || '')}</textarea></label>
-    ${P.rooms.length ? `<details ${x?.rooms?.length ? 'open' : ''}><summary>Room by room: notes and photos</summary>${P.rooms.map(r => { const o = said(r.id); return `<div class="iroom"><label>${esc(r.name)}<input data-ir="${r.id}" value="${esc(o.text || '')}"></label><div class="btnrow"><button type="button" class="btn small" data-irph="${r.id}">${ic('camera', 's')} Photo <span>${nph(r.id) || ''}</span></button>${o.defectId ? '<small class="okc">On Defects</small>' : `<label class="tick small"><input type="checkbox" data-idef="${r.id}"> Log as a defect</label>`}</div></div>`; }).join('')}</details>` : ''}
+    ${P.rooms.length ? `<details ${x?.rooms?.length ? 'open' : ''}><summary>Room by room: notes and photos</summary>${P.rooms.map(r => { const o = said(r.id); return `<div class="iroom"><label>${esc(r.name)}<input data-ir="${r.id}" value="${esc(o.text || '')}"></label><div class="btnrow"><button type="button" class="btn small" data-irph="${r.id}">${ic('camera', 's')} Photo <span>${nph(r.id) || ''}</span></button>${o.defectId ? '<small class="okc">On Problems</small>' : `<label class="tick small"><input type="checkbox" data-idef="${r.id}"> Log as a problem</label>`}</div></div>`; }).join('')}</details>` : ''}
     <label>Next inspection due<input type="date" name="next" value="${esc(x?.next || '')}" placeholder="${esc(addMonths(x?.date || today(), 3))}"></label>
     <button class="btn primary block">Save</button></form>`);
   const f = m.querySelector('#inspf'), warn = () => { const v = Object.fromEntries(new FormData(f)); m.querySelector('#inotice').textContent = inspNotice(v.date, v.time, v.notice, inWales(P.p)); };
@@ -5067,7 +5145,7 @@ async function inspForm(P, x) {
       return y; }).filter(r => r.text || nph(r.id));
     const y = { id: iid, date: fd.date, ...(fd.time ? { time: fd.time } : {}), ...(fd.notice ? { notice: fd.notice } : {}), ...(fd.next ? { next: fd.next } : {}), who: fd.who.trim(), notes: fd.notes.trim(), rooms: [...rooms, ...gone], ...(x ? { ...(x.rec ? { rec: x.rec } : {}), changed: nowIso() } : { rec: nowIso() }) }; // v58 (letting M11): when it was first recorded, and last changed
     T.inspections = [...(T.inspections || []).filter(z => z.id !== y.id), y]; if (newD.length) P.p.defects = [...(P.p.defects || []), ...newD];
-    await saveProp(P, newD.length ? ['tenancy', 'defects'] : ['tenancy']); m.close(); toast(newD.length ? `Inspection saved, and ${newD.length === 1 ? 'a defect' : newD.length + ' defects'} logged` : 'Inspection saved'); render(); };
+    await saveProp(P, newD.length ? ['tenancy', 'defects'] : ['tenancy']); m.close(); toast(newD.length ? `Inspection saved, and ${newD.length === 1 ? 'a problem' : newD.length + ' problems'} logged` : 'Inspection saved'); render(); };
 }
 const inspWhen = x => x.rec ? `Recorded ${dmy(x.rec)}${x.changed ? `, last changed ${dmy(x.changed)}` : ''}` : x.changed ? `Last changed ${dmy(x.changed)}` : '';
 async function renderInspection(P, prefs, id) {
@@ -5077,18 +5155,24 @@ async function renderInspection(P, prefs, id) {
   <article class="print"><header class="phead">${brandHtml(prefs)}<h1>Property inspection</h1><p class="addr">${esc(P.p.address)}${P.p.postcode ? ', ' + esc(P.p.postcode) : ''}</p><p>Inspected ${dmy(x.date)}${x.who ? ' by ' + esc(x.who) : ''}</p>${inspWhen(x) ? `<p class="small" id="inspwhen">${inspWhen(x)}</p>` : ''}</header>${pastNote(P)}
     <table class="wt"><tbody>${t.tenants ? `<tr><td>${walesWords(P.p).who}</td><td>${esc(t.tenants)}</td></tr>` : ''}${t.start ? `<tr><td>${walesWords(P.p).start}</td><td>${dmy(t.start)}</td></tr>` : ''}<tr><td>Date of inspection</td><td>${dmy(x.date)}${x.time ? ' ' + esc(x.time) : ''}</td></tr>${x.notice ? `<tr><td>Notice given</td><td>${dmyt(x.notice)}</td></tr>` : ''}${x.who ? `<tr><td>Inspected by</td><td>${esc(x.who)}</td></tr>` : ''}${x.next ? `<tr><td>Next inspection due</td><td>${dmy(x.next)}</td></tr>` : ''}</tbody></table>
     <h2>Notes</h2><p>${x.notes ? esc(x.notes).replace(/\n/g, '<br>') : 'No general notes.'}</p>
-    ${x.rooms?.length ? `<h2>Room by room</h2><table class="wt"><thead><tr><th>Room</th><th>Note</th></tr></thead><tbody>${x.rooms.map(r => `<tr><td>${esc(r.name)}</td><td>${esc(r.text)}${r.defectId ? '<br><small>Logged as a defect</small>' : ''}</td></tr>`).join('')}</tbody></table>` : ''}
+    ${x.rooms?.length ? `<h2>Room by room</h2><table class="wt"><thead><tr><th>Room</th><th>Note</th></tr></thead><tbody>${x.rooms.map(r => `<tr><td>${esc(r.name)}</td><td>${esc(r.text)}${r.defectId ? '<br><small>Logged as a problem</small>' : ''}</td></tr>`).join('')}</tbody></table>` : ''}
     ${(ph => ph.length ? `<h2>Photographs</h2><div class="pgrid">${ph.map(photoFig).join('')}</div>` : '')(P.photos.filter(p => p.inspId === x.id && p.stage === 'inspection'))}
     <footer class="pfoot">${footWho(prefs)}Inspection · ${esc(P.p.address)}</footer></article>`;
   document.getElementById('doprint').onclick = () => { printPage(`${P.p.address} - Inspection ${x.date}`); };
 }
+// one adult a row. A name that comes from the agreement is the agreement's to change; one added here can be typed and taken off
+const rtrHtml = t => `<div id="rtrs"><b>Right to rent, each adult${gl('rtr')}</b>${rtrRows(t).every(x => x.blank) && (t.rtr || t.rtrEnds) ? `<p class="hint" id="rtrhouse">One check is recorded for the household: ${[t.rtr ? dmy(t.rtr) : 'no date', t.rtrHow, t.rtrEnds && `permission ends ${dmy(t.rtrEnds)}`].filter(Boolean).map(esc).join(', ')}. Add each adult's own check below.</p>` : ''}
+    ${rtrRows(t).map(x => { const named = tenNames(t).some(n => nameKey(n) === nameKey(x.name)), who = x.name || 'this adult'; return `<div class="rtrrow" data-rtr="${esc(x.id)}">${named ? `<b>${esc(x.name)}</b>` : `<div class="rtrname"><label>Adult's name<input data-rf="name" value="${esc(x.name || '')}"></label><button type="button" class="x" data-rtrdel aria-label="Take ${esc(who)} off">${ic('trash-2')}</button></div>`}
+      <div class="row2"><label>Checked on<input type="date" data-rf="date" value="${esc(x.date || '')}"></label><label>Permission ends<input type="date" data-rf="ends" value="${esc(x.ends || '')}"></label></div><label>How it was checked<select data-rf="how">${rtrHowOpts(x.how)}</select></label></div>`; }).join('')}<p class="hint">Permission ends: only if it is time-limited.</p></div>`;
+// a gas or electrical record dated after the start: the day the tenant got their copy of that one. The first copy's own date is left as it was
+const regiveHtml = (p, k) => { const c = certNew(p, k); return !c || c.given && p.tenancy.given?.[k]?.issued !== c.date ? '' : `<label class="regive">New ${ONGOING[k][0]} of ${dmy(c.date)}: copy given on<input type="date" data-regive="${k}" value="${esc(c.given)}"></label>`; };
 async function tabLet(P, el) {
   const t = P.p.tenancy || (P.p.tenancy = { docs: {} }), W = inWales(P.p);
   const inp = (k, label, extra = '') => `<label>${label}<input data-t="${k}" value="${esc(t[k] ?? '')}" ${extra}></label>`;
   const rentDefault = P.p.deal?.rent ? num(P.p.deal.rent) : '';
   el.innerHTML = `
   ${countryHtml(P.p)}${P.p.status === 'let' ? '' : `<div class="callout i">${ic('info')}<span>Fill this in when you find a tenant. <button type="button" class="btn small" id="setlet">Mark the property as Let</button></span></div>`}
-  ${tenancyChecks(P).map(([tone, m]) => `<div class="callout ${tone === 'bad' ? 'r' : 'a'}">${ic('triangle-alert')}<span>${esc(m)}</span></div>`).join('')}
+  ${tenancyChecks(P).map(([tone, m, , ask]) => `<div class="callout ${tone === 'bad' ? 'r' : 'a'}">${ic('triangle-alert')}<span>${esc(m)}${ask ? `<span class="btnrow"><button type="button" class="btn small" data-certwas="${ask}" data-v="earlier">Yes, this is a renewal</button><button type="button" class="btn small" data-certwas="${ask}" data-v="none">No, this is the first</button></span>` : ''}</span></div>`).join('')}
   <a class="todo-row certlink" href="#/p/${P.p.id}/checks/certs"><b>${ic('clipboard-check')}</b><span>Certificates: dates and expiry<br><small>${LET_CERTS.map(([k, l]) => { const v = (P.p.compliance || {})[k] || {}, dd = certDue(COMPLIANCE.find(c => c.key === k), v); return `${l[0].toUpperCase() + l.slice(1)}: ${v.s === 'na' ? 'N/A' : dd ? dd.over ? `<span class="bad">overdue ${dmy(dd.due)}</span>` : `due ${dmy(dd.due)}` : v.s === 'done' ? 'done, no date' : 'not recorded'}${k === 'epc' && epcLow(P.p) ? `, <span class="bad">rated ${epcLow(P.p)}, below E</span>` : ''}`; }).join(' · ')}</small></span>${ic('chevron-right')}</a>
   <form id="tenf" class="form">
     <h3>${W ? 'Contract holder' : 'Tenant'}</h3><div class="formcard">
@@ -5096,8 +5180,8 @@ async function tabLet(P, el) {
     ${lockAt(P.p.inv) ? '<p class="hint" id="tenlock">The check-in is locked. If you change the name, start date, deposit, keys or documents given here, the inventory keeps what was there and lists the change with today\'s date.</p>' : ''}
     ${inp('tenants', W ? 'Contract holder name(s)' : 'Tenant name(s)')}
     <div class="row2">${inp('phone', 'Phone', 'type="tel"')}${inp('email', 'Email', 'type="email"')}</div>
-    ${W ? `<div class="row2">${inp('start', 'Occupation date (contract start)', 'type="date"')}</div>` : `<div class="row2">${inp('start', 'Tenancy start', 'type="date"')}${glWrap(inp('rtr', 'Right to rent checked', 'type="date"'), 'rtr')}</div>
-    <div class="row2"><label>How it was checked<select data-t="rtrHow"><option value="">—</option>${RTR_HOW.map(x => `<option ${t.rtrHow === x ? 'selected' : ''}>${x}</option>`).join('')}</select></label>${inp('rtrEnds', 'Permission ends (if time-limited)', 'type="date"')}</div>`}
+    ${W ? `<div class="row2">${inp('start', 'Occupation date (contract start)', 'type="date"')}</div>` : `<div class="row2">${inp('start', 'Tenancy start', 'type="date"')}${rtrRows(t).length ? '' : glWrap(inp('rtr', 'Right to rent checked', 'type="date"'), 'rtr')}</div>
+    ${rtrRows(t).length ? rtrHtml(t) : `<div class="row2"><label>How it was checked<select data-t="rtrHow">${rtrHowOpts(t.rtrHow)}</select></label>${inp('rtrEnds', 'Permission ends (if time-limited)', 'type="date"')}</div>`}<button type="button" class="btn small" id="rtradd">${ic('plus', 's')} Another adult will live there</button>`}
     <div class="row2">${inp('keysN', 'Number of keys handed over', 'inputmode="numeric" placeholder="e.g. 4"')}${inp('keysWhat', 'Which keys', 'placeholder="e.g. 2 front, 1 back, 1 window"')}</div></div>
     <h3>Rent and deposit</h3><div class="formcard">
     <div class="row2">${inp('rent', 'Rent £/month', `inputmode="decimal" placeholder="${rentDefault || ''}"`)}${inp('rentDay', 'Rent due day', 'inputmode="numeric" placeholder="e.g. 1"')}</div>
@@ -5108,7 +5192,7 @@ async function tabLet(P, el) {
     ${rentNoticeBy(t) ? `<p class="hint" id="rentnotice">${esc(rentNoticeTxt(P.p, t))}. It is on Home and in the calendar file from 14 days before.</p>` : ''}${rentRevEarly(t) ? `<p class="hint warn" id="rentearly">The review is less than a year after ${t.rentLastUp && t.rentLastUp === rentRevEarly(t) ? 'the last increase' : 'the tenancy started'} (${dmy(rentRevEarly(t))}). An increase usually can't take effect that soon: check ${W ? 'GOV.WALES' : 'GOV.UK'}.</p>` : ''}
     ${rentSaid?.at === location.hash && num(t.rent) === rentSaid.month ? `<p class="hint rentsaid" role="status">${esc(rentSaid.txt)}</p>` : ''}${num(t.rent) && !W ? `<p class="hint" id="depcap">${(({ n, cap }) => `${n}-week deposit cap at this rent in England: ${rateTxt(cap)}${n > 5 ? " (6 weeks' rent, as the rent is £50,000 a year or more)" : ''}`)(depCap(num(t.rent)))}. Holding deposit cap: ${rateTxt(rentWeeks(num(t.rent), 1))}.</p>` : ''}${W ? '<p class="hint" id="depwales">The deposit still goes into an approved scheme. Check GOV.WALES for any limits that apply.</p>' : ''}</div>
     <h3>Licence</h3><div class="formcard">${W ? `<div class="row2" id="rsw">${inp('rswReg', 'Rent Smart Wales registration number')}${inp('rswLic', 'Rent Smart Wales licence number')}</div>${inp('licenceNo', 'Council licence number (if in a licensing area)')}` : glWrap(inp('licenceNo', 'Selective licence number (if in a licensing area)'), 'licence')}</div>
-    <h3>Move-in paperwork</h3><div class="formcard tenchk">${tenDocs(t, W).map(([k, l]) => glWrap(`<label class="tick"><input type="checkbox" data-doc="${k}" ${t.docs?.[k] ? 'checked' : ''}> ${l}</label>${t.docs?.[k] ? (x => `<div class="row2 docat" data-docrow="${k}"><label>${k === 'pi' ? 'Served on' : DOC_PAPER.has(k) ? 'Given on' : 'Done on'}<input type="date" data-docat="${k}" data-f="date" value="${esc(x.date || '')}"></label>${DOC_PAPER.has(k) ? `<label>How<select data-docat="${k}" data-f="how">${DOC_HOW.map(([v, l]) => `<option value="${v}" ${(x.how || '') === v ? 'selected' : ''}>By ${l}</option>`).join('')}</select></label>` : ''}</div>`)(docAt(t, k) || {}) : ''}${k === 'pi' && piGuess(t) ? `<div class="hint warn" id="piask">This date was filled in by the app. Is it the day you served it?<div class="btnrow"><button type="button" class="btn small" data-pi="yes">Yes, ${dmy(docAt(t, 'pi').date)}</button><button type="button" class="btn small" data-pi="no">Change</button></div></div>` : ''}${k === 'inv' && !t.docs?.inv ? signedSay(P) : ''}`, glFind(l)[0])).join('')}
+    <h3>Move-in paperwork</h3><div class="formcard tenchk">${tenDocs(t, W).map(([k, l]) => glWrap(`<label class="tick"><input type="checkbox" data-doc="${k}" ${t.docs?.[k] ? 'checked' : ''}> ${l}</label>${t.docs?.[k] ? (x => `<div class="row2 docat" data-docrow="${k}"><label>${k === 'pi' ? 'Served on' : DOC_PAPER.has(k) ? 'Given on' : 'Done on'}<input type="date" data-docat="${k}" data-f="date" value="${esc(x.date || '')}"></label>${DOC_PAPER.has(k) ? `<label>How<select data-docat="${k}" data-f="how">${DOC_HOW.map(([v, l]) => `<option value="${v}" ${(x.how || '') === v ? 'selected' : ''}>By ${l}</option>`).join('')}</select></label>` : ''}</div>`)(docAt(t, k) || {}) : ''}${k === 'pi' && piGuess(t) ? `<div class="hint warn" id="piask">This date was filled in by the app. Is it the day you served it?<div class="btnrow"><button type="button" class="btn small" data-pi="yes">Yes, ${dmy(docAt(t, 'pi').date)}</button><button type="button" class="btn small" data-pi="no">Change</button></div></div>` : ''}${k === 'inv' && !t.docs?.inv ? signedSay(P) : ''}${k === 'info' ? `<p class="hint" id="infopdf">${INFO_PDF}</p>` : ''}${ONGOING[k] ? regiveHtml(P.p, k) : ''}`, glFind(l)[0])).join('')}
       ${W ? '<p class="hint" id="docsrule">In Wales: the written statement of the occupation contract, the safety certificates and the EPC, and the deposit information. Check GOV.WALES for the current list and deadlines.</p>' : `<p class="hint" id="docsrule">This list follows the tenancy start date: ${t.start && t.start < RRA_START ? 'a tenancy that started before' : 'tenancies from'} 1 May 2026${t.start && t.start < RRA_START ? ' keeps How to Rent and needs the Information Sheet' : ' get written information before the tenancy is agreed, with no How to Rent guide'}. Check the current list on GOV.UK.</p>`}</div>
     ${inp('notes', 'Notes')}
   </form>
@@ -5137,6 +5221,12 @@ async function tabLet(P, el) {
   // v58: marked agreed, but one of them signed that they don't. Nothing is changed until one of these is tapped
   el.querySelectorAll('[data-depfix]').forEach(b => b.onclick = async () => { const x = b.dataset.dt ? pastTen(P).find(y => y.id === b.dataset.dt) : P.p.tenancy; if (!x) return; const keep = b.dataset.depfix === 'keep';
     x.depEnd = keep ? { ...x.depEnd, kept: today() } : { ...x.depEnd, s: 'disputed', on: today(), signed: 'seen' }; await saveProp(P, [b.dataset.dt ? 'pastTen' : 'tenancy']); toast(keep ? 'Kept as agreed' : 'Set to disputed'); render(); });
+  // v59: was a gas or electrical record dated after the start a renewal, or the first one? And right to rent rows
+  el.querySelectorAll('[data-certwas]').forEach(b => b.onclick = async () => { const T = P.p.tenancy ||= { docs: {} }; T.certWas = { ...(T.certWas || {}), [b.dataset.certwas]: b.dataset.v }; await saveProp(P, ['tenancy']); toast('Saved'); render(); });
+  // the first tap of Another adult gives the one tenant a row of their own, with what the household boxes held
+  const ra = document.getElementById('rtradd'); if (ra) ra.onclick = async () => { const T = P.p.tenancy ||= { docs: {} }, one = tenNames(T)[0], L = rtrRows(T).filter(x => !x.blank);
+    T.rtrs = [...(!rtrRows(T).length && one ? [{ id: 'n-' + nameKey(one).replace(/ /g, '-'), name: one, date: T.rtr || '', how: T.rtrHow || '', ends: T.rtrEnds || '' }] : L), { id: uid(), name: '', date: '', how: '', ends: '' }]; await saveProp(P, ['tenancy']); await render(); [...document.querySelectorAll('[data-rf=name]')].pop()?.focus(); };
+  el.querySelectorAll('[data-rtrdel]').forEach(b => b.onclick = async () => { const T = P.p.tenancy, id = b.closest('[data-rtr]').dataset.rtr, x = T.rtrs.find(y => y.id === id); if (x?.date && !await sure({ title: `Take ${x.name || 'this adult'} off?`, body: 'Their right to rent check goes from the tenancy record.', ok: 'Take off' })) return; T.rtrs = T.rtrs.filter(y => y.id !== id); rtrStep(T); await saveProp(P, ['tenancy']); render(); });
   let tenSaving = Promise.resolve(); // tapping End straight after typing saves that box first
   document.getElementById('endten')?.addEventListener('change', e => { if (!e.target.dataset.dep || !depSet(P.p.tenancy ||= { docs: {} }, e.target)) return; tenSaving = saveProp(P, ['tenancy']).then(() => {
     const o = document.getElementById('depodd'), say = depOdd(P.p.tenancy); if (o) { o.textContent = say; o.hidden = !say; } else if (say) document.getElementById('tenendb')?.insertAdjacentHTML('beforebegin', `<p class="hint warn" id="depodd">${say}</p>`); toast('Saved'); }); });
@@ -5170,6 +5260,11 @@ async function tabLet(P, el) {
     const dl = docChange(P, 'pi', { ...docAt(T, 'pi'), date: day, asked: true }); if (!day) routeState.focusDoc = 'pi'; await saveProp(P, dl ? ['tenancy', 'inv'] : ['tenancy']); toast(dl ? 'Saved, and listed as a change on the inventory' : 'Saved'); render(); });
   document.getElementById('tenf').onchange = async e => {
     const x = e.target, k = x.dataset.t, t = P.p.tenancy ||= { docs: {} }; let listed = false;
+    if (x.dataset.rf) { const id = x.closest('[data-rtr]').dataset.rtr, f = x.dataset.rf, row = rtrRows(t).find(y => y.id === id); if (!row) return; const was = row[f] || '';
+      if (f === 'date' && !sureOf(dateDoubt('rtr', x.value, t.start))) { x.value = was; return; }
+      const { blank, ...r } = row, y = { ...r, [f]: x.value.trim() }; t.rtrs = [...(t.rtrs || []).filter(z => z.id !== id), y]; rtrStep(t); await saveProp(P, ['tenancy']); toast('Saved'); if (f !== 'how') render(); return; }
+    if (x.dataset.regive) { const k = x.dataset.regive, c = certNew(P.p, k); if (!c) return; if (x.value && (x.value > today() ? !sureOf(`${dmy(x.value)} is in the future.`) : x.value < c.date && !sureOf(`${dmy(x.value)} is before the new record's own date, ${dmy(c.date)}.`))) { x.value = c.given; return; }
+      t.given = { ...(t.given || {}), [k]: { issued: c.date, date: x.value } }; await saveProp(P, ['tenancy']); toast('Saved'); render(); return; }
     if (x.dataset.docat) { const k = x.dataset.docat; if (x.dataset.f === 'date' && x.value > today() && !sureOf(`${dmy(x.value)} is in the future.`)) { x.value = docAt(t, k)?.date || ''; return; }
       // v57.1: in Wales the written statement is due after the occupation date, within 14 days counting it, so "due before" doesn't apply: ask only when it is later than that
       // v58 (letting M2): the same 14 days for the EICR there, and 14 from the day of an inspection done after the occupation date
@@ -5197,14 +5292,14 @@ async function tabLet(P, el) {
       else if (x.checked && k === 'pi') { wDate = await piDay(t); if (wDate == null) { x.checked = false; return; } if (!wDate) routeState.focusDoc = 'pi'; }
       else if (x.checked && t.start && today() > t.start && !docAt(t, k)?.date) {
         const lab = (tenDocs(t, inWales(P.p)).find(([q]) => q === k) || [, 'This'])[1], verb = DOC_PAPER.has(k) ? 'given' : k === 'alarms' ? 'tested' : 'done', early = k === 'statement' && !inWales(P.p) && t.start >= RRA_START; // v58 (letting M1): England, the written information
-        const ch = await choose(`<h3>${k === 'alarms' ? 'When were the alarms tested?' : `When was this ${verb}?`}</h3><p><b>${esc(lab)}</b>. The tenancy started on ${dmy(t.start)}. Choose the day it was ${verb}, so the record shows what happened.${early ? ' GOV.UK says the tenant must have it before the tenancy is agreed, so the start date is already late.' : ''}</p>`, [...(early ? [['other', "Before it was agreed: I'll type the day"]] : []), ['start', `On the start date, ${dmy(t.start)}${early ? ' (late)' : ''}`], ['today', `Today, ${dmy(today())} (after the start)`], ...(early ? [] : [['other', "Another day: I'll type it"]])], { noDefault: true });
+        const ch = await choose(`<h3>${k === 'alarms' ? 'When were the alarms tested?' : `When was this ${verb}?`}</h3><p><b>${esc(lab)}</b>. The tenancy started on ${dmy(t.start)}. Choose the day it was ${verb}, so the record shows what happened.${early ? ' GOV.UK says the tenant must have it before the tenancy is agreed, so the start date is already late.' : ''}</p>`, [...(early ? [['other', "Before it was agreed: I'll type the day"]] : []), ...(k === 'info' || k === 'w26' ? [] : [['start', `On the start date, ${dmy(t.start)}${early ? ' (late)' : ''}`]]), ['today', `Today, ${dmy(today())}${k === 'info' || k === 'w26' ? '' : ' (after the start)'}`], ...(early ? [] : [['other', "Another day: I'll type it"]])], { noDefault: true });
         if (!ch) { x.checked = false; return; } wDate = ch === 'start' ? t.start : ch === 'today' ? today() : ''; if (ch === 'other') routeState.focusDoc = k; }
       const was = recNow(P), hadDay = docKey(docAt(t, k)); (t.docs ||= {})[k] = x.checked; if (!x.checked && t.docsAt) { t.docsAt = { ...t.docsAt }; delete t.docsAt[k]; }
       if (x.checked) t.docsAt = { ...(t.docsAt || {}), [k]: { date: wDate != null ? wDate : today(), ...(DOC_PAPER.has(k) ? { how: 'email' } : {}), ...(k === 'pi' ? { asked: true } : {}) } }; listed = recChange(P, was, hadDay); }
     else if (k) { if (!sureOf(dateDoubt(k, x.value, t.start) || (k === 'start' && x.value && t.rtr > x.value ? dateDoubt('rtr', t.rtr, x.value) : ''))) { x.value = t[k] || ''; return; }
       const v = ['rent', 'deposit'].includes(k) ? decNum(x.value) || '' : x.value; listed = tenChange(P, k, v); t[k] = v; }
     await saveProp(P, listed ? ['tenancy', 'inv'] : ['tenancy']); if (listed) toast('Saved, and listed as a change on the inventory');
-    if (['rent', 'deposit', 'depReceived', 'depProtected', 'start', 'rentReview', 'rentLastUp'].includes(x.dataset.t) || x.dataset.doc) render(); else if (!listed) toast('Saved');
+    if (['rent', 'deposit', 'depReceived', 'depProtected', 'start', 'rentReview', 'rentLastUp', 'tenants', 'rtr', 'rtrEnds'].includes(x.dataset.t) || x.dataset.doc) render(); else if (!listed) toast('Saved');
   };
   document.getElementById('tenf').addEventListener('focusin', e => { if (tenEdit && e.target.dataset.t !== tenEdit.k && 'd.' + (e.target.dataset.doc || e.target.dataset.docat) !== tenEdit.k) tenEdit = null; }); // another box: the next change to the first is a new one
 }
@@ -5234,7 +5329,7 @@ async function saveDefect(P, d) {
     P.p.defects = P.p.defects.filter(x => x !== d); toast("Couldn't save that. Check the phone has free space, then try again.", undefined, undefined, FAIL_MS); return false; }
   P.works = await db.byProp('works', P.p.id);
   if (ids.length) { const t = defectWorks(P, d).reduce((s, x) => s + lineCost(x, roomById[x.roomId]), 0); toast(defectToast(P, d, ids, t)); }
-  else toast('Defect logged');
+  else toast('Problem logged');
   return true;
 }
 // "Problem here" from the walkthrough: room filled in, the last photo offered, typed or dictated
@@ -5310,7 +5405,7 @@ async function pickDefectWorks(P, d) {
   const opts = defectOptions(P, d), anyTick = opts.some(o => o.tick);
   return new Promise(res => {
     let done = false; const finish = v => { if (!done) { done = true; res(v); } };
-    const m = modal(`<h3>Works for this defect</h3><p class="hint">${esc(d.element)}: ${esc(d.desc || '')}. Tick what the fix needs. Items already in the schedule are linked, not added twice.</p>${opts.some(o => o.big) ? '<p class="hint" id="dwbig">A whole replacement or a whole room isn\'t ticked for you. Tick it only if a repair won\'t do.</p>' : ''}${['cu', 'rewire'].every(k => opts.some(o => o.x.key === k)) ? '<p class="hint" id="dwcu">An old fuse box usually needs only a new one. An electrical test (EICR) shows whether the wiring needs doing too.</p>' : ''}
+    const m = modal(`<h3>Works for this problem</h3><p class="hint">${esc(d.element)}: ${esc(d.desc || '')}. Tick what the fix needs. Items already in the schedule are linked, not added twice.</p>${opts.some(o => o.big) ? '<p class="hint" id="dwbig">A whole replacement or a whole room isn\'t ticked for you. Tick it only if a repair won\'t do.</p>' : ''}${['cu', 'rewire'].every(k => opts.some(o => o.x.key === k)) ? '<p class="hint" id="dwcu">An old fuse box usually needs only a new one. An electrical test (EICR) shows whether the wiring needs doing too.</p>' : ''}
       <form id="dwf" class="form">${opts.map((o, i) => `<label class="tick"><input type="checkbox" name="o${i}" ${o.tick ? 'checked' : ''}> ${esc(o.label)}${o.have ? ' <small class="muted">(already in the schedule)</small>' : price(o.x) ? ` <small class="muted dwp">${price(o.x)}</small>` : ''}</label>`).join('')}
       <label class="tick"><input type="checkbox" name="custom" ${anyTick ? '' : 'checked'}> One line to price later: ${esc(d.element)}</label>
       ${opts.length > 2 ? '<div class="btnrow"><button type="button" class="btn small" id="dwall">Tick all</button><button type="button" class="btn small" id="dwnone">Untick all</button></div>' : ''}
@@ -5342,9 +5437,9 @@ async function tabDefects(P, el) {
     return `<div class="card snag sev${d.sev} ${d.done ? 'done' : ''}" data-did="${d.id}">${ph ? `<img src="${photoUrl(ph)}" data-view="${ph.id}" alt="">` : ''}
       <div class="snag-b"><b><span class="sevb s${d.sev}">${sevOf(d.sev)[0]}</span> ${esc(d.desc)}</b><div class="muted">${esc(room(d.roomId))} · ${dmy(d.created)}${d.cause && DAMP_CAUSES[d.cause] ? ' · ' + esc(DAMP_CAUSES[d.cause][0].split(' (')[0]) : ''}${d.inspGone ? ' · from an inspection since deleted' : ''}</div>
       ${w ? `<div class="tags"><span class="tag ${cost ? 'ok' : 'warn'}">${ic('hammer')}${ws.length > 1 ? `In schedule: ${ws.length} items` : `In schedule: ${esc(w.desc)}`}${cost ? ` · ${gbp(cost)}` : ': set its price in Works'}</span></div>` : ''}
-      <div class="btnrow"><a class="btn small" href="#/p/${P.p.id}/print/repair/${d.id}">${ic('file-text', 's')} Repair report</a>${w ? '' : `<button class="btn small primary" data-dact="sched">${ic('plus', 's')} Add to schedule</button>`}${d.done ? `<span class="tag ok">${ic('check')}Dealt with ${dmy(d.doneAt)}</span><button class="btn small" data-dact="reopen">Reopen</button>` : `<button class="btn small" data-dact="done">Dealt with</button>`}<button class="x" data-dact="del" aria-label="Delete defect">${ic('trash-2')}</button></div></div></div>`; };
+      <div class="btnrow"><a class="btn small" href="#/p/${P.p.id}/print/repair/${d.id}">${ic('file-text', 's')} Repair report</a>${w ? '' : `<button class="btn small primary" data-dact="sched">${ic('plus', 's')} Add to schedule</button>`}${d.done ? `<span class="tag ok">${ic('check')}Dealt with ${dmy(d.doneAt)}</span><button class="btn small" data-dact="reopen">Reopen</button>` : `<button class="btn small" data-dact="done">Dealt with</button>`}<button class="x" data-dact="del" aria-label="Delete problem">${ic('trash-2')}</button></div></div></div>`; };
   const n3 = openDefects(P).filter(d => d.sev === 3).length;
-  el.innerHTML = `<p class="hint">Log what's wrong with the building as you survey it, element by element. Urgent and repair defects go straight into the schedule of works and the estimate, at the cost you type or your usual rates. They print in the builder pack and owner report.</p>
+  el.innerHTML = `<p class="hint">Log what's wrong with the building as you survey it, element by element. Urgent and repair problems go straight into the schedule of works and the estimate, at the cost you type or your usual rates. They print in the builder pack and owner report.</p>
   ${D.length ? `<div class="stats"><div class="stat ${n3 ? 'bad' : ''}"><span>${n3}</span>urgent open</div><div class="stat"><span>${openDefects(P).length}</span>open in total</div><div class="stat"><span>${D.filter(d => defectWorks(P, d).length).length}</span>in the schedule</div></div>` : ''}
   <form id="dff" class="form inline">
     <div class="row2"><select name="element" aria-label="Element">${ELEMENTS.map(e => `<option ${routeState.lastEl === e ? 'selected' : ''}>${e}</option>`).join('')}</select>
@@ -5355,7 +5450,7 @@ async function tabDefects(P, el) {
     <div class="btnrow grow"><button class="btn primary" name="act" value="photo">${ic('camera')} Add with photo</button><button class="btn" name="act" value="nophoto">Add without</button></div>
   </form>
   ${byEl.map(([e, l]) => `<h3>${esc(e)} <span class="pill plain">${l.length}</span></h3><div class="cards">${l.map(card).join('')}</div>`).join('')}
-  ${D.length ? '' : `<div class="empty" style="margin-top:14px">${ic('triangle-alert')}<b>No defects logged</b><p>Roof, chimney, damp, lintels: note each one as you find it, with a photo.</p></div>`}`;
+  ${D.length ? '' : `<div class="empty" style="margin-top:14px">${ic('triangle-alert')}<b>No problems logged</b><p>Roof, chimney, damp, lintels: note each one as you find it, with a photo.</p></div>`}`;
   const f = document.getElementById('dff'), drop = keepDraft(f, `defect:${P.p.id}`);
   f.onsubmit = async e => {
     e.preventDefault(); const fd = Object.fromEntries(new FormData(f));
@@ -5378,7 +5473,7 @@ async function tabDefects(P, el) {
       P.p.defects = list.filter(x => x !== d); await saveProp(P, ['defects']); // save first: if this fails the works are untouched
       for (const w of gone) await db.del('works', w.id);
       render();
-      return toast(gone.length ? `Defect and ${gone.length} works item${gone.length > 1 ? 's' : ''} deleted` : 'Defect deleted', { label: 'Undo', fn: async () => { const cur = await db.get('properties', P.p.id); if (!cur) return; cur.defects = [...(cur.defects || []), d]; await db.put('properties', cur);
+      return toast(gone.length ? `Problem and ${gone.length} works item${gone.length > 1 ? 's' : ''} deleted` : 'Problem deleted', { label: 'Undo', fn: async () => { const cur = await db.get('properties', P.p.id); if (!cur) return; cur.defects = [...(cur.defects || []), d]; await db.put('properties', cur);
         for (const w of gone) { const { updatedAt, ...rest } = w; await db.put('works', rest); } render(); } }); }
     if (a === 'done') { d.done = true; d.doneAt = new Date().toISOString(); }
     if (a === 'reopen') { d.done = false; }
@@ -5458,7 +5553,7 @@ async function tabBuilders(P, el) {
   ${chosen ? contractHtml(P, chosen) : ''}
   ${chosen && lineSecs(P, chosen).size && !num(chosen.lump) ? `<button type="button" class="btn block" id="ratesq">${ic('refresh-cw')} Update my default rates from this quote</button>` : ''}
   <h3>Payments</h3>
-  ${chosen ? `<p class="owed ${paidPct > donePct + 0.1 ? 'bad' : ''}" id="owed"><b>${gbp(contract - paid)}</b> still owed to ${esc(chosen.name || 'the builder')} of ${gbp(contract)}${due ? ` (${gbp(due)} of it has a date)` : ''}. Paid ${gbp(paid)} (${Math.round(paidPct * 100)}%), ${pa?.marked ? `work done ${gbp(pa.done)} (${Math.round(pa.donePct)}%)` : `${Math.round(donePct * 100)}% of the works lines finished`}${paidPct > donePct + 0.1 ? ': paid ahead of work' : ''}.</p>${paidOther || dueOther ? `<p class="hint" id="oldpaid">${prevTxt(P, moneyOf(P, []))}</p>` : ''}` : '<p class="muted">Choose a builder above to track payments against their price.</p>'}
+  ${chosen ? `<p class="owed ${paidPct > donePct + 0.1 ? 'bad' : ''}" id="owed">${Math.round(paid - contract) > 0 ? `<b>${gbp(paid - contract)} overpaid</b> to ${esc(chosen.name || 'the builder')}: the price with agreed extras is now ${gbp(contract)}` : `<b>${gbp(contract - paid)}</b> still owed to ${esc(chosen.name || 'the builder')} of ${gbp(contract)}`}${due ? ` (${gbp(due)} of it has a date)` : ''}. Paid ${gbp(paid)} (${Math.round(paidPct * 100)}%), ${pa?.marked ? `work done ${gbp(pa.done)} (${Math.round(pa.donePct)}%)` : `${Math.round(donePct * 100)}% of the works lines finished`}${paidPct > donePct + 0.1 ? ': paid ahead of work' : ''}.</p>${paidOther || dueOther ? `<p class="hint" id="oldpaid">${prevTxt(P, moneyOf(P, []))}</p>` : ''}` : '<p class="muted">Choose a builder above to track payments against their price.</p>'}
   ${pays.length ? `<div class="tablewrap"><table class="wt"><thead><tr><th>Date</th><th>For</th><th class="n">Amount</th><th></th></tr></thead><tbody>${pays.slice().sort((a, b) => a.date.localeCompare(b.date)).map(x => `<tr><td>${isDue(x) ? '<b class="warn">Due</b> ' : ''}${dmy(x.date)}</td><td>${esc(x.desc)}<br><small class="muted">${esc(paidTo(B, x))}</small></td><td class="n">${gbpp(num(x.amount))}</td><td><button class="x" data-pdel="${x.id}" aria-label="Delete payment">${ic('trash-2')}</button></td></tr>`).join('')}</tbody></table></div>` : ''}
   <form id="payf" class="form inline"><b>Record a payment</b><div class="row2"><input type="date" name="date" value="${today()}" aria-label="Payment date" required><input name="amount" inputmode="decimal" placeholder="Amount £" aria-label="Amount paid" required></div>
     <input name="desc" placeholder="What for, e.g. first fix" aria-label="What the payment is for" required>
@@ -5774,6 +5869,7 @@ function contractHtml(P, chosen) {
     <label>Date the works were finished<input type="date" data-cf="pcDate" value="${esc(c.pcDate || '')}"></label>
     ${HANDOVER_DOCS.map(([k, l]) => `<label class="tick"><input type="checkbox" data-hd="${k}" ${c.handover?.[k] ? 'checked' : ''}> ${esc(l)}</label>`).join('')}
     ${c.pcDate && ret && !retPaid ? `<p class="hint">Retention is ${retWhen(c)}.</p><label>Date paid<input type="date" id="retdate" value="${today()}"></label><button type="button" class="btn small" id="retpay">Mark retention paid (${gbp(ret)})</button>` : ''}
+    <a class="btn block" href="#/p/${P.p.id}/print/final">${ic('file-text')} Final account (PDF)</a>
   </div>`)}`;
 }
 function bindContract(P, chosen, save) {
@@ -5906,8 +6002,10 @@ const DEAL_SETTINGS = [['legal', 'Legal and searches £', 'searches'], ['survey'
 const DEAL_FLAGS = [['productFeeAdd', 'Add the product fee to the loan'], ['bridgeRetained', 'Bridge interest is retained (taken from the loan at the start)', 'retained']];
 // How the purchase is paid for. Stored per property (deal.fund); a property without one is a bridge, as every deal was before v45.
 // The default in Settings is copied onto new properties when they're made, so changing it never moves an existing property's figures.
-const FUNDS = [['bridge', 'Bridge, then refinance'], ['btl', 'Buy-to-let mortgage'], ['cash', 'Cash']], isFund = v => FUNDS.some(([k]) => k === v), isSimple = d => d.fund === 'btl' || d.fund === 'cash';
-const dealOf = (P, prefs) => ({ ...DEAL_DEFAULTS, ...(prefs?.deal || {}), ...(P.p.deal || {}), fund: isFund(P.p.deal?.fund) ? P.p.deal.fund : 'bridge' });
+const FUNDS = [['bridge', 'Bridge, then refinance'], ['btl', 'Buy-to-let mortgage'], ['cash', 'Cash'], ['cashrefi', 'Cash, then refinance']], isFund = v => FUNDS.some(([k]) => k === v), isSimple = d => d.fund === 'btl' || d.fund === 'cash';
+// v59 (investor 7): cash, then refinance is the bridge sums with no bridge: its terms count as nothing while that is picked, and what was typed for them is kept
+const NO_BRIDGE = { bridgeLtv: 0, bridgeRate: 0, bridgeFee: 0, bridgeCosts: 0, bridgeWorks: 0, bridgeExit: 0, bridgeMin: 0, bridgeRetained: false }, noBridge = d => d.fund === 'cashrefi';
+const dealOf = (P, prefs) => { const d = { ...DEAL_DEFAULTS, ...(prefs?.deal || {}), ...(P.p.deal || {}), fund: isFund(P.p.deal?.fund) ? P.p.deal.fund : 'bridge' }; return noBridge(d) ? { ...d, ...NO_BRIDGE } : d; };
 const DEAL_DEFAULTS = { reservation: 0, pack: 0, sdltOverride: '', legal: 2000, survey: 700, holdMonth: 290, months: 6, bridgeLtv: 70, bridgeRate: 0.69, bridgeFee: 2, bridgeCosts: 1300, bridgeWorks: 0, bridgeExit: 0, bridgeMin: 0, gdv: '', refiLtv: 75, refiRate: 6.44, refiCosts: 1000, rent: '', running: 8, insurance: 350, licence: 199, stressRate: '', stressCover: 125, target: 25000, minNet: 100, minRoi: 5, deposit: 25, voids: 5, productFee: 0, productFeeAdd: false, bridgeRetained: false, worksSource: 'estimate', worksManual: '' };
 // SDLT for a company buying residential property (higher rates: standard bands + 5% surcharge), England from April 2025.
 function sdltCompany(price) {
@@ -6074,7 +6172,7 @@ function misses(d, a) {
 // v58 (investor 4): the new mortgage won't pay the bridge off. What has to be found that day is everything the refinance was going to pay for: the gap,
 // the bridge's interest and exit fee, and the refinance's own costs. The same figure as Portfolio's "to find at refinance"
 // v59: or it covers the bridge, but not its interest and costs as well
-const refiShort = ({ a, simple, hasGdv }, price) => { const find = Math.round(a.leftIn - a.peak), gap = Math.round(a.bridgeLoan) - Math.round(a.refiLoan); if (simple || !hasGdv || !price || a.loanBy === 'actual' || !(gap > 0 || find > 0)) return '';
+const refiShort = ({ a, d, simple, hasGdv }, price) => { const find = Math.round(a.leftIn - a.peak), gap = Math.round(a.bridgeLoan) - Math.round(a.refiLoan); if (simple || noBridge(d) || !hasGdv || !price || a.loanBy === 'actual' || !(gap > 0 || find > 0)) return '';
   return `<div class="callout r" id="refishort"><b>${gap > 0 ? `The new mortgage is ${gbp(a.bridgeLoan - a.refiLoan)} less than the bridge.` : 'The new mortgage pays off the bridge, but not all its interest and costs.'}</b> You'd need about ${gbp(find)} more on the day${gap > 0 ? ' (the gap, interest and costs)' : ''}.</div>`; };
 // v55: the same house on a bridge, when that gives another verdict: say so, and why the two differ, so the funding picked isn't the one that gives the answer wanted
 function fundWhy({ d, a, rag, works, hasRent, held }, price) {
@@ -6124,8 +6222,8 @@ function dealCalc(P, prefs, spentW = 0, actuals = null) {
   let rag = !hasGdv || !price || !hasRent || noWorks ? '' : ragOf(d, a);
   // unknown costs: hold a GO at MAYBE until they're priced
   const bad = openDefects(P).filter(x => num(x.sev) === 3), urgent = bad.filter(x => !num(x.cost) && !defectWorks(P, x).some(w => num(w.rate) > 0)).length, open = cov.mine ? 0 : bad.length - urgent; // open: priced, but still a serious problem with a house you haven't bought
-  const costs = [unsized && `${unsized} works line${unsized === 1 ? ' has' : 's have'} no size yet`, zeroLines && `${zeroLines} works line${zeroLines === 1 ? ' has' : 's have'} no price`, urgent && `${urgent} urgent defect${urgent === 1 ? ' is' : 's are'} not priced`].filter(Boolean);
-  const flags = [cov.flags.length && flagTxt(cov.flags), cov.unknown.length && causeTxt(cov.unknown), open && `${open} urgent defect${open === 1 ? ' is' : 's are'} still open`].filter(Boolean);
+  const costs = [unsized && `${unsized} works line${unsized === 1 ? ' has' : 's have'} no size yet`, zeroLines && `${zeroLines} works line${zeroLines === 1 ? ' has' : 's have'} no price`, urgent && `${urgent} urgent problem${urgent === 1 ? ' is' : 's are'} not priced`].filter(Boolean);
+  const flags = [cov.flags.length && flagTxt(cov.flags), cov.unknown.length && causeTxt(cov.unknown), open && `${open} urgent problem${open === 1 ? ' is' : 's are'} still open`].filter(Boolean);
   const held = [cov.low && (cov.of ? cov.n ? `only ${cov.n} of ${cov.of} rooms ${cov.n === 1 ? 'has' : 'have'} been looked at` : 'no rooms have been looked at yet' : 'no rooms have been added yet'),
     cov.few && (cov.answered ? `only ${cov.answered} of ${cov.checks} viewing checks ${cov.answered === 1 ? 'has' : 'have'} been answered` : `none of the ${cov.checks} viewing checks have been answered`),
     ...flags, worksBlank && 'no works figure has been typed', contractLow && `your builder's contract is more than the works figure used here`, gapAsked >= 1 && `${gbp(gapAsked)} of work isn't priced by your builder`, ...costs].filter(Boolean), capped = rag === 'g' ? held : [];
@@ -6175,7 +6273,7 @@ function monthRows({ a, d }) {
 // the rest of the workings: [label, [amounts], note, labels for each amount when there are several, '%' if they are percentages]. null prints as a dash
 function workRest(P, { a, d, simple }, spentW, A) {
   const price = dealPrice(P.p), gdv = num(d.gdv), pc = (x, dp) => Number((x * 100).toFixed(dp));
-  return [...(simple ? [['Price, costs and works', [price ? a.allIn : null]], a.refiLoan && ['Mortgage', [a.refiLoan]]] : [['Bridge loan', [a.bridgeLoan]], ['Refinance loan', [a.refiLoan]]]),
+  return [...(simple ? [['Price, costs and works', [price ? a.allIn : null]], a.refiLoan && ['Mortgage', [a.refiLoan]]] : [!noBridge(d) && ['Bridge loan', [a.bridgeLoan]], ['Refinance loan', [a.refiLoan]]]),
     a.productFee && a.feeAdded && ['Product fee', [a.productFee], '(added to the loan)'],
     simple && !a.refiLoan ? ['Rent a year', [a.rentY]] : ['Rent / interest a year', [a.rentY, a.interest], '', ['Rent a year', 'Interest a year']],
     (spentW || Object.values(A).some(Boolean)) && ['Actual so far: works / purchase / holding / finance', [spentW, A.purchase, A.holding, A.finance], '', ['Actual so far: works', 'Actual so far: purchase', 'Actual so far: holding', 'Actual so far: finance']],
@@ -6187,7 +6285,7 @@ const rowsHtml = L => L.map(([l, v, note]) => `<div data-cost="${Math.round(v)}"
 const sumHtml = ({ L, total, id, label }, shown = true) => `${rowsHtml(L)}<div id="${id}"><span><b>${label}</b></span><b>${shown ? gbp(total) : '—'}</b></div>`;
 const restHtml = R => R.map(([l, v, note, , u]) => `<div><span>${l}</span>${v.map(x => x == null ? '—' : u ? `${u === '%' && !Number.isInteger(x) || /yield/.test(l) ? x.toFixed(1) : x}%` : gbp(x)).join(' / ')}${note ? ` <small class="muted">${note}</small>` : ''}</div>`).join('');
 const FUND_ONLY = { bridge: ['refiLtv', 'refiCosts', 'months', 'bridgeLtv', 'bridgeRate', 'bridgeFee', 'bridgeCosts', 'bridgeWorks', 'bridgeExit', 'bridgeMin', 'holdMonth', 'target'], btl: ['deposit'], loan: ['refiRate', 'productFee', 'stressRate', 'stressCover'], simple: ['minRoi'] };
-const usesSetting = (d, k) => { const s = isSimple(d); return !(s && FUND_ONLY.bridge.includes(k) && !(d._big && ['months', 'holdMonth'].includes(k))) && !(d.fund !== 'btl' && FUND_ONLY.btl.includes(k)) && !(d.fund === 'cash' && !d._loan && FUND_ONLY.loan.includes(k)) && !(!s && FUND_ONLY.simple.includes(k)); };
+const usesSetting = (d, k) => { const s = isSimple(d); return !(noBridge(d) && k in NO_BRIDGE) && !(s && FUND_ONLY.bridge.includes(k) && !(d._big && ['months', 'holdMonth'].includes(k))) && !(d.fund !== 'btl' && FUND_ONLY.btl.includes(k)) && !(d.fund === 'cash' && !d._loan && FUND_ONLY.loan.includes(k)) && !(!s && FUND_ONLY.simple.includes(k)); };
 const VERDICT = { g: 'GO', a: 'MAYBE', r: 'NO' };
 // One property's deal as a spreadsheet: the results, every line of the workings, and the figures they were worked out from
 async function dealCsv(P) {
@@ -6224,6 +6322,8 @@ async function tabDeal(P, el) {
   const askName = () => num(P.p.asking) ? 'the asking price' : 'your price';
   const ceilTxt = c => ` ${c.askOk ? 'The numbers work' : 'The money left in is within your target'} at ${askName()} of ${gbp(c.ask)}. ${c.askOk ? 'They would still work' : 'It would still be'} up to ${gbp(c.maxOffer)}, but that is a limit, not an offer to make${partTxt(c.cov) ? `, and it is based on a part survey: ${partTxt(c.cov)}` : ''}.`;
   const ceilStat = (c, id = '') => `<div class="stat good"${id}><span>${gbp(c.ask)}</span>${c.askOk ? 'the numbers work at' : 'money left in is within target at'} ${askName()}<br><small>limit ${gbp(c.maxOffer)}${partTxt(c.cov) ? ', based on a part survey' : ''}</small>${prov(c)}</div>`;
+  const soFarHtml = c => { const x = pfRow(P.p, c, spentW, 0, {}, actualsOf(Rnon)).soFar; return !x || c.plan ? '' : `<div class="card" id="sofar"><b>${gbp(x.total)} cash in so far</b><p>${x.find >= 1 ? `${gbp(x.find)} still to find${c.simple ? '' : ' before the refinance'}, if the rest comes in as planned` : 'All the cash this was planned to need is in'}.</p>
+    <details id="sofarrows"><summary>What is counted</summary><div class="kv">${rowsHtml(x.L)}</div><p class="hint">From the spend you log in Costs and the builder payments made. Stamp duty, legal fees and bills count once they are logged there; anything marked to pay later doesn't.</p></details></div>`; };
   // mortgage or cash: what goes in, what comes out each month, and what that makes
   const simpleHtml = c => { const { d, a, maxOffer, hasRent, rag, works } = c, dash = '—', m = v => v / 12, bad = price && maxOffer < price, netOk = hasRent && (price || a.loanBy === 'actual' || d.fund === 'cash'); // with a real loan, or none, the profit doesn't need the price
     return `<div class="stats">
@@ -6234,6 +6334,7 @@ async function tabDeal(P, el) {
     ${hasRent && works && !c.plan && !isOwned(P.p) ? c.over ? ceilStat(c, ' id="maxoffer"') : `<div class="stat ${price ? bad ? 'bad' : 'good' : ''}" id="maxoffer"><span>${maxOffer ? gbp(maxOffer) : dash}</span>${maxOffer ? 'offer up to' : c.noCap ? 'no limit from these targets' : 'no price meets your targets'}${maxOffer ? prov(c) + (bad ? `<br><small>${gbp(price - maxOffer)} under ${asking ? 'the asking' : 'your'} price</small>` : '') : ''}</div>` : ''}</div>
   ${price && capSay(c) && !c.plan ? `<p class="hint warn" id="capnote">${capSay(c)}</p>` : planHtml(c)}
   ${a.loanBy === 'actual' ? doneHtml(a, 'Mortgage in place') : d.fund !== 'btl' || !hasRent || !price ? '' : a.loanBy === 'rent' ? `<div class="callout r" id="stress"><b>The rent doesn't cover this mortgage.</b>${gl('stress')} At ${a.stressAt}% (${num(d.stressRate) ? 'the stress rate' : 'the pay rate'}) and ${num(d.stressCover) || 125}% rent cover, ${gbp(num(d.rent))} a month supports a ${gbp(a.refiLoan)} loan, not ${gbp(a.ltvLoan)}. So these figures use a ${gbp(price - a.refiLoan)} deposit (${pc1(1 - a.refiLoan / price)}), not ${num(d.deposit)}%.</div>` : `<div class="callout i" id="stress"><b>The rent covers the mortgage.</b>${gl('stress')} The lender needs at least ${gbp(a.stress)} a month (${num(d.stressCover) || 125}% of the interest at ${a.stressAt}%${num(d.stressRate) ? ', the stress rate' : ', the pay rate'}).</div>`}
+  ${soFarHtml(c)}
   ${price ? `<h3>Cash you need</h3><div class="kv" id="cashin">${sumHtml(costRows(P, c))}</div>${a.big ? `<p class="hint" id="holdnote">${a.holdShare >= 1 ? `The works are more than 15% of the price, so this counts all ${num(d.months)} months empty while they are done` : `The works are ${pc1(works / price)} of the price, so this counts ${Math.round(a.holdMonths * 10) / 10} of the ${num(d.months)} months empty while they are done (none at 5% of the price or less, all of them at 15% or more, in proportion between)`}: ${gbp(a.holding)} of bills${a.holdInt ? ' and mortgage interest' : ''}.</p>${num(d.gdv) ? `<div class="kv" id="equity"><div><span>Value after works</span> ${gbp(num(d.gdv))}</div><div><span><b>Equity created</b></span> <b>${gbp(num(d.gdv) - a.allIn)}</b></div></div>` : ''}${d.fund === 'btl' ? '<p class="hint warn" id="habitable">Most buy-to-let lenders need the house habitable when the purchase completes: a working kitchen and bathroom. A house that needs this much work may need a bridge or cash first.</p>' : ''}` : `<p class="hint">Bills and lost rent while the works are done aren't included.</p>`}${fundWhy(c, price)}` : ''}
   ${netOk ? `<h3>Each month</h3><div class="kv" id="monthly">${sumHtml(monthRows(c))}</div>` : ''}`; };
   // a house you already owned, with no price typed: nothing is being bought, so there is no verdict and no price to ask for. What it's worth, owes and makes
@@ -6272,6 +6373,7 @@ async function tabDeal(P, el) {
     ${c.plan || isOwned(P.p) ? '' : c.over ? ceilStat(c) : maxOffer ? `<div class="stat ${price && maxOffer < price || hasRent && !c.meets ? 'bad' : 'good'}"><span>${gbp(maxOffer)}</span>${c.meets || !hasRent ? 'max price for target' : 'max price for the money left in target only'}${prov(c)}${price && maxOffer < price ? `<br><small>${gbp(price - maxOffer)} under ${asking ? 'the asking' : 'your'} price</small>` : ''}</div>` : ''}
     <div class="stat"><span>${hasRent && price ? (a.gross * 100).toFixed(1) + '%' : dash}</span>gross yield on all-in${gl('yield')}</div>
   </div>
+  ${soFarHtml(c)}
   ${a.worksLoan > 0 && price && !c.plan ? (big => `<p class="hint" id="stagecash">You pay each stage before the lender repays it: allow about ${gbp(big[0])} (${big[1]}) on top.</p>`)(bigStage(P, works)) : ''}
   ${refiShort(c, price)}
   ${price && capSay(c) && !c.plan ? `<p class="hint warn" id="capnote">${capSay(c)}</p>` : planHtml(c)}
@@ -6327,12 +6429,12 @@ async function tabDeal(P, el) {
     <div class="row2">${std('stressRate', 'placeholder="e.g. 5.5"')}${std('stressCover')}</div>
     <p class="hint">Worked out as interest-only, as most buy-to-let mortgages are: the payments don't pay the loan off.</p></div>` : ''}
     <h3>Rent and running costs</h3><div class="formcard">
-    ${rentBox()}` : `<h3>Bridge</h3><div class="formcard">
+    ${rentBox()}` : `${noBridge(d) ? '' : `<h3>Bridge</h3><div class="formcard">
     <div class="row2">${std('bridgeLtv')}${std('bridgeRate')}</div>
     <div class="row2">${std('bridgeFee')}${std('bridgeCosts')}</div>
     <div class="row2">${std('bridgeWorks', 'placeholder="0"')}${std('bridgeExit', 'placeholder="0"')}</div>
     ${std('bridgeMin', 'placeholder="0"')}
-    ${tick(['bridgeRetained', 'Interest is retained (taken from the loan at the start)', 'retained'])}</div>
+    ${tick(['bridgeRetained', 'Interest is retained (taken from the loan at the start)', 'retained'])}</div>`}
     <h3>Refinance and let</h3><div class="formcard">
     <div class="row2">${inp('gdv', 'End value £', '', 'gdv')}${std('refiLtv')}</div>
     <div class="row2">${std('refiRate')}${std('refiCosts')}</div>
@@ -6412,8 +6514,9 @@ async function tabDeal(P, el) {
   document.getElementById('dealf').onchange = document.getElementById('fund').onchange = async e => {
     const k = e.target.dataset.d; if (!k) return;
     let v = e.target.type === 'checkbox' ? e.target.checked : ['worksSource', 'fund'].includes(k) ? e.target.value : (e.target.value === '' ? '' : num(e.target.value));
+    const pct = ['bridgeLtv', 'refiLtv', 'bridgeFee', 'bridgeWorks', 'bridgeExit', 'running', 'bridgeRate', 'refiRate', 'stressRate', 'productFee', 'voids', 'deposit', 'minRoi'].includes(k), soon = e.detail === 'typing'; if (soon && (v === '' || k === 'price' && v < 1000 || pct && (v < 0 || v > 100))) return; // v59: saved as it is typed, but nothing is asked, put right or rewritten until the box is left
     const useDefault = v === '' && k in DEAL_DEFAULTS && !['gdv', 'rent', 'worksManual', 'reservation', 'pack'].includes(k); // blank = back to your Settings default
-    if (['bridgeLtv', 'refiLtv', 'bridgeFee', 'bridgeWorks', 'bridgeExit', 'running', 'bridgeRate', 'refiRate', 'stressRate', 'productFee', 'voids', 'deposit', 'minRoi'].includes(k) && v !== '' && (v < 0 || v > 100)) { v = Math.min(100, Math.max(0, v)); e.target.value = v; toast('Percentages run from 0 to 100'); }
+    if (pct && v !== '' && (v < 0 || v > 100)) { v = Math.min(100, Math.max(0, v)); e.target.value = v; toast('Percentages run from 0 to 100'); }
     if (k === 'price') { if (v > 0 && v < 1000 && confirm(`Price ${gbp(v)} looks low. Did you mean ${gbp(v * 1000)}?`)) v *= 1000; v = v || ''; }
     // saves run one after another, each on the latest record, so quick edits across fields can't overwrite each other
     let ok = true;
@@ -6421,7 +6524,7 @@ async function tabDeal(P, el) {
     await queue;
     if (!ok || !document.getElementById('dealout')) return; // not saved, or the screen has changed meanwhile
     if (k === 'worksSource' || k === 'fund' || k === 'wales') return render();
-    if (k === 'price') { const was = own0(); readPrice(); if (was !== own0()) return render(); e.target.value = price ? price.toLocaleString('en-GB') : ''; document.getElementById('askout').innerHTML = askHtml(); const h = document.getElementById('pricehere'); if (h) h.innerHTML = priceHere(P); }
+    if (k === 'price') { const was = own0(); readPrice(); if (was !== own0() && !soon) return render(); if (!soon) e.target.value = price ? price.toLocaleString('en-GB') : ''; document.getElementById('askout').innerHTML = askHtml(); const h = document.getElementById('pricehere'); if (h) h.innerHTML = priceHere(P); }
     { const sub = document.querySelector(`[data-all="${k.slice(4)}"]`); if (sub && k.startsWith('act_')) sub.hidden = !v; }
     const n = calc();
     card.innerHTML = outHtml(n); bindFolds(P, card); stick.innerHTML = stickHtml(n); { const vc = card.querySelector('.verdict'); if (el._io && vc) { el._io.disconnect(); el._io.observe(vc); } }
@@ -6585,10 +6688,10 @@ async function tabBuy(P, el) {
   ${glWords([...glFind(BEFORE_X.map(([t]) => t).join(' | ')), 'exchange', 'mos'].filter((k, i, a) => a.indexOf(k) === i))}
   <div class="card list" id="bbx">${B.before.map(x => `<div class="bx ${x.done ? 'done' : ''}" data-id="${x.id}"><label class="tick"><input type="checkbox" data-f="done" ${x.done ? 'checked' : ''}> ${esc(x.text)}</label>
     <div class="row2"><input data-f="fee" inputmode="decimal" placeholder="Fee £" value="${esc(x.fee ?? '')}" aria-label="Fee"><input data-f="note" placeholder="Result or booking" value="${esc(x.note || '')}" aria-label="Result"></div><button class="x" data-del="before" aria-label="Delete">${ic('x')}</button></div>`).join('')}
-    ${sugB.length ? `<p class="hint">From your checks and urgent defects:</p><div class="chips wrap">${sugB.map((s, i) => `<button data-sb="${i}">${ic('plus', 's')} ${esc(s.text)}</button>`).join('')}</div>` : ''}
+    ${sugB.length ? `<p class="hint">From your checks and urgent problems:</p><div class="chips wrap">${sugB.map((s, i) => `<button data-sb="${i}">${ic('plus', 's')} ${esc(s.text)}</button>`).join('')}</div>` : ''}
     ${presetsB.length ? `<div class="chips wrap">${presetsB.map(([t, f]) => `<button data-pb="${esc(t)}">${ic('plus', 's')} ${esc(t)} <small>~${gbp(f)}</small></button>`).join('')}</div>` : ''}
     <form id="bbxf" class="form inline"><div class="row2"><input name="text" placeholder="Something else to check" aria-label="Something else to check" required><input name="fee" inputmode="decimal" placeholder="Fee £" aria-label="Fee"></div><button class="btn small">${ic('plus', 's')} Add</button></form></div>
-  ${(() => { const rn = renegText(P); return rn.n ? `<h3>Renegotiate after the survey</h3><div class="card"><p>${rn.n} repair or urgent defect${rn.n === 1 ? '' : 's'} logged${rn.tot ? `, about <b>${gbp(rn.tot)}</b> to put right` : ''}${rn.seen ? `, ${rn.seen} with the cause not known yet, so not priced` : ''}. Send the agent a summary to ask for a reduction.</p><button class="btn primary block" id="reneg">${ic('share', 's')} Share the summary</button></div>` : ''; })()}
+  ${(() => { const rn = renegText(P); return rn.n ? `<h3>Renegotiate after the survey</h3><div class="card"><p>${rn.n} repair or urgent problem${rn.n === 1 ? '' : 's'} logged${rn.tot ? `, about <b>${gbp(rn.tot)}</b> to put right` : ''}${rn.seen ? `, ${rn.seen} with the cause not known yet, so not priced` : ''}. Send the agent a summary to ask for a reduction.</p><button class="btn primary block" id="reneg">${ic('share', 's')} Share the summary</button></div>` : ''; })()}
   <h3>Questions for my solicitor</h3>
   ${glWords(glFind(SOL_Q.join(' | ')))}
   <div class="card list" id="bq">${B.qs.map(q => `<div class="bx ${q.done ? 'done' : ''}" data-id="${q.id}"><label class="tick"><input type="checkbox" data-f="done" ${q.done ? 'checked' : ''}> ${esc(q.text)}</label>
@@ -6725,6 +6828,27 @@ async function renderValuation(P, prefs) {
     if (!(last && last.date === today() && num(last.gross) === gross)) { L.push({ no, date: today(), gross, net, paid: A.paid, due }); await saveProp(P, ['contract']).catch(e => console.warn('valuation record', e)); }
     printPage(`${P.p.address} - Interim valuation ${no} ${today()}`);
   };
+}
+// v59 (surveyor M4): one page both sides can sign when the job is done: the price, each agreed extra, what has been paid, the retention and the balance.
+// Payments still marked due aren't paid, and one to an earlier builder isn't part of this contract. Pennies are shown, as this one is settled
+async function renderFinal(P, prefs) {
+  const b = (P.p.builders || []).find(x => x.id === P.p.contractor);
+  const back = `<div class="noprint printbar"><a class="btn small" href="#/p/${P.p.id}/builders">${ic('chevron-left', 's')} Back</a>${b ? `<button class="btn primary small" id="doprint">${ic('download', 's')} Save PDF</button>` : ''}</div>`;
+  if (!b) { $app.innerHTML = back + `<main class="pad"><div class="empty">${ic('hard-hat')}<b>No builder chosen</b><p>Choose a builder on the Builders tab first.</p></div></main>`; return; }
+  const c = termsOf(P), base = builderTotal(P, b), sum = contractSum(P), V = c.variations || [], agreed = V.filter(v => v.status === 'agreed'), open = V.filter(v => (v.status || 'proposed') === 'proposed'), room = id => P.rooms.find(r => r.id === id)?.name;
+  const pays = paidPays(P.p).filter(x => !x.builderId || x.builderId === b.id).sort((x, y) => String(x.date || '').localeCompare(String(y.date || ''))), paid = sumAmt(pays), bal = Math.round((sum - paid) * 100) / 100, retPaid = pays.some(x => x.id === c.retPayId);
+  const held = retPaid ? 0 : Math.min(Math.max(0, bal), Math.round(sum * num(c.retentionPct) / 100)), later = duePays(P.p).filter(x => !x.builderId || x.builderId === b.id), row = (l, v, id = '') => `<tr${id && ` id="${id}"`}><td>${l}</td><td class="n">${gbpp(v)}</td></tr>`, tot = (l, v) => `<tr class="tot"><th>${l}</th><th class="n">${gbpp(v)}</th></tr>`;
+  $app.innerHTML = back + `<article class="print sowr finr"><header class="phead">${brandHtml(prefs)}<h1>Final account</h1><p class="addr">${esc(P.p.address)}${P.p.postcode ? ', ' + esc(P.p.postcode) : ''}</p><p>${dmy(today())}</p></header>
+  <div class="kv"><div><span>Client</span>${[prefs.company, prefs.preparer].filter(Boolean).map(esc).join(', ')}</div><div><span>Builder</span>${esc(b.name || 'Builder')}</div><div><span>Practical completion</span>${c.pcDate ? dmy(c.pcDate) : 'not recorded yet'}</div></div>
+  <h2>1. Contract and extras</h2><table class="wt"><tbody>${row(`Contract price${num(b.vat) ? ` (builder's price plus ${num(b.vat)}% VAT)` : ''}`, base)}${agreed.map(v => row(`${esc(v.desc)}${v.roomId && room(v.roomId) ? ` <small>${esc(room(v.roomId))}</small>` : ''}${v.date ? ` <small>${dmy(v.date)}</small>` : ''}`, num(v.amount))).join('')}${tot('Final contract sum', sum)}</tbody></table>
+  ${open.length ? `<p class="small">Not agreed, so not counted: ${open.map(v => `${esc(v.desc)} (${gbpp(num(v.amount))})`).join(', ')}. Agree or reject ${open.length === 1 ? 'it' : 'them'} before you sign.</p>` : ''}
+  <h2>2. Payments made</h2>${pays.length ? `<table class="wt" id="finpay"><thead><tr><th>Date</th><th>For</th><th class="n">Amount</th></tr></thead><tbody>${pays.map(x => `<tr><td class="nw">${dmy(x.date)}</td><td>${esc(x.desc || '')}</td><td class="n">${gbpp(num(x.amount))}</td></tr>`).join('')}</tbody></table>` : '<p class="small" id="finpay">No payments recorded.</p>'}
+  ${later.length ? `<p class="small">Not counted as paid: ${gbpp(sumAmt(later))} marked for a later date.</p>` : ''}
+  <h2>3. Balance</h2><table class="wt keep" id="finsum"><tbody>${row('Final contract sum', sum)}${row('Paid', paid)}${bal < 0 ? tot('Overpaid: for the builder to return', -bal) : tot('Balance', bal)}${held ? row(`Of that, ${num(c.retentionPct)}% retention, ${retWhen(c)}`, held) + tot('Balance to pay now', bal - held) : ''}</tbody></table>
+  <p class="small">By signing, both agree the figures above. The builder still puts right defects reported in the ${num(c.retentionMonths) || 3}-month defects period.</p>
+  <div class="sigs" id="finsign"><div class="sigl"><span>Client, and date</span></div><div class="sigl"><span>${esc(b.name || 'Builder')}, and date</span></div></div>
+  <footer class="pfoot">${footWho(prefs)}Final account · ${esc(P.p.address)}</footer></article>`;
+  document.getElementById('doprint').onclick = () => printPage(`${P.p.address} - Final account`);
 }
 async function renderSnagsPrint(P, prefs) {
   const snags = (await db.byProp('snags', P.p.id)).sort((a, b) => (a.rag + a.created).localeCompare(b.rag + b.created)).filter(s => s.status !== 'signed');

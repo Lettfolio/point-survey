@@ -560,7 +560,7 @@ body.kb .bnav, body.kb .wbar, body.kb .rbar, body.kb .wfoot { display: none; }
 .sowr h3 { display: flex; gap: 8px; align-items: baseline; } .sowr h3 .rtot { margin-left: auto; color: var(--ink); font-variant-numeric: tabular-nums; }
 .print .callout { font-size: .6875rem; }
 .pfoot { margin-top: 28px; border-top: 1px solid #e4ece8; padding-top: 8px; font-size: .6rem; color: #5b6b67; text-align: center; }
-.snagimg { width: 90px; height: 68px; object-fit: cover; border-radius: 3px; }
+.snagimg { width: 90px; min-width: 90px; height: 68px; object-fit: cover; border-radius: 3px; }
 .print .nw, .wt .nw { white-space: nowrap; }
 .snagt td.sign { min-width: 80px; border-bottom: 1px solid #999; }
 .wt.inv td.blank, .wt.sign td.blank { min-width: 120px; height: 28px; }
@@ -1377,3 +1377,26 @@ h2.h4 { margin: 18px 0 8px; font-family: inherit; font-size: .72rem; font-weight
   .scentab td.sbtn { grid-column: 1 / -1; display: flex; gap: 8px; }
 }
 .asbwarn { border: 2px solid #b3261e; border-radius: 6px; padding: 8px 10px; }
+
+/* v59: right to rent, one adult a row, and the copy of a renewed certificate */
+.rtrrow { border-top: 1px solid var(--line); padding: 10px 0 4px; } .rtrname { display: flex; gap: 8px; align-items: flex-end; } .rtrname label { flex: 1; min-width: 0; } #rtradd { margin: 4px 0 12px; }
+.callout .btnrow { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 8px; } .regive { margin: 0 0 10px 34px; }
+/* the final account, on one page */
+@media print { .print.finr .wt :is(th, td) { padding: 4px 9px; } .print.finr h2 { margin: 16px 0 6px; } .print.finr .kv > div { padding: 5px 0; } .print.finr .phead { padding: 16px 20px; margin-bottom: 10px; } .print.finr .sigs { break-inside: avoid; margin-top: 34px; } .print.finr .pfoot { margin-top: 16px; } }
+/* v59: Home with a lot of houses: tiles that filter, and a short row where there is no photo */
+.summary button { background: var(--card); border: 0; border-radius: 12px; padding: 10px 12px; box-shadow: var(--sh-1); font: inherit; font-size: .74rem; font-weight: 600; color: var(--muted); text-align: left; min-height: 44px; cursor: pointer; }
+.summary button[aria-pressed="true"] { background: #047857; color: #fff; } .summary button[aria-pressed="true"] b { color: #fff; } .summary button:disabled { cursor: default; opacity: .7; }
+.card.prop.slim { min-height: 0; padding: 12px 16px; border-radius: 16px; } .card.prop.slim .prop-b { min-height: 0; padding-right: 0; }
+.card.prop.slim .prop-top { flex-flow: row nowrap; justify-content: space-between; align-items: center; } .card.prop.slim .prop-top b { font-size: 1.1rem; flex: 1 1 auto; min-width: 0; } .card.prop.slim .pill { flex: none; }
+/* v59: the room screen: the bar in one row, all four photo stages, Replaster in one piece */
+.rbar .tag .slim { display: none; } @media (max-width: 429px) { .rbar .tag .wide { display: none; } .rbar .tag .slim { display: inline; } }
+.rbar { flex-wrap: nowrap; gap: 6px; padding-inline: 10px; } .rbar > span:first-child { flex: 0 0 auto; flex-wrap: nowrap; gap: 4px; } .rbar .btn { padding-inline: 10px; } .rbar .btn.selbtn { flex: 0 0 auto; } .rbar a.btn { flex: 1 1 0; min-width: 0; max-width: none; }
+.phstages { display: grid; grid-template-columns: repeat(4, auto); overflow: visible; } .phstages button { padding-inline: 6px; min-width: 0; }
+@media (max-width: 360px) { .rbar > span:first-child { display: none; } .phstages { border-radius: 16px; } .phstages button { border-radius: 13px; line-height: 1.15; } .phstages button small { display: block; margin: 0; } }
+.ts-big .phstages button { white-space: nowrap; } @media (max-width: 420px) { .ts-big .phstages button { font-size: 14px; padding-inline: 3px; } .ts-big .phstages button small { display: block; margin: 0; } }
+.tri3.tri4 button { white-space: nowrap; } @media (max-width: 420px) { .tri3.tri4 button { flex: 1 1 auto; padding-inline: 4px; font-size: 15px; } }
+#hfline { display: flex; align-items: center; justify-content: space-between; gap: 10px; } #hfline[hidden] { display: none; } .pill.works { display: inline-flex; }
+/* v59: printed pages: the programme chart fits the paper, however many weeks (past 15, every second or third week is named), and dates and trades stay whole */
+@media print { .gantt table { table-layout: fixed; width: 100%; min-width: 0; } .gantt th:first-child { width: 23%; } .gantt :is(th, td):not(:first-child) { padding: 3px 0; border-color: #dfe8e4; } .gantt td:first-child { white-space: normal; } .gantt th.lead { font-size: 8px; line-height: 1.3; letter-spacing: -.02em; text-indent: 2px; } .gantt th.lead small { font-size: 7px; } .gantt th.skip { font-size: 0; } .gantt th.skip small { visibility: hidden; font-size: 0; } }
+@media print { .print .wt.snagt :is(th, td) { padding: 6px 5px; } .print .wt.snagt thead th { white-space: normal; } .snagt td:nth-child(4) { min-width: 150px; } .snagt td.sign { min-width: 56px; } }
+.stat small span { display: inline; font: inherit; letter-spacing: normal; } .stat small span:not(.bad) { color: inherit; } /* v59: the small lines in the Portfolio cash tile were drawn as headline figures */
