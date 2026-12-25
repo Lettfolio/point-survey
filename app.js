@@ -3675,7 +3675,8 @@ function recChange(P, was, hadDay = '') {
 const outSigned = P => !!P.p.inv?.out?.signs?.some(x => x?.id && !x.off);
 // the quote or invoice photos behind the charges: held with the signed check-out like its own photos, so they can't be deleted afterwards (CTO v55 check F8)
 const quotePhotos = (P, items) => { const ids = new Set(Object.values(items || {}).filter(o => num(o?.charge) > 0 && o?.claim?.photoId).map(o => o.claim.photoId)); return P.photos.filter(p => ids.has(p.id)); };
-const outRec = (P, prefs) => ({ at: nowIso(), both: true, date: P.p.inv?.out?.date || '', items: structuredClone(P.p.inv?.out?.items || {}), keys: structuredClone(P.p.inv?.out?.keys || {}), ...(prefs ? { address: P.p.address || '', postcode: P.p.postcode || '', who: whoOf(prefs) } : {}), photos: [...tenPhotos(P, 'checkout'), ...quotePhotos(P, P.p.inv?.out?.items)].map(photoMeta), met: Object.fromEntries(P.utils.map(u => [u.type, ['Check-in', 'Check-out'].map(l => readKey(tenReadings(P, u).filter(x => x.label === l).pop()))]).filter(([, v]) => v.some(Boolean))) });
+// (both, the v61 rule for what is red, only when it is made for a signature: one made later for a check-out signed before v61, as a room goes, keeps the rule it was signed under)
+const outRec = (P, prefs) => ({ at: nowIso(), ...(prefs ? { both: true } : {}), date: P.p.inv?.out?.date || '', items: structuredClone(P.p.inv?.out?.items || {}), keys: structuredClone(P.p.inv?.out?.keys || {}), ...(prefs ? { address: P.p.address || '', postcode: P.p.postcode || '', who: whoOf(prefs) } : {}), photos: [...tenPhotos(P, 'checkout'), ...quotePhotos(P, P.p.inv?.out?.items)].map(photoMeta), met: Object.fromEntries(P.utils.map(u => [u.type, ['Check-in', 'Check-out'].map(l => readKey(tenReadings(P, u).filter(x => x.label === l).pop()))]).filter(([, v]) => v.some(Boolean))) });
 // the check-out as it counts: what was signed for while a signature stands, else as it is now. One signed before v52 kept no items, so it goes by today's
 const outNow = P => { const o = P.p.inv?.out || {}, R = outSigned(P) && o.rec?.items ? o.rec : null; return { items: (R || o).items || {}, date: (R || o).date || '', keys: (R ? R.keys : o.keys) || {}, rec: R }; };
 // What a check-out shouldn't be signed without (v54): photos in every room, a check-out reading on each meter, and the keys returned. Said, never refused
@@ -5085,7 +5086,7 @@ function choose(html, opts, o = {}) {
   return new Promise(res => { let done = false; const fin = v => { if (!done) { done = true; res(v); } };
     const m = modal(`${html}<div class="btnrow grow" id="choose">${opts.map(([k, l], i) => `<button type="button" class="btn ${i || o.noDefault ? '' : 'primary'} block" data-choose="${k}">${esc(l)}</button>`).join('')}<button type="button" class="btn block" data-choose="">Cancel</button></div>`);
     m.querySelectorAll('[data-choose]').forEach(b => b.onclick = () => { fin(b.dataset.choose || null); m.close(); }); m.addEventListener('close', () => fin(null));
-    (o.noDefault ? m.querySelector('[data-choose=""]') : m.querySelector('[data-choose]'))?.focus(); }); // v57: the first choice is the default; v57.1: o.noDefault, none is (Cancel has focus)
+    (o.noDefault ? m.querySelector('[data-choose=""]') : m.querySelector('[data-choose]'))?.focus({ preventScroll: true }); m.scrollTop = 0; o.ready?.(m); }); // v57: the first choice is the default; v57.1: o.noDefault, none is (Cancel has focus)
 }
 const sureOf = q => !q || confirm(`${q}\n\nTap OK to keep it, or Cancel to change it.`);
 // What happened to the deposit when a tenancy ended: sent back, when, and kept. Kept with the tenancy, so with the past record too
@@ -5283,7 +5284,7 @@ function askNewTenant(P, k, v) {
   return new Promise(res => { let out = null; const t = P.p.tenancy || {}, who = t.tenants || (tenWas?.pid === P.p.id ? tenWas.v : '') || 'the last tenant', end = k === 'start' && v > (t.start || '') && v <= today() ? addDays(v, -1) : today();
     const m = modal(`<h3>Is this a new tenancy?</h3><p>${k === 'start' ? `The start date would move from ${dmy(t.start)} to ${dmy(v)}.` : `This would change the name from <b>${esc(who)}</b> to <b>${esc(v)}</b>.`} The deposit dates, papers and inventory recorded here are ${esc(who)}'s, and a new tenancy needs its own.</p>
       <div class="form" id="newten"><label>Date ${esc(who)}'s tenancy ended<input type="date" id="newtenend" value="${end}"></label><div class="btnrow grow"><button type="button" class="btn block" data-nt="end">End the last one first</button><button type="button" class="btn block" data-nt="fix">Just a correction</button><button type="button" class="btn block" data-nt="">Cancel</button></div></div>`);
-    m.querySelectorAll('[data-nt]').forEach(b => b.onclick = () => { out = b.dataset.nt === 'end' ? m.querySelector('#newtenend').value || today() : b.dataset.nt || null; m.close(); }); m.addEventListener('close', () => res(out)); m.querySelector('[data-nt=""]').focus(); });
+    m.querySelectorAll('[data-nt]').forEach(b => b.onclick = () => { out = b.dataset.nt === 'end' ? m.querySelector('#newtenend').value || today() : b.dataset.nt || null; m.close(); }); m.addEventListener('close', () => res(out)); m.querySelector('[data-nt=""]').focus({ preventScroll: true }); m.scrollTop = 0; });
 }
 async function tabLet(P, el) {
   const t = P.p.tenancy || (P.p.tenancy = { docs: {} }), W = inWales(P.p);
@@ -5360,27 +5361,34 @@ async function tabLet(P, el) {
     await tenSaving; const E = await loadProp(P.p.id), odd = E ? endDoubts(E) : [];
     if (!confirm(`${odd.length ? `Before you end it:\n${odd.map(x => `• ${x}`).join('\n')}\n\n` : ''}End the tenancy for ${P.p.tenancy?.tenants || 'this tenant'} on ${dmy(end)}? It moves to Past tenancies with the inventory, and the fields here are cleared.`)) return;
     const F = await loadProp(P.p.id); if (!F) return; // as stored now, with anything another phone has sent
-    // v61: check-in photos from after it ended, or long after its check-in was locked, may be the next tenant's. Whose they are is asked, never guessed
+    // v61: check-in photos and meter readings from after it ended, or long after its check-in was locked, may be the next tenant's. Whose they are is asked, never guessed
     const lock = lockOf(F), lockDay = lock ? String(lock.at).slice(0, 10) : '', from = new Date().toISOString(), slot = tenSlot({ invFrom: from });
     // (on the day itself, only when there is an earlier check-in for them to be later than)
-    const its = lock ? lateOf(F, lock) : tenPhotos(F, 'after'), had = lock || its.some(p => p.created.slice(0, 10) < end);
-    const newer = its.filter(p => { const d = p.created.slice(0, 10); return (d > end || d === end && had) && d > (F.p.tenancy?.start || '') || lockDay && d > addDays(lockDay, 30); });
-    if (newer.length) { const n = newer.length, who = F.p.tenancy?.tenants || 'the tenant leaving', ds = [...new Set(newer.map(p => p.created.slice(0, 10)))].sort(), rs = [...new Set(newer.map(p => F.rooms.find(r => r.id === p.roomId)?.name).filter(Boolean))];
-      const ch = await choose(`<h3>Whose check-in ${n === 1 ? 'photo is this' : 'photos are these'}?</h3><p>${n} check-in photo${n === 1 ? '' : 's'}${rs.length ? ` of ${esc(andList(rs.slice(0, 4)))}${rs.length > 4 ? ' and more' : ''}` : ''}, added ${ds.length > 1 ? `${dmy(ds[0])} to ${dmy(ds[ds.length - 1])}` : `on ${dmy(ds[0])}`}, ${n === 1 ? "isn't" : "aren't"} in the ${lock ? 'locked check-in' : 'record from the start of this tenancy'}.</p>`, [['new', "The next tenant's: keep for the new check-in"], ['old', `${who}'s: file with the tenancy ending`]], { noDefault: true });
-      if (!ch) return; if (ch === 'old') newer.length = 0; }
-    const mine = new Set(newer.map(p => p.id)); F.photos = F.photos.filter(p => !mine.has(p.id));
+    const its = lock ? lateOf(F, lock) : tenPhotos(F, 'after'), had = lock || its.some(p => p.created.slice(0, 10) < end), since = d => (d > end || d === end && had) && d > (F.p.tenancy?.start || '');
+    const maybe = d => since(d) || lockDay && d > addDays(lockDay, 30), rid = (u, x) => `${u.id}|${x.id || `${x.label}|${readKey(x)}`}`, ins = u => tenReadings(F, u).filter(x => x.label === 'Check-in');
+    const ask = [...its.filter(p => maybe(p.created.slice(0, 10))).map(p => ({ k: p.id, p, d: p.created.slice(0, 10), what: F.rooms.find(r => r.id === p.roomId)?.name || 'Photo' })),
+      ...F.utils.flatMap(u => ins(u).filter(x => x.date && maybe(x.date) && lock?.rec?.['m.' + u.type] !== readKey(x)).map(x => ({ k: rid(u, x), u, x, d: x.date, what: `${UTILITY_TYPES.find(t => t.key === u.type)?.label || 'Meter'} reading ${x.reading}` })))];
+    const next1 = new Set(ask.filter(a => since(a.d)).map(a => a.k)); // the ones that start off ticked as the next tenant's
+    if (ask.length) { const n = ask.length, ph = ask.filter(a => a.p).length, rd = n - ph, who = F.p.tenancy?.tenants || 'the tenant leaving', ds = [...new Set(ask.map(a => a.d))].sort(), rs = [...new Set(ask.filter(a => a.p).map(a => F.rooms.find(r => r.id === a.p.roomId)?.name).filter(Boolean))], many = (k, w) => `${k} ${w}${k === 1 ? '' : 's'}`;
+      const said = [ph && `${many(ph, 'check-in photo')}${rs.length ? ` of ${esc(andList(rs.slice(0, 4)))}${rs.length > 4 ? ' and more' : ''}` : ''}`, rd && `${many(rd, 'check-in meter reading')}${n === 1 ? ` (${esc(ask[0].what)})` : ''}`].filter(Boolean).join(' and ');
+      const ch = await choose(`<h3>Whose check-in ${[ph && (ph === 1 ? 'photo' : 'photos'), rd && (rd === 1 ? 'reading' : 'readings')].filter(Boolean).join(' and ')} ${n === 1 ? 'is this' : 'are these'}?</h3><p>${said}, ${ph ? 'added' : 'dated'} ${ds.length > 1 ? `${dmy(ds[0])} to ${dmy(ds[ds.length - 1])}` : `on ${dmy(ds[0])}`}, ${n === 1 ? "isn't" : "aren't"} in the ${lock ? 'locked check-in' : 'record from the start of this tenancy'}.${n > 1 ? ` Tick what is the next tenant's. Anything from ${dmy(end)} on starts off ticked.` : ''}</p>
+        ${n > 1 ? `<div class="srows" id="whose">${ask.map(a => `<label class="srow"><input type="checkbox" value="${esc(a.k)}" ${next1.has(a.k) ? 'checked' : ''}>${a.p && photoUrl(a.p) ? `<img src="${photoUrl(a.p)}" alt="">` : ''}<span class="srb"><b>${esc(a.what)}</b><small>${a.p?.caption ? esc(a.p.caption) + ', ' : ''}${dmy(a.d)}</small></span></label>`).join('')}</div>` : ''}`,
+      n > 1 ? [['new', `Ticked: the next tenant's. The rest: ${who}'s`], ['old', `All of them are ${who}'s`]] : [['new', "The next tenant's: keep for the new check-in"], ['old', `${who}'s: file with the tenancy ending`]],
+      { noDefault: true, ready: m => m.querySelector('#whose')?.addEventListener('change', e => e.target.checked ? next1.add(e.target.value) : next1.delete(e.target.value)) });
+      if (!ch) return; if (ch === 'old') next1.clear(); else if (n === 1) next1.add(ask[0].k); }
+    const mine = new Set(ask.filter(a => next1.has(a.k)).map(a => a.k)), newer = ask.filter(a => a.p && mine.has(a.k)).map(a => a.p), theirs = u => ({ ...u, readings: (u.readings || []).filter(x => !mine.has(rid(u, x))) }); F.photos = F.photos.filter(p => !mine.has(p.id));
     const was = plain(F.p), y = new Date(end + 'T12:00:00'); y.setFullYear(y.getFullYear() + 6);
     if (lockAt(F.p.inv)) F.p.inv.lock = lockOf(F);
+    // a reading that is the next tenant's was listed as a change to this one's locked check-in when it was typed: that line goes with it
+    const moved = new Set(ask.filter(a => a.x && mine.has(a.k)).map(a => `m.${a.u.type}|${readKey(a.x)}`)); if (moved.size && F.p.inv?.corr) F.p.inv.corr = F.p.inv.corr.filter(c => !(c?.f === 'rec' && moved.has(`${c.k}|${c.to}`)));
     const fwd = { fwdAddress: document.getElementById('fwdaddr')?.value.trim() || '', fwdPhone: document.getElementById('fwdphone')?.value.trim() || '', fwdEmail: document.getElementById('fwdemail')?.value.trim() || '' };
-    const now = { ...was, pastTen: [...(was.pastTen || []), { ...was.tenancy, tenId: tenSlot(was), ...fwd, id: uid(), endedAt: end, deleteAfter: ymd(y), inv: F.p.inv ? plain(F.p.inv) : null, snap: tenSnap(F, await getPrefs()) }], tenancy: { docs: {}, ...next }, inv: null, invFrom: from }; nameTen(now);
+    const now = { ...was, pastTen: [...(was.pastTen || []), { ...was.tenancy, tenId: tenSlot(was), ...fwd, id: uid(), endedAt: end, deleteAfter: ymd(y), inv: F.p.inv ? plain(F.p.inv) : null, snap: tenSnap({ ...F, utils: F.utils.map(theirs) }, await getPrefs()) }], tenancy: { docs: {}, ...next }, inv: null, invFrom: from }; nameTen(now);
     // the readings are marked as this tenancy's in the same step, so the next check-in can't start with them
-    await db.batch([['properties', was, cur => cur && mergeInto(cur, was, now)], ...newer.map(p => ['photos', p, cur => cur && { ...cur, tenId: slot }]), ...F.utils.filter(u => u.readings?.length).map(u => ['utilities', u, cur => cur && { ...cur, readings: (cur.readings || []).map(x => ({ ...x, id: x.id || uid(), past: true })) }])]);
+    await db.batch([['properties', was, cur => cur && mergeInto(cur, was, now)], ...newer.map(p => ['photos', p, cur => cur && { ...cur, tenId: slot }]), ...F.utils.filter(u => u.readings?.length).map(u => ['utilities', u, cur => cur && { ...cur, readings: (cur.readings || []).map(x => ({ ...x, id: x.id || uid(), ...(mine.has(rid(u, x)) ? { tenId: slot } : { past: true }) })) }])]);
     routeState.invFix = null; routeState.invMode = 'in'; clearCal(); toast('Tenancy archived'); render(); return true;
   };
   const eb = document.getElementById('tenendb'); if (eb) eb.onclick = () => endTen(document.getElementById('tenend').value || today());
   // v61: a tenancy another phone began, kept beside this one: swap them, or delete it
-    // a reading that is the next tenant's was listed as a change to this one's locked check-in when it was typed: that line goes with it
-    const moved = new Set(ask.filter(a => a.x && mine.has(a.k)).map(a => `m.${a.u.type}|${readKey(a.x)}`)); if (moved.size && F.p.inv?.corr) F.p.inv.corr = F.p.inv.corr.filter(c => !(c?.f === 'rec' && moved.has(`${c.k}|${c.to}`)));
   el.querySelectorAll('[data-openten]').forEach(c => { const x = openTens(P).find(y => y.id === c.dataset.openten);
     c.querySelector('[data-otuse]').onclick = async () => { const F = await loadProp(P.p.id), y = F && openTens(F).find(z => z.id === x.id); if (!y) return render(); const was = plain(F.p), { id, open, from, inv, snap, ...ten } = y;
       const now = { ...was, tenancy: ten, inv, invFrom: from || undefined, pastTen: [...tenRecs(F).filter(z => z.id !== y.id), ...(tenEmpty(was) ? [] : [openTen(was)])] }; if (!from) delete now.invFrom;
@@ -5968,6 +5976,11 @@ function retLeft(P, b) {
   const c = termsOf(P), pays = P.p.payments || [], sum = contractSum(P); if (c.retCoveredAt || pays.some(x => x.id === c.retPayId)) return 0;
   return Math.max(0, Math.min(Math.round(sum * num(c.retentionPct ?? 5) / 100), Math.round(sum - sumAmt(pays.filter(x => !x.builderId || x.builderId === b.id)))));
 }
+// The retention was settled as already paid, and a payment that covered it is deleted: it is owed again, so the mark comes off
+function unsettle(P, gone) {
+  for (const [id, c] of [[contractWho(P.p), P.p.contract], ...Object.entries(P.p.oldContracts || {})]) { if (!c?.retCoveredAt || (gone.builderId || P.p.contractor) !== id) continue;
+    const { retCoveredAt, ...open } = c, b = (P.p.builders || []).find(x => x.id === id); if (!b || retLeft({ ...P, p: { ...P.p, contractor: id, contract: open } }, b) > 0) delete c.retCoveredAt; }
+}
 function stagePlan(P, chosen) {
   const c = contractOf(P), sum = contractSum(P), pays = P.p.payments || [], freed = pays.find(x => x.id === c.retPayId);
   const ret = freed ? num(freed.amount) : c.retCoveredAt ? 0 : Math.round(sum * num(c.retentionPct) / 100); // once released it is what was paid: an extra agreed since is owed in full (v59, round 2)
@@ -5976,11 +5989,6 @@ function stagePlan(P, chosen) {
   // everything paid to this builder so far (except retention) is set against the stages in order
   const paidExRet = mine.filter(x => x.id !== c.retPayId).reduce((t, x) => t + num(x.amount), 0);
   const looseTotal = mine.filter(x => !x.stageId && x.id !== c.retPayId).reduce((t, x) => t + num(x.amount), 0);
-// The retention was settled as already paid, and a payment that covered it is deleted: it is owed again, so the mark comes off
-function unsettle(P, gone) {
-  for (const [id, c] of [[contractWho(P.p), P.p.contract], ...Object.entries(P.p.oldContracts || {})]) { if (!c?.retCoveredAt || (gone.builderId || P.p.contractor) !== id) continue;
-    const { retCoveredAt, ...open } = c, b = (P.p.builders || []).find(x => x.id === id); if (!b || retLeft({ ...P, p: { ...P.p, contractor: id, contract: open } }, b) > 0) delete c.retCoveredAt; }
-}
   let cum = 0;
   const whole = Math.round(c.stages.reduce((t, st) => t + num(st.pct), 0)) === 100 && !c.stages.some(st => num(st.amount));
   // v57: a payment tied to a stage counts against that stage only, so a stage paid out of order isn't also set against the earlier ones
@@ -6280,6 +6288,8 @@ function bindContract(P, chosen, save) {
   });
   const vars = document.getElementById('vars');
   document.querySelectorAll('[data-inprice]').forEach(b => b.onclick = async () => { const was = structuredClone(P.p), id = b.dataset.inprice; (chosen.lines ||= {})[id] = { ...(chosen.lines[id] || {}), inPrice: true }; await save(); const now = structuredClone(P.p); render(); toast(`Counted in ${chosen.name || 'the builder'}'s price`, { label: 'Undo', fn: () => undoProp(was, now) }); });
+  const ap = document.getElementById('allinprice');
+  if (ap) ap.onclick = async () => { const was = structuredClone(P.p), L = [...document.querySelectorAll('[data-inprice]')].map(b => b.dataset.inprice); for (const id of L) (chosen.lines ||= {})[id] = { ...(chosen.lines[id] || {}), inPrice: true }; await save(); const now = structuredClone(P.p); render(); toast(`${L.length} lines counted in ${chosen.name || 'the builder'}'s price`, { label: 'Undo', fn: () => undoProp(was, now) }); };
   document.querySelectorAll('[data-asextra]').forEach(b => b.onclick = () => { const w = P.works.find(x => x.id === b.dataset.asextra), f = document.getElementById('varf'); if (!w) return; const d = f.closest('details'); if (d) d.open = true;
     f.workId.value = w.id; f.desc.value = w.desc || ''; f.roomId.value = w.roomId || ''; f.amount.focus(); f.scrollIntoView({ block: 'center' }); toast('Type the price they gave you, then Add extra'); });
   document.getElementById('varf').onsubmit = async e => {
@@ -6288,8 +6298,6 @@ function bindContract(P, chosen, save) {
   };
   vars.onchange = async e => { const row = e.target.closest('[data-v]'); if (!row || !e.target.dataset.vf) return; c.variations.find(v => v.id === row.dataset.v)[e.target.dataset.vf] = e.target.type === 'checkbox' ? e.target.checked : e.target.value; await save(); render(); };
   vars.querySelectorAll('[data-vdel]').forEach(b => b.onclick = async () => { if (!await sure({ title: 'Delete this extra?', body: (c.variations.find(v => v.id === b.dataset.vdel) || {}).desc || '', ok: 'Delete extra' })) return; c.variations = c.variations.filter(v => v.id !== b.dataset.vdel); await save(); render(); });
-  const ap = document.getElementById('allinprice');
-  if (ap) ap.onclick = async () => { const was = structuredClone(P.p), L = [...document.querySelectorAll('[data-inprice]')].map(b => b.dataset.inprice); for (const id of L) (chosen.lines ||= {})[id] = { ...(chosen.lines[id] || {}), inPrice: true }; await save(); const now = structuredClone(P.p); render(); toast(`${L.length} lines counted in ${chosen.name || 'the builder'}'s price`, { label: 'Undo', fn: () => undoProp(was, now) }); };
   const pc = document.getElementById('pc');
   pc.onchange = async e => { const t = e.target; if (t.dataset.hd) (c.handover ||= {})[t.dataset.hd] = t.checked; else if (t.dataset.cf === 'pcDate') c.pcDate = t.value; await save(); if (!t.dataset.hd) render(); else toast('Saved'); };
   const rc = document.getElementById('retcover');
