@@ -93,9 +93,10 @@ async function phone(cloud, name = 'A') {
   ph.signIn = async (who = 'dan') => { await ph.run(async (w, { S }) => { await S.signIn(w + '@test.invalid', 'password1'); }, who); return idle(); };
   // v61: opens a screen as a fresh load, and never in the middle of a sync: WebKit logs a request cut off by a load as a page error ("Fetch API cannot load … due to access control
   // checks"). A sync can start by itself a second after a load and a few after a change, so it is looked at and the page loaded again in one go, with nothing able to start between
-  ph.load = async h => { const nav = pg.waitForNavigation({ waitUntil: 'load' }); nav.catch(() => {});
-    await ph.run(async (h, { S }) => { for (let i = 0; i < 400 && S.state.running; i++) await new Promise(r => setTimeout(r, 50)); history.replaceState(null, '', '#/' + h); location.reload(); }, h).catch(e => { if (!/context was destroyed|navigation|closed/i.test(e.message)) throw e; });
-    await nav; };
+  // The old page is marked, and the wait is for one without the mark: waitForNavigation can take the change of address alone for the load
+  ph.load = async h => {
+    await ph.run(async (h, { S }) => { for (let i = 0; i < 400 && S.state.running; i++) await new Promise(r => setTimeout(r, 50)); window.__leaving = true; history.replaceState(null, '', '#/' + h); location.reload(); }, h).catch(e => { if (!/context was destroyed|navigation|closed/i.test(e.message)) throw e; });
+    await pg.waitForFunction(() => !window.__leaving && document.readyState === 'complete', null, { timeout: 30000 }); };
   ph.go = async h => { await pg.goto(U + '#/' + h); await pg.waitForTimeout(600); };
   return ph;
 }
