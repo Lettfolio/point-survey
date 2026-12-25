@@ -1,6 +1,6 @@
 // Cloud sync with Supabase (plain fetch, no SDK). The phone stays the primary copy:
 // every change is saved locally first and pushed from the outbox when there's signal.
-import { db, SYNCED, setClockSkew, nowIso, noPeople, AUDIO_EXT, sane, tooDeep, setOwner, readable, contractWho, backAgain } from './db.js';
+import { db, SYNCED, setClockSkew, nowIso, noPeople, AUDIO_EXT, sane, tooDeep, setOwner, readable, contractWho, backAgain, mendRows } from './db.js';
 import { CONFIG } from './config.js';
 
 const URL_ = CONFIG.supabaseUrl, KEY = CONFIG.supabaseKey, BUCKET = 'ps-photos';
@@ -289,7 +289,7 @@ export function merge3(b, l, r, localWins) {
     const v = (k === 'inv' ? mergeInv : mergeVal)(b ? b[k] : undefined, l[k], r[k], !!b, localWins);
     if (v === undefined) delete out[k]; else out[k] = v;
   }
-  return fileContracts(fileInv(out, b, l, r, localWins), b, l, r, localWins);
+  return fileContracts(fileTen(out, b, l, r, localWins), b, l, r, localWins);
 }
 // ---------- signed records in a merge ----------
 // A locked check-in and what a signed check-out was signed for are single documents. Merged field by field, two phones that each made one would
@@ -318,14 +318,104 @@ function mergeInv(b, l, r, hasBase, localWins) {
   }
   return m;
 }
-// One phone ended the tenancy while the other was still working on its inventory: the ended one stays ended, and what the other added goes into the past record
-function fileInv(out, b, l, r, localWins) {
-  const was = lockTime(b?.inv), past = p => was && Array.isArray(p.pastTen) && p.pastTen.some(t => lockTime(t?.inv) === was), L = past(l), R = past(r);
-  if (L === R || !Array.isArray(out.pastTen)) return out;
-  const [ended, other] = L ? [l, r] : [r, l];
-  if (ended.inv === undefined) delete out.inv; else out.inv = ended.inv;
-  if (isObj(other.inv) && lockTime(other.inv) === was) out.pastTen = out.pastTen.map(t => lockTime(t?.inv) === was ? { ...t, inv: mergeInv(b.inv, t.inv, other.inv, true, localWins) } : t);
+// ---------- whose tenancy is it, in a merge (v61) ----------
+// A property has one current tenancy, and it used to be merged field by field, so what one phone wrote about Sam landed on whoever the other phone had moved in since.
+// Each tenancy now has an id, tenancy.tenId, which End tenancy carries into the past record. It is made from invFrom (when the one before was ended), so two phones
+// give the same tenancy the same id without asking each other, and one begun on an older version has it too, worked out when it is needed. Two phones can each move
+// somebody else into the same empty house, so when an empty tenancy is first given names (nameTen) a mark made from those names goes on the end
+export const tenSlot = p => p?.tenancy?.tenId || 't' + (String(p?.invFrom || '').replace(/\W/g, '').slice(0, 40) || '0');
+export const tenNames = t => String(t?.tenants || '').split(/[,&/;\n]|\band\b/i).map(x => x.trim()).filter(Boolean), nameKey = v => String(v || '').toLowerCase().replace(/[^\p{L}\p{N} ]/gu, ' ').trim().replace(/\s+/g, ' ');
+const slotOf = k => String(k || '').split('-')[0], anyone = t => tenNames(t).length > 0;
+export const sameTen = (a, b) => !!a && (a === b || slotOf(a) === slotOf(b) && String(a).includes('-') !== String(b).includes('-')); // before and after it had names
+// gives p's tenancy its id when it has names; before: the tenancy as last saved. One that had names already keeps the plain id every phone works out for it
+export const nameTen = (p, before) => { const t = p.tenancy; if (!t || t.tenId || !anyone(t) && !anyone(before)) return; t.tenId = tenSlot(p) + (anyone(before) ? '' : '-' + alsoId('', tenNames(t).map(nameKey).sort().join())); };
+const isBlank = v => v === undefined || v === null || v === '' || v === false, listOf = v => (Array.isArray(v) ? v : []).filter(x => x?.id), invOr = v => isObj(v) ? v : undefined;
+const typedAny = v => Array.isArray(v) ? v.length > 0 : isObj(v) ? Object.entries(v).some(([k, x]) => k !== 'tenId' && typedAny(x)) : !isBlank(v);
+export const tenEmpty = p => !typedAny(p?.tenancy) && !typedAny(p?.inv);
+// the same people: the same names, or all of one lot of names among the other's (an adult added)
+const samePeople = (a, b) => { const A = tenNames(a).map(nameKey), B = tenNames(b).map(nameKey), within = (x, y) => x.every(n => y.includes(n)); return A.length > 0 && B.length > 0 && (within(A, B) || within(B, A)); };
+const sameStart = (a, b) => (a?.start || '') === (b?.start || '');
+// a tenancy put by in pastTen that was never ended (open): two phones each began one, for different people. An older version lists it with the past tenancies
+export const openTen = p => ({ ...p.tenancy, id: 'o' + tenSlot(p), tenId: tenSlot(p), open: true, from: p.invFrom || '', inv: invOr(p.inv) ?? null });
+// One tenancy held twice, put together. main stands (the record that was ended), and only gains what the other really wrote. Where both changed the same thing, or the
+// other cleared something, main's stays and the other's goes in also: [{ id, k: the field's path, v }], which the screen lists. Nothing typed is dropped
+const TEN_OWN = ['id', 'tenId', 'open', 'from', 'inv', 'snap', 'deleteAfter', 'also', 'filed'], INV_SEALED = new Set(['lock', 'lockAlt', 'lockedAt', 'rec', 'recAlt', 'signs', 'corr']);
+const bare = t => Object.fromEntries(Object.entries(isObj(t) ? t : {}).filter(([k]) => !TEN_OWN.includes(k)));
+const unclear = (b, o) => { // the other's copy with what it cleared since the agreed one put back
+  if (isBlank(o)) return isBlank(b) ? o : b;
+  if (isObj(b) && isObj(o)) return Object.fromEntries([...new Set([...Object.keys(b), ...Object.keys(o)])].filter(k => !(k in {})).map(k => [k, unclear(b[k], o[k])]));
+  return byId(b) && byId(o) ? [...o.map(x => unclear(b.find(y => y.id === x.id), x)), ...b.filter(x => !o.some(y => y.id === x.id))] : o; };
+const lost = (b, o, m, hasBase, path = '') => { // what the other had that the result hasn't
+  if (same(o, m) || hasBase && same(o, b) || isBlank(o) && isBlank(m) || !hasBase && isBlank(o)) return [];
+  const kids = v => isObj(v) ? v : byId(v) ? Object.fromEntries(v.map(x => [x.id, x])) : null, B = kids(b) || {}, O = kids(o), M = kids(m);
+  if (O && M) return [...new Set([...Object.keys(O), ...(hasBase ? Object.keys(B) : [])])].filter(k => !(k in {}) && k !== 'id' && !INV_SEALED.has(k)).flatMap(k => lost(B[k], O[k], M[k], hasBase, path ? path + '.' + k : k));
+  return [{ k: path, v: isBlank(o) ? '' : typeof o === 'object' ? JSON.stringify(o) : String(o) }]; };
+const alsoId = (k, v) => { let h = 5381, g = 52711; for (const c of k + '\n' + v) { h = Math.imul(h, 33) ^ c.codePointAt(0); g = Math.imul(g, 31) + c.codePointAt(0) | 0; } return 'a' + (h >>> 0).toString(36) + (g >>> 0).toString(36); };
+const partAt = (o, path) => path.split('.').reduce((v, k) => Array.isArray(v) ? v.find(x => x?.id === k) : v?.[k], o);
+function foldTen(b, main, other) {
+  const has = isObj(b), B = bare(b), M = bare(main), O = bare(other), t = merge3(has ? B : null, M, has ? unclear(B, O) : O, true), bi = invOr(b?.inv), oi = invOr(other.inv);
+  const inv = mergeInv(bi, invOr(main.inv), oi, has, true), snap = isObj(main.snap) && isObj(other.snap) ? mergeVal(undefined, main.snap, other.snap, false, true) : main.snap || other.snap;
+  // End tenancy fills these in from the tenancy: if they were only that, they follow a newer number or address from the other phone
+  if (has) for (const [f, k] of [['fwdPhone', 'phone'], ['fwdEmail', 'email']]) if (main[f] && main[f] === b[k] && main[k] === b[k] && !isBlank(t[k])) t[f] = t[k];
+  const all = [...listOf(main.also), ...listOf(other.also), ...[...lost(B, O, t, has), ...(oi ? lost(bi, oi, inv, has, 'inv') : [])].map(x => ({ id: alsoId(x.k, x.v), ...x }))];
+  const also = [...new Map(all.map(x => [x.id, x])).values()].filter(x => { const v = partAt({ ...t, inv }, String(x.k)); return (isBlank(v) ? '' : typeof v === 'object' ? JSON.stringify(v) : String(v)) !== x.v; }).sort((x, y) => x.id < y.id ? -1 : 1);
+  const out = { ...Object.fromEntries(TEN_OWN.filter(k => main[k] !== undefined).map(k => [k, main[k]])), ...t };
+  if ('inv' in main || inv) out.inv = inv ?? null; if (snap) out.snap = snap; if (also.length) out.also = also; else delete out.also;
   return out;
+}
+// The record in p of the tenancy that is current in o (on the other phone): by its id; for one ended on an older version by its lock, or by who and since when
+// one that has no names yet, by when it began
+const heldTen = (L, o, b) => { const k = tenSlot(o), t = lockTime(o.inv), fresh = L.filter(x => !listOf(b?.pastTen).some(y => y.id === x.id)).sort((x, y) => x.id < y.id ? -1 : 1), was = b && tenSlot(b) === k ? b : null;
+  const near = anyone(o.tenancy) ? [] : L.filter(x => x.tenId && slotOf(x.tenId) === slotOf(k));
+  return L.find(x => x.tenId === k) || near.length === 1 && near[0] || t && L.find(x => lockTime(x.inv) === t) || fresh.find(x => [o.tenancy, was?.tenancy].some(y => samePeople(x, y) && (x.open || sameStart(x, y)))); };
+const TEN_KEYS = ['tenancy', 'inv', 'invFrom', 'pastTen'];
+// One phone ended the tenancy, or both did, while the other still held it. The tenancy that came after stands as the current one, and what the other phone added is filed
+// with the one it was about. Two phones that each began a new one: the same people are put together; for different people the later stands and the other is kept beside it
+function fileTen(out, b, l, r, localWins) {
+  if (![l, r].some(p => isObj(p.tenancy) || isObj(p.inv) && 'invFrom' in p || Array.isArray(p.pastTen))) return out;
+  if (b && [l, r].some(p => TEN_KEYS.every(k => same(p[k], b[k])))) return out; // only one side touched any of it: it has been taken whole
+  const kb = b ? tenSlot(b) : '', kl = tenSlot(l), kr = tenSlot(r), put = (o, k, v) => { if (v === undefined) delete o[k]; else o[k] = v; };
+  // the same one on both, or one phone has given it names and the other hasn't yet
+  const fits = (k, t, k2, t2) => k === k2 || slotOf(k) === slotOf(k2) && k.includes('-') !== k2.includes('-') && (!anyone(k.includes('-') ? t2 : t) || samePeople(t, t2));
+  if (fits(kl, l.tenancy, kr, r.tenancy)) {
+    const id = kl.length > kr.length ? kl : kr;
+    if (kl !== kr && isObj(out.tenancy)) out.tenancy = { ...out.tenancy, tenId: id };
+    if (b && !fits(kb, b.tenancy, id, out.tenancy)) { // the agreed copy was of the one before: it is nothing to compare this one with
+      put(out, 'tenancy', mergeVal(undefined, l.tenancy, r.tenancy, false, localWins)); put(out, 'inv', mergeInv(undefined, l.inv ?? undefined, r.inv ?? undefined, false, localWins)); if (kl !== kr && isObj(out.tenancy)) out.tenancy = { ...out.tenancy, tenId: id }; }
+    return out;
+  }
+  const Lp = listOf(l.pastTen), Rp = listOf(r.pastTen), Bp = listOf(b?.pastTen), inL = heldTen(Lp, r, b), inR = heldTen(Rp, l, b), noL = tenEmpty(l), noR = tenEmpty(r), late = kl > kr;
+  const base = (k, x) => k && (k === kb || slotOf(k) === kb && !anyone(b.tenancy)) ? { ...b.tenancy, inv: b.inv } : k && Bp.find(y => y.tenId === k) || (b && x && (lockTime(x.inv) && lockTime(x.inv) === lockTime(b.inv) || samePeople(x, b.tenancy) && sameStart(x, b.tenancy)) ? { ...b.tenancy, inv: b.inv } : null);
+  const moved = kl === kb || kr === kb, join = !inL && !inR && !noL && !noR && samePeople(l.tenancy, r.tenancy) && (!moved || sameStart(l.tenancy, r.tenancy));
+  const left = join ? late : inL && !inR ? true : inR && !inL ? false : moved ? kr === kb : noL !== noR ? noR : late, [win, lose] = left ? [l, r] : [r, l], kw = tenSlot(win), ko = tenSlot(lose);
+  // tenancies ended on both phones have two records: one, by id
+  let P = listOf(out.pastTen); const odd = (Array.isArray(out.pastTen) ? out.pastTen : []).filter(x => !x?.id);
+  for (const x of Lp) for (const y of Rp) {
+    if (x.id === y.id || Rp.some(z => z.id === x.id) || Lp.some(z => z.id === y.id) || !P.some(z => z.id === x.id) || !P.some(z => z.id === y.id)) continue;
+    const t = lockTime(x.inv); if (!(x.tenId && x.tenId === y.tenId || t && t === lockTime(y.inv) || !(x.tenId && y.tenId) && samePeople(x, y) && sameStart(x, y) || x.open && y.open && samePeople(x, y))) continue;
+    const first = !x.open === !y.open ? x.open ? x.tenId > y.tenId : x.id < y.id : !x.open, [m, o] = (first ? [x, y] : [y, x]).map(q => P.find(z => z.id === q.id)), z = foldTen(base(x.tenId || y.tenId, x), m, o);
+    if (!z.tenId && o.tenId) z.tenId = o.tenId; P = P.filter(q => q.id !== o.id).map(q => q.id === m.id ? z : q);
+  }
+  P = P.filter(x => !(x.open && x.tenId === kw)); // it is the current one now
+  let ten = win.tenancy, inv = win.inv, from = win.invFrom;
+  if (join) { const z = foldTen(moved ? { ...b.tenancy, inv: b.inv } : null, { ...win.tenancy, inv: invOr(win.inv) }, { ...lose.tenancy, inv: invOr(lose.inv) }); inv = z.inv; ten = { ...z, tenId: kw }; delete ten.inv; }
+  else if (!noL && !noR || moved || inL || inR) {
+    const rec = heldTen(P, lose, b), was = base(ko), mine = { ...lose.tenancy, inv: lose.inv }, still = was && same(bare(was), bare(mine)) && same(invOr(was.inv), invOr(mine.inv));
+    if (rec) { if (!still) { const o = openTen(lose), up = rec.open && o.tenId > rec.tenId, z = foldTen(up ? null : was, up ? o : rec, up ? rec : mine); if (!same(z, rec)) z.filed = true; z.tenId ||= ko; P = P.map(x => x === rec ? z : x); } }
+    else if (!still && !tenEmpty(lose)) P = [...P, openTen(lose)]; // no record of it (deleted there, say), or never ended: kept, and said
+  }
+  // both ended it and only one has begun the next: photos taken on the other since then are the next one's too
+  if (!moved && !inL && !inR && (noL || noR || join) && (l.invFrom || '') && (r.invFrom || '')) { from = l.invFrom < r.invFrom ? l.invFrom : r.invFrom; if (from !== win.invFrom && anyone(ten)) ten = { ...ten, tenId: kw }; }
+  put(out, 'tenancy', ten); put(out, 'inv', inv); put(out, 'invFrom', from);
+  const n = x => { const i = Bp.findIndex(y => y.id === x.id); return i < 0 ? Bp.length : i; };
+  if (P.length || Array.isArray(out.pastTen)) out.pastTen = P.sort((x, y) => n(x) - n(y) || String(x.endedAt || '9').localeCompare(String(y.endedAt || '9')) || (x.id < y.id ? -1 : 1)).concat(odd);
+  return out;
+}
+// After a merge: did what this phone held about its tenancy go into the record of one ended elsewhere, or get put by? { who, open }, or null
+export function filedAway(b, was, now) {
+  if (!isObj(was?.tenancy) || !now || tenSlot(was) === tenSlot(now) || b && same(b.tenancy, was.tenancy) && same(b.inv, was.inv)) return null; // b: as last agreed. Nothing was added here since
+  const x = listOf(now.pastTen).find(y => y.tenId === tenSlot(was) && (y.open || y.filed) && !same(y, listOf(was.pastTen).find(z => z.id === y.id)));
+  return x ? { who: x.tenants || 'The last tenant', open: !!x.open } : null;
 }
 // v59 (round 2): a contract is one builder's. Two phones that hold different builders' contracts (one changed builder, or both did) merge them builder by builder, so one
 // builder's extras, stages and valuations are never mixed into another's. The builder chosen after the merge gets theirs; the rest wait in oldContracts.
@@ -455,6 +545,8 @@ async function install(row, local, c) {
     try {
       if (store === 'photos' && !local?.thumb && row.thumb === undefined) row.thumb = await get(`${id}_t.jpg`, 60000).catch(() => null); // the thumbnail first
       rec.blob = local?.blob || await get(store === 'photos' ? `${id}.jpg` : audioName({ ...rec, id }), 120000);
+      // v61: as in heal: a damaged picture, or an empty file, is not kept as the photo. It is listed, and tried again
+      if (!local?.blob && (!rec.blob.size || store === 'photos' && !await opens(rec.blob))) throw new Error('The copy in the cloud is damaged');
       if (store === 'photos') rec.thumb = local?.thumb || row.thumb || null;
     } catch (e) { if (noSignal(e)) c.stopFiles = true; missed(c, store, id, true); return false; } // no signal: leave the other files for later too
     rec.uploaded = true;
@@ -509,8 +601,9 @@ async function applyRow(row, c) {
     if (local && base?.data && same(base.data, data)) return db.setBase(key, data, at); // the cloud hasn't changed since we last agreed: ours goes up
     // both sides changed: merge field by field. A field changed on one side only keeps that change;
     // a field changed on both keeps the later edit (edit times are on the server's clock).
-    const mix = l => merge3(base?.data, l, data, (l.updatedAt || '') >= remoteAt);
-    if (local && !same(mix(local), data)) { if (!await db.update(store, id, l => l && mix(l), { outside: true }).then(() => true, cantPatch(store, id))) return; await db.setBase(key, data, at); c.changed++; return; }
+    const mend = x => { if (store !== 'properties' || !x) return x; const c = structuredClone(x); mendRows(c); return c; }; // v61: the same row under its old id and its safe one is one row
+    const mix = l => merge3(mend(base?.data), mend(l), mend(data), (l.updatedAt || '') >= remoteAt);
+    if (local && !same(mix(local), data)) { const out = await db.update(store, id, l => l && mix(l), { outside: true }).then(x => x || true, cantPatch(store, id)); if (!out) return; const f = store === 'properties' && filedAway(base?.data, local, out); if (f) c.filed.push(f); await db.setBase(key, data, at); c.changed++; return; }
     await db.unqueue(key, pend.at);
   } else if (local) {
     const agreed = base?.data && same(base.data, local); // nothing here the cloud hasn't seen, so whatever it says now is right
@@ -618,7 +711,7 @@ export async function syncNow(all) { // all = the user asked: try every missing 
   if (!navigator.onLine) { state.running = false; state.error = 'Offline: changes are saved on the phone and will upload later'; emit(); return; }
   state.error = null; emit();
   const wasUnread = state.unread; state.unread = [];
-  const c = { me: a.user.id, all: all === true, back: new Set(), files: new Map(), seen: new Set(), changed: 0 };
+  const c = { me: a.user.id, all: all === true, back: new Set(), files: new Map(), seen: new Set(), changed: 0, filed: [] };
   syncFor = c.me; setOwner(c.me);
   try {
     for (const x of (await db.get('settings', 'fileRetry'))?.items || []) c.files.set(x.store + ':' + x.id, x);
@@ -643,7 +736,7 @@ export async function syncNow(all) { // all = the user asked: try every missing 
   const now = await getAuth().catch(() => a); if (now?.user?.id !== a.user.id) state.user = now?.user?.email || null; // signed out, or in as somebody else, in another window
   await count(); state.running = false; emit();
   if (c.wait) scheduleSync(c.wait + 500);
-  if (c.changed) window.dispatchEvent(new Event('sync-changed'));
+  if (c.changed) window.dispatchEvent(new CustomEvent('sync-changed', { detail: { filed: c.filed } }));
   if (again) { again = false; setTimeout(syncNow, 500); }
 }
 // The phone is about to be erased: stop syncing for good, and wait until nothing more can be written. resumeSync undoes it

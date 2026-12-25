@@ -1,5 +1,5 @@
-import { db, onPlan, uid, setOnChange, STORES, nowIso, contractWho, backAgain } from './db.js';
-import { syncConfigured, onSyncState, state as syncState, signIn, signOut, syncNow, scheduleSync, stopSync, resumeSync, initSync, merge3, same as alike, heldPhoto, secondStep } from './sync.js';
+import { db, onPlan, uid, setOnChange, STORES, nowIso, contractWho, nameId, mendRows, backAgain } from './db.js';
+import { syncConfigured, onSyncState, state as syncState, signIn, signOut, syncNow, scheduleSync, stopSync, resumeSync, initSync, merge3, same as alike, heldPhoto, secondStep, tenSlot, sameTen, nameTen, tenNames, nameKey, tenEmpty, openTen, filedAway } from './sync.js';
 import { CONFIG } from './config.js';
 import { ROOM_TYPES, TERRACE_PRESET, WORK_ITEMS, UTILITY_TYPES, VIEWING_CHECKS, COMPLIANCE, ROOM_MIN, AGE_BANDS, HOUSE_TYPES, WALL_TYPES, LEGAL } from './data.js';
 
@@ -573,6 +573,7 @@ async function takenOf(f) {
   const x = exifTaken(await f.slice(0, 262144).arrayBuffer().catch(() => new ArrayBuffer(0))), t = f.lastModified; if (x) return { taken: x };
   return t > 6e11 && Date.now() - t > 12e4 ? { taken: `${ymd(new Date(t))}T${new Date(t).toTimeString().slice(0, 8)}`, takenSrc: 'file' } : { taken: '' };
 }
+const TEN_STAGE = new Set(['after', 'checkout', 'quote']); // v61: these say whose tenancy they were taken for (tenId), so one that arrives after it was ended goes to the right one
 async function savePhotoFiles(files, meta) {
   let n = 0;
   try {
@@ -583,7 +584,7 @@ async function savePhotoFiles(files, meta) {
       const blob = await toBlob(full, 0.82);
       const thumb = await toBlob(scaled(full, 360), 0.7);
       full.width = full.height = 0;
-      await db.put('photos', { id: uid(), created: new Date().toISOString(), caption: '', ...await takenOf(f), ...meta, blob, thumb });
+      await db.put('photos', { id: uid(), created: new Date().toISOString(), caption: '', ...await takenOf(f), ...(TEN_STAGE.has(meta.stage) ? { tenId: tenSlot(await db.get('properties', meta.propertyId)) } : {}), ...meta, blob, thumb });
       n++; camSaved(f);
     }
   } catch (e) {
@@ -781,8 +782,11 @@ async function saveRec(store, rec, keys) {
   const now = plain(kept);
   adopt(rec, structuredClone(merge3(edited, plain(rec), now, true))); // what arrived meanwhile, without touching anything typed since
   started.set(rec, structuredClone(merge3(edited, started.get(rec), now, true)));
+  const gone = store === 'properties' && filedAway(base, edited, now); if (gone) { sayFiled([gone]); setTimeout(render); } // the tenancy on this screen was ended elsewhere meanwhile
 }
-const saveProp = (P, keys) => saveRec('properties', P.p, keys);
+// v61: a tenancy gets its id (sync.js, nameTen) the first time it is saved with names
+const saveProp = (P, keys) => { if (keys?.includes('tenancy')) mendRows(P.p), nameTen(P.p, started.get(P.p)?.tenancy); return saveRec('properties', P.p, keys); };
+const sayFiled = L => { if (L?.length) toast(L.map(x => x.open ? `Another phone began a different tenancy here. ${x.who}'s, from this phone, is kept beside it on Tenancy.` : `${x.who}'s tenancy was ended on another phone. What you added here is filed with it.`).join(' '), undefined, undefined, 9000); };
 // Leaves a screen whose property has gone from this phone, and says so (unless it was deleted here). Always throws, to stop the save
 async function propGone(pid) {
   if (location.hash.split('/')[2] === pid) {
@@ -2483,7 +2487,7 @@ async function tabUtilities(P, el) {
     const key = b.dataset.madd, card = b.closest('[data-ut]'), v = card.querySelector('.mval').value.trim(); if (!v) { toast('Enter the reading'); return; }
     if (sOut && card.querySelector('.mlabel').value === 'Check-out') return alert(SIGNED_OUT);
     const rwas = recNow(P), u = utilOf(key);
-    const x = { label: card.querySelector('.mlabel').value, reading: v, date: card.querySelector('.mdate').value || today() };
+    const x = { label: card.querySelector('.mlabel').value, reading: v, date: card.querySelector('.mdate').value || today(), tenId: tenSlot(P.p) }; // v61: whose tenancy it was taken in
     const ci = x.label === 'Check-out' && tenReadings(P, u).filter(y => y.label === 'Check-in').pop(), n0 = decNum(ci?.reading), n1 = decNum(v);
     if (n0 && n1 !== '' && num(n1) < num(n0) && !sureOf(`Check-out reading ${v} is lower than the check-in reading of ${ci.reading}, on ${dmy(ci.date)}. Check the figure, and that it's the same meter.`)) { card.querySelector('.mval').focus(); return; }
     u.readings = (u.readings || []).map(y => y.id ? y : { ...y, id: uid() });
@@ -2553,13 +2557,14 @@ async function tabChecks(P, el) {
     ${rsw ? `<div class="row2" id="prsf"><label class="cdate"><small>Rent Smart Wales registration number</small><input data-f="ref" value="${esc(v.ref || '')}"></label><label class="cdate"><small>Licence number</small><input data-f="lic" value="${esc(v.lic || '')}"></label></div><div class="row2"><label class="cdate"><small>Renewal due</small><input type="date" data-f="renew" value="${esc(v.renew || '')}"></label></div><p class="small muted">Check GOV.WALES and Rent Smart Wales for what applies.</p>` : ''}${c.key === 'prs' && !rsw ? `<div class="row2" id="prsf"><label class="cdate"><small>Registration number</small><input data-f="ref" value="${esc(v.ref || '')}"></label><label class="cdate"><small>Renewal due</small><input type="date" data-f="renew" value="${esc(v.renew || '')}"></label></div><div class="row2"><label class="cdate"><small>Region</small><select id="prsregion" data-f="region"><option value="">—</option>${Object.keys(LEGAL.register.regions).map(r => `<option ${v.region === r ? 'selected' : ''}>${r}</option>`).join('')}</select></label><label class="cdate"><small>Register by</small><input type="date" data-f="by" value="${esc(v.by || '')}"></label></div>
     <p class="small muted" id="prswin">${(w => w ? `${esc(v.region)}: the window is ${dmy(w[0])} to ${dmy(w[1])}. ` : 'Choose the region to fill in its last day. ')(LEGAL.register.regions[v.region])}Dates read ${dmy(LEGAL.register.read)}, check GOV.UK. Gas, electrical and energy performance certificates are needed on the register within 28 days of registering.</p>` : ''}
     ${c.key === 'epc' ? `<div class="row2"><label class="cdate"><small>Rating</small><select data-f="rating" aria-label="EPC rating"><option value="">—</option>${'ABCDEFG'.split('').map(x => `<option ${v.rating === x ? 'selected' : ''}>${x}</option>`).join('')}</select></label><label class="cdate"><small>Floor area on the EPC (m²)</small><input data-f="area" inputmode="decimal" value="${esc(v.area || '')}"></label></div>${epcNote(v, P)}` : ''}
-    <p class="cert-due ${dd?.over ? 'bad' : dd?.soon ? 'warn' : ''}">${certDueTxt(dd)}</p></div></div></details>`; }).join('')}
+    <p class="cert-due ${dd?.over ? 'bad' : dd?.soon ? 'warn' : ''}">${certDueTxt(dd)}</p>${dd?.ask ? `<div class="callout a" data-expask="${c.key}"><span>The expiry typed, ${dmy(dd.ask)}, is more than ${c.months / 12} year${c.months > 12 ? 's' : ''} after the issue date. Is it right? Until you say, the reminder goes by ${dmy(dd.due)}.</span><div class="btnrow"><button type="button" class="btn small" data-expok>Yes, it expires ${dmy(dd.ask)}</button><button type="button" class="btn small" data-expno>No, clear it</button></div></div>` : ''}</div></div></details>`; }).join('')}
   <p class="hint">For certificates, enter the date it was issued, not the expiry: the app works out when it's due. This is a reminder list, not legal advice.</p>`;
   el.querySelectorAll('#chkf [data-v]').forEach(b => b.onclick = () => { routeState.chk = b.dataset.v; chkKeep.clear(); render(); });
   // v57: a group being worked in stays open when its last check is answered, so it doesn't fold away under the finger
   bindFolds(P, el); el.addEventListener('click', e => { const d = e.target.closest('details.fold[data-fold]'); if (d?.open && !e.target.closest('summary')) (routeState.folds ||= {})[P.p.id + ':' + d.dataset.fold] = true; }, true);
   el.addEventListener('change', e => { const d = e.target.closest('details.fold[data-fold]'); if (d?.open) (routeState.folds ||= {})[P.p.id + ':' + d.dataset.fold] = true; }, true);
   el.onclick = async e => {
+    const ex = e.target.closest('[data-expok], [data-expno]'); if (ex) { const v = P.p.compliance[ex.closest('[data-expask]').dataset.expask]; if ('expok' in ex.dataset) v.expOk = `${v.date} ${v.expiry}`; else v.expiry = ''; await saveProp(P, ['compliance']); toast('Saved'); render(); return; }
     const cwb = e.target.closest('[data-cw]');
     if (cwb) {
       const k = cwb.closest('[data-k]').dataset.k, x = cwOf(P, k)[+cwb.dataset.cw];
@@ -2619,7 +2624,7 @@ async function tabChecks(P, el) {
       if (isDate && e.target.value && !v.s) { v.s = 'done'; cr.querySelector('select').value = 'done'; }
       await saveProp(P, ['compliance']); toast(old ? 'Saved. The old expiry date is cleared' : 'Saved');
       if (['rating', 'area', 'region'].includes(e.target.dataset.f)) return render();
-      const c = COMPLIANCE.find(x => x.key === cr.dataset.c), dd = certDue(c, v), o = cr.querySelector('.cert-due'); cr.className = `chk comp ${v.s || ''}`;
+      const c = COMPLIANCE.find(x => x.key === cr.dataset.c), dd = certDue(c, v), o = cr.querySelector('.cert-due'); if (dd?.ask || cr.querySelector('[data-expask]')) return render(); cr.className = `chk comp ${v.s || ''}`;
       if (o) { o.textContent = certDueTxt(dd); o.className = `cert-due ${dd?.over ? 'bad' : dd?.soon ? 'warn' : ''}`; } }
   };
 }
@@ -3316,8 +3321,9 @@ async function renderPrint(P, mode, arg) {
 // certificate due dates from the issue date: { due, over, soon }
 function certDue(c, v) {
   if (!c.months || !v?.date || v.s === 'na' || !/^\d{4}-\d{2}-\d{2}$/.test(v.date)) return null;
-  const due = /^\d{4}-\d{2}-\d{2}$/.test(v.expiry || '') && v.expiry > v.date ? v.expiry : addMonths(v.date, c.months), t = today(); // a shorter term on the certificate wins; one that ran out before this was issued is an old certificate's
-  return { due, over: due < t, soon: due >= t && due <= addMonths(t, 2) };
+  const typed = isDay(v.expiry) && v.expiry > v.date ? v.expiry : '', t = today(); // v61: one later than the certificate's own term is asked about, and the term is used until it is confirmed. Gas may run two months more, renewed early
+  const far = !!typed && typed > addMonths(v.date, c.months + (c.key === 'gsc' ? 2 : 0)) && v.expOk !== `${v.date} ${typed}`, due = typed && !far ? typed : addMonths(v.date, c.months); // a shorter term on the certificate wins; one that ran out before this was issued is an old certificate's
+  return { due, over: due < t, soon: due >= t && due <= addMonths(t, 2), ask: far ? typed : '' };
 }
 // EPC: below E is flagged, with GOV.UK to check; the government plans C for new tenancies from 2030
 function epcNote(v, P) {
@@ -3327,7 +3333,7 @@ function epcNote(v, P) {
   if (num(v?.area) && gia) { const gap = (num(v.area) - gia) / num(v.area); if (Math.abs(gap) > 0.2) out.push(`<span class="warn">The EPC says ${f1(num(v.area))} m², the rooms ${G.all ? 'add up to' : 'measured so far add up to'} ${f1(gia)} m²${G.all ? '' : ` (${G.part})`}. ${G.all ? 'Check for a missing or mis-measured room.' : 'Measure the rest to compare them.'}</span>`); }
   return out.length ? `<p class="cert-due">${out.join('<br>')}</p>` : '';
 }
-const certDueTxt = d => !d ? '' : d.over ? `Overdue: was due ${dmy(d.due)}` : `Due ${dmy(d.due)}`;
+const certDueTxt = d => !d ? '' : `${d.over ? `Overdue: was due ${dmy(d.due)}` : `Due ${dmy(d.due)}`}${d.ask ? `. Check the expiry typed, ${dmy(d.ask)}` : ''}`;
 // v58 (letting M3, M4): Wales asks for more than England on alarms, and has no How to Rent guide or Information Sheet
 const CERT_WALES = { alarms: 'Mains-wired, linked smoke alarm each storey, CO alarm in each room with a gas, oil or solid-fuel appliance (check GOV.WALES)', h2r: 'Contract paperwork: written statement of the occupation contract' };
 const certLabel = (c, p) => inWales(p) && CERT_WALES[c.key] || c.label;
@@ -3348,6 +3354,7 @@ function dueOf(p, alarms = []) {
   for (const c of COMPLIANCE) { const v = comp[c.key], dd = certDue(c, v);
     if (dd && (dd.over || dd.soon)) out.push({ to: 'checks/certs', over: dd.over, due: dd.due, what: certName(c), sub: certDueTxt(dd) });
     else if (!dd && p.status === 'let' && v?.s === 'done' && LET_CERTS.some(x => x[0] === c.key)) out.push({ to: 'checks/certs', over: false, due: '9998', what: certName(c), sub: 'Marked done with no issue date, so the app can\'t tell when it runs out' }); }
+  for (const x of Array.isArray(p.pastTen) ? p.pastTen : []) if (x?.open) out.push({ to: 'let', over: false, due: '9998', what: 'Two tenancies from two phones', sub: `${p.tenancy?.tenants || 'One with no name'} and ${x.tenants || 'one with no name'}. Choose on Tenancy` }); // v61
   if (epcLow(p)) out.push({ to: 'checks/certs', over: true, due: '9997', what: `EPC rated ${epcLow(p)}`, sub: cap1(EPC_LOW) });
   if (none) out.push({ to: 'checks/certs', over: true, due: '9999', what: none, sub: 'Let, with nothing recorded. Add the issue date, or mark it N/A' });
   for (const { t, inv, past } of depTens(p)) if (depClash(t, inv)) out.push({ to: 'let', over: true, due: t.depEnd.on || '9998', what: 'Deposit at the end', sub: `${past ? `${t.tenants || 'Past tenant'}, tenancy ended. ` : ''}${depClash(t, inv)}` });
@@ -3668,7 +3675,7 @@ function recChange(P, was, hadDay = '') {
 const outSigned = P => !!P.p.inv?.out?.signs?.some(x => x?.id && !x.off);
 // the quote or invoice photos behind the charges: held with the signed check-out like its own photos, so they can't be deleted afterwards (CTO v55 check F8)
 const quotePhotos = (P, items) => { const ids = new Set(Object.values(items || {}).filter(o => num(o?.charge) > 0 && o?.claim?.photoId).map(o => o.claim.photoId)); return P.photos.filter(p => ids.has(p.id)); };
-const outRec = (P, prefs) => ({ at: nowIso(), date: P.p.inv?.out?.date || '', items: structuredClone(P.p.inv?.out?.items || {}), keys: structuredClone(P.p.inv?.out?.keys || {}), ...(prefs ? { address: P.p.address || '', postcode: P.p.postcode || '', who: whoOf(prefs) } : {}), photos: [...tenPhotos(P, 'checkout'), ...quotePhotos(P, P.p.inv?.out?.items)].map(photoMeta), met: Object.fromEntries(P.utils.map(u => [u.type, ['Check-in', 'Check-out'].map(l => readKey(tenReadings(P, u).filter(x => x.label === l).pop()))]).filter(([, v]) => v.some(Boolean))) });
+const outRec = (P, prefs) => ({ at: nowIso(), both: true, date: P.p.inv?.out?.date || '', items: structuredClone(P.p.inv?.out?.items || {}), keys: structuredClone(P.p.inv?.out?.keys || {}), ...(prefs ? { address: P.p.address || '', postcode: P.p.postcode || '', who: whoOf(prefs) } : {}), photos: [...tenPhotos(P, 'checkout'), ...quotePhotos(P, P.p.inv?.out?.items)].map(photoMeta), met: Object.fromEntries(P.utils.map(u => [u.type, ['Check-in', 'Check-out'].map(l => readKey(tenReadings(P, u).filter(x => x.label === l).pop()))]).filter(([, v]) => v.some(Boolean))) });
 // the check-out as it counts: what was signed for while a signature stands, else as it is now. One signed before v52 kept no items, so it goes by today's
 const outNow = P => { const o = P.p.inv?.out || {}, R = outSigned(P) && o.rec?.items ? o.rec : null; return { items: (R || o).items || {}, date: (R || o).date || '', keys: (R ? R.keys : o.keys) || {}, rec: R }; };
 // What a check-out shouldn't be signed without (v54): photos in every room, a check-out reading on each meter, and the keys returned. Said, never refused
@@ -3750,16 +3757,18 @@ const nowDate = (inv, L) => corrOf(inv).filter(x => x.f === 'date').pop()?.to ??
 // For one ended before v44 all there is to go on is its end date: that day's check-out was still theirs.
 const oldEnd = P => pastTen(P).filter(x => !x.snap).map(x => x.endedAt || '').sort().pop() || '';
 const sinceOld = (P, day, isOut) => { const e = oldEnd(P); return !e || day > e || day === e && !isOut; };
-const tenPhotos = (P, stage) => P.photos.filter(p => p.stage === stage && p.roomId && !(stage === 'after' && p.defectId) && p.created > (P.p.invFrom || '') && sinceOld(P, p.created.slice(0, 10), stage === 'checkout'));
-const tenReadings = (P, u) => (u.readings || []).filter(x => !x.past && sinceOld(P, x.date || '', x.label === 'Check-out'));
+// v61: one that says whose it is (tenId) goes by that. One marked for a tenancy there is no record of counts only if that began since the last one was ended (two phones ended it)
+const tenOwn = (P, k, old) => !k ? old : sameTen(k, tenSlot(P.p)) || !(P.p.pastTen || []).some(x => sameTen(k, x?.tenId)) && old && k >= tenSlot({ invFrom: P.p.invFrom });
+const tenPhotos = (P, stage) => P.photos.filter(p => p.stage === stage && p.roomId && !(stage === 'after' && p.defectId) && tenOwn(P, p.tenId, p.created > (P.p.invFrom || '') && sinceOld(P, p.created.slice(0, 10), stage === 'checkout')));
+const tenReadings = (P, u) => (u.readings || []).filter(x => !x.past && tenOwn(P, x.tenId, sinceOld(P, x.date || '', x.label === 'Check-out')));
 const lateOf = (P, L) => { const had = new Set(L.photos.map(x => x.id)); return tenPhotos(P, 'after').filter(p => !had.has(p.id)); };
 // Why a photo can't be deleted or relabelled: it belongs to a locked check-in, or to a past tenancy's record. '' = it can
 function photoHeld(P, id) {
   if (lockOf(P)?.photos.some(x => x.id === id)) return 'the locked check-in record';
   if (outSigned(P) && (P.p.inv.out.rec?.photos || tenPhotos(P, 'checkout')).some(x => x.id === id)) return 'the signed check-out';
   if (heldPhoto({ inv: P.p.inv }, id)) return 'a check-in or check-out record from another phone';
-  const t = pastTen(P).find(x => [...(x.snap?.photos || []), ...(x.inv?.lock?.photos || [])].some(y => y.id === id));
-  return t ? `the record of a past tenancy (${t.tenants || 'tenant'}, ended ${dmy(t.endedAt)})` : '';
+  const its = P.photos.find(x => x.id === id), t = tenRecs(P).find(x => [...(x.snap?.photos || []), ...(x.inv?.lock?.photos || [])].some(y => y.id === id) || sameTen(its?.tenId, x.tenId));
+  return t?.open ? `a tenancy kept from another phone (${t.tenants || 'no name'})` : t ? `the record of a past tenancy (${t.tenants || 'tenant'}, ended ${dmy(t.endedAt)})` : '';
 }
 const heldNow = async (pid, id) => { const F = await loadProp(pid); return F ? photoHeld(F, id) : ''; }; // the screen may be older than the lock
 // Everything a past tenancy's papers print that isn't in the tenancy or the inventory. It lives in pastTen, so it goes with Delete record
@@ -3775,7 +3784,10 @@ const hasOut = x => !!lockAt(x.inv) && !!(x.inv.out?.date || Object.keys(x.inv.o
 // The property as it was for a past tenancy, for the same print views. Ended before v44: the items are there, the photos and readings weren't kept
 function pastP(P, x) {
   const s = x.snap, live = new Map(P.photos.map(p => [p.id, p])), inv = x.inv || {}, gone = s ? [] : Object.keys(inv.rooms || {}).filter(id => !P.rooms.some(r => r.id === id)).map(id => ({ id, name: 'Room since deleted' }));
-  return { past: x, works: [], rooms: s?.rooms || [...P.rooms, ...gone], utils: s?.utils || [], photos: (s?.photos || inv.lock?.photos || []).map(m => ({ blob: live.get(m.id)?.blob, thumb: live.get(m.id)?.thumb, ...m })),
+  // v61: photos and readings another phone took for this tenancy, which reached this one after it was ended
+  const had = new Set((s?.photos || []).map(m => m.id)), more = s && x.tenId ? P.photos.filter(p => sameTen(p.tenId, x.tenId) && p.stage !== 'quote' && p.roomId && !had.has(p.id)).map(photoMeta) : [], reads = u => (u.readings || []).filter(y => x.tenId && sameTen(y.tenId, x.tenId));
+  const utils = s ? [...(s.utils || []).map(u => ({ ...u, readings: [...(u.readings || []), ...reads(P.utils.find(y => y.id === u.id) || {}).filter(y => !(u.readings || []).some(z => z.id === y.id))] })), ...P.utils.filter(u => reads(u).length && !(s.utils || []).some(y => y.id === u.id)).map(u => ({ ...u, readings: reads(u) }))] : [];
+  return { past: x, works: [], rooms: s?.rooms ? [...s.rooms, ...P.rooms.filter(r => more.some(m => m.roomId === r.id) && !s.rooms.some(y => y.id === r.id))] : [...P.rooms, ...gone], utils, photos: [...(s?.photos || inv.lock?.photos || []), ...more].map(m => ({ blob: live.get(m.id)?.blob, thumb: live.get(m.id)?.thumb, ...m })),
     p: { id: P.p.id, address: s?.address ?? P.p.address, postcode: s?.postcode ?? P.p.postcode, tenancy: x, inv, compliance: s?.compliance || {} } };
 }
 // ---------- signatures made on the phone ----------
@@ -3942,16 +3954,16 @@ async function renderCheckout(P, prefs) {
   const mchg = t => recCorr(inv, 'm.' + t.key).map(x => `<br><small>changed ${dmy(x.at)}${rec && x.at > rec.at ? ` to ${esc(recVal(P, x.k, x.to) || 'blank')}, after this was signed` : `, was ${esc(recVal(P, x.k, x.from) || 'blank')}`}</small>`).join('');
   const outDate = now.date ? dmy(now.date) : P.past ? 'date not recorded' : dmy(today()), dfix = corrOf(inv).filter(x => x.f === 'date').pop();
   const chg = k => { const c = tenCorr(inv, k); return c.length ? `<br><small>${TEN_LOCK[k].toLowerCase()} changed ${dmy(c[c.length - 1].at)}, was ${esc(tenVal(k, c[0].from) || 'blank')} at check-in</small>` : ''; };
-  let total = 0;
+  let total = 0; const oldRule = outOld(P);
   // v55: an item that is worse, or charged for, prints its check-in and check-out photos side by side above the room's table. Photos with no item print by room as before
   const inPhs = (L?.photos || []).map(m => ({ ...live.get(m.id), ...m })), lastOf = (l, id) => l.filter(p => p.itemId === id).sort((a, b) => photoDay(a).localeCompare(photoDay(b))).pop(), paired = new Set();
   const pairOf = it => { const a = lastOf(inPhs, it.id), b = lastOf(outPh, it.id); if (!a && !b) return ''; if (b) paired.add(b.id);
     const fig = (x, l) => `<figure>${x?.blob ? `<img ${hi(x)} alt="">` : `<p class="small nophoto">${x ? 'Not on this phone' : `No ${l.toLowerCase()} photo of this item`}</p>`}<figcaption>${l}${x ? ' · ' + dmy(photoDay(x)) : ''}</figcaption></figure>`;
     return `<div class="cmp2 itpair" data-pair="${it.id}"><p class="lbl">${esc(it.name)}</p>${fig(a, 'Check-in')}${fig(b, 'Check-out')}</div>`; };
   const rooms = lockRooms(P).map(r => {
-    const items = r.items, pairs = items.filter(it => outChanged(it, now.items[it.id]) || num(now.items[it.id]?.charge)).map(pairOf).join(''), ph = outPh.filter(p => p.roomId === r.id && !paired.has(p.id));
-    const rows = items.map(it => { const o = now.items[it.id], worse = outChanged(it, o); total += num(o?.charge);
-      return `<tr class="${worse ? 'worse' : ''}"><td>${esc(it.name)}</td><td>${esc([it.c, it.cl].filter(Boolean).join(', '))}${it.n ? `<br><small>${esc(it.n)}</small>` : ''}${it.fixed ? `<br><small>corrected ${dmy(it.fixed)}</small>` : ''}</td><td>${outDone(o) ? esc([o.c, o.cl].filter(Boolean).join(', ')) : 'Not checked'}${o?.n ? `<br><small>${esc(o.n)}</small>` : ''}</td><td class="n">${num(o?.charge) ? gbpp(num(o.charge)) : ''}</td></tr>`; }).join('');
+    const items = r.items, pairs = items.filter(it => outChanged(it, now.items[it.id], oldRule) || num(now.items[it.id]?.charge)).map(pairOf).join(''), ph = outPh.filter(p => p.roomId === r.id && !paired.has(p.id));
+    const rows = items.map(it => { const o = now.items[it.id], worse = outChanged(it, o, oldRule); total += num(o?.charge);
+      return `<tr class="${worse ? 'worse' : ''}"><td>${esc(it.name)}</td><td>${esc(oldRule ? [it.c, it.cl].filter(Boolean).join(', ') : inSays(it, o))}${it.n ? `<br><small>${esc(it.n)}</small>` : ''}${it.fixed ? `<br><small>corrected ${dmy(it.fixed)}</small>` : ''}</td><td>${outDone(o) ? esc([o.c, o.cl].filter(Boolean).join(', ')) : 'Not checked'}${o?.n ? `<br><small>${esc(o.n)}</small>` : ''}</td><td class="n">${num(o?.charge) ? gbpp(num(o.charge)) : ''}</td></tr>`; }).join('');
     return `<section class="pb inv-room"><h2>${esc(r.name)}</h2>${pairs}${items.length ? `<table class="wt inv"><thead><tr><th>Item</th><th>At check-in ${dmy(inDate)}</th><th>At check-out</th><th class="n">Charge</th></tr></thead><tbody>${rows}</tbody></table>` : '<p class="small">No check-in record for this area.</p>'}
     ${ph.length ? `<div class="pgrid">${withoutMarkedOriginals(ph).slice(0, 12).map(photoFig).join('')}</div>` : ''}</section>`;
   }).join('');
@@ -3959,7 +3971,7 @@ async function renderCheckout(P, prefs) {
   ${pastNote(P)}
   <div class="pstats"><div><b>${dmy(inDate)}</b>check-in${dfix ? `<br><small>date corrected ${dmy(dfix.at)}${L.date ? `, was ${dmy(L.date)}` : ''}</small>` : ''}${at ? `<br><small>locked ${dmy(at)}</small>` : ''}</div><div><b>${outDate}</b>check-out</div><div><b>${gbp(total)}</b>proposed deductions</div></div>
   <h2>${walesWords(P.p).h}</h2><table class="wt inv" id="outten"><tbody><tr><td>${walesWords(P.p).who}</td><td>${esc(tn.tenants || '')}${chg('tenants')}</td></tr><tr><td>${walesWords(P.p).start}</td><td>${dmy(tn.start)}${chg('start')}</td></tr><tr><td>Deposit</td><td>${tn.deposit ? gbpp(num(tn.deposit)) : ''}${tn.scheme ? ' · ' + esc(tn.scheme) : ''}${tn.depRef ? ' · ref ' + esc(tn.depRef) : ''}${chg('deposit')}</td></tr>${tn.keysN || tn.keysWhat ? `<tr><td>Keys handed over at check-in</td><td>${esc([tn.keysN, tn.keysWhat].filter(Boolean).join(': '))}${chg('keysN')}${chg('keysWhat')}</td></tr>` : ''}${keysTxt(now.keys) ? `<tr id="keysback"><td>Keys returned</td><td>${esc(keysTxt(now.keys))}</td></tr>` : `<tr id="keysback"><td>Keys returned</td><td class="blank"></td></tr>`}${tn.fwdAddress || tn.fwdPhone || tn.fwdEmail ? `<tr id="outfwd"><td>Forwarding address</td><td>${esc([tn.fwdAddress, tn.fwdPhone, tn.fwdEmail].filter(Boolean).join(' · '))}</td></tr>` : ''}${typedNum(tn.depReturned) ? `<tr><td>Deposit returned</td><td>${rateTxt(num(tn.depReturned))}${tn.depReturnedOn ? ` on ${dmy(tn.depReturnedOn)}` : ''}</td></tr>` : ''}${typedNum(tn.depKept) ? `<tr><td>Kept from the deposit</td><td>${rateTxt(num(tn.depKept))}</td></tr>` : ''}</tbody></table>
-  <p class="small">This report compares the property at check-out with the check-in inventory${at ? `, locked on ${dmy(at)}` : ''}${fixes ? ' and corrected since where marked (the inventory lists each correction)' : ''}. Rows highlighted are worse than at check-in beyond fair wear and tear. Charges are proposals for agreement with the tenant, or for the deposit scheme's dispute service if not agreed.</p>
+  <p class="small">This report compares the property at check-out with the check-in inventory${at ? `, locked on ${dmy(at)}` : ''}${fixes ? ' and corrected since where marked (the inventory lists each correction)' : ''}${oldRule ? '. Rows highlighted are worse than at check-in beyond fair wear and tear' : '. Rows highlighted are in a lower condition than at check-in, or have a charge'}. Charges are proposals for agreement with the tenant, or for the deposit scheme's dispute service if not agreed.</p>
   <h2>Meter readings</h2><table class="wt"><thead><tr><th>Meter</th><th>Check-in</th><th>Check-out</th></tr></thead><tbody>
   ${meters.map(t => { const u = P.utils.find(x => x.type === t.key) || {}, b = met(t, u, 1); return `<tr data-met="${t.key}"><td>${t.label}</td><td>${met(t, u, 0)}${mchg(t)}</td><td class="${b ? '' : 'blank'}">${b}</td></tr>`; }).join('')}</tbody></table>
   ${rooms}
@@ -4194,7 +4206,7 @@ async function renderSettings() {
 // Replacing a property with a backup's copy never touches a locked or signed inventory, or a past tenancy's record: those stay as this phone has them.
 // Returns the copy to save, or x itself when there is nothing to protect
 function keepSealed(cur, x) {
-  const P = { p: cur }, was = pastTen(P), sealedInv = !!lockAt(cur.inv) || outSigned(P), ended = !!lockAt(x.inv) && was.some(t => lockAt(t.inv) === lockAt(x.inv)); // ended: the backup is from before that tenancy was archived
+  const P = { p: cur }, was = tenRecs(P), sealedInv = !!lockAt(cur.inv) || outSigned(P), ended = !!lockAt(x.inv) && was.some(t => lockAt(t.inv) === lockAt(x.inv)); // ended: the backup is from before that tenancy was archived
   if (!sealedInv && !was.length) return x;
   const y = { ...x }, stay = k => { if (cur[k] === undefined) delete y[k]; else y[k] = cur[k]; };
   if (sealedInv || ended) { stay('inv'); stay('invFrom'); } if (ended) stay('tenancy');
@@ -4808,7 +4820,10 @@ function invOf(P) { return P.p.inv || (P.p.inv = { date: '', rooms: {}, out: { d
 // a room's items, made from the standard list the first time (kept once anything is recorded)
 function invItems(P, r) { const inv = invOf(P); return inv.rooms[r.id] || (inv.rooms[r.id] = invEls(r).map(n => ({ id: uid(), name: n }))); }
 const invRecorded = it => !!(it.c || it.cl || it.n);
-const outChanged = (it, o) => !!o && (COND.indexOf(o.c) > COND.indexOf(it.c) || CLEAN.indexOf(o.cl) > CLEAN.indexOf(it.cl) || num(o.charge) > 0);
+// v61: lower only where both sides were filled in: nothing recorded at check-in is nothing to be worse than. old: a check-out signed before that keeps the rows it was signed with
+const outChanged = (it, o, old) => { const fell = (L, was, now) => L.indexOf(now) > L.indexOf(was) && (old || L.includes(was)); return !!o && (fell(COND, it.c, o.c) || fell(CLEAN, it.cl, o.cl) || num(o.charge) > 0); };
+const outOld = P => outSigned(P) && !P.p.inv.out.rec?.both; // both: marked on what is signed for, from v61
+const inSays = (it, o) => !it.c && !it.cl ? 'Not recorded at check-in' : [it.c || o?.c && 'condition not recorded at check-in', it.cl || o?.cl && 'cleanliness not recorded at check-in'].filter(Boolean).join(', ');
 // the check-in's rooms for the locked views: as locked with corrections applied, then any room made since
 const lockRooms = P => { const inv = P.p.inv || {}, L = lockOf(P), l = L?.rooms || []; return L ? [...l, ...P.rooms.filter(r => !l.some(x => x.id === r.id))].map((r, i) => ({ ...r, since: i >= l.length, items: nowItems(inv, i < l.length ? r : { id: r.id }) })) : P.rooms.map(r => ({ ...r, items: inv.rooms?.[r.id] || [] })); };
 const CORR_F = { c: 'Condition', cl: 'Cleanliness', n: 'Notes', item: 'Item added', date: 'Check-in date', sign: 'Signed again' };
@@ -4863,7 +4878,7 @@ async function tabInventory(P, el) {
       ${mode === 'in' && !locked ? `<button type="button" class="btn small" data-iall="${r.id}">${ic('check', 's')} Fill blanks as Good and Clean</button>` : ''}
       ${mode === 'out' && !oro && items.some(it => invRecorded(it) && !outDone(out.items[it.id])) ? `<button type="button" class="btn small" data-osame="${r.id}">${ic('check', 's')} ${done ? 'The rest is' : 'All'} the same as check-in</button>` : ''}
       <div class="invitems">${items.map(it => { const o = seen.items[it.id] || {};
-        return `<div class="invit ${mode === 'out' && outChanged(it, seen.items[it.id]) ? 'worse' : ''}" data-iid="${it.id}"><b>${esc(it.name)}</b>
+        return `<div class="invit ${mode === 'out' && outChanged(it, seen.items[it.id], outOld(P)) ? 'worse' : ''}" data-iid="${it.id}"><b>${esc(it.name)}</b>
         ${mode === 'in' ? `<div class="row2">${sel('c', it.id, COND, it.c, ro)}${sel('cl', it.id, CLEAN, it.cl, ro)}</div><input data-n="${it.id}" value="${esc(it.n || '')}" placeholder="Notes: marks, make, colour" aria-label="Notes" ${ro ? 'disabled' : ''}>`
           : `<small class="muted">In: ${esc([it.c, it.cl, it.n].filter(Boolean).join(', ') || 'not recorded')}${it.fixed ? ` (corrected ${dmy(it.fixed)})` : ''}</small><div class="row2">${sel('oc', it.id, COND, o.c, oro)}${sel('ocl', it.id, CLEAN, o.cl, oro)}</div><div class="row2"><input data-on="${it.id}" value="${esc(o.n || '')}" placeholder="What's changed" aria-label="Check-out notes" ${oro ? 'disabled' : ''}><input data-och="${it.id}" inputmode="decimal" value="${esc(o.charge || '')}" placeholder="Charge £" aria-label="Deduction £" ${oro ? 'disabled' : ''}></div>`}
         ${itemBtns(it, r, o)}</div>`; }).join('')}</div>
@@ -4922,12 +4937,12 @@ async function tabInventory(P, el) {
     if (locked) correct({ f: 'item', itemId: uid(), item: n, roomId: rid, from: '', to: n }); else invOf(P).rooms[rid].push({ id: uid(), name: n }); routeState.openInv = rid; await save(); render(); });
   el.querySelectorAll('[data-iph]').forEach(b => b.onclick = async () => {
     const files = await pickPhotos({ multiple: true }); if (!files.length) return;
-    await savePhotoFiles(files, { propertyId: P.p.id, roomId: b.dataset.iph, stage: mode === 'in' ? 'after' : 'checkout', prompt: mode === 'in' ? 'Inventory' : 'Check-out' });
+    await savePhotoFiles(files, { propertyId: P.p.id, tenId: tenSlot(P.p), roomId: b.dataset.iph, stage: mode === 'in' ? 'after' : 'checkout', prompt: mode === 'in' ? 'Inventory' : 'Check-out' });
     routeState.openInv = b.dataset.iph; render();
   });
   el.querySelectorAll('[data-itph]').forEach(b => b.onclick = async () => { if (mode === 'out' && await nowSigned()) return;
     const files = await pickPhotos({ multiple: true }); if (!files.length) return; const it = item(b.dataset.itph).it;
-    await savePhotoFiles(files, { propertyId: P.p.id, roomId: b.dataset.rid, itemId: b.dataset.itph, stage: mode === 'in' ? 'after' : 'checkout', prompt: mode === 'in' ? 'Inventory' : 'Check-out', caption: it?.name || '' });
+    await savePhotoFiles(files, { propertyId: P.p.id, tenId: tenSlot(P.p), roomId: b.dataset.rid, itemId: b.dataset.itph, stage: mode === 'in' ? 'after' : 'checkout', prompt: mode === 'in' ? 'Inventory' : 'Check-out', caption: it?.name || '' });
     routeState.openInv = b.dataset.rid; render(); });
   el.querySelectorAll('[data-claim]').forEach(b => b.onclick = async () => { const id = b.dataset.claim, it = item(id).it; if (!it) return; routeState.openInv = b.dataset.rid;
     if (oro) return void modal(`<h3>Claim: ${esc(it.name)}</h3>${claimTxt(seen.items[id]) ? `<p>${claimTxt(seen.items[id])}</p>` : ''}<p class="hint">The check-out is signed. To change the claim, tap Change the check-out.</p>`);
@@ -5014,10 +5029,9 @@ const RTR_HOW = ['Online check (share code)', 'Manual check of original document
 const rtrHowOpts = v => `<option value="">—</option>${[...RTR_HOW, ...(v && !RTR_HOW.includes(v) ? [v] : [])].map(x => `<option ${v === x ? 'selected' : ''}>${esc(x)}</option>`).join('')}`;
 // v55: the deposit at the end. t.depEnd = { s: '' proposed | agreed | disputed, on, ref }. Agreed: back to the tenant within 10 days (check the scheme's rules on GOV.UK)
 // the current tenancy's, and any ended with the deposit agreed but not yet recorded as returned: the reminder outlives End tenancy (CTO v55 check F7)
-const depTens = p => [{ t: p.tenancy || {}, inv: p.inv, past: false }, ...(Array.isArray(p.pastTen) ? p.pastTen : []).filter(x => x?.id).map(t => ({ t, inv: t.inv, past: true }))], depRets = p => depTens(p).map(x => ({ ...x, by: depRetBy(x.t, x.inv) })).filter(x => x.by);
+const depTens = p => [{ t: p.tenancy || {}, inv: p.inv, past: false }, ...(Array.isArray(p.pastTen) ? p.pastTen : []).filter(x => x?.id && !x.open).map(t => ({ t, inv: t.inv, past: true }))], depRets = p => depTens(p).map(x => ({ ...x, by: depRetBy(x.t, x.inv) })).filter(x => x.by);
 // v58 (H-H): what the people named have said on the check-out as it stands. The last word of each counts, "doesn't want to say" is neither, and a signature from
 // before a change to the check-out (off) doesn't count. The app says who signed what, and nothing about what a scheme asks for
-const tenNames = t => String(t?.tenants || '').split(/[,&/;\n]|\band\b/i).map(x => x.trim()).filter(Boolean), nameKey = v => String(v || '').toLowerCase().replace(/[^\p{L}\p{N} ]/gu, ' ').trim().replace(/\s+/g, ' ');
 // one entry a person: "sam obi" and "Sam" are the tenant Sam Obi, unless two tenants fit
 const signedBy = (t, signs) => { const names = tenNames(t).map(nameKey), m = new Map(); for (const x of signs) { const k = nameKey(x.name), w = k.split(' '), fit = names.filter(n => n === k), near = fit.length ? fit : names.filter(n => { const q = n.split(' '); return w.every(y => q.includes(y)) || q.every(y => w.includes(y)); }); m.set(near.length === 1 ? near[0] : k, x); } return m; };
 // Who has signed, against the names on the tenancy. With two or more names a signature counts only for a name it matches: another spelling of somebody who has
@@ -5092,7 +5106,8 @@ function endDoubts(P) {
     ded > 0 && (!typedNum(t.depKept) ? `${gbpp(ded)} of proposed deductions is still open: no amount kept is recorded.` : Math.abs(kept - ded) >= .5 && `The proposed deductions are ${gbpp(ded)}, but ${gbpp(kept)} is down as kept.`),
     num(t.deposit) > 0 && !typedNum(t.depReturned) && Math.abs(kept - num(t.deposit)) >= .005 && `Nothing is recorded as returned from the ${rateTxt(num(t.deposit))} deposit.`, depOdd(t)].filter(Boolean);
 }
-const pastTen = P => (P.p.pastTen || []).filter(x => x && x.id);
+// pastTen holds the tenancies that were ended and, marked open, one that wasn't: two phones each began a tenancy, and the other stands (sync.js, fileTen)
+const tenRecs = P => (P.p.pastTen || []).filter(x => x && x.id), pastTen = P => tenRecs(P).filter(x => !x.open), openTens = P => tenRecs(P).filter(x => x.open);
 // The deposit against its deadline. bad = missed, whether it is still unprotected or was protected late; null = nothing to say
 // v57, Wales: the written statement of the occupation contract within 14 days of the occupation date (GOV.WALES, as the letting reviewer read it on
 // 23 Dec 2026: kept as a reminder, not a statement of the law). Gone once ticked
@@ -5142,7 +5157,7 @@ const certNew = (p, k) => { const t = p.tenancy || {}, v = (p.compliance || {})[
 // phones, and are kept in step (rtrStep). A name on the agreement with no row yet has one with a fixed id, so two phones filling it in fill in the same one
 const rtrRows = t => { const L = (Array.isArray(t?.rtrs) ? t.rtrs : []).filter(x => x?.id), names = tenNames(t); if (!L.length && names.length < 2) return [];
   const has = n => L.some(x => nameKey(x.name) === nameKey(n)); const at = x => { const i = names.findIndex(n => nameKey(n) === nameKey(x.name)); return i < 0 ? 99 : i; };
-  return [...L, ...names.filter(n => !has(n)).map(n => ({ id: 'n-' + nameKey(n).replace(/ /g, '-'), name: n, blank: true }))].sort((a, b) => at(a) - at(b)); };
+  return [...L, ...names.filter(n => !has(n)).map(n => ({ id: nameId(nameKey(n)), name: n, blank: true }))].sort((a, b) => at(a) - at(b)); };
 const rtrAdults = t => { const L = rtrRows(t), one = { id: '', name: '', date: t?.rtr || '', how: t?.rtrHow || '', ends: t?.rtrEnds || '' }; return !L.length || L.every(x => x.blank) && (one.date || one.ends) ? [one] : L; };
 // v59 (round 2): one check recorded for the household is kept as it was (t.rtrHouse) when the first adult gets a row of their own: those three boxes are then the rows'.
 // Its line stays, and so does its reminder, until every adult has a dated check and one of them that same end date, or it is put away by hand (off).
@@ -5235,6 +5250,41 @@ const rtrHtml = t => `<div id="rtrs"><b>Right to rent, each adult${gl('rtr')}</b
       <div class="row2"><label>Checked on<input type="date" data-rf="date" value="${esc(x.date || '')}"></label><label>Permission ends<input type="date" data-rf="ends" value="${esc(x.ends || '')}"></label></div><label>How it was checked<select data-rf="how">${rtrHowOpts(x.how)}</select></label></div>`; }).join('')}<p class="hint">Permission ends: only if it is time-limited.</p></div>`;
 // a gas or electrical record dated after the start: the day the tenant got their copy of that one. The first copy's own date is left as it was
 const regiveHtml = (p, k) => { const c = certNew(p, k); return !c || c.given && p.tenancy.given?.[k]?.issued !== c.date ? '' : `<label class="regive">New ${ONGOING[k][0]} of ${dmy(c.date)}: copy given on<input type="date" data-regive="${k}" value="${esc(c.given)}"></label>`; };
+// v61: what another phone had for the same thing when two copies of a tenancy were put together (t.also, sync.js foldTen). Listed until somebody has read it
+const ALSO_L = { ...TEN_LOCK, tenants: 'Name', phone: 'Phone', email: 'Email', rent: 'Rent', rentDay: 'Rent due day', depReceived: 'Deposit received', depProtected: 'Deposit protected', depReturned: 'Deposit returned', depReturnedOn: 'Date returned', depKept: 'Amount kept', notes: 'Notes', endedAt: 'Date ended', fwdAddress: 'Forwarding address', fwdPhone: 'Phone after moving', fwdEmail: 'Email after moving', rentReview: 'Next rent review', rentLastUp: 'Last rent increase', rtr: 'Right to rent checked', rtrHow: 'How it was checked', rtrEnds: 'Permission ends', licenceNo: 'Licence number', rswReg: 'Rent Smart Wales registration', rswLic: 'Rent Smart Wales licence', 'depEnd.s': 'Deposit at the end', 'depEnd.on': 'Deposit agreed or disputed on', 'depEnd.ref': 'Scheme case reference', 'depEnd.note': 'Deposit note' };
+const ALSO_F = { c: 'condition', cl: 'cleanliness', n: 'notes', date: 'date', how: 'how', charge: 'charge', ends: 'permission ends', who: 'by', next: 'next visit', name: 'name', what: 'which' };
+function alsoName(P, x, k) {
+  const a = String(k).split('.'), f = ALSO_F[a[a.length - 1]] || ''; if (ALSO_L[k]) return ALSO_L[k];
+  if (['docs', 'docsAt'].includes(a[0])) return `${REC_DOCS[a[1]] || (tenDocs(x, inWales(P.p)).find(d => d[0] === a[1]) || [, 'Paper'])[1]}${a[2] ? `: ${a[2] === 'how' ? 'how given' : 'date'}` : ''}`;
+  if (a[0] === 'inspections') { const y = inspOf(x).find(z => z.id === a[1]); return `Inspection${y?.date ? ` of ${dmy(y.date)}` : ''}${f ? `: ${f}` : ''}`; }
+  if (a[0] === 'rtrs') { const y = (x.rtrs || []).find(z => z.id === a[1]); return `Right to rent${y?.name ? `, ${y.name}` : ''}${f ? `: ${f}` : ''}`; }
+  if (a[0] === 'inv') { const id = a[1] === 'out' ? a[3] : a[3], out = a[1] === 'out', inv = (x === P.p.tenancy ? P.p.inv : x.inv) || {}, it = [...(inv.lock?.rooms || []).flatMap(r => r.items || []), ...Object.values(inv.rooms || {}).flat()].find(z => z?.id === id); return `${out ? 'Check-out' : 'Check-in'}${it ? `, ${it.name}` : ''}${f ? `: ${f}` : ''}`; }
+  return `Tenancy record${f ? `: ${f}` : ''}`;
+}
+const inside = v => { try { const f = x => x && typeof x === 'object' ? Object.entries(x).filter(([k]) => !/^(id|key)$|Id$/.test(k)).map(([, y]) => f(y)).filter(Boolean).join(', ') : typeof x === 'boolean' || x == null ? '' : isDay(x) ? dmy(x) : String(x); return f(JSON.parse(v)) || 'something'; } catch { return v; } }; // a whole row, in words
+const alsoHtml = (P, x, id = '') => { const L = (Array.isArray(x?.also) ? x.also : []).filter(y => y?.id && !/\.(signed|asked)$/.test(y.k)), v = y => isDay(y.v) ? dmy(y.v) : y.v === 'true' ? 'ticked' : /^[[{]/.test(y.v) ? inside(y.v) : y.v || 'blank';
+  return !L.length ? '' : `<div class="callout a" data-also="${esc(id)}"><span><b>Another phone had something different here.</b> What is shown was kept. The other phone had: ${L.map(y => `${esc(alsoName(P, x, y.k))}: <b>${esc(v(y))}</b>`).join('; ')}.</span><div class="btnrow"><button type="button" class="btn small" data-alsook="${esc(id)}">Read it: take this note off</button></div></div>`; };
+// v61: is this a new tenant typed over the last one? Names that share a word (a married name, one joint tenant replaced, Jo and Joanne) or differ by a slip of the finger are the
+// same people. Asked only of a tenancy with something to lose: papers ticked, deposit dates, or a locked check-in
+const tenSolid = P => { const t = P.p.tenancy || {}; return Object.values(t.docs || {}).some(Boolean) || !!(t.depReceived || t.depProtected || lockAt(P.p.inv)); };
+const slips = (a, b) => { const d = Array.from({ length: a.length + 1 }, (_, i) => [i, ...Array(b.length).fill(0)]); for (let j = 1; j <= b.length; j++) d[0][j] = j;
+  for (let i = 1; i <= a.length; i++) for (let j = 1; j <= b.length; j++) { d[i][j] = Math.min(d[i - 1][j] + 1, d[i][j - 1] + 1, d[i - 1][j - 1] + (a[i - 1] === b[j - 1] ? 0 : 1)); if (i > 1 && j > 1 && a[i - 1] === b[j - 2] && a[i - 2] === b[j - 1]) d[i][j] = Math.min(d[i][j], d[i - 2][j - 2] + 1); } return d[a.length][b.length]; };
+const nameLike = (a, b) => { const w = x => nameKey(x).split(' ').filter(y => y && !/^(mr|mrs|ms|miss|mx|dr)$/.test(y)), A = w(a), B = w(b), x = A.join(' '), y = B.join(' ');
+  return A.some(p => B.some(q => p === q || Math.min(p.length, q.length) > 1 && (p.startsWith(q) || q.startsWith(p)))) || slips(x, y) <= Math.max(1, Math.floor(Math.min(x.length, y.length) / 5)); };
+let tenWas = null; // a name just cleared, with the next one still to be typed
+function newTenant(P, k, v) {
+  const t = P.p.tenancy || {}; if (!v || !tenSolid(P)) return false;
+  if (k === 'start') return isDay(t.start) && isDay(v) && (v > addMonths(t.start, 2) || v < addMonths(t.start, -2));
+  if (k !== 'tenants') return false;
+  const was = tenNames(t.tenants ? t : { tenants: (tenWas?.pid === P.p.id ? tenWas.v : '') || lockOf(P)?.ten?.tenants || '' }), now = tenNames({ tenants: v }); return was.length > 0 && now.length > 0 && !was.some(a => now.some(b => nameLike(a, b)));
+}
+// 'fix': just a correction. A date: end the last one on that day first. null: neither, so nothing is saved
+function askNewTenant(P, k, v) {
+  return new Promise(res => { let out = null; const t = P.p.tenancy || {}, who = t.tenants || (tenWas?.pid === P.p.id ? tenWas.v : '') || 'the last tenant', end = k === 'start' && v > (t.start || '') && v <= today() ? addDays(v, -1) : today();
+    const m = modal(`<h3>Is this a new tenancy?</h3><p>${k === 'start' ? `The start date would move from ${dmy(t.start)} to ${dmy(v)}.` : `This would change the name from <b>${esc(who)}</b> to <b>${esc(v)}</b>.`} The deposit dates, papers and inventory recorded here are ${esc(who)}'s, and a new tenancy needs its own.</p>
+      <div class="form" id="newten"><label>Date ${esc(who)}'s tenancy ended<input type="date" id="newtenend" value="${end}"></label><div class="btnrow grow"><button type="button" class="btn block" data-nt="end">End the last one first</button><button type="button" class="btn block" data-nt="fix">Just a correction</button><button type="button" class="btn block" data-nt="">Cancel</button></div></div>`);
+    m.querySelectorAll('[data-nt]').forEach(b => b.onclick = () => { out = b.dataset.nt === 'end' ? m.querySelector('#newtenend').value || today() : b.dataset.nt || null; m.close(); }); m.addEventListener('close', () => res(out)); m.querySelector('[data-nt=""]').focus(); });
+}
 async function tabLet(P, el) {
   const t = P.p.tenancy || (P.p.tenancy = { docs: {} }), W = inWales(P.p);
   const inp = (k, label, extra = '') => `<label>${label}<input data-t="${k}" value="${esc(t[k] ?? '')}" ${extra}></label>`;
@@ -5243,6 +5293,7 @@ async function tabLet(P, el) {
   ${countryHtml(P.p)}${P.p.status === 'let' ? '' : `<div class="callout i">${ic('info')}<span>Fill this in when you find a tenant. <button type="button" class="btn small" id="setlet">Mark the property as Let</button></span></div>`}
   ${tenancyChecks(P).map(([tone, m, , ask]) => `<div class="callout ${tone === 'bad' ? 'r' : 'a'}">${ic('triangle-alert')}<span>${esc(m)}${ask ? `<span class="btnrow"><button type="button" class="btn small" data-certwas="${ask}" data-v="earlier">Yes, this is a renewal</button><button type="button" class="btn small" data-certwas="${ask}" data-v="none">No, this is the first</button></span>` : ''}</span></div>`).join('')}
   <a class="todo-row certlink" href="#/p/${P.p.id}/checks/certs"><b>${ic('clipboard-check')}</b><span>Certificates: dates and expiry<br><small>${LET_CERTS.map(([k, l]) => { const v = (P.p.compliance || {})[k] || {}, dd = certDue(COMPLIANCE.find(c => c.key === k), v); return `${l[0].toUpperCase() + l.slice(1)}: ${v.s === 'na' ? 'N/A' : dd ? dd.over ? `<span class="bad">overdue ${dmy(dd.due)}</span>` : `due ${dmy(dd.due)}` : v.s === 'done' ? 'done, no date' : 'not recorded'}${k === 'epc' && epcLow(P.p) ? `, <span class="bad">rated ${epcLow(P.p)}, below E</span>` : ''}`; }).join(' · ')}</small></span>${ic('chevron-right')}</a>
+  ${openTens(P).map(x => `<div class="callout a" data-openten="${esc(x.id)}"><span><b>Two phones each began a tenancy here.</b> The one below is ${esc(t.tenants || 'not named yet')}. Also kept: <b>${esc(x.tenants || 'no name')}</b>${esc([x.start && `from ${dmy(x.start)}`, num(x.rent) && `${gbpp(num(x.rent))} a month`, num(x.deposit) && `deposit ${gbpp(num(x.deposit))}`, x.phone, x.email, x.notes].filter(Boolean).map(v => ', ' + v).join(''))}.</span><div class="btnrow"><button type="button" class="btn small" data-otuse>Use this one instead</button><button type="button" class="btn small" data-otdel>Delete it</button></div></div>`).join('')}${alsoHtml(P, t)}
   <form id="tenf" class="form">
     <h3>${W ? 'Contract holder' : 'Tenant'}</h3><div class="formcard">
     ${W ? `<p class="hint" id="walesnote">This house is in Wales, where lettings are occupation contracts with their own rules, including a written statement of the contract and Rent Smart Wales registration and licensing. Check GOV.WALES before each new let.</p>` : ''}
@@ -5276,6 +5327,7 @@ async function tabLet(P, el) {
   ${pastTen(P).length ? `<h3>Past tenancies</h3><div class="cards">${pastTen(P).map(x => `<div class="card" data-pt="${x.id}"><b>${esc(x.tenants || 'Tenant')}</b><div class="muted">${x.start ? dmy(x.start) : '?'} to ${dmy(x.endedAt)} · ${x.rent ? gbp(num(x.rent)) + '/month · ' : ''}${hasInv(x) ? `inventory kept${lockAt(x.inv) ? '' : ' (never locked)'}` : 'no inventory'}</div>
     ${hasInv(x) && !x.snap ? '<div class="small muted">Photos and meter readings not kept: it was ended before version 44</div>' : ''}
     ${x.phone || x.email || x.fwdAddress || x.fwdPhone || x.fwdEmail ? `<div class="small muted pastcon">${[x.fwdAddress && `Forwarding address: ${esc(x.fwdAddress)}`, (x.fwdPhone || x.phone) && `Phone ${esc(x.fwdPhone || x.phone)}`, (x.fwdEmail || x.email) && `Email ${esc(x.fwdEmail || x.email)}`].filter(Boolean).join(' · ')}</div>` : ''}
+    ${x.filed ? `<p class="hint" data-filed>Some of this was added on another phone after the tenancy was ended. It is filed here with the rest.</p>` : ''}${alsoHtml(P, x, x.id)}
     ${depClash(x, x.inv) ? depFix(depClash(x, x.inv), x.id) : ''}${depTxt(x) ? `<div class="small muted">${depTxt(x)}</div>` : ''}${num(x.deposit) > 0 ? `<details class="form"><summary>${depTxt(x) ? 'Change what' : 'What'} happened to the deposit</summary>${depBack(x)}</details>` : ''}
     <div class="small ${x.deleteAfter <= today() ? 'bad' : 'muted'}">${x.deleteAfter <= today() ? 'Over six years old: delete it now' : 'Keep until ' + dmy(x.deleteAfter)}</div><div class="btnrow">${hasInv(x) ? `<a class="btn small" href="#/p/${P.p.id}/print/inventory/${x.id}">${ic('file-text', 's')} Inventory</a>` : ''}${hasOut(x) ? `<a class="btn small" href="#/p/${P.p.id}/print/checkout/${x.id}">${ic('file-text', 's')} Check-out report</a>` : ''}${inspOf(x).map(y => `<a class="btn small" href="#/p/${P.p.id}/print/inspection/${y.id}">${ic('file-text', 's')} Inspection ${dmy(y.date)}</a>`).join('')}<button type="button" class="btn small ${x.deleteAfter <= today() ? 'danger' : ''}" data-ptdel="${x.id}">Delete record</button></div></div>`).join('')}</div>` : ''}
   <p class="hint">${W ? 'This house is in Wales: lettings are occupation contracts. Check current guidance on GOV.WALES before each new let. A record, not legal advice.' : "Rules here follow England's Renters' Rights Act changes from May 2026 as best we know: tenancies are periodic and the tenant gets a written statement of terms. Check current guidance on GOV.UK before each new let. A record, not legal advice."}</p>`;
@@ -5294,7 +5346,7 @@ async function tabLet(P, el) {
   el.querySelectorAll('[data-certwas]').forEach(b => b.onclick = async () => { const T = P.p.tenancy ||= { docs: {} }; T.certWas = { ...(T.certWas || {}), [b.dataset.certwas]: b.dataset.v }; T.certWasOn = { ...(T.certWasOn || {}), [b.dataset.certwas]: (P.p.compliance || {})[b.dataset.certwas]?.date || '' }; await saveProp(P, ['tenancy']); toast('Saved'); render(); });
   // the first tap of Another adult gives the one tenant a row of their own, with what the household boxes held
   const ra = document.getElementById('rtradd'); if (ra) ra.onclick = async () => { const T = P.p.tenancy ||= { docs: {} }, one = tenNames(T)[0], L = rtrRows(T).filter(x => !x.blank);
-    T.rtrs = [...(!rtrRows(T).length && one ? [{ id: 'n-' + nameKey(one).replace(/ /g, '-'), name: one, date: T.rtr || '', how: T.rtrHow || '', ends: T.rtrEnds || '' }] : (rtrKeep(T), L)), { id: uid(), name: '', date: '', how: '', ends: '' }]; await saveProp(P, ['tenancy']); await render(); [...document.querySelectorAll('[data-rf=name]')].pop()?.focus(); };
+    T.rtrs = [...(!rtrRows(T).length && one ? [{ id: nameId(nameKey(one)), name: one, date: T.rtr || '', how: T.rtrHow || '', ends: T.rtrEnds || '' }] : (rtrKeep(T), L)), { id: uid(), name: '', date: '', how: '', ends: '' }]; await saveProp(P, ['tenancy']); await render(); [...document.querySelectorAll('[data-rf=name]')].pop()?.focus(); };
   const rh = document.getElementById('rtrhoff'); if (rh) rh.onclick = async () => { const T = P.p.tenancy, set = async off => { const cur = await db.get('properties', P.p.id); if (!cur?.tenancy?.rtrHouse) return; const t2 = cur.tenancy; if (off) t2.rtrHouse.off = today(); else delete t2.rtrHouse.off; rtrStep(t2); await db.put('properties', cur); render(); };
     if (T?.rtrHouse) { await set(true); toast('Its reminder is off. The check stays on the record', { label: 'Undo', fn: () => set(false) }); } };
   el.querySelectorAll('[data-rtrdel]').forEach(b => b.onclick = async () => { const T = P.p.tenancy, id = b.closest('[data-rtr]').dataset.rtr, x = T.rtrs.find(y => y.id === id); if (x?.date && !await sure({ title: `Take ${x.name || 'this adult'} off?`, body: 'Their right to rent check goes from the tenancy record.', ok: 'Take off' })) return; T.rtrs = T.rtrs.filter(y => y.id !== id); rtrStep(T); await saveProp(P, ['tenancy']); render(); });
@@ -5302,23 +5354,41 @@ async function tabLet(P, el) {
   document.getElementById('endten')?.addEventListener('change', e => { if (!e.target.dataset.dep || !depSet(P.p.tenancy ||= { docs: {} }, e.target)) return; tenSaving = saveProp(P, ['tenancy']).then(() => {
     const o = document.getElementById('depodd'), say = depOdd(P.p.tenancy); if (o) { o.textContent = say; o.hidden = !say; } else if (say) document.getElementById('tenendb')?.insertAdjacentHTML('beforebegin', `<p class="hint warn" id="depodd">${say}</p>`); toast('Saved'); }); });
   el.querySelectorAll('[data-pt] details').forEach(d => d.addEventListener('change', async e => { const x = pastTen(P).find(r => r.id === d.closest('[data-pt]').dataset.pt); if (!x || !e.target.dataset.dep || !depSet(x, e.target)) return; await saveProp(P, ['pastTen']); toast('Saved'); render(); }));
-  const eb = document.getElementById('tenendb'); if (eb) eb.onclick = async () => {
-    const end = document.getElementById('tenend').value || today(); if (!sureOf(dateDoubt('end', end, P.p.tenancy?.start))) return;
+  // next: what has already been typed for the tenancy after it (v61). True once it has ended
+  const endTen = async (end, next = {}) => {
+    if (!sureOf(dateDoubt('end', end, P.p.tenancy?.start))) return;
     await tenSaving; const E = await loadProp(P.p.id), odd = E ? endDoubts(E) : [];
     if (!confirm(`${odd.length ? `Before you end it:\n${odd.map(x => `• ${x}`).join('\n')}\n\n` : ''}End the tenancy for ${P.p.tenancy?.tenants || 'this tenant'} on ${dmy(end)}? It moves to Past tenancies with the inventory, and the fields here are cleared.`)) return;
     const F = await loadProp(P.p.id); if (!F) return; // as stored now, with anything another phone has sent
+    // v61: check-in photos from after it ended, or long after its check-in was locked, may be the next tenant's. Whose they are is asked, never guessed
+    const lock = lockOf(F), lockDay = lock ? String(lock.at).slice(0, 10) : '', from = new Date().toISOString(), slot = tenSlot({ invFrom: from });
+    // (on the day itself, only when there is an earlier check-in for them to be later than)
+    const its = lock ? lateOf(F, lock) : tenPhotos(F, 'after'), had = lock || its.some(p => p.created.slice(0, 10) < end);
+    const newer = its.filter(p => { const d = p.created.slice(0, 10); return (d > end || d === end && had) && d > (F.p.tenancy?.start || '') || lockDay && d > addDays(lockDay, 30); });
+    if (newer.length) { const n = newer.length, who = F.p.tenancy?.tenants || 'the tenant leaving', ds = [...new Set(newer.map(p => p.created.slice(0, 10)))].sort(), rs = [...new Set(newer.map(p => F.rooms.find(r => r.id === p.roomId)?.name).filter(Boolean))];
+      const ch = await choose(`<h3>Whose check-in ${n === 1 ? 'photo is this' : 'photos are these'}?</h3><p>${n} check-in photo${n === 1 ? '' : 's'}${rs.length ? ` of ${esc(andList(rs.slice(0, 4)))}${rs.length > 4 ? ' and more' : ''}` : ''}, added ${ds.length > 1 ? `${dmy(ds[0])} to ${dmy(ds[ds.length - 1])}` : `on ${dmy(ds[0])}`}, ${n === 1 ? "isn't" : "aren't"} in the ${lock ? 'locked check-in' : 'record from the start of this tenancy'}.</p>`, [['new', "The next tenant's: keep for the new check-in"], ['old', `${who}'s: file with the tenancy ending`]], { noDefault: true });
+      if (!ch) return; if (ch === 'old') newer.length = 0; }
+    const mine = new Set(newer.map(p => p.id)); F.photos = F.photos.filter(p => !mine.has(p.id));
     const was = plain(F.p), y = new Date(end + 'T12:00:00'); y.setFullYear(y.getFullYear() + 6);
     if (lockAt(F.p.inv)) F.p.inv.lock = lockOf(F);
     const fwd = { fwdAddress: document.getElementById('fwdaddr')?.value.trim() || '', fwdPhone: document.getElementById('fwdphone')?.value.trim() || '', fwdEmail: document.getElementById('fwdemail')?.value.trim() || '' };
-    const now = { ...was, pastTen: [...(was.pastTen || []), { ...was.tenancy, ...fwd, id: uid(), endedAt: end, deleteAfter: ymd(y), inv: F.p.inv ? plain(F.p.inv) : null, snap: tenSnap(F, await getPrefs()) }], tenancy: { docs: {} }, inv: null, invFrom: new Date().toISOString() };
+    const now = { ...was, pastTen: [...(was.pastTen || []), { ...was.tenancy, tenId: tenSlot(was), ...fwd, id: uid(), endedAt: end, deleteAfter: ymd(y), inv: F.p.inv ? plain(F.p.inv) : null, snap: tenSnap(F, await getPrefs()) }], tenancy: { docs: {}, ...next }, inv: null, invFrom: from }; nameTen(now);
     // the readings are marked as this tenancy's in the same step, so the next check-in can't start with them
-    await db.batch([['properties', was, cur => cur && mergeInto(cur, was, now)], ...F.utils.filter(u => u.readings?.length).map(u => ['utilities', u, cur => cur && { ...cur, readings: (cur.readings || []).map(x => ({ ...x, id: x.id || uid(), past: true })) }])]);
-    routeState.invFix = null; routeState.invMode = 'in'; clearCal(); toast('Tenancy archived'); render();
+    await db.batch([['properties', was, cur => cur && mergeInto(cur, was, now)], ...newer.map(p => ['photos', p, cur => cur && { ...cur, tenId: slot }]), ...F.utils.filter(u => u.readings?.length).map(u => ['utilities', u, cur => cur && { ...cur, readings: (cur.readings || []).map(x => ({ ...x, id: x.id || uid(), past: true })) }])]);
+    routeState.invFix = null; routeState.invMode = 'in'; clearCal(); toast('Tenancy archived'); render(); return true;
   };
+  const eb = document.getElementById('tenendb'); if (eb) eb.onclick = () => endTen(document.getElementById('tenend').value || today());
+  // v61: a tenancy another phone began, kept beside this one: swap them, or delete it
+  el.querySelectorAll('[data-openten]').forEach(c => { const x = openTens(P).find(y => y.id === c.dataset.openten);
+    c.querySelector('[data-otuse]').onclick = async () => { const F = await loadProp(P.p.id), y = F && openTens(F).find(z => z.id === x.id); if (!y) return render(); const was = plain(F.p), { id, open, from, inv, snap, ...ten } = y;
+      const now = { ...was, tenancy: ten, inv, invFrom: from || undefined, pastTen: [...tenRecs(F).filter(z => z.id !== y.id), ...(tenEmpty(was) ? [] : [openTen(was)])] }; if (!from) delete now.invFrom;
+      await db.update('properties', was.id, cur => cur && mergeInto(cur, was, now)); clearCal(); toast('Swapped'); render(); };
+    c.querySelector('[data-otdel]').onclick = async () => { if (!await sure({ title: `Delete the tenancy kept for ${x.tenants || 'no name'}?`, body: 'Everything typed for it goes from this phone and from sync. The current tenancy stays as it is.', ok: 'Delete it' })) return; P.p.pastTen = tenRecs(P).filter(r => r.id !== x.id); await saveProp(P, ['pastTen']); toast('Deleted'); render(); }; });
+  el.querySelectorAll('[data-alsook]').forEach(b => b.onclick = async () => { const id = b.dataset.alsook, x = id ? tenRecs(P).find(y => y.id === id) : P.p.tenancy; if (!x) return; delete x.also; await saveProp(P, [id ? 'pastTen' : 'tenancy']); toast('Saved'); render(); });
   el.querySelectorAll('[data-ptdel]').forEach(b => b.onclick = async () => {
     const x = pastTen(P).find(r => r.id === b.dataset.ptdel);
     if (!await sure({ title: `Delete the record for ${x.tenants || 'this tenant'}?`, body: `Their details and the archived inventory go from this phone and from sync${x.deleteAfter > today() ? `, though its keep-until date is ${dmy(x.deleteAfter)}` : ''}. Photos stay in Photos, where you can then delete them.`, ok: 'Delete record' })) return;
-    P.p.pastTen = pastTen(P).filter(r => r !== x); await saveProp(P, ['pastTen']); toast('Record deleted'); render();
+    P.p.pastTen = tenRecs(P).filter(r => r !== x); await saveProp(P, ['pastTen']); toast('Record deleted'); render();
   });
   document.getElementById('inspadd')?.addEventListener('click', () => inspForm(P));
   el.querySelectorAll('[data-insp]').forEach(c => { const x = inspOf(t).find(y => y.id === c.dataset.insp);
@@ -5368,6 +5438,8 @@ async function tabLet(P, el) {
       const was = recNow(P), hadDay = docKey(docAt(t, k)); (t.docs ||= {})[k] = x.checked; if (!x.checked && t.docsAt) { t.docsAt = { ...t.docsAt }; delete t.docsAt[k]; }
       if (x.checked) t.docsAt = { ...(t.docsAt || {}), [k]: { date: wDate != null ? wDate : today(), ...(DOC_PAPER.has(k) ? { how: 'email' } : {}), ...(k === 'pi' ? { asked: true } : {}) } }; listed = recChange(P, was, hadDay); }
     else if (k) { if (!sureOf(dateDoubt(k, x.value, t.start) || (k === 'start' && x.value && t.rtr > x.value ? dateDoubt('rtr', t.rtr, x.value) : ''))) { x.value = t[k] || ''; return; }
+      if (newTenant(P, k, x.value.trim())) { const v = x.value.trim(), a = await askNewTenant(P, k, v); if (a !== 'fix') { x.value = t[k] || ''; if (a) { await tenSaving; await endTen(a, { [k]: v }); } return; } } // v61: nothing is saved until it is answered
+      if (k === 'tenants') tenWas = x.value.trim() ? null : t.tenants ? { pid: P.p.id, v: t.tenants } : tenWas;
       const v = ['rent', 'deposit'].includes(k) ? decNum(x.value) || '' : x.value; listed = tenChange(P, k, v); t[k] = v; }
     await saveProp(P, listed ? ['tenancy', 'inv'] : ['tenancy']); if (listed) toast('Saved, and listed as a change on the inventory');
     if (['rent', 'deposit', 'depReceived', 'depProtected', 'start', 'rentReview', 'rentLastUp', 'tenants', 'rtr', 'rtrEnds'].includes(x.dataset.t) || x.dataset.doc) render(); else if (!listed) toast('Saved');
@@ -9115,7 +9187,8 @@ onSyncState(() => {
   if (done) pulse(document.querySelector('.icon-btn.sync'));
 });
 // pulled changes from another device: refresh, unless you're mid-typing
-window.addEventListener('sync-changed', async () => {
+window.addEventListener('sync-changed', async ev => {
+  sayFiled(ev.detail?.filed);
   const [, scr, pid] = location.hash.split('/'); if (scr === 'p' && pid && !await db.get('properties', pid).catch(() => true)) return propGone(pid).catch(() => {}); // the property on screen went, even mid-typing
   const a = document.activeElement;
   if (a && /INPUT|TEXTAREA|SELECT/.test(a.tagName)) { a.addEventListener('blur', () => setTimeout(() => { if (!unsaved?.dirty()) render(); }, 300), { once: true }); return; }

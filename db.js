@@ -157,9 +157,9 @@ function shape(p) {
   for (const c of [p.contract, ...Object.values(p.oldContracts || {})]) if (c) { for (const k of ['variations', 'stages', 'valuations']) list(c, k); if (c.whoseDone != null) { if (Array.isArray(c.whoseDone)) c.whoseDone = c.whoseDone.filter(x => typeof x === 'string'); else delete c.whoseDone; } if (c.priced != null && !isSet(c.priced)) delete c.priced; for (const k of ['doneBefore', 'leftDone', 'doneAway']) if (c[k] != null && !isSet(c[k])) delete c[k]; for (const [k, x] of Object.entries(c.doneAway || {})) if (!isSet(x)) delete c.doneAway[k]; }
   for (const [k, x] of Object.entries(p.owedTo || {})) if (!isSet(x)) delete p.owedTo[k];
   for (const x of p.scenarios || []) if (x.deal != null && !isSet(x.deal)) delete x.deal;
-  if (p.tenancy?.docs != null && !isSet(p.tenancy.docs)) delete p.tenancy.docs;
+  if (p.tenancy?.docs != null && !isSet(p.tenancy.docs)) delete p.tenancy.docs; if (p.tenancy) list(p.tenancy, 'also');
   for (const t of p.pastTen || []) {
-    for (const k of ['inv', 'snap', 'docs']) if (t[k] != null && !isSet(t[k])) delete t[k];
+    for (const k of ['inv', 'snap', 'docs']) if (t[k] != null && !isSet(t[k])) delete t[k]; list(t, 'also');
     if (t.snap) { for (const k of ['rooms', 'utils', 'photos']) list(t.snap, k); for (const k of ['who', 'compliance']) if (t.snap[k] != null && !isSet(t.snap[k])) delete t.snap[k]; }
   }
   for (const i of [p.inv, ...(p.pastTen || []).map(t => t.inv)]) if (i) {
@@ -185,9 +185,13 @@ function clean(o, k) {
   if (o && typeof o === 'object' && !(o instanceof Blob)) { for (const kk of Object.keys(o)) if (kk in {}) delete o[kk]; else o[kk] = clean(o[kk], kk); }
   return o;
 }
+// v61: a right to rent row made from a tenant's name has an id made from the name too. One with an accent (José) isn't a safe id, and the other phone refused the whole house for it.
+// Every phone works out the same safe one, for new rows and for rows saved before
+export const nameId = key => 'n-' + String(key).replace(/ /g, '-').replace(/[^\w-]/gu, c => '_' + c.codePointAt(0).toString(16)).slice(0, 98);
+export function mendRows(p) { for (const t of [p?.tenancy, ...(Array.isArray(p?.pastTen) ? p.pastTen : [])]) for (const x of Array.isArray(t?.rtrs) ? t.rtrs : []) if (typeof x?.id === 'string' && x.id.startsWith('n-') && !SAFE_ID.test(x.id)) x.id = nameId(x.id.slice(2)); }
 // A record from a backup or the cloud: tidy it, or refuse it if its id (or a voice note's file type) isn't safe
 function tidy(s, obj, cloud) {
-  if (tooDeep(obj)) return false;
+  if (tooDeep(obj)) return false; if (s === 'properties') mendRows(obj);
   badId = false; clean(obj); if (badId || typeof obj.id !== 'string' || !obj.id || (s === 'voice' && obj.ext != null && !AUDIO_EXT.includes(obj.ext))) { console.warn('Skipped a record with an invalid id', s); return false; }
   if (s === 'properties') { shape(obj); delete obj.deleted; } // nothing here sets deleted, and it would hide the property for good
   if (!cloud && obj.updatedAt != null && !sane(obj.updatedAt)) obj.updatedAt = nowIso();

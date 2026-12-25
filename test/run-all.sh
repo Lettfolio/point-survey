@@ -12,7 +12,7 @@ cd "$(dirname "$0")/.."
 PORT="${PORT:-8123}"
 export PORT URL="http://127.0.0.1:${PORT}/" PS_URL="http://127.0.0.1:${PORT}/"
 
-SUITES=(app sw-release release-c v27 v28 v29 lidar scan-file raw-scan v36 sync v37 v38 v39 v40 v41 v42 v43 v44 v45 v46 v47 v48 v49 v50 v52 v53 v54 v55 v56 v57 v58 v59 v60 v61a)
+SUITES=(app sw-release release-c v27 v28 v29 lidar scan-file raw-scan v36 sync v37 v38 v39 v40 v41 v42 v43 v44 v45 v46 v47 v48 v49 v50 v52 v53 v54 v55 v56 v57 v58 v59 v60 v61a v61b)
 if [ "$#" -gt 0 ]; then
   pick=(); for s in "${SUITES[@]}"; do for w in "$@"; do [[ "$s" == *"$w"* ]] && { pick+=("$s"); break; }; done; done
   SUITES=("${pick[@]}")
