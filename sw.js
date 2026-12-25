@@ -1,5 +1,5 @@
 // Offline cache for the app shell. Bump VERSION on each release.
-const VERSION = 'ps-v59'; // and RELEASE in app.js to match
+const VERSION = 'ps-v60'; // and RELEASE in app.js to match
 const FILES = ['./', './index.html', './styles.css', './app.js', './db.js', './data.js', './sync.js', './config.js', './privacy.html', './vendor/three-bundle.js', './manifest.json', './icon-180.png', './icon-192.png', './icon-512.png'];
 // Fetch the whole release, check it, and only then keep it: all of it or none. The version in each address gets past any copy of the last release held on
 // the way here, and app.js has to say it is this release, or it is left for the next check

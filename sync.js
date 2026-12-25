@@ -1,6 +1,6 @@
 // Cloud sync with Supabase (plain fetch, no SDK). The phone stays the primary copy:
 // every change is saved locally first and pushed from the outbox when there's signal.
-import { db, SYNCED, setClockSkew, nowIso, noPeople, AUDIO_EXT, sane, tooDeep, setOwner, readable, contractWho } from './db.js';
+import { db, SYNCED, setClockSkew, nowIso, noPeople, AUDIO_EXT, sane, tooDeep, setOwner, readable, contractWho, backAgain } from './db.js';
 import { CONFIG } from './config.js';
 
 const URL_ = CONFIG.supabaseUrl, KEY = CONFIG.supabaseKey, BUCKET = 'ps-photos';
@@ -173,26 +173,32 @@ async function sendRow(row, at) {
 // A photo's or voice note's file, if the cloud hasn't got it yet
 // v59 (round 2): one that can't be read on this phone can't go up. It is named in Settings (state.unread) and passed over, not an error that ends every sync. False when it was
 async function sendFile(store, x, me) {
-  if (!FILES.includes(store) || x.uploaded || !(x.blob instanceof Blob)) return true;
+  if (!FILES.includes(store) || !(x.blob instanceof Blob) || await db.sent(store, x)) return true;
   const { rec, ok } = await db.fresh(store, x.id) || { rec: x, ok: await readable(x.blob) }; // read now: x may have been read before its record was last saved
   if (!ok) { cantRead(store, x.id); return false; }
   await upload(me, store === 'photos' ? `${x.id}.jpg` : audioName(x), rec.blob);
   if (store === 'photos' && rec.thumb instanceof Blob) await upload(me, `${x.id}_t.jpg`, rec.thumb);
   await db.patch(store, x.id, { uploaded: true }, { guard: true }).catch(cantPatch(store, x.id));
+  if (x.uploaded) await unsentDone(`${store}:${x.id}`); // the mark was another account's; now it is true here too
   return true;
 }
+let unsentQ = Promise.resolve(); // files go up 4 at a time: one change to the list at a time
+const unsentDone = k => (unsentQ = unsentQ.catch(() => {}).then(async () => { const L = (await db.get('settings', 'fileUnsent'))?.items || [], left = L.filter(x => x !== k); if (left.length < L.length) await (left.length ? db.put('settings', { id: 'fileUnsent', items: left }) : db.del('settings', 'fileUnsent')); }));
 const cantRead = (store, id) => { if (!state.unread.some(x => x.store === store && x.id === id)) state.unread = [...state.unread, { store, id }]; };
 const cantPatch = (store, id) => e => { if (!e?.unread) throw e; cantRead(store, id); }; // a flag that can't be saved, as its file can't be read: not worth stopping for
 const resend = (store, id, o) => db.patch(store, id, { uploaded: false }, o).catch(cantPatch(store, id));
 // A photo whose file can't be read here, but which the cloud has: its copy replaces the dead one. Returns the record as it is afterwards. If the cloud's
 // won't come down either, the photo stays as it was and is listed
+// v60: a downloaded picture has to open first. A damaged one never goes over the file here, which a restart may bring back
+const opens = async b => { if (!(b instanceof Blob) || !b.size) return false; try { (await createImageBitmap(b)).close(); return true; } catch { return false; } };
 async function heal(store, x, c) {
   if (!FILES.includes(store) || !(x?.blob instanceof Blob) || await readable(x.blob)) return x;
   const now = await db.fresh(store, x.id); if (!now || now.ok) return now ? db.get(store, x.id) : undefined; // it had only been saved again since
   const get = name => api(`/storage/v1/object/authenticated/${filePath(c.me, name)}`, { blob: true }, 120000);
   try {
-    if (!x.uploaded || c.stopFiles) throw new Error('No copy to fetch');
-    const blob = await get(store === 'photos' ? `${x.id}.jpg` : audioName(x)), thumb = store === 'photos' ? await get(`${x.id}_t.jpg`).catch(() => null) : undefined;
+    if (c.stopFiles || !await db.sent(store, x)) throw new Error('No copy to fetch');
+    const blob = await get(store === 'photos' ? `${x.id}.jpg` : audioName(x)); if (!blob.size || store === 'photos' && !await opens(blob)) throw new Error('The copy in the cloud is damaged');
+    let thumb; if (store === 'photos') { thumb = await get(`${x.id}_t.jpg`).catch(() => null); if (!await opens(thumb)) thumb = await readable(x.thumb) ? undefined : null; }
     await db.patch(store, x.id, { blob, ...(thumb === undefined ? {} : { thumb }) }, { guard: true }); c.changed++;
   } catch (e) { if (noSignal(e)) throw e; cantRead(store, x.id); }
   return db.get(store, x.id);
@@ -341,8 +347,10 @@ function fileContracts(out, b, l, r, localWins) {
   }
   const now = out.contractor && all[out.contractor] ? out.contractor : (localWins ? L : R) || (localWins ? R : L) || 'earlier';
   if (!all[now]) return out;
-  const { leftDone, ...own } = all[now], { [now]: _, ...rest } = all;
-  out.contract = now === out.contractor ? own : all[now]; if (Object.keys(rest).length) out.oldContracts = rest; else delete out.oldContracts;
+  // v60: the one chosen came back to theirs on a phone that didn't know to carry over what others did meanwhile: the furthest any other contract says a line had got by then
+  const { [now]: _, ...rest } = all, done = {}; for (const c of Object.values(rest)) for (const m of [c.leftDone, c.doneBefore]) for (const [w, v] of Object.entries(isObj(m) ? m : {})) if (!(w in {})) done[w] = Math.max(done[w] || 0, +v || 0);
+  const own = now === out.contractor && isObj(all[now].leftDone) ? backAgain(all[now], done) : all[now];
+  out.contract = own; if (Object.keys(rest).length) out.oldContracts = rest; else delete out.oldContracts;
   return out;
 }
 // Is this photo part of a locked check-in, a signed check-out or a past tenancy's record?
