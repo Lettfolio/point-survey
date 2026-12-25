@@ -51,7 +51,7 @@ const TWO = () => { const a = quads(), b = quads(); HOUSE(a, -1.2, 2.8); HOUSE(b
   await part('1 a scan of one room', async () => {
     await scan('one', ROOM(1)); ok('1 the button is there, and nothing is changed until it is pressed', await btn('v3in').isVisible() && await says('#v3in') === 'Centre in room' && !await at0() && !await btn('v3next').isVisible()); await shot('1-outside');
     await pg.fill('#v3cut', '60'); await btn('v3in').click(); let v = await stand([3, 1.9, 2.5]); ok('1 one press stands you in the middle, 1.5 m off the floor (not off the bed)', near(v, [3, 1.9, 2.5]), v); await shot('1-inside');
-    ok('1 the ceiling is back while you are inside, and the button says how to leave', await pg.inputValue('#v3cut') === '100' && await says('#v3in') === 'Step outside' && !await btn('v3next').isVisible());
+    ok('1 the ceiling is back while you are inside, and the button says how to leave', await pg.inputValue('#v3cut') === '100' && await says('#v3in') === 'Step outside' && await btn('v3next').isVisible());
     const c = await pg.locator('#v3c canvas').boundingBox(), pic = () => pg.locator('#v3c canvas').screenshot(), p0 = await pic(); await pg.mouse.move(c.x + 200, c.y + 250); await pg.mouse.down(); await pg.mouse.move(c.x + 60, c.y + 250, { steps: 6 }); await pg.mouse.up(); await nap(900); const p1 = await pic();
     ok('1 a drag looks round from the same spot', !p0.equals(p1) && near(await at0(), [3, 1.9, 2.5]), await at0()); await shot('1-looked');
     await btn('v3meas').click(); await pg.mouse.click(c.x + c.width * .5, c.y + c.height * .5); await until(async () => /second point/.test(await says('#v3sheet'))); await pg.mouse.click(c.x + c.width * .3, c.y + c.height * .5); await until(async () => /\d\.\d\d m/.test(await says('#v3sheet')));
@@ -59,6 +59,9 @@ const TWO = () => { const a = quads(), b = quads(); HOUSE(a, -1.2, 2.8); HOUSE(b
     await btn('v3in').click(); ok('1 Step outside puts back the view and the cut-away', !await at0() && await pg.inputValue('#v3cut') === '60' && await says('#v3in') === 'Centre in room'); await shot('1-out-again');
     await scan('cm', ROOM(100)); await btn('v3in').click(); v = await stand([3, 1.9, 2.5]); ok('1 the same for a file in centimetres', near(v, [3, 1.9, 2.5]), v);
     await scan('cmlow', ROOM(100, 1.4)); await btn('v3in').click(); v = await stand([3, 1.9, 2.5]); ok('1 and for a scan in centimetres that only reached 1.4 m up', near(v, [3, 1.9, 2.5]), v);
+    // 6 x 3 m: small enough to be taken for one room, and it holds two
+    const g = quads(); storey(g, 0, 2.5, [[0, 0, 4, 3], [4, 0, 6, 3]], [[0, 0, 6, 0], [6, 0, 6, 3], [6, 3, 0, 3], [0, 3, 0, 0], [4, 0, 4, 3]]); await scan('two', glb([['', g.P]])); await btn('v3in').click(); v = await stand([2, 1.5, 1.5]); const first = near(v, [2, 1.5, 1.5], .2);
+    await btn('v3next').click(); await tapAt([0, 0, 0], [6, 2.5, 3], [5, 0, 1.2]); v = await stand([5, 1.5, 1.5]); ok('1 two rooms in a small scan: Another room gets you to the second', first && near(v, [5, 1.5, 1.5], .2), v);
   });
 
   // ---------- 2: a scan of a house ----------
@@ -124,7 +127,7 @@ const TWO = () => { const a = quads(), b = quads(); HOUSE(a, -1.2, 2.8); HOUSE(b
     for (const id of ['r1', 'r2', 'r3']) await A.run(async (id, { db }) => { await db.del('rooms', id); }, id).catch(() => {});
     const rec = HAND.map(([name, type, floor, l, w, px, py], i) => room({ id: 'h' + i, name, type, floor, length: String(l), width: String(w), px, py, order: i })); for (const r of rec) await A.put('rooms', r); const was = JSON.stringify((await A.all('rooms')).map(r => [r.id, r.length, r.width, r.px, r.py]));
     await A.load('p/p1/3d'); await pg.waitForSelector('#v3msg', { state: 'hidden' }); await shot('5-all'); await pg.click('#v3f [data-f=Ground]'); await shot('5-ground'); await btn('v3walls').click(); await shot('5-full'); await btn('v3walls').click(); await pg.click('#v3f [data-f=First]'); await shot('5-first');
-    await btn('v3in').click(); await pg.click('.v3rooms button:has-text("Bed 1")'); await until(at0); const p = await at0(); ok('5 standing in a trimmed room: the middle of what is left', p[0] > 1.95 && p[0] < 5.2 && p[2] > .5 && p[2] < 3.4, p); await shot('5-inside');
+    await btn('v3in').click(); await pg.click('.v3rooms button:has-text("Bed 1")'); await until(at0); const p = await at0(); ok('5 standing in a trimmed room: the middle of what is left', near(p, [3.65, p[1], 1.9], .3), p); await shot('5-inside');
     ok('5 no size or place was changed', JSON.stringify((await A.all('rooms')).map(r => [r.id, r.length, r.width, r.px, r.py])) === was);
     await A.put('properties', prop({ id: 'p2', address: '2 Scan Road' })); await A.put('rooms', room({ id: 'w1', propertyId: 'p2', name: 'Whole', length: '12.29', width: '8.88', height: '2.6', areaOverride: '77.1', px: .75, py: -.8, sizeSrc: 'scan', scan: WHOLE })); await A.put('rooms', room({ id: 'w2', propertyId: 'p2', name: 'Front', length: '5.77', width: '4.05', height: '2.6', px: 1.85, py: .9, order: 1, sizeSrc: 'scan', scan: ONE }));
     await A.load('p/p2/3d'); await pg.waitForSelector('#v3msg', { state: 'hidden' }); await shot('5-scans');

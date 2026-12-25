@@ -7656,7 +7656,7 @@ function scanTools(T, { scene, camera, renderer, controls, root, alive, floor, l
   const slice = y => { const out = [];
     eachTri((a, b, c) => { const p = []; for (const [s, t] of [[a, b], [b, c], [c, a]]) if ((s.y < y) !== (t.y < y)) { const f = (y - s.y) / (t.y - s.y); p.push(s.x + (t.x - s.x) * f, s.z + (t.z - s.z) * f); } if (p.length === 4) out.push(...p); });
     return out; };
-  const barIn = () => { inb.textContent = view.in ? 'Step outside' : picking ? 'Cancel' : 'Centre in room'; inb.classList.toggle('primary', view.in || picking); nxb.hidden = !view.in || !many; };
+  const barIn = () => { inb.textContent = view.in ? 'Step outside' : picking ? 'Cancel' : 'Centre in room'; inb.classList.toggle('primary', view.in || picking); nxb.hidden = !view.in; }; // always there: a scan small enough to be one room can still hold two
   const uncut = () => { if (cutWas != null) { cut.value = cutWas; cutWas = null; setCut(); } };
   const leave = () => { if (!view.in && !picking) return; picking = false; view.out(); uncut(); sheet.hidden = true; barIn(); };
   // tries: spots to start from, [x, z], the likeliest first
