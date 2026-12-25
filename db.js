@@ -154,9 +154,9 @@ function shape(p) {
   for (const c of [p.contract, ...Object.values(p.oldContracts || {})]) if (c) { for (const k of ['variations', 'stages', 'valuations']) list(c, k); for (const k of ['doneBefore', 'leftDone', 'doneAway']) if (c[k] != null && !isSet(c[k])) delete c[k]; for (const [k, x] of Object.entries(c.doneAway || {})) if (!isSet(x)) delete c.doneAway[k]; }
   for (const [k, x] of Object.entries(p.owedTo || {})) if (!isSet(x)) delete p.owedTo[k];
   for (const x of p.scenarios || []) if (x.deal != null && !isSet(x.deal)) delete x.deal;
-  if (p.tenancy?.docs != null && !isSet(p.tenancy.docs)) delete p.tenancy.docs;
+  if (p.tenancy?.docs != null && !isSet(p.tenancy.docs)) delete p.tenancy.docs; if (p.tenancy) list(p.tenancy, 'also');
   for (const t of p.pastTen || []) {
-    for (const k of ['inv', 'snap', 'docs']) if (t[k] != null && !isSet(t[k])) delete t[k];
+    for (const k of ['inv', 'snap', 'docs']) if (t[k] != null && !isSet(t[k])) delete t[k]; list(t, 'also');
     if (t.snap) { for (const k of ['rooms', 'utils', 'photos']) list(t.snap, k); for (const k of ['who', 'compliance']) if (t.snap[k] != null && !isSet(t.snap[k])) delete t.snap[k]; }
   }
   for (const i of [p.inv, ...(p.pastTen || []).map(t => t.inv)]) if (i) {
