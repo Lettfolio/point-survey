@@ -26,9 +26,11 @@ one() { # suite, part, run number
   elif [ "$code" -ge 128 ]; then slow=$((slow + 1)); elif [ "$x" -gt 0 ] || [ "$code" -ne 0 ]; then other=$((other + 1)); grep '^FAIL' "$f" | head -5 | cut -c1-400 | sed 's/^/    /'; fi
   echo "run $3 of $RUNS, $1 $2: $p passed, $x failed, $n crashed. So far: $crashes crashes in $ran runs"
 }
+# looked at before every run, not only every round: a run can take up to 7 minutes, so the most it goes over by is one run
+timeup() { [ $(( $(date +%s) - t0 )) -ge $(( MINUTES * 60 )) ] && echo "Stopped after $ran of $((RUNS * 2)) runs: $MINUTES minutes are up"; }
 for i in $(seq 1 "$RUNS"); do
-  if [ $(( $(date +%s) - t0 )) -gt $(( MINUTES * 60 )) ]; then echo "Stopped after $((i - 1)) of $RUNS rounds: $MINUTES minutes are up"; break; fi
-  one v58 1c "$i"; one v59 11d "$i"
+  timeup && break; one v58 1c "$i"
+  timeup && break; one v59 11d "$i"
 done
 
 echo; echo "RESULT $NAME, $BROWSER: $crashes page crashes, in $hit of $ran runs (v58 1c and v59 11d by turns).${per:+ Crashed in:$per.} $other runs failed another way, $slow were stopped at 7 minutes. $(( ($(date +%s) - t0) / 60 )) minutes."

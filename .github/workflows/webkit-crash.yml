@@ -18,7 +18,7 @@ permissions:
 
 concurrency:
   group: webkit-crash-${{ github.ref }}
-  cancel-in-progress: true
+  cancel-in-progress: false  # a count half way through is worth more than a fresh start: a new one waits its turn
 
 jobs:
   count:
@@ -61,7 +61,14 @@ jobs:
           if [ "$(uname -s)" = Darwin ]; then
             cp "$HOME"/Library/Logs/DiagnosticReports/*WebKit* "$LOGS/system/" 2>/dev/null || true
           else
-            sudo dmesg 2>/dev/null | grep -iE 'webkit|WPE|segfault|killed process|oom' > "$LOGS/system/dmesg.txt" || true
+            # a log that couldn't be read must not look like a log with no crash in it
+            if sudo dmesg > "$RUNNER_TEMP/dmesg-all.txt" 2> "$LOGS/system/dmesg-error.txt"; then
+              rm -f "$LOGS/system/dmesg-error.txt"
+              grep -iE 'webkit|WPE|segfault|killed process|oom' "$RUNNER_TEMP/dmesg-all.txt" > "$LOGS/system/dmesg.txt" || echo "The kernel's log was read: no crash in it" | tee "$LOGS/system/dmesg.txt"
+            else
+              echo "::warning::The kernel's log couldn't be read, so it can't say whether anything crashed"
+              cat "$LOGS/system/dmesg-error.txt"
+            fi
           fi
           ls -la "$LOGS/system"
 

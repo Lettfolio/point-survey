@@ -10,7 +10,7 @@ const said = [], KEEP = (/^webkit$/i.test(process.env.BROWSER || '') || process.
 if (KEEP) { process.env.DEBUG = 'pw:browser'; const w = process.stderr.write.bind(process.stderr);
   // v60: line by line. One write can hold the browser's lines and ours: only the browser's are kept aside, the rest is printed as it came
   process.stderr.write = (b, ...a) => { const t = String(b); if (!t.includes('pw:browser')) return w(b, ...a); const L = t.split(/(?<=\n)/), theirs = l => l.includes('pw:browser'), ours = L.filter(l => !theirs(l)).join('');
-    said.push(...L.filter(l => theirs(l) && !/<launching>|command line/.test(l)).map(l => l.trimEnd().slice(0, 300))); said.splice(0, said.length - 200); return ours.trim() ? w(ours, ...a) : (a.find(x => typeof x === 'function')?.(), true); }; }
+    said.push(...L.filter(l => theirs(l) && !/<launching>|command line/.test(l)).map(l => l.trimEnd().slice(0, 300))); said.splice(0, said.length - 200); return ours ? w(ours, ...a) : (a.find(x => typeof x === 'function')?.(), true); }; }
 const pw = require('playwright');
 const BROWSER = String(process.env.BROWSER || 'chromium').toLowerCase(), type = pw[BROWSER] || pw.chromium, isWebKit = type === pw.webkit;
 const OPEN_FOLDS = () => { const sel = 'details.dsec, details.chkgrp, details.certrow, details.bhow';
