@@ -69,7 +69,7 @@ const ICONS = {
 const ic = (name, cls = '') => `<svg class="ic ${cls}" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${ICONS[name] || ''}</svg>`;
 
 const $app = document.getElementById('app');
-const RELEASE = 'ps-v61'; // the same as VERSION in sw.js, which checks it: a release whose files don't all match is not installed. Bump both
+const RELEASE = 'ps-v62'; // the same as VERSION in sw.js, which checks it: a release whose files don't all match is not installed. Bump both
 const APP_VERSION = RELEASE.slice(4); // the version shown comes from sw.js; this is for when there is none
 // Ask the running service worker for its VERSION ('ps-v19' -> '19'); falls back when there is none
 function swVersion() {
@@ -7398,7 +7398,7 @@ function dispose3d() {
   v3token++;
   if (!v3) return;
   const s = v3; v3 = null;
-  s.alive = false; cancelAnimationFrame(s.raf); removeEventListener('resize', s.onResize);
+  s.alive = false; cancelAnimationFrame(s.raf); removeEventListener('resize', s.onResize); s.ro?.disconnect();
   try { s.controls?.dispose(); } catch {}
   try { disposeObj(s.scene); } catch {}
   for (const t of s.texCache?.values() || []) t.dispose();
@@ -7411,8 +7411,8 @@ async function render3d(P, scanId) {
     <div id="v3c"></div>
     ${scanId ? `<div class="v3bar" id="v3scanbar" hidden><div class="seg" id="v3st" role="group" aria-label="Storeys shown"></div>
     <label class="v3cut">Cut-away <input type="range" id="v3cut" min="0" max="100" value="100" aria-label="Cut-away height"></label>
-    <div class="btnrow"><button class="btn small" id="v3meas">${ic('ruler')} Measure</button></div></div>` : `<div class="v3bar"><div class="seg" id="v3f" role="group" aria-label="Floors shown"><button data-f="all" class="on" aria-pressed="true">All</button>${FLOORS.filter(f => f !== 'External' && P.rooms.some(r => r.floor === f && dims(r).has)).map(f => `<button data-f="${f}">${f}</button>`).join('')}</div>
-    <div class="btnrow"><button class="btn small" id="v3walls">Walls: low</button><button class="btn small" id="v3ph">Photos: on</button><button class="btn small" id="v3x">Stack floors</button></div></div>`}
+    <div class="btnrow"><button class="btn small" id="v3in">Centre in room</button><button class="btn small" id="v3next" hidden>Another room</button><button class="btn small" id="v3meas">${ic('ruler')} Measure</button></div></div>` : `<div class="v3bar"><div class="seg" id="v3f" role="group" aria-label="Floors shown"><button data-f="all" class="on" aria-pressed="true">All</button>${FLOORS.filter(f => f !== 'External' && P.rooms.some(r => r.floor === f && dims(r).has)).map(f => `<button data-f="${f}">${f}</button>`).join('')}</div>
+    <div class="btnrow"><button class="btn small" id="v3in">Centre in room</button><button class="btn small" id="v3next" hidden>Another room</button><button class="btn small" id="v3walls">Walls: low</button><button class="btn small" id="v3ph">Photos: on</button><button class="btn small" id="v3x">Stack floors</button></div></div>`}
     <div id="v3sheet" class="v3sheet" hidden></div><p id="v3msg" class="v3msg">Loading 3D…</p></div>`;
   let T;
   try { T = await import('./vendor/three-bundle.js'); } catch (e) { const m = document.getElementById('v3msg'); if (m) m.textContent = 'Could not load the 3D engine. Open the app once with signal so it can be saved for offline use.'; return; }
@@ -7430,8 +7430,9 @@ async function render3d(P, scanId) {
   const S = v3 = { alive: true, raf: 0, renderer, scene, controls, texCache: new Map(), urls: [], onResize: null };
   const loop = () => { if (!S.alive) return; controls.update(); renderer.render(scene, camera); S.raf = requestAnimationFrame(loop); };
   const fit = () => { const s = box.getSize(new T.Vector3()), c = box.getCenter(new T.Vector3()); const r = Math.max(s.x, s.z, 4); camera.position.set(c.x + r * 0.9, c.y + r * 1.1, c.z + r * 1.3); controls.target.copy(c); controls.update(); };
-  S.onResize = () => { if (!S.alive || !W() || !H()) return; camera.aspect = W() / H(); camera.updateProjectionMatrix(); renderer.setSize(W(), H()); };
+  S.onResize = () => { if (!S.alive || !W() || !H()) return; camera.aspect = W() / H(); camera.updateProjectionMatrix(); renderer.setSize(W(), H()); document.getElementById('v3sheet').style.bottom = `${host.parentNode.clientHeight - host.offsetTop - H() + 10}px`; };
   addEventListener('resize', S.onResize);
+  S.ro = new ResizeObserver(() => S.onResize()); S.ro.observe(host); // v62: the bar below changes height as its buttons do
   if (scanId) {
     const sc = await db.get('scans', scanId).catch(() => null);
     if (!S.alive) return;
@@ -7444,7 +7445,7 @@ async function render3d(P, scanId) {
     await fitTextures(T, gltf.scene);
     if (!S.alive) { disposeObj(gltf.scene); return; }
     scene.add(gltf.scene); box.setFromObject(gltf.scene); fit(); msg(''); loop();
-    scanTools(T, { scene, camera, renderer, controls, root: gltf.scene, alive: () => S.alive, floor: sc.floor });
+    scanTools(T, { scene, camera, renderer, controls, root: gltf.scene, alive: () => S.alive, floor: sc.floor, links: sc.links?.length || 0 });
     return;
   }
   const COL = { kitchen: '#f6e2b3', bathroom: '#cfe6f7', bedroom: '#dcd0f3', hall: '#e4e4e4', landing: '#e4e4e4', living: '#c9eedd', utility: '#e4e4e4', other: '#e4e4e4' };
@@ -7453,7 +7454,8 @@ async function render3d(P, scanId) {
   // lay out rooms that have no plan position yet, for this view only (nothing is saved)
   for (const r of rooms) if (!onPlan(r.px) || !onPlan(r.py)) r.px = r.py = null;
   for (const f of FLOORS) { if (f === 'External') continue; const unplaced = rooms.filter(r => r.floor === f && r.px == null); let x = Math.max(0, ...rooms.filter(r => r.floor === f && r.px != null).map(r => r.px + (dims(r).L || Math.sqrt(dims(r).floor)))) + (unplaced.length ? 0.5 : 0); for (const r of unplaced) { r.px = x; r.py = 0; x += (dims(r).L || Math.sqrt(dims(r).floor)) + 0.3; } }
-  let wallMode = 'low', showPh = true, spread = 2.5, only = 'all';
+  let wallMode = 'low', showPh = true, spread = 2.5, only = 'all', here = null; // here: the room you are standing in
+  const view = standIn(T, camera, controls);
   const groups = []; const pickables = [];
   const loader = new T.TextureLoader();
   const cached = (k, make) => { if (!S.texCache.has(k)) S.texCache.set(k, make()); return S.texCache.get(k); };
@@ -7464,7 +7466,7 @@ async function render3d(P, scanId) {
     for (const r of rooms) {
       if (only !== 'all' && r.floor !== only) continue;
       const d = dims(r), lvl = LEVEL[r.floor] ?? 0, y0 = lvl * (2.9 + spread);
-      const L = d.L || Math.sqrt(d.floor), Wd = d.W || Math.sqrt(d.floor), h = wallMode === 'low' ? 1.0 : d.H;
+      const L = d.L || Math.sqrt(d.floor), Wd = d.W || Math.sqrt(d.floor), h = wallMode === 'low' && !here ? 1.0 : d.H;
       const g = new T.Group(); g.position.set(r.px, y0, r.py);
       const S = scanOf(r), outline = S && Array.isArray(S.shape) && S.shape.length >= 3 && S.shape.every(q => isFinite(+q[0]) && isFinite(+q[1])) ? S.shape.map(q => [+q[0], +q[1]]) : null;
       const fm = new T.MeshStandardMaterial({ color: COL[r.type] || '#e4e4e4' });
@@ -7472,17 +7474,42 @@ async function render3d(P, scanId) {
       if (outline) { const sh = new T.Shape(outline.map(([x, y]) => new T.Vector2(x, -y))); floor = new T.Mesh(new T.ExtrudeGeometry(sh, { depth: 0.08, bevelEnabled: false }), fm); floor.rotation.x = -Math.PI / 2; floor.position.y = -0.04; }
       else { floor = new T.Mesh(new T.BoxGeometry(L, 0.08, Wd), fm); floor.position.set(L / 2, 0, Wd / 2); }
       floor.userData.room = r; g.add(floor); pickables.push(floor);
-      const wm = new T.MeshStandardMaterial({ color: '#ffffff', transparent: true, opacity: wallMode === 'low' ? 0.95 : 0.55 });
+      const wm = new T.MeshStandardMaterial({ color: '#ffffff', transparent: true, opacity: here ? 1 : wallMode === 'low' ? 0.95 : 0.55 });
       if (S) for (const m of scanWalls(T, S, outline || [[0, 0], [L, 0], [L, Wd], [0, Wd]], h, d.H, wm)) g.add(m);
       else for (const [w, dd, x, z] of [[L, 0.08, L / 2, 0], [L, 0.08, L / 2, Wd], [0.08, Wd, 0, Wd / 2], [0.08, Wd, L, Wd / 2]]) { const m = new T.Mesh(new T.BoxGeometry(w, h, dd), wm); m.position.set(x, h / 2, z); g.add(m); }
-      const lb = label(r.name, `${f1(d.floor)} m²`); lb.position.set(L / 2, h + 0.5, Wd / 2); g.add(lb);
+      if (here) for (const m of g.children.filter(x => x.material === wm)) { const { width, depth } = m.geometry.parameters, a = m.rotation.y + (depth > width ? Math.PI / 2 : 0); m.material = new T.MeshBasicMaterial({ color: new T.Color('#f4f7f6').lerp(new T.Color('#d3dcd9'), Math.sin(a) ** 2) }); } // from inside, walls that meet differ in shade, or a corner can't be seen
+      const lb = label(r.name, `${f1(d.floor)} m²`); lb.position.set(L / 2, h + 0.5, Wd / 2); if (!here) g.add(lb);
       const ph = P.photos.filter(p => p.roomId === r.id && p.stage !== 'utility' && p.stage !== 'receipt').slice(-1)[0];
       if (showPh && ph?.thumb instanceof Blob) { const url = photoUrl(ph); if (url) { const tex = cached('p:' + ph.id, () => { const t = loader.load(url); t.colorSpace = T.SRGBColorSpace; return t; }); const pl = new T.Mesh(new T.PlaneGeometry(Math.min(L, Wd) * 0.7, Math.min(L, Wd) * 0.525), new T.MeshBasicMaterial({ map: tex, side: T.DoubleSide })); pl.rotation.x = -Math.PI / 2; pl.position.set(L / 2, 0.06, Wd / 2); pl.userData.room = r; g.add(pl); pickables.push(pl); } }
       scene.add(g); groups.push(g); box.expandByObject(g);
     }
   };
   build(); fit(); msg(''); loop();
-  const sheet = document.getElementById('v3sheet');
+  const sheet = document.getElementById('v3sheet'), inb = document.getElementById('v3in'), nxb = document.getElementById('v3next');
+  const shownRooms = () => rooms.filter(r => only === 'all' || r.floor === only);
+  const head = document.querySelector('.v3d h1').firstChild;
+  const barIn = () => { head.data = here ? here.name : '3D view'; inb.textContent = here ? 'Step outside' : 'Centre in room'; inb.classList.toggle('primary', !!here); nxb.hidden = !here || shownRooms().length < 2; document.getElementById('v3walls').hidden = document.getElementById('v3x').hidden = !!here; };
+  const goIn = r => {
+    here = r; build(); sheet.hidden = true;
+    const d = dims(r), S = scanOf(r), L = d.L || Math.sqrt(d.floor), Wd = d.W || Math.sqrt(d.floor), y0 = (LEVEL[r.floor] ?? 0) * (2.9 + spread);
+    const o = S && Array.isArray(S.shape) && S.shape.length >= 3 && S.shape.every(q => isFinite(+q[0]) && isFinite(+q[1])) ? S.shape.map(q => [+q[0], +q[1]]) : [[0, 0], [L, 0], [L, Wd], [0, Wd]], segs = outlineSegs(o);
+    // an L-shaped room's middle can fall outside it: start from the point inside with the most space round it
+    const xs = o.map(q => q[0]), zs = o.map(q => q[1]), x0 = Math.min(...xs), x1 = Math.max(...xs), z0 = Math.min(...zs), z1 = Math.max(...zs); let at = null, most = 0;
+    for (let i = 1; i < 20; i++) for (let j = 1; j < 20; j++) { const x = x0 + (x1 - x0) * i / 20, z = z0 + (z1 - z0) * j / 20; let inside = false, near = Infinity;
+      for (let k = 0; k < segs.length; k += 4) { const [ax, az, bx, bz] = segs.slice(k, k + 4), l = (bx - ax) ** 2 + (bz - az) ** 2, t = l ? Math.min(1, Math.max(0, ((x - ax) * (bx - ax) + (z - az) * (bz - az)) / l)) : 0;
+        near = Math.min(near, Math.hypot(x - ax - t * (bx - ax), z - az - t * (bz - az))); if ((az > z) !== (bz > z) && x < (bx - ax) * (z - az) / (bz - az) + ax) inside = !inside; }
+      if (inside && near > most) { most = near; at = [x, z]; } }
+    const m = roomMiddle(segs, ...(at || [L / 2, Wd / 2]), Math.max(x1 - x0, z1 - z0, 1) * 1.5);
+    view.step(new T.Vector3(r.px + m.x, y0 + Math.min(1.5, d.H * .6), r.py + m.z), m.dir); barIn();
+  };
+  const goOut = () => { if (!here) return; here = null; build(); view.out(); sheet.hidden = true; barIn(); };
+  const askRoom = () => {
+    sheet.innerHTML = `<div class="v3sh"><b>Which room?</b><button class="x" id="v3close" aria-label="Close">${ic('x')}</button></div><div class="v3rooms">${shownRooms().map(r => `<button class="btn small" data-in="${r.id}">${esc(r.name)}</button>`).join('')}</div>`;
+    sheet.hidden = false; document.getElementById('v3close').onclick = () => { sheet.hidden = true; };
+    sheet.querySelectorAll('[data-in]').forEach(b => b.onclick = () => goIn(rooms.find(r => r.id === b.dataset.in)));
+  };
+  inb.onclick = () => { if (here) goOut(); else if (shownRooms().length === 1) goIn(shownRooms()[0]); else askRoom(); };
+  nxb.onclick = askRoom;
   const ray = new T.Raycaster(), v = new T.Vector2(); let down;
   renderer.domElement.addEventListener('pointerdown', e => { down = [e.clientX, e.clientY]; });
   renderer.domElement.addEventListener('pointerup', e => {
@@ -7491,17 +7518,69 @@ async function render3d(P, scanId) {
     ray.setFromCamera(v, camera); const hit = ray.intersectObjects(pickables)[0]; if (!hit) { sheet.hidden = true; return; }
     const r = hit.object.userData.room, d = dims(r), ps = P.photos.filter(p => p.roomId === r.id);
     sheet.innerHTML = `<div class="v3sh"><b>${esc(r.name)}</b> <span class="muted">${sizeTxt(d)} · ${ps.length} photos</span><button class="x" id="v3close" aria-label="Close">${ic('x')}</button></div>
-      <div class="thumbs">${ps.slice(-8).map(p => `<img src="${photoUrl(p)}" data-view="${p.id}">`).join('')}</div><a class="btn small primary" href="#/p/${P.p.id}/r/${r.id}">Open room</a>`;
-    sheet.hidden = false; bindViewer(P); document.getElementById('v3close').onclick = () => { sheet.hidden = true; };
+      <div class="thumbs">${ps.slice(-8).map(p => `<img src="${photoUrl(p)}" data-view="${p.id}">`).join('')}</div><div class="btnrow"><a class="btn small primary" href="#/p/${P.p.id}/r/${r.id}">Open room</a>${r === here ? '' : '<button class="btn small" id="v3here">Centre in this room</button>'}</div>`;
+    sheet.hidden = false; bindViewer(P); document.getElementById('v3close').onclick = () => { sheet.hidden = true; }; document.getElementById('v3here')?.addEventListener('click', () => goIn(r));
   });
-  document.querySelectorAll('#v3f [data-f]').forEach(b => b.onclick = () => { only = b.dataset.f; document.querySelectorAll('#v3f button').forEach(x => x.classList.toggle('on', x === b)); build(); fit(); });
+  document.querySelectorAll('#v3f [data-f]').forEach(b => b.onclick = () => { goOut(); sheet.hidden = true; only = b.dataset.f; document.querySelectorAll('#v3f button').forEach(x => x.classList.toggle('on', x === b)); build(); fit(); });
   document.getElementById('v3walls').onclick = e => { wallMode = wallMode === 'low' ? 'full' : 'low'; e.target.textContent = `Walls: ${wallMode}`; build(); };
   document.getElementById('v3ph').onclick = e => { showPh = !showPh; e.target.textContent = `Photos: ${showPh ? 'on' : 'off'}`; build(); };
   document.getElementById('v3x').onclick = e => { spread = spread ? 0 : 2.5; e.target.textContent = spread ? 'Stack floors' : 'Spread floors'; build(); fit(); };
 }
 
+// v62: standing in a room. The view goes to the middle of the room at eye height, and a drag looks around instead of going round the outside.
+// step(at, dir, unit) goes in, or on to another room; out() puts back the view there was before. unit: how many of the model's units make a metre
+function standIn(T, camera, controls) {
+  let was = null;
+  const lens = f => { camera.fov = f; camera.updateProjectionMatrix(); };
+  return {
+    get in() { return !!was; },
+    step(at, dir, unit = 1) {
+      was ||= { pos: camera.position.clone(), to: controls.target.clone(), near: camera.near, max: controls.maxPolarAngle, speed: controls.rotateSpeed };
+      controls.enableZoom = controls.enablePan = false; controls.maxPolarAngle = Math.PI * .95; controls.rotateSpeed = -.35; // the view turns about a point just ahead of the eye
+      camera.near = .03 * unit; lens(80);
+      controls.enableDamping = false; controls.update(); // what is left of the last drag isn't carried into the room
+      camera.position.copy(at); controls.target.set(at.x + dir[0] * .01 * unit, at.y - .002 * unit, at.z + dir[1] * .01 * unit); controls.update(); controls.enableDamping = true;
+      controls.domElement.parentNode.dataset.at = [at.x, at.y, at.z].map(v => (v / unit).toFixed(2)).join(); // where you stand, in metres: the tests read it
+    },
+    out() {
+      if (!was) return; const w = was; was = null;
+      controls.enableZoom = controls.enablePan = true; controls.maxPolarAngle = w.max; controls.rotateSpeed = w.speed; camera.near = w.near; lens(45);
+      controls.enableDamping = false; controls.update(); camera.position.copy(w.pos); controls.target.copy(w.to); controls.update(); controls.enableDamping = true;
+      delete controls.domElement.parentNode.dataset.at;
+    },
+  };
+}
+// The middle of the room that (x, z) is in, from its walls seen from above (segs: x1, z1, x2, z2, ...): the spot with as much room on one side as the
+// other, whichever way you look. It never goes through a wall. far: how far off a wall can be. Gives { x, z, dir (the longest look), open (share of looks that meet no wall) }
+function roomMiddle(segs, x, z, far, gap = far / 8) {
+  const N = 96, cs = Array.from({ length: N }, (_, i) => [Math.cos(i / N * 2 * Math.PI), Math.sin(i / N * 2 * Math.PI)]);
+  const look = (x, z, dx, dz) => { let d = Infinity;
+    for (let i = 0; i < segs.length; i += 4) { const ax = segs[i] - x, az = segs[i + 1] - z, ex = segs[i + 2] - segs[i], ez = segs[i + 3] - segs[i + 1], k = dx * ez - dz * ex; if (Math.abs(k) < 1e-12) continue;
+      const t = (ax * ez - az * ex) / k, u = (ax * dz - az * dx) / k; if (t > 0 && t < d && u >= -1e-6 && u <= 1 + 1e-6) d = t; }
+    return d; };
+  // looks through a doorway or a window (up to gap wide) stop at the opening, as if it were wall: otherwise the next room pulls the middle towards it
+  const shut = ds => { const out = ds.slice(), pt = i => [ds[i] * cs[i][0], ds[i] * cs[i][1]];
+    for (let i = 0; i < N; i++) { const n = (i + 1) % N; if (!(ds[i] < far) || !(ds[n] > ds[i] * 1.15)) continue; const [ax, az] = pt(i);
+      for (let w = 2; w < N / 2; w++) { const j = (i + w) % N; if (!(ds[j] < far)) continue; const [bx, bz] = pt(j), ex = bx - ax, ez = bz - az; if (Math.hypot(ex, ez) > gap) continue;
+        const line = q => { const k = cs[q][0] * ez - cs[q][1] * ex; return Math.abs(k) < 1e-12 ? Infinity : (ax * ez - az * ex) / k; }, mid = Array.from({ length: w - 1 }, (_, q) => (i + 1 + q) % N);
+        if (mid.every(q => { const d = line(q); return d > 0 && ds[q] > d * 1.05; })) { mid.forEach(q => { out[q] = Math.min(out[q], line(q)); }); break; } } }
+    return out; };
+  const round = () => cs.map(([dx, dz]) => look(x, z, dx, dz));
+  let ds = round(), sh = shut(ds);
+  for (let n = 0; n < 20; n++) {
+    const seen = sh.filter(d => d < far).sort((p, q) => p - q); if (seen.length < N / 3) break;
+    const cap = Math.min(far, seen[seen.length >> 1] * 2.5); let mx = 0, mz = 0;
+    sh.forEach((d, i) => { const e = Math.min(d, cap); mx += e * cs[i][0]; mz += e * cs[i][1]; }); mx *= 2 / N; mz *= 2 / N;
+    const go = Math.hypot(mx, mz); if (go < far * .001) break;
+    const step = Math.min(go, Math.min(sh[Math.round((Math.atan2(mz, mx) / 2 / Math.PI + 1) * N) % N], cap) * .5); x += mx / go * step; z += mz / go * step; ds = round(); sh = shut(ds);
+  }
+  const wide = sh.map((_, i) => [-2, -1, 0, 1, 2].reduce((t, k) => t + Math.min(far, sh[(i + k + N) % N]), 0)), best = wide.indexOf(Math.max(...wide));
+  return { x, z, dir: cs[best], open: sh.filter(d => !(d < far)).length / N };
+}
+const outlineSegs = o => o.flatMap(([x, z], i) => [x, z, ...o[(i + 1) % o.length]]);
+
 // Scan viewer tools: a button per storey, a cut-away height to look inside, and tap-to-measure.
-function scanTools(T, { scene, camera, renderer, controls, root, alive, floor }) {
+function scanTools(T, { scene, camera, renderer, controls, root, alive, floor, links = 0 }) {
   const bar = document.getElementById('v3scanbar'); if (!bar) return;
   const storeys = []; root.traverse(o => { if (isStoreyNode(o)) storeys.push(o); });
   const top = storeys.filter(o => !storeys.some(p => p !== o && p.getObjectById(o.id))).map(o => ({ o, b: new T.Box3().setFromObject(o) })).sort((p, q) => p.b.min.y - q.b.min.y);
@@ -7512,28 +7591,69 @@ function scanTools(T, { scene, camera, renderer, controls, root, alive, floor })
   // one storey: cut just under its ceiling so you look down into the rooms
   // frame what's shown, a little high on the screen so the bar below doesn't cover it
   const frame = b => { const sz = b.getSize(new T.Vector3()), c = b.getCenter(new T.Vector3()), r = Math.max(sz.x, sz.z, 3); camera.position.set(c.x + r * .85, c.y + r * 1.4, c.z + r * 1.15); controls.target.set(c.x, c.y - r * .25, c.z); controls.update(); };
-  const show = i => { top.forEach((t, k) => { t.o.visible = i < 0 || k === i; }); const b = i < 0 ? all : top[i].b; lo = b.min.y; hi = b.max.y; frame(b);
+  const show = i => { leave(); top.forEach((t, k) => { t.o.visible = i < 0 || k === i; }); const b = i < 0 ? all : top[i].b; lo = b.min.y; hi = b.max.y; frame(b);
     cut.value = i < 0 ? 100 : Math.round(Math.min(100, Math.max(0, (Math.min(hi - .35, lo + 1.7) - lo) / Math.max(.01, hi - lo) * 100))); setCut();
     document.querySelectorAll('#v3st button').forEach((x, k) => x.classList.toggle('on', k === i + 1)); };
   const seg = document.getElementById('v3st');
   if (top.length >= 2) { seg.innerHTML = `<button class="on">All</button>${top.map((_, k) => { const i = Math.max(0, STOREYS.indexOf(floor || 'Ground')) + k; return `<button>${esc(STOREYS[i] || `Floor ${i}`)}</button>`; }).join('')}`; seg.querySelectorAll('button').forEach((x, k) => x.onclick = () => show(k - 1)); }
   else seg.remove();
   cut.oninput = setCut; bar.hidden = false; frame(all);
+  // v62: standing in a room. A scan is one mesh with no list of rooms, so in a house you tap the room; the walls round that spot give its middle
+  const inb = document.getElementById('v3in'), nxb = document.getElementById('v3next'), view = standIn(T, camera, controls), unit = (d => d > 1500 ? 1000 : d > 150 ? 100 : 1)(all.max.y - all.min.y);
+  let picking = false, cutWas = null; // the cut-away as it was before a room was asked for
+  const isShown = o => { for (let n = o; n; n = n.parent) if (!n.visible) return false; return true; };
+  const eachTri = f => { const a = new T.Vector3(), b = new T.Vector3(), c = new T.Vector3(); root.updateMatrixWorld(true);
+    root.traverse(o => { const pos = o.isMesh && o.geometry?.attributes?.position; if (!pos || !isShown(o)) return; const idx = o.geometry.index, n = idx ? idx.count : pos.count, get = j => idx ? idx.getX(j) : j;
+      for (let j = 0; j + 2 < n; j += 3) { a.fromBufferAttribute(pos, get(j)).applyMatrix4(o.matrixWorld); b.fromBufferAttribute(pos, get(j + 1)).applyMatrix4(o.matrixWorld); c.fromBufferAttribute(pos, get(j + 2)).applyMatrix4(o.matrixWorld); f(a, b, c); } }); };
+  // the floor near (x, z): the lowest level under y with a fair spread of flat surface, so a bed or a table isn't taken for it
+  const floorAt = (x, z, y) => { let up = new Map(); const bin = .1 * unit, dn = new Map(), n = new T.Vector3(), e = new T.Vector3();
+    eachTri((a, b, c) => { const cy = (a.y + b.y + c.y) / 3; if (cy > y + .3 * unit || cy < y - 1.6 * unit) return;
+      if (Math.min(a.x, b.x, c.x) > x + 1.5 * unit || Math.max(a.x, b.x, c.x) < x - 1.5 * unit || Math.min(a.z, b.z, c.z) > z + 1.5 * unit || Math.max(a.z, b.z, c.z) < z - 1.5 * unit) return;
+      n.subVectors(b, a).cross(e.subVectors(c, a)); const l = n.length(); if (!l || Math.abs(n.y) < .8 * l) return; const k = Math.round(cy / bin), m = n.y > 0 ? up : dn; m.set(k, (m.get(k) || 0) + l / 2); });
+    if ([...up.values()].reduce((t, v) => t + v, 0) < .3 * unit * unit) up = dn; // surfaces that face down are the ceiling of the storey below, unless the file has everything facing the wrong way
+    const most = Math.max(0, ...up.values()), k = [...up].filter(([, v]) => v >= most * .25).map(([k]) => k); return k.length ? Math.min(...k) * bin : y; };
+  // the walls at eye height, as lines seen from above
+  const slice = y => { const out = [];
+    eachTri((a, b, c) => { const p = []; for (const [s, t] of [[a, b], [b, c], [c, a]]) if ((s.y < y) !== (t.y < y)) { const f = (y - s.y) / (t.y - s.y); p.push(s.x + (t.x - s.x) * f, s.z + (t.z - s.z) * f); } if (p.length === 4) out.push(...p); });
+    return out; };
+  const barIn = () => { inb.textContent = view.in ? 'Step outside' : picking ? 'Cancel' : 'Centre in room'; inb.classList.toggle('primary', view.in || picking); nxb.hidden = !view.in || !many; };
+  const uncut = () => { if (cutWas != null) { cut.value = cutWas; cutWas = null; setCut(); } };
+  const leave = () => { if (!view.in && !picking) return; picking = false; view.out(); uncut(); sheet.hidden = true; barIn(); };
+  // tries: spots to start from, [x, z], the likeliest first
+  const goIn = (near, ...tries) => {
+    let m, eye; for (const [x, z] of tries) { eye = floorAt(x, z, near) + 1.5 * unit; m = roomMiddle(slice(eye), x, z, 12 * unit); if (m.open <= .5) break; }
+    if (m.open > .5) { say('No room found there. Tap the floor in the middle of a room'); return; } // most looks meet no wall: a yard, or a gap in the scan
+    cutWas ??= cut.value; cut.value = 100; setCut(); picking = false; view.step(new T.Vector3(m.x, eye, m.z), m.dir, unit); sheet.hidden = true; barIn();
+  };
+  const pick = () => { if (view.in) view.out(); else cutWas ??= cut.value; if (on) mb.onclick(); picking = true;
+    // look down into the rooms: cut 1.2 m above the top floor on show, so its floors can be seen over its walls
+    const b = top.filter(t => t.o.visible).at(-1)?.b || all, base = b.max.y - b.min.y < 3.6 * unit ? b.min.y : b.max.y - 2.6 * unit;
+    cut.value = Math.min(cutWas, Math.round((base + 1.2 * unit - lo) / Math.max(.01, hi - lo) * 100)); setCut();
+    say('Tap the floor of the room to stand in'); barIn(); };
+  const size = all.getSize(new T.Vector3()), many = links > 1 || top.length > 1 || Math.max(size.x, size.z) > 9 * unit || size.y > 3.8 * unit;
+  inb.onclick = () => { if (view.in || picking) return leave(); if (many) return pick(); const c = all.getCenter(new T.Vector3()); goIn(all.min.y + .8 * unit, [c.x, c.z]); };
+  nxb.onclick = pick;
   // measuring: tap one point, then another; the distance shows between them
   const mb = document.getElementById('v3meas'), sheet = document.getElementById('v3sheet'), ray = new T.Raycaster(), v = new T.Vector2();
   let on = false, pts = [], marks = [], down = null;
   const clear = () => { for (const m of marks) { scene.remove(m); m.geometry?.dispose(); m.material?.dispose(); } marks = []; pts = []; };
   const dot = p => { const m = new T.Mesh(new T.SphereGeometry(.03, 12, 8), new T.MeshBasicMaterial({ color: '#f59e0b', depthTest: false })); m.renderOrder = 20; m.position.copy(p); scene.add(m); marks.push(m); };
   const say = t => { sheet.innerHTML = `<div class="v3sh"><b>${t}</b><button class="x" id="v3close" aria-label="Close">${ic('x')}</button></div>`; sheet.hidden = false; document.getElementById('v3close').onclick = () => { sheet.hidden = true; }; };
-  mb.onclick = () => { on = !on; mb.classList.toggle('primary', on); clear(); if (on) say('Tap the first point'); else sheet.hidden = true; };
+  mb.onclick = () => { if (picking) leave(); on = !on; mb.classList.toggle('primary', on); clear(); if (on) say('Tap the first point'); else sheet.hidden = true; };
   renderer.domElement.addEventListener('pointerdown', e => { down = [e.clientX, e.clientY]; });
   renderer.domElement.addEventListener('pointerup', e => {
-    if (!on || !alive() || !down || Math.hypot(e.clientX - down[0], e.clientY - down[1]) > 8) return;
+    if ((!on && !picking && !view.in) || !alive() || !down || Math.hypot(e.clientX - down[0], e.clientY - down[1]) > 8) return;
     const r = renderer.domElement.getBoundingClientRect(); v.set((e.clientX - r.left) / r.width * 2 - 1, -(e.clientY - r.top) / r.height * 2 + 1);
     ray.setFromCamera(v, camera);
-    const shown = o => { for (let n = o; n; n = n.parent) if (!n.visible) return false; return true; };
-    const hit = ray.intersectObject(root, true).find(h => h.point.y <= plane.constant + 1e-6 && shown(h.object));
+    const hit = ray.intersectObject(root, true).find(h => h.point.y <= plane.constant + 1e-6 && isShown(h.object));
     if (!hit) return;
+    // standing in a room, a tap on the floor you can see through a doorway goes to that room; a tap on a wall does nothing
+    if (!on) { const p = hit.point, n = hit.face ? hit.face.normal.clone().transformDirection(hit.object.matrixWorld) : new T.Vector3(0, 1, 0), flat = Math.abs(n.y) > .8;
+      if (!picking) { if (flat && p.y < camera.position.y) goIn(p.y, [p.x, p.z]); return; }
+      if (flat) return goIn(p.y, [p.x, p.z]);
+      // a tap on a wall: the room is on the side you see, or behind it when that side is the outside of the house
+      n.y = 0; n.normalize().multiplyScalar(.35 * unit); if (n.dot(new T.Vector3().subVectors(camera.position, p)) < 0) n.negate();
+      return goIn(p.y, [p.x + n.x, p.z + n.z], [p.x - n.x, p.z - n.z]); }
     if (pts.length === 2) clear();
     pts.push(hit.point.clone()); dot(hit.point);
     if (pts.length === 1) { say('Tap the second point'); return; }
