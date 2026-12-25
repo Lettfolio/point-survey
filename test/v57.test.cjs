@@ -688,7 +688,7 @@ const NATIVE = () => {
     await A.put('rooms', room()); await A.put('works', { id: 'w1', propertyId: 'p1', roomId: 'r1', key: 'paint', qty: 1, rate: 9000, status: 'planned', created: '2026-01-01T00:00:00.000Z' });
     await A.put('works', { id: 'w2', propertyId: 'p1', roomId: null, key: 'asbsurvey', desc: 'Refurbishment and demolition asbestos survey', unit: 'item', qty: 1, rate: 400, status: 'planned', created: '2026-01-01T00:00:00.000Z' });
     await A.open('p/p1/works', '#wbudget'); const w = await A.text('#wbudget');
-    ok('V4 the Works headline shows "+ £400 you arrange" on its own line', /\+ £400 you arrange/.test(await A.text('#wbudget .bline[data-bl=client]').catch(() => '')) && /£11,000/.test(w), w);
+    ok('V4 the Works headline has the £400 you arrange in it, and says so (v61: it used to be beside it)', /Includes £400 you arrange/.test(await A.text('#wbudget .bline[data-bl=gap]').catch(() => '')) && /£11,400/.test(w), w);
     const st = await A.text('#tab .stats'); ok('V4 the estimate\'s contingency leaves the survey out: 10% of £9,000 is £900, not £940', /\+ £900 contingency/.test(st), st);
     await A.open('p/p1/deal', '#tab'); await pg.waitForSelector('#tab [data-cost]', { state: 'attached' }); const wk = await pg.evaluate(() => +([...document.querySelectorAll('#tab [data-cost]')].find(d => /^\s*Works\b/.test(d.textContent))?.dataset.cost || 0));
     ok('V4 Deal counts the contract with 10% contingency plus the survey at its fee: £11,400, not £11,440', wk === 11400, wk);
