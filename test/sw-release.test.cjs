@@ -7,7 +7,10 @@ const fs = require('fs'), os = require('os'), path = require('path');
 const repo = path.resolve(__dirname, '..'), tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'ps-sw-')), dir = path.join(tmp, 'app'), block = path.join(tmp, 'block');
 const PORT = 8140 + Math.floor(Math.random() * 50), URL = `http://127.0.0.1:${PORT}/`;
 execSync(`mkdir -p ${dir} && cp -r ${repo}/*.js ${repo}/*.html ${repo}/*.json ${repo}/*.css ${repo}/*.png ${repo}/vendor ${dir}/`);
-fs.writeFileSync(path.join(tmp, 'serve.py'), `import http.server, sys, os
+fs.writeFileSync(path.join(tmp, 'serve.py'), `import http.server, socketserver, sys, os
+class S(http.server.ThreadingHTTPServer):
+    def server_bind(self): # without the look-up of this machine's name, which can take a Mac half a minute
+        socketserver.TCPServer.server_bind(self); self.server_name, self.server_port = self.server_address[:2]
 class H(http.server.SimpleHTTPRequestHandler):
     def do_GET(self):
         if self.path.split('?')[0].endswith('sw.js') and os.path.exists(${JSON.stringify(block)}):
@@ -16,7 +19,7 @@ class H(http.server.SimpleHTTPRequestHandler):
     def end_headers(self):
         self.send_header('Cache-Control', 'no-cache'); super().end_headers()
     def log_message(self, *a): pass
-os.chdir(sys.argv[2]); http.server.ThreadingHTTPServer(('127.0.0.1', int(sys.argv[1])), H).serve_forever()
+os.chdir(sys.argv[2]); S(('127.0.0.1', int(sys.argv[1])), H).serve_forever()
 `);
 const serve = () => spawn('python3', [path.join(tmp, 'serve.py'), String(PORT), dir], { stdio: 'ignore' });
 let srv = serve();
@@ -29,7 +32,7 @@ let seen = '';
 const booted = pg => pg.waitForFunction(() => !!document.querySelector('.hello, .top'), null, { timeout: 15000 }).then(() => true,
   async () => { seen = await pg.evaluate(() => `${location.href} | ${document.title} | ${(document.body?.innerText || '').replace(/\s+/g, ' ').slice(0, 160)} | sw ${!!navigator.serviceWorker?.controller}`).catch(e => `${pg.url()} | ${String(e).slice(0, 160)}`); return false; });
 (async () => {
-  await new Promise(r => setTimeout(r, 800));
+  await serverUp(true);
   const b = await chromium.launch();
   const ctx = await b.newContext({ ...devices['iPhone 14'] });
   let pg = await ctx.newPage();

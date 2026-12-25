@@ -260,7 +260,9 @@ const NATIVE = () => {
 
   await part('23 WebKit in CI', async () => {
     const wf = read('.github/workflows/tests.yml'), run = read('test/run-all.sh'), br = read('test/browser.cjs'), rd = read('test/README.md');
-    ok('23 a second CI job installs WebKit and runs app, sync, sw-release and v54 to v57', /playwright install --with-deps webkit/.test(wf) && /BROWSER: webkit/.test(wf) && /run-all\.sh app sync sw-release v54 v55 v56 v57/.test(wf), wf.slice(0, 400));
+    // v61: the job is on macOS now (the Mac runner the iPhone app is built on, ios.yml), where Playwright needs no system packages (--with-deps is for Linux). Read from the job itself, not the whole file
+    const job = wf.split(/^  webkit:$/m)[1] || '', on = job.match(/runs-on: (\S+)/)?.[1], mac = read('.github/workflows/ios.yml').match(/runs-on: (\S+)/)?.[1];
+    ok('23 a second CI job, on a Mac, installs WebKit and runs app, sync, sw-release and v54 to v57', !!on && on === mac && !/ubuntu/.test(on) && /^ +npx playwright install webkit$/m.test(job) && /BROWSER: webkit/.test(job) && /run: bash test\/run-all\.sh app sync sw-release v54 v55 v56 v57( |$)/m.test(job) && !/continue-on-error/.test(job), [on, mac, job.slice(0, 400)]);
     ok('23 logs are uploaded on failure, the browsers cached, and Chromium split across two jobs', /upload-artifact/.test(wf) && /if: failure\(\)/.test(wf) && /actions\/cache/.test(wf) && /ms-playwright/.test(wf) && /SHARD/.test(wf) && /1\/2/.test(wf) && /2\/2/.test(wf));
     ok('23 the suites take a BROWSER switch (browser.cjs, run-all.sh, mock-supabase)', /process\.env\.BROWSER/.test(br) && /BROWSER/.test(run) && /browser\.cjs/.test(read('test/mock-supabase.cjs')));
     ok('23 test/README.md says how to run WebKit and lists what is skipped there', /BROWSER=webkit/.test(rd) && /WebKit/.test(rd));
@@ -688,7 +690,7 @@ const NATIVE = () => {
     await A.put('rooms', room()); await A.put('works', { id: 'w1', propertyId: 'p1', roomId: 'r1', key: 'paint', qty: 1, rate: 9000, status: 'planned', created: '2026-01-01T00:00:00.000Z' });
     await A.put('works', { id: 'w2', propertyId: 'p1', roomId: null, key: 'asbsurvey', desc: 'Refurbishment and demolition asbestos survey', unit: 'item', qty: 1, rate: 400, status: 'planned', created: '2026-01-01T00:00:00.000Z' });
     await A.open('p/p1/works', '#wbudget'); const w = await A.text('#wbudget');
-    ok('V4 the Works headline shows "+ £400 you arrange" on its own line', /\+ £400 you arrange/.test(await A.text('#wbudget .bline[data-bl=client]').catch(() => '')) && /£11,000/.test(w), w);
+    ok('V4 the Works headline has the £400 you arrange in it, and says so (v61: it used to be beside it)', /Includes £400 you arrange/.test(await A.text('#wbudget .bline[data-bl=gap]').catch(() => '')) && /£11,400/.test(w), w);
     const st = await A.text('#tab .stats'); ok('V4 the estimate\'s contingency leaves the survey out: 10% of £9,000 is £900, not £940', /\+ £900 contingency/.test(st), st);
     await A.open('p/p1/deal', '#tab'); await pg.waitForSelector('#tab [data-cost]', { state: 'attached' }); const wk = await pg.evaluate(() => +([...document.querySelectorAll('#tab [data-cost]')].find(d => /^\s*Works\b/.test(d.textContent))?.dataset.cost || 0));
     ok('V4 Deal counts the contract with 10% contingency plus the survey at its fee: £11,400, not £11,440', wk === 11400, wk);

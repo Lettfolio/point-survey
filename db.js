@@ -108,7 +108,7 @@ export function setOnChange(fn) { onChange = fn; }
 // same step as the save: another window may have erased the phone or signed in as somebody else since
 let owner = null;
 export const setOwner = id => { owner = id; };
-const SYNC_NOTE = /^(syncCursor:|fileRetry$|fileTrash$|lastSync$)/;
+const SYNC_NOTE = /^(syncCursor:|fileRetry$|fileTrash$|fileUnsent$|lastSync$)/;
 const still = async (t, me) => { if (me && (await req(t.objectStore('settings').get('auth')))?.value?.user?.id !== me) throw new Error('Sync stopped'); };
 const withSet = (me, l) => me && !l.includes('settings') ? [...l, 'settings'] : l;
 // Records from a backup file or the cloud are checked before they are saved: short code-like fields
@@ -122,7 +122,7 @@ export const AUDIO_EXT = ['m4a', 'webm', 'ogg']; // what the app records in
 export const onPlan = v => v != null && v !== '' && Math.abs(+v) <= 200; // a sane place on the floor plan, in metres. Anything else counts as not placed
 const MAX_TEXT = 200000, MAX_LINE = 300; // far past anything typed or dictated; a line without end can hang the screen that draws it
 // The parts of a property every screen counts on being a list, or a set of fields. One that is something else would stop the screen, Home included
-const LISTS = ['builders', 'payments', 'defects', 'offers', 'comps', 'pastTen', 'scenarios'], SETS = ['tenancy', 'refi', 'compliance', 'checks', 'deal', 'contract', 'oldContracts', 'inv', 'purchase'], isSet = v => v && typeof v === 'object' && !Array.isArray(v);
+const LISTS = ['builders', 'payments', 'defects', 'offers', 'comps', 'pastTen', 'scenarios'], SETS = ['tenancy', 'refi', 'compliance', 'checks', 'deal', 'contract', 'oldContracts', 'owedTo', 'inv', 'purchase'], isSet = v => v && typeof v === 'object' && !Array.isArray(v);
 // v59 (round 2): whose contract p.contract is. It says so itself (builderId) once saved on v59. One that doesn't: a stage or the retention paid to another builder
 // says it was theirs. Otherwise the builder chosen now
 export function contractWho(p) {
@@ -134,6 +134,19 @@ export function contractWho(p) {
   const gone = p.contractor ? [] : [...new Set(all.map(x => x.builderId))]; // the builder was taken off the list on an older version
   return p.contractor || (gone.length === 1 ? gone[0] : '');
 }
+// v60: a builder chosen again. mine: the contract they left, with leftDone, how far each line was then. done: how far each line is now. What others did meanwhile goes in
+// doneBefore (100: they did nothing on it and it is finished, so it is out of their price) or in doneAway ({ n: the points others did, at: how far it was when they came back })
+// v61 (engineering M1): with no leftDone (both phones changed builder at once, and the sync kept this contract without it) nobody can say what was done meanwhile and by whom. Nothing is taken
+// off their price. The lines done by now go in whoseDone, and Builders asks for them to be checked
+export function backAgain(mine, done) {
+  if (!isSet(mine.leftDone)) { const { leftDone, builderName, ...c } = mine, L = Object.entries(done || {}).filter(([w, v]) => !(w in {}) && +v > 0 && !(+c.doneBefore?.[w] >= 100)).map(([w]) => w); return { ...c, ...(L.length ? { whoseDone: L } : {}) }; }
+  const { leftDone, builderName, ...c } = mine, before = { ...(c.doneBefore || {}) }, away = { ...(c.doneAway || {}) }, n = v => +v || 0;
+  for (const [w, v] of Object.entries(done || {})) { const had = n(leftDone?.[w]); if (w in {} || !(n(v) > had)) continue;
+    if (n(v) >= 100 && had <= n(before[w]) + n(away[w]?.n)) { before[w] = 100; delete away[w]; }
+    else away[w] = { n: n(away[w]?.n) + n(v) - Math.max(had, n(before[w])), at: n(v) }; }
+  delete c.doneBefore; delete c.doneAway;
+  return { ...c, ...(Object.keys(before).length ? { doneBefore: before } : {}), ...(Object.keys(away).length ? { doneAway: away } : {}) };
+}
 function shape(p) {
   const list = (o, k, need) => { if (!Array.isArray(o[k])) { if (o[k] != null || need && k in o) delete o[k]; } else if (o[k].some(x => !isSet(x))) o[k] = o[k].filter(isSet); };
   for (const k of LISTS) list(p, k);
@@ -141,11 +154,13 @@ function shape(p) {
   for (const k of ['compliance', 'checks']) for (const [n, v] of Object.entries(p[k] || {})) if (!isSet(v)) delete p[k][n]; // v59: an empty (null) entry too: it stopped Overview opening
   if (p.purchase) { for (const k of ['contacts', 'before', 'qs']) list(p.purchase, k, true); if ('ms' in p.purchase && !isSet(p.purchase.ms)) delete p.purchase.ms; }
   for (const [k, c] of Object.entries(p.oldContracts || {})) if (!isSet(c)) delete p.oldContracts[k];
-  for (const c of [p.contract, ...Object.values(p.oldContracts || {})]) if (c) { for (const k of ['variations', 'stages', 'valuations']) list(c, k); for (const k of ['doneBefore', 'leftDone']) if (c[k] != null && !isSet(c[k])) delete c[k]; }
+  for (const c of [p.contract, ...Object.values(p.oldContracts || {})]) if (c) { for (const k of ['variations', 'stages', 'valuations']) list(c, k); if (c.whoseDone != null) { if (Array.isArray(c.whoseDone)) c.whoseDone = c.whoseDone.filter(x => typeof x === 'string'); else delete c.whoseDone; } if (c.priced != null && !isSet(c.priced)) delete c.priced; for (const k of ['doneBefore', 'leftDone', 'doneAway']) if (c[k] != null && !isSet(c[k])) delete c[k]; for (const [k, x] of Object.entries(c.doneAway || {})) if (!isSet(x)) delete c.doneAway[k]; }
+  for (const b of p.builders || []) if (b.priced != null && !isSet(b.priced)) delete b.priced;
+  for (const [k, x] of Object.entries(p.owedTo || {})) if (!isSet(x)) delete p.owedTo[k];
   for (const x of p.scenarios || []) if (x.deal != null && !isSet(x.deal)) delete x.deal;
-  if (p.tenancy?.docs != null && !isSet(p.tenancy.docs)) delete p.tenancy.docs;
+  if (p.tenancy?.docs != null && !isSet(p.tenancy.docs)) delete p.tenancy.docs; if (p.tenancy) list(p.tenancy, 'also');
   for (const t of p.pastTen || []) {
-    for (const k of ['inv', 'snap', 'docs']) if (t[k] != null && !isSet(t[k])) delete t[k];
+    for (const k of ['inv', 'snap', 'docs']) if (t[k] != null && !isSet(t[k])) delete t[k]; list(t, 'also');
     if (t.snap) { for (const k of ['rooms', 'utils', 'photos']) list(t.snap, k); for (const k of ['who', 'compliance']) if (t.snap[k] != null && !isSet(t.snap[k])) delete t.snap[k]; }
   }
   for (const i of [p.inv, ...(p.pastTen || []).map(t => t.inv)]) if (i) {
@@ -171,9 +186,25 @@ function clean(o, k) {
   if (o && typeof o === 'object' && !(o instanceof Blob)) { for (const kk of Object.keys(o)) if (kk in {}) delete o[kk]; else o[kk] = clean(o[kk], kk); }
   return o;
 }
+// v61: a right to rent row made from a tenant's name has an id made from the name too. One with an accent (José) isn't a safe id, and the other phone refused the whole house for it.
+// Every phone works out the same safe one, for new rows and for rows saved before
+export const nameId = key => 'n-' + String(key).replace(/ /g, '-').replace(/[^\w-]/gu, c => '_' + c.codePointAt(0).toString(16)).slice(0, 98);
+export function mendRows(p) { for (const t of [p?.tenancy, ...(Array.isArray(p?.pastTen) ? p.pastTen : [])]) { const L = Array.isArray(t?.rtrs) ? t.rtrs : [], old = new Set();
+  for (const x of L) if (typeof x?.id === 'string' && x.id.startsWith('n-') && !SAFE_ID.test(x.id)) { x.id = nameId(x.id.slice(2)); old.add(x); }
+  const by = new Map(); for (const x of L) if (typeof x?.id === 'string' && x.id.startsWith('n-')) by.set(x.id, [...(by.get(x.id) || []), x]);
+  for (const same of by.values()) if (same.length > 1) foldRows(t, same.sort((a, b) => old.has(a) - old.has(b))); } }
+// An older phone's merge can keep one tenant's row twice, under the old id and the safe one. They are put together: the row that had the safe id stands and takes what only the other has.
+// Where both have something different, the other's is listed on the tenancy (t.also) until somebody has read it
+function foldRows(t, [main, ...rest]) {
+  const none = v => v === undefined || v === null || v === '';
+  for (const x of rest) for (const [k, v] of Object.entries(x)) { if (k === 'id' || k in {} || none(v) || main[k] === v) continue; if (none(main[k])) { main[k] = v; continue; }
+    const path = `rtrs.${main.id}.${k}`, y = { id: alsoId(path, String(v)), k: path, v: String(v) }, L = Array.isArray(t.also) ? t.also : []; if (!L.some(z => z?.id === y.id)) t.also = [...L, y]; }
+  t.rtrs = t.rtrs.filter(x => !rest.includes(x));
+}
+export const alsoId = (k, v) => { let h = 5381, g = 52711; for (const c of k + '\n' + v) { h = Math.imul(h, 33) ^ c.codePointAt(0); g = Math.imul(g, 31) + c.codePointAt(0) | 0; } return 'a' + (h >>> 0).toString(36) + (g >>> 0).toString(36); };
 // A record from a backup or the cloud: tidy it, or refuse it if its id (or a voice note's file type) isn't safe
 function tidy(s, obj, cloud) {
-  if (tooDeep(obj)) return false;
+  if (tooDeep(obj)) return false; if (s === 'properties') mendRows(obj);
   badId = false; clean(obj); if (badId || typeof obj.id !== 'string' || !obj.id || (s === 'voice' && obj.ext != null && !AUDIO_EXT.includes(obj.ext))) { console.warn('Skipped a record with an invalid id', s); return false; }
   if (s === 'properties') { shape(obj); delete obj.deleted; } // nothing here sets deleted, and it would hide the property for good
   if (!cloud && obj.updatedAt != null && !sane(obj.updatedAt)) obj.updatedAt = nowIso();
@@ -281,14 +312,19 @@ export const db = {
   queue: (s, id, me = owner) => tx(withSet(me, ['outbox']), 'readwrite', async t => { await still(t, me); return req(t.objectStore('outbox').put({ key: s + ':' + id, store: s, id, deleted: false, at: nowIso() })); }),
   // Forget the last account's cloud but keep the data: as far as the next account goes, nothing here has been uploaded
   unlink: async () => {
-    // the files first, one at a time: stopped part way, they only go up once more
+    // the files first, one at a time: stopped part way, they only go up once more. v60: one that can't be read keeps its mark, as the record can't be saved without its file:
+    // it is listed (fileUnsent), so a sync knows the next account's cloud hasn't got it and sends it once it can be read
+    const unsent = new Set((await tx(['settings'], 'readonly', t => req(t.objectStore('settings').get('fileUnsent'))))?.items || []);
     for (const s of ['photos', 'voice']) for (const id of await tx([s], 'readonly', t => req(t.objectStore(s).getAllKeys())))
-      await txFiles([s], async (t, own) => { const cur = await req(t.objectStore(s).get(id)); if (!cur?.uploaded) return; const { uploaded, ...x } = cur; putIn(t, s, own(x, cur)); }).catch(e => { if (!e?.cause) throw e; }); // one that can't be read can't go up either: it doesn't stop the rest
+      await txFiles([s], async (t, own) => { const cur = await req(t.objectStore(s).get(id)); if (!cur?.uploaded) return; const { uploaded, ...x } = cur; putIn(t, s, own(x, cur)); }).catch(() => { unsent.add(s + ':' + id); }); // whatever the reason, it doesn't stop the rest (v61: nor the list being saved). A database that has gone fails in the step below
     await tx(['settings', 'outbox', 'syncbase'], 'readwrite', async t => {
       for (const s of ['outbox', 'syncbase']) t.objectStore(s).clear();
       for (const id of await req(t.objectStore('settings').getAllKeys())) if (/^(seeded|syncCursor):|^(fileTrash|fileRetry|lastSync)$/.test(id)) t.objectStore('settings').delete(id);
+      if (unsent.size) t.objectStore('settings').put({ id: 'fileUnsent', items: [...unsent] });
     });
   },
+  // has this account's cloud got the file? A mark left from another account doesn't count (unlink)
+  sent: async (s, x) => !!x?.uploaded && !(await db.get('settings', 'fileUnsent'))?.items?.includes(s + ':' + x.id),
   // empty this phone (someone else is signing in, or it is being passed on). Only markers about the app itself stay
   wipe: () => tx([...STORES, 'outbox', 'syncbase'], 'readwrite', async t => {
     const keep = (await req(t.objectStore('settings').getAll())).filter(x => /^resync:|^clockSkew$/.test(x.id));

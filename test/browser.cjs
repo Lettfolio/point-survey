@@ -8,7 +8,9 @@
 // prints them as DIAG lines. Playwright writes them to stderr when DEBUG names pw:browser; it has to be set before playwright loads
 const said = [], KEEP = (/^webkit$/i.test(process.env.BROWSER || '') || process.env.PS_PERSIST === '1') && !process.env.DEBUG;
 if (KEEP) { process.env.DEBUG = 'pw:browser'; const w = process.stderr.write.bind(process.stderr);
-  process.stderr.write = (b, ...a) => { const t = String(b); if (!t.includes('pw:browser')) return w(b, ...a); said.push(...t.split('\n').filter(l => l.trim() && !/<launching>|command line/.test(l)).map(l => l.slice(0, 300))); said.splice(0, said.length - 200); return true; }; }
+  // v60: line by line. One write can hold the browser's lines and ours: only the browser's are kept aside, the rest is printed as it came
+  process.stderr.write = (b, ...a) => { const t = String(b); if (!t.includes('pw:browser')) return w(b, ...a); const L = t.split(/(?<=\n)/), theirs = l => l.includes('pw:browser'), ours = L.filter(l => !theirs(l)).join('');
+    said.push(...L.filter(l => theirs(l) && !/<launching>|command line/.test(l)).map(l => l.trimEnd().slice(0, 300))); said.splice(0, said.length - 200); return ours ? w(ours, ...a) : (a.find(x => typeof x === 'function')?.(), true); }; }
 const pw = require('playwright');
 const BROWSER = String(process.env.BROWSER || 'chromium').toLowerCase(), type = pw[BROWSER] || pw.chromium, isWebKit = type === pw.webkit;
 const OPEN_FOLDS = () => { const sel = 'details.dsec, details.chkgrp, details.certrow, details.bhow';
@@ -20,7 +22,10 @@ const OPEN_FOLDS = () => { const sel = 'details.dsec, details.chkgrp, details.ce
 // where WebKit can't be downloaded. The suites only use browser.newContext() and browser.close(), so those are all this stands in for.
 const fs = require('fs'), os = require('os'), path = require('path');
 const PERSIST = isWebKit || process.env.PS_PERSIST === '1';
-const folds = async c => { if (process.env.PS_FOLDS !== 'shut') await c.addInitScript(OPEN_FOLDS); return c; };
+// v61: WebKit on a Mac has the system's share sheet (Linux's has none), and the app hands a file to it when it is there. No test can press a button in that sheet, so
+// it is taken away and the app saves the file instead, as on Linux. The suites that check sharing put their own navigator.share in afterwards
+const NO_SHEET = () => { for (const k of ['share', 'canShare']) delete Navigator.prototype[k]; };
+const folds = async c => { if (isWebKit) await c.addInitScript(NO_SHEET); if (process.env.PS_FOLDS !== 'shut') await c.addInitScript(OPEN_FOLDS); return c; };
 async function launch(o = {}) {
   const lo = isWebKit ? { ...o, args: undefined } : o; // Chromium's command-line flags mean nothing to WebKit
   if (PERSIST) return persistent(lo);

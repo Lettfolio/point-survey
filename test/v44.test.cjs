@@ -89,6 +89,7 @@ const part = async (n, f) => { try { await f(); } catch (e) { ok(`${n}: ran to t
       { photos: [{ id: 'in1', caption: 'Jordan sofa', created: iso(-200) }], utils: [{ id: 'p1:gasmeter', type: 'gasmeter', location: 'Hall', reading: '04999', readings: [{ id: 'm1', label: 'Check-in', reading: '04512', date: day(-200) }, { id: 'm2', label: 'Check-out', reading: '04999', date: day(0) }] }] });
     await A.open('p/p1/inventory', '#invlock'); await pg.click('#invlock'); await pg.waitForSelector('#invfix'); await A.run(async (out, { db }) => { const p = await db.get('properties', 'p1'); p.inv.out = out; await db.put('properties', p); }, out);
     await A.photo({ id: 'late1', propertyId: 'p1', roomId: 'r1', stage: 'after', caption: 'Late one' }); await A.photo({ id: 'out1', propertyId: 'p1', roomId: 'r1', stage: 'checkout', caption: 'Scuffed wall' });
+    A.chooseAnswer = 'old'; // v61: a check-in photo added on the end day, after the lock, is asked about; this one is Jordan's
     await A.open('p/p1/let', '#tenendb'); await pg.click('#tenendb'); const p = await A.until(async () => { const q = await A.prop(); return q.pastTen?.length && q; }), x = p.pastTen[0];
     ok('2 ended: the record keeps its photos, readings and rooms, and its delete date', x.snap?.photos.map(y => y.id).sort().join() === 'in1,late1,out1' && x.snap.utils[0].readings.length === 2 && x.deleteAfter > day(2000) && !p.inv && !p.tenancy.tenants, x);
     await pg.waitForSelector('[data-pt] a'); await shot(A, 'past');
