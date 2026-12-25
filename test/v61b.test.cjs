@@ -12,7 +12,7 @@ async function app(name = 'A', { cloud = new Cloud(), old } = {}) {
   const A = await phone(cloud, name), pg = A.pg; A.cloud = cloud; pg.setDefaultTimeout(15000);
   if (old) { await A.ctx.route(u => u.origin === new URL(U0).origin && /^\/(app|db|sync)\.js$/.test(u.pathname), r => r.fulfill({ status: 200, contentType: 'text/javascript; charset=utf-8', body: V59(new URL(r.request().url()).pathname.slice(1, -3)) })); await pg.reload(); await pg.waitForSelector('main'); }
   A.still = async () => { let was = null; for (let i = 0; i < 60; i++) { const t = await pg.evaluate(() => document.body.innerText); if (t === was && t.trim()) return; was = t; await nap(80); } };
-  A.open = async h => { await pg.goto(U0 + '#/' + h); await A.idle(); /* a sync cut off by the reload is logged by WebKit as a page error */ await pg.reload(); await pg.waitForSelector(/\/print/.test(h) ? 'article.print' : /^p\//.test(h) ? '#tab > :not([hidden])' : 'main > *'); await A.still(); };
+  A.open = async h => { await A.load(h); await pg.waitForSelector(/\/print/.test(h) ? 'article.print' : /^p\//.test(h) ? '#tab > :not([hidden])' : 'main > *'); await A.still(); };
   A.text = async (s = 'body') => (await pg.locator(s).first().innerText()).replace(/\s+/g, ' ');
   A.all$ = async (s = 'body') => (await pg.locator(s).first().evaluate(e => e.textContent)).replace(/\s+/g, ' ');
   A.openAll = () => pg.evaluate(() => document.querySelectorAll('details').forEach(d => { d.open = true; }));
