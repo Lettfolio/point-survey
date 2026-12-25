@@ -260,7 +260,9 @@ const NATIVE = () => {
 
   await part('23 WebKit in CI', async () => {
     const wf = read('.github/workflows/tests.yml'), run = read('test/run-all.sh'), br = read('test/browser.cjs'), rd = read('test/README.md');
-    ok('23 a second CI job installs WebKit and runs app, sync, sw-release and v54 to v57', /playwright install --with-deps webkit/.test(wf) && /BROWSER: webkit/.test(wf) && /run-all\.sh app sync sw-release v54 v55 v56 v57/.test(wf), wf.slice(0, 400));
+    // v61: the job is on macOS now (the Mac runner the iPhone app is built on, ios.yml), where Playwright needs no system packages (--with-deps is for Linux). Read from the job itself, not the whole file
+    const job = wf.split(/^  webkit:$/m)[1] || '', on = job.match(/runs-on: (\S+)/)?.[1], mac = read('.github/workflows/ios.yml').match(/runs-on: (\S+)/)?.[1];
+    ok('23 a second CI job, on a Mac, installs WebKit and runs app, sync, sw-release and v54 to v57', !!on && on === mac && !/ubuntu/.test(on) && /^ +npx playwright install webkit$/m.test(job) && /BROWSER: webkit/.test(job) && /run: bash test\/run-all\.sh app sync sw-release v54 v55 v56 v57( |$)/m.test(job) && !/continue-on-error/.test(job), [on, mac, job.slice(0, 400)]);
     ok('23 logs are uploaded on failure, the browsers cached, and Chromium split across two jobs', /upload-artifact/.test(wf) && /if: failure\(\)/.test(wf) && /actions\/cache/.test(wf) && /ms-playwright/.test(wf) && /SHARD/.test(wf) && /1\/2/.test(wf) && /2\/2/.test(wf));
     ok('23 the suites take a BROWSER switch (browser.cjs, run-all.sh, mock-supabase)', /process\.env\.BROWSER/.test(br) && /BROWSER/.test(run) && /browser\.cjs/.test(read('test/mock-supabase.cjs')));
     ok('23 test/README.md says how to run WebKit and lists what is skipped there', /BROWSER=webkit/.test(rd) && /WebKit/.test(rd));
