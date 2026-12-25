@@ -2861,6 +2861,14 @@ function modal(html, wide) {
   return d;
 }
 
+// v61: a long question opens at its title. WebKit on a Mac scrolled to the button given the focus a moment after it was put back to the top (preventScroll and all),
+// so it is held there for the first third of a second, or until a finger, wheel or key moves it
+const atTop = m => {
+  const up = () => { if (m.scrollTop) m.scrollTop = 0; }, off = () => m.removeEventListener('scroll', up);
+  up(); m.addEventListener('scroll', up); setTimeout(off, 350);
+  for (const e of ['pointerdown', 'touchstart', 'wheel', 'keydown']) m.addEventListener(e, off, { once: true, passive: true });
+};
+
 // v56: the app's own dialog for what can't be undone, in place of the browser's confirm and prompt: says what goes, a red button, and where it
 // matters a word to type first. Resolves true for the red button; false for Cancel, the close button or Escape. Enter in the field confirms
 // v57: tone 'primary' for a question that isn't a delete; focus 'yes' makes the red/blue button the default instead of Cancel
@@ -5086,7 +5094,7 @@ function choose(html, opts, o = {}) {
   return new Promise(res => { let done = false; const fin = v => { if (!done) { done = true; res(v); } };
     const m = modal(`${html}<div class="btnrow grow" id="choose">${opts.map(([k, l], i) => `<button type="button" class="btn ${i || o.noDefault ? '' : 'primary'} block" data-choose="${k}">${esc(l)}</button>`).join('')}<button type="button" class="btn block" data-choose="">Cancel</button></div>`);
     m.querySelectorAll('[data-choose]').forEach(b => b.onclick = () => { fin(b.dataset.choose || null); m.close(); }); m.addEventListener('close', () => fin(null));
-    (o.noDefault ? m.querySelector('[data-choose=""]') : m.querySelector('[data-choose]'))?.focus({ preventScroll: true }); m.scrollTop = 0; o.ready?.(m); }); // v57: the first choice is the default; v57.1: o.noDefault, none is (Cancel has focus)
+    (o.noDefault ? m.querySelector('[data-choose=""]') : m.querySelector('[data-choose]'))?.focus({ preventScroll: true }); atTop(m); o.ready?.(m); }); // v57: the first choice is the default; v57.1: o.noDefault, none is (Cancel has focus)
 }
 const sureOf = q => !q || confirm(`${q}\n\nTap OK to keep it, or Cancel to change it.`);
 // What happened to the deposit when a tenancy ended: sent back, when, and kept. Kept with the tenancy, so with the past record too
@@ -5284,7 +5292,7 @@ function askNewTenant(P, k, v) {
   return new Promise(res => { let out = null; const t = P.p.tenancy || {}, who = t.tenants || (tenWas?.pid === P.p.id ? tenWas.v : '') || 'the last tenant', end = k === 'start' && v > (t.start || '') && v <= today() ? addDays(v, -1) : today();
     const m = modal(`<h3>Is this a new tenancy?</h3><p>${k === 'start' ? `The start date would move from ${dmy(t.start)} to ${dmy(v)}.` : `This would change the name from <b>${esc(who)}</b> to <b>${esc(v)}</b>.`} The deposit dates, papers and inventory recorded here are ${esc(who)}'s, and a new tenancy needs its own.</p>
       <div class="form" id="newten"><label>Date ${esc(who)}'s tenancy ended<input type="date" id="newtenend" value="${end}"></label><div class="btnrow grow"><button type="button" class="btn block" data-nt="end">End the last one first</button><button type="button" class="btn block" data-nt="fix">Just a correction</button><button type="button" class="btn block" data-nt="">Cancel</button></div></div>`);
-    m.querySelectorAll('[data-nt]').forEach(b => b.onclick = () => { out = b.dataset.nt === 'end' ? m.querySelector('#newtenend').value || today() : b.dataset.nt || null; m.close(); }); m.addEventListener('close', () => res(out)); m.querySelector('[data-nt=""]').focus({ preventScroll: true }); m.scrollTop = 0; });
+    m.querySelectorAll('[data-nt]').forEach(b => b.onclick = () => { out = b.dataset.nt === 'end' ? m.querySelector('#newtenend').value || today() : b.dataset.nt || null; m.close(); }); m.addEventListener('close', () => res(out)); m.querySelector('[data-nt=""]').focus({ preventScroll: true }); atTop(m); });
 }
 async function tabLet(P, el) {
   const t = P.p.tenancy || (P.p.tenancy = { docs: {} }), W = inWales(P.p);

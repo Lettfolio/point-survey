@@ -79,7 +79,12 @@ jobs:
   # PR 59), which turned this job red with nothing wrong in the app. The same suites, none left out
   webkit:
     runs-on: xcode-27
-    timeout-minutes: 70
+    timeout-minutes: 45
+    strategy:
+      fail-fast: false
+      matrix:
+        shard: ['1/3', '2/3', '3/3']
+    name: webkit (${{ matrix.shard }})
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
 
@@ -105,6 +110,7 @@ jobs:
         env:
           PORT: 8124
           BROWSER: webkit
+          SHARD: ${{ matrix.shard }}
           LOGS: ${{ runner.temp }}/test-logs
         run: bash test/run-all.sh app sync sw-release v54 v55 v56 v57 v58 v59 v60 v61a v61b
 
@@ -119,6 +125,6 @@ jobs:
         if: failure()
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         with:
-          name: test-logs-webkit
+          name: test-logs-webkit-${{ strategy.job-index }}
           path: ${{ runner.temp }}/test-logs
           retention-days: 14
