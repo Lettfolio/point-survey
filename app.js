@@ -1971,7 +1971,7 @@ function bindWorks(P, ws, room, rates, container, roomOf) {
 const typedSize = key => ITEM[key]?.q === 'manual' && ['m²', 'm'].includes(ITEM[key].unit);
 let workSeq = 0;
 async function addWork(P, key, roomId, rates, extra = {}) {
-  if (stampPrice(P)) { ownContract(P); await saveProp(P, ['contract']); } // v61: a price agreed before this line was made
+  if (stampPrice(P, { key, desc: ITEM[key].desc, trade: ITEM[key].trade, ...extra })) { ownContract(P); await saveProp(P, ['contract', 'builders']); } // v61: a price agreed before this line was made
   const w = newWork(P, key, roomId, rates, extra); if (typedSize(key) && !extra.qty) openW.add(w.id); // no size to go on: left blank, and opened so it can be typed in
   await db.put('works', w);
   return w.id;
@@ -5379,6 +5379,8 @@ async function tabLet(P, el) {
   };
   const eb = document.getElementById('tenendb'); if (eb) eb.onclick = () => endTen(document.getElementById('tenend').value || today());
   // v61: a tenancy another phone began, kept beside this one: swap them, or delete it
+    // a reading that is the next tenant's was listed as a change to this one's locked check-in when it was typed: that line goes with it
+    const moved = new Set(ask.filter(a => a.x && mine.has(a.k)).map(a => `m.${a.u.type}|${readKey(a.x)}`)); if (moved.size && F.p.inv?.corr) F.p.inv.corr = F.p.inv.corr.filter(c => !(c?.f === 'rec' && moved.has(`${c.k}|${c.to}`)));
   el.querySelectorAll('[data-openten]').forEach(c => { const x = openTens(P).find(y => y.id === c.dataset.openten);
     c.querySelector('[data-otuse]').onclick = async () => { const F = await loadProp(P.p.id), y = F && openTens(F).find(z => z.id === x.id); if (!y) return render(); const was = plain(F.p), { id, open, from, inv, snap, ...ten } = y;
       const now = { ...was, tenancy: ten, inv, invFrom: from || undefined, pastTen: [...tenRecs(F).filter(z => z.id !== y.id), ...(tenEmpty(was) ? [] : [openTen(was)])] }; if (!from) delete now.invFrom;
@@ -5712,7 +5714,7 @@ async function tabBuilders(P, el) {
     const ld = d.querySelector('details.lines');
     if (ld) ld.addEventListener('toggle', e => { e.stopPropagation(); routeState.openLines = ld.open ? b.id : null; if (!ld.open && routeState.linesDirty) { routeState.linesDirty = false; render(); } });
     d.onchange = async e => {
-      const t = e.target, asked = new Set(sinceLines(P, b, true)), covers = () => { for (const w of sinceLines(P, b, true)) if (!asked.has(w)) (b.lines ||= {})[w.id] = { ...(b.lines[w.id] || {}), inPrice: true }; }; // v61: a price typed now, where there was none, is for the lines there now
+      const t = e.target, asked = new Set(sinceLines(asChosen(P, b), b, true)), covers = () => { for (const w of sinceLines(asChosen(P, b), b, true)) if (!asked.has(w)) (b.lines ||= {})[w.id] = { ...(b.lines[w.id] || {}), inPrice: true }; }; // v61: a price typed now, where there was none, is for the lines there now
       if (t.dataset.lp || t.dataset.ls) { // line prices save in place so the keyboard stays up between lines
         const wid = t.dataset.lp || t.dataset.ls, l = { ...((b.lines ||= {})[wid] || {}) };
         if (t.dataset.lp) l.p = decNum(t.value) || ''; else l.s = t.value;
@@ -5768,7 +5770,7 @@ async function tabBuilders(P, el) {
     // v61 (surveyor M4): what was said to be owed to an earlier builder counted this payment, so without it the figure goes up. It is asked again, and the mark says so to v60 as well
     const o = P.p.owedTo?.[gone.builderId], id = gone.builderId;
     if (o && !isDue(gone) && num(gone.amount)) P.p.owedTo = { ...P.p.owedTo, [id]: { ...o, mark: 'deleted', del: { amount: num(gone.amount), left: Math.max(0, Math.round((num(o.total) - sumAmt(paidPays(P.p).filter(x => x.builderId === id))) * 100) / 100) } } };
-    P.p.payments = pays.filter(x => x !== gone); await save(); const now = structuredClone(P.p); render(); toast('Payment deleted', { label: 'Undo', fn: () => undoProp(was, now) }); });
+    P.p.payments = pays.filter(x => x !== gone); unsettle(P, gone); await save(); const now = structuredClone(P.p); render(); toast('Payment deleted', { label: 'Undo', fn: () => undoProp(was, now) }); });
 }
 
 // Real prices feed back into the default rates: line price ÷ quantity, averaged per item, shown old and new before saving
@@ -5840,8 +5842,9 @@ const dealt = (P, who, c = P.p.contract) => !!c && ((c.variations || []).length 
   || (P.p.payments || []).some(x => who && (x.builderId === who || !x.builderId)) || (b => !!b && workDone(P, b).rows.some(r => r.pct > 0 && r.w.prog != null))((P.p.builders || []).find(x => x.id === who)));
 const freshContract = c => { const n = newContract(); for (const k of ['retentionPct', 'retentionMonths', 'plM', 'terms', 'ldWeek']) if (c && c[k] !== undefined) n[k] = c[k]; return n; };
 const doneNow = P => Object.fromEntries(P.works.map(w => [w.id, progOf(w)]).filter(([, v]) => v > 0));
-// stages, or terms, that aren't the same as the other contract's. Only for putting a contract by: nobody is asked about money for a builder who was paid nothing (dealt)
-const ownTerms = (c, o) => { const s = x => JSON.stringify((x.stages || []).map(({ name, pct, amount, trigger }) => [name, num(pct), num(amount), trigger || ''])); return (c.stages || []).length > 0 && s(c) !== s(o) || ['retentionPct', 'retentionMonths', 'plM', 'terms', 'ldWeek'].some(k => String(c[k] ?? '') !== String(o[k] ?? '')); };
+// stages, a dated price, or terms that aren't the same as the other contract's. Stages count even when both builders have the same ones: they are still this builder's.
+// Only for putting a contract by: nobody is asked about money for a builder who was paid nothing (dealt)
+const ownTerms = (c, o) => (c.stages || []).length > 0 || !!c.priced || ['retentionPct', 'retentionMonths', 'plM', 'terms', 'ldWeek'].some(k => String(c[k] ?? '') !== String(o[k] ?? ''));
 // say whose contract it is while that is certain, before anything about it changes
 function ownContract(P) { const c = P.p.contract; if (c && !c.builderId && P.p.contractor && contractWho(P.p) === P.p.contractor) c.builderId = P.p.contractor; }
 // Payments with no builder were counted as the chosen builder's: they stay theirs
@@ -5973,6 +5976,11 @@ function stagePlan(P, chosen) {
   // everything paid to this builder so far (except retention) is set against the stages in order
   const paidExRet = mine.filter(x => x.id !== c.retPayId).reduce((t, x) => t + num(x.amount), 0);
   const looseTotal = mine.filter(x => !x.stageId && x.id !== c.retPayId).reduce((t, x) => t + num(x.amount), 0);
+// The retention was settled as already paid, and a payment that covered it is deleted: it is owed again, so the mark comes off
+function unsettle(P, gone) {
+  for (const [id, c] of [[contractWho(P.p), P.p.contract], ...Object.entries(P.p.oldContracts || {})]) { if (!c?.retCoveredAt || (gone.builderId || P.p.contractor) !== id) continue;
+    const { retCoveredAt, ...open } = c, b = (P.p.builders || []).find(x => x.id === id); if (!b || retLeft({ ...P, p: { ...P.p, contractor: id, contract: open } }, b) > 0) delete c.retCoveredAt; }
+}
   let cum = 0;
   const whole = Math.round(c.stages.reduce((t, st) => t + num(st.pct), 0)) === 100 && !c.stages.some(st => num(st.amount));
   // v57: a payment tied to a stage counts against that stage only, so a stage paid out of order isn't also set against the earlier ones
@@ -6012,10 +6020,18 @@ const oneCovers = (P, b, w, ls = lineSecs(P, b), trade = byTradeMode(b)) => !!(n
 const addedSince = (P, b, w) => { const t = b.id === P.p.contractor && P.p.contract?.priced, l = b.lines?.[w.id] || {}; return !!t && t.by === b.id && String(w.created || '') > String(t.at) && !l.inPrice && l.s !== 'exc' && (!(num(l.p) > 0) || byTradeMode(b)) && !forSpecialist(w) && !goneBefore(P, b, w); };
 const extraFor = (P, w) => (P.p.contract?.variations || []).find(v => v.workId === w.id && v.status !== 'rejected');
 const sinceLines = (P, b, all = false) => { const ls = lineSecs(P, b), trade = byTradeMode(b); return P.works.filter(w => addedSince(P, b, w) && oneCovers(P, b, w, ls, trade) && (all || !extraFor(P, w))); }; // all: the ones answered as an extra too
-function stampPrice(P) {
-  const b = (P.p.builders || []).find(x => x.id === P.p.contractor); if (!b || !(builderTotal(P, b) > 0) || P.p.contract?.priced?.by === b.id || mixedUp(P)) return false;
-  contractOf(P).priced = { at: new Date().toISOString(), by: b.id }; return true;
+// Each builder's price is dated when it is first typed (builder.priced), and that date goes into the contract when they are chosen, so work added in between is asked about too.
+// A price with no schedule yet has no date. The schedule is what it was for, so it is dated the end of the day the first line is made (day: true): that day's lines are in it, later ones are asked about.
+// next: the line about to be made
+function stampPrice(P, next = null) {
+  const any = (P.works || []).some(w => !forSpecialist(w)), d = new Date(); let did = false; if (!any && (!next || forSpecialist(next))) return false;
+  if (!any) d.setHours(23, 59, 59, 999);
+  for (const b of P.p.builders || []) if (b.priced?.by !== b.id && builderTotal(P, b) > 0) { b.priced = P.p.contract?.priced?.by === b.id ? { ...P.p.contract.priced } : { at: d.toISOString(), by: b.id, ...(any ? {} : { day: true }) }; did = true; }
+  const b = (P.p.builders || []).find(x => x.id === P.p.contractor); if (!b || !(builderTotal(P, b) > 0) || P.p.contract?.priced?.by === b.id || mixedUp(P)) return did;
+  contractOf(P).priced = { ...b.priced }; return true;
 }
+// a builder who isn't chosen, seen as if they were: what their price was for
+const asChosen = (P, b) => b.id === P.p.contractor ? P : { ...P, p: { ...P.p, contractor: b.id, contract: { priced: b.priced } } };
 // The lines this builder's price covers, done or not: their own line prices, or (lump sum, trades, rooms) the lines it was asked to cover. A line done
 // before the contract (done, never marked through a valuation) isn't theirs, as the agreement says
 function contractLines(P, b) {
@@ -6156,7 +6172,8 @@ function contractHtml(P, chosen) {
   ${(L => L.length ? `<div class="callout a" id="whoseq"><span><b>Both phones changed builder. Check which lines were whose.</b> Done now, and all counted as ${esc(chosen.name || 'this builder')}'s: ${esc(lineNames(P, L))}. If another builder did any of it, agree the price without it and type it in ${esc(chosen.name || 'this builder')}'s quote above.</span><div class="btnrow"><button type="button" class="btn" id="whoseok">Checked</button></div></div>` : '')((c.whoseDone || []).map(id => P.works.find(w => w.id === id)).filter(w => w && progOf(w) > 0))}
   ${nb ? `<p class="hint" id="donebefore">${nb} line${nb === 1 ? ' was' : 's were'} already done when ${esc(chosen.name || 'this builder')} took over${before.n ? `, so ${before.n === nb ? nb === 1 ? 'it is' : 'they are' : `${before.n} ${before.n === 1 ? 'is' : 'are'}`} not in this price` : ''}.${before.in ? ` Their price covers more than ${before.in === 1 ? 'that line' : 'those lines'} in one figure, so agree what it is without ${before.in === 1 ? 'it' : 'them'} and type it in their quote above.` : ''} To have ${nb === 1 ? 'it' : 'one'} done again, set it back to To do on the Works tab.</p>` : ''}
   ${before.part.length + before.partIn.length ? `<p class="hint" id="partaway">${partSay(P, chosen, before)}</p>` : ''}
-  ${(S => S.length ? `<div class="callout a" id="sinceq"><span><b>Added since the price: in it, or an extra?</b> ${S.length === 1 ? 'This was' : 'These were'} added after ${esc(chosen.name || 'the builder')}'s price. Until you say, ${S.length === 1 ? 'it counts' : 'they count'} in the works at our estimate, on top of the contract.</span>${S.map(w => `<div data-since="${esc(w.id)}"><p class="small">${esc(lineNames(P, [w]))}, ${gbp(lineCost(w, P.rooms.find(r => r.id === w.roomId)))}</p><div class="btnrow grow"><button type="button" class="btn" data-inprice="${esc(w.id)}">In the price</button><button type="button" class="btn" data-asextra="${esc(w.id)}">An extra</button></div></div>`).join('')}</div>` : '')(sinceLines(P, chosen))}
+  ${(S => S.length ? `<div class="callout a" id="sinceq"><span><b>Added since the price: in it, or an extra?</b> ${S.length === 1 ? 'This was' : 'These were'} added after ${esc(chosen.name || 'the builder')}'s price. Until you say, ${S.length === 1 ? 'it counts' : 'they count'} in the works at our estimate, on top of the contract.</span>${S.length > 1 ? `<div class="btnrow grow"><button type="button" class="btn primary" id="allinprice">All of these are in the price</button></div>` : ''}${S.map(w => `<div data-since="${esc(w.id)}"><p class="small">${esc(lineNames(P, [w]))}, ${gbp(lineCost(w, P.rooms.find(r => r.id === w.roomId)))}</p><div class="btnrow grow"><button type="button" class="btn" data-inprice="${esc(w.id)}">In the price</button><button type="button" class="btn" data-asextra="${esc(w.id)}">An extra</button></div></div>`).join('')}</div>` : '')(sinceLines(P, chosen))}
+  ${c.priced?.day && c.priced.by === chosen.id ? `<p class="hint" id="pricedday">This price was agreed before there was a schedule, so everything added to the schedule on ${dmy(ymd(new Date(c.priced.at)))}, the day it was started, counts as in the price. If any of that was extra work, add it under Extras and variations.</p>` : ''}
   <div class="card form" id="ctr">
     <b>Stage payments</b>
     ${c.stages.length ? '<p class="hint">Pay only for a stage that is finished and seen. Stages share the contract sum, extras included; retention comes off the last.</p>' : ''}
@@ -6271,6 +6288,8 @@ function bindContract(P, chosen, save) {
   };
   vars.onchange = async e => { const row = e.target.closest('[data-v]'); if (!row || !e.target.dataset.vf) return; c.variations.find(v => v.id === row.dataset.v)[e.target.dataset.vf] = e.target.type === 'checkbox' ? e.target.checked : e.target.value; await save(); render(); };
   vars.querySelectorAll('[data-vdel]').forEach(b => b.onclick = async () => { if (!await sure({ title: 'Delete this extra?', body: (c.variations.find(v => v.id === b.dataset.vdel) || {}).desc || '', ok: 'Delete extra' })) return; c.variations = c.variations.filter(v => v.id !== b.dataset.vdel); await save(); render(); });
+  const ap = document.getElementById('allinprice');
+  if (ap) ap.onclick = async () => { const was = structuredClone(P.p), L = [...document.querySelectorAll('[data-inprice]')].map(b => b.dataset.inprice); for (const id of L) (chosen.lines ||= {})[id] = { ...(chosen.lines[id] || {}), inPrice: true }; await save(); const now = structuredClone(P.p); render(); toast(`${L.length} lines counted in ${chosen.name || 'the builder'}'s price`, { label: 'Undo', fn: () => undoProp(was, now) }); };
   const pc = document.getElementById('pc');
   pc.onchange = async e => { const t = e.target; if (t.dataset.hd) (c.handover ||= {})[t.dataset.hd] = t.checked; else if (t.dataset.cf === 'pcDate') c.pcDate = t.value; await save(); if (!t.dataset.hd) render(); else toast('Saved'); };
   const rc = document.getElementById('retcover');
