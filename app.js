@@ -5780,24 +5780,30 @@ const mixedUp = P => { const c = P.p.contract, who = contractWho(P.p); return c 
 // Take an earlier builder's things out of the contract. vars, lines: the ids of the extras and done lines that were theirs
 function splitContract(P, who, vars, lines) {
   const to = P.p.contractor; for (const x of P.p.payments || []) if (!x.builderId && (!firstPay(P, to) || String(x.date || '') < firstPay(P, to))) x.builderId = who;
-  const p = P.p, c = p.contract, theirs = new Set(toOf(P, who).map(x => x.id)), first = firstPay(P, to), before = d => !first || String(d || '') < first, all = doneNow(P), left = {};
+  // v60: the builder chosen now may have a contract of their own waiting (an older phone changed back to them without fetching it). It comes back whole, never a blank one in its place
+  const p = P.p, c = p.contract, kept = p.oldContracts?.[to], theirs = new Set(toOf(P, who).map(x => x.id)), first = firstPay(P, to), before = d => !!kept || !first || String(d || '') < first, all = doneNow(P), left = kept ? { ...all } : {};
   for (const id of lines) if (all[id]) left[id] = all[id];
+  if (kept) for (const w of sinceKept(P, kept)) if (!lines.has(w.id)) { left[w.id] = num(kept.leftDone?.[w.id]); if (!left[w.id]) delete left[w.id]; } // not ticked: the builder chosen now finished it
   const pcMine = c.pcDate && !before(c.pcDate) || c.retPayId && !theirs.has(c.retPayId), V = c.variations || [];
   const old = { ...c, builderId: who, leftDone: left, variations: V.filter(v => vars.has(v.id)), stages: (c.stages || []).map(st => { if (!st.payId || theirs.has(st.payId)) return st; const { payId, ...x } = st; return x; }), ...(c.valuations ? { valuations: c.valuations.filter(v => before(v.date)) } : {}) };
-  const now = { ...freshContract(c), builderId: to, variations: V.filter(v => !vars.has(v.id)), ...(Object.keys(left).length ? { doneBefore: left } : {}), ...(c.valuations?.some(v => !before(v.date)) ? { valuations: c.valuations.filter(v => !before(v.date)) } : {}) };
+  const now = kept ? { ...backAgain(kept, left), builderId: to, variations: [...(kept.variations || []), ...V.filter(v => !vars.has(v.id) && !(kept.variations || []).some(k => k.id === v.id))] }
+    : { ...freshContract(c), builderId: to, variations: V.filter(v => !vars.has(v.id)), ...(Object.keys(left).length ? { doneBefore: left } : {}), ...(c.valuations?.some(v => !before(v.date)) ? { valuations: c.valuations.filter(v => !before(v.date)) } : {}) };
   if (pcMine) { for (const k of ['pcDate', 'handover', 'retPayId']) if (c[k] !== undefined) { now[k] = c[k]; delete old[k]; } }
-  for (const x of p.payments || []) if (x.stageId && x.builderId === to) delete x.stageId; // what the new builder was paid counts towards their own stages
+  for (const x of p.payments || []) if (x.stageId && x.builderId === to && !(kept?.stages || []).some(st => st.id === x.stageId)) delete x.stageId; // what the new builder was paid counts towards their own stages
   p.oldContracts = { ...(p.oldContracts || {}), [who]: old }; delete p.oldContracts[to]; p.contract = now;
+  if (kept && p.owedTo?.[to]) { const { [to]: _, ...o } = p.owedTo; if (Object.keys(o).length) p.owedTo = o; else delete p.owedTo; } // as when they are chosen again
 }
+// lines finished since that contract was put by
+const sinceKept = (P, kept) => P.works.filter(w => progOf(w) >= 100 && num(kept.leftDone?.[w.id]) < 100);
 const firstPay = (P, id) => toOf(P, id).map(x => String(x.date || '')).filter(Boolean).sort()[0] || '';
 // the question behind "Give the contract back": which extras and which finished lines were the first builder's. Ticked by date to start with
 function askSplit(P, who) {
-  const c = P.p.contract, X = bName(P, who), Y = bName(P, P.p.contractor), first = firstPay(P, P.p.contractor), early = d => !first || !!d && String(d) < first;
-  const V = c.variations || [], L = P.works.filter(w => progOf(w) >= 100);
+  const c = P.p.contract, X = bName(P, who), Y = bName(P, P.p.contractor), first = firstPay(P, P.p.contractor), kept = P.p.oldContracts?.[P.p.contractor], early = d => !!kept || !first || !!d && String(d) < first;
+  const V = c.variations || [], L = kept ? sinceKept(P, kept) : P.works.filter(w => progOf(w) >= 100);
   return new Promise(res => {
-    const m = modal(`<h3>What was ${esc(X)}'s?</h3><p>${esc(X)}'s contract goes back to them with the stages and payments that were theirs, and is kept. ${esc(Y)} starts a new contract on the same terms; anything already paid to ${esc(Y)} counts towards it.</p><form class="form" id="splitf">
+    const m = modal(`<h3>What was ${esc(X)}'s?</h3><p>${esc(X)}'s contract goes back to them with the stages and payments that were theirs, and is kept. ${kept ? `${esc(Y)}'s own contract, kept from before, comes back with its extras, stages and payments.` : `${esc(Y)} starts a new contract on the same terms; anything already paid to ${esc(Y)} counts towards it.`}</p><form class="form" id="splitf">
       ${V.length ? `<b>Extras agreed with ${esc(X)}</b>${V.map(v => `<label class="tick"><input type="checkbox" name="v" value="${esc(v.id)}" ${early(v.date) ? 'checked' : ''}> ${esc(v.desc || 'Extra')} <small class="muted">${gbp(num(v.amount))}${v.date ? ` · ${dmy(v.date)}` : ''}</small></label>`).join('')}` : ''}
-      ${L.length ? `<b>Lines finished before ${esc(Y)} started</b><p class="hint">Ticked lines come out of ${esc(Y)}'s price.</p>${L.map(w => `<label class="tick"><input type="checkbox" name="w" value="${esc(w.id)}" ${early(w.progAt) ? 'checked' : ''}> ${esc(lineNames(P, [w]))}</label>`).join('')}` : ''}
+      ${L.length ? `<b>Lines finished ${kept ? `by ${esc(X)}` : `before ${esc(Y)} started`}</b><p class="hint">Ticked lines come out of ${esc(Y)}'s price.</p>${L.map(w => `<label class="tick"><input type="checkbox" name="w" value="${esc(w.id)}" ${early(w.progAt) ? 'checked' : ''}> ${esc(lineNames(P, [w]))}</label>`).join('')}` : ''}
       <button class="btn primary block">Give it back to ${esc(X)}</button><button type="button" class="btn ghost block" data-no>Cancel</button></form>`);
     let out = null; const f = m.querySelector('#splitf');
     f.onsubmit = e => { e.preventDefault(); const fd = new FormData(f); out = { vars: new Set(fd.getAll('v')), lines: new Set(fd.getAll('w')) }; m.close(); };
@@ -6029,7 +6035,7 @@ function contractHtml(P, chosen) {
   const vars = c.variations || [], dueTotal = sumAmt(duePays(P.p).filter(x => !x.builderId || x.builderId === chosen.id)); // paidTotal counts these, as they are spoken for
   const room = id => P.rooms.find(r => r.id === id)?.name || 'Whole house';
   return `<h3>Contract with ${esc(chosen.name || 'builder')}</h3>
-  ${mix ? `<div class="callout a" id="mixed"><span><b>This contract was started with ${esc(bName(P, mix))}.</b> The builder was changed on an earlier version of the app, which kept one contract for both, so ${esc(bName(P, mix))}'s extras and paid stages still count in it. Nothing has been changed. Stage payments are held until you answer.</span><div class="btnrow grow"><button type="button" class="btn primary" id="mixsplit">Give it back to ${esc(bName(P, mix))}</button><button type="button" class="btn" id="mixkeep">Keep as it is</button></div></div>` : ''}
+  ${mix ? `<div class="callout a" id="mixed"><span><b>This contract was started with ${esc(bName(P, mix))}.</b> The builder was changed on an earlier version of the app, which kept one contract for both, so ${esc(bName(P, mix))}'s extras and paid stages still count in it. Nothing has been changed.${P.p.oldContracts?.[chosen.id] ? ` ${esc(chosen.name || 'This builder')}'s own contract is kept, and comes back when you do this.` : ''} Stage payments are held until you answer.</span><div class="btnrow grow"><button type="button" class="btn primary" id="mixsplit">Give it back to ${esc(bName(P, mix))}</button>${P.p.oldContracts?.[chosen.id] ? '' : '<button type="button" class="btn" id="mixkeep">Keep as it is</button>'}</div></div>` : ''}
   <div class="stats">
     <div class="stat"><span>${gbp(sum)}</span>contract sum<br><small>${before.off ? `${gbp(builderTotal(P, chosen))} quote, less ${gbp(before.off)} already done` : `${gbp(base)} quote`}${extrasAgreed(P) ? ` + ${gbp(extrasAgreed(P))} extras` : ''}</small></div>
     <div class="stat ${next || owed >= 1 ? '' : 'good'}"><span>${next ? gbp(nx.due) : owed >= 1 ? gbp(owed) : '—'}</span>${!next && owed >= 1 ? 'still to pay<br><small>agreed after the last stage was paid: use Record a payment</small>' : next ? `next payment<br><small>${mix ? 'held until you answer the question above' : `when: ${esc(next.trigger || next.name)}`}</small>` : c.stages.length ? 'all stages paid' : 'no stages set'}</div>
