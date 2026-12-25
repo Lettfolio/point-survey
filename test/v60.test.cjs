@@ -15,7 +15,7 @@ async function app(name = 'A', { cloud = new Cloud(), init, at } = {}) {
   if (at) await pg.clock.setFixedTime(new Date(at));
   if (init || at) { await pg.reload(); await pg.waitForSelector('main'); }
   A.clock = t => pg.clock.setFixedTime(new Date(t));
-  A.open = async (h, sel) => { await pg.goto(U0 + '#/' + h); await pg.reload(); await pg.waitForSelector(sel || (/^p\/\w+\/print/.test(h) ? 'article.print' : /^p\//.test(h) ? '#tab > :not([hidden])' : 'main > *')); await A.still(); };
+  A.open = async (h, sel) => { await pg.goto(U0 + '#/' + h); await A.idle(); /* a sync cut off by the reload is logged by WebKit as a page error */ await pg.reload(); await pg.waitForSelector(sel || (/^p\/\w+\/print/.test(h) ? 'article.print' : /^p\//.test(h) ? '#tab > :not([hidden])' : 'main > *')); await A.still(); };
   // the screen has stopped changing: the same text twice running (a tab draws in stages)
   A.still = async () => { let was = null; for (let i = 0; i < 60; i++) { const t = await pg.evaluate(() => document.body.innerText); if (t === was && t.trim()) return; was = t; await nap(80); } };
   A.text = async (s = 'body') => (await pg.locator(s).first().innerText()).replace(/\s+/g, ' ');
