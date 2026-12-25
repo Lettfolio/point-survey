@@ -136,7 +136,10 @@ export function contractWho(p) {
 }
 // v60: a builder chosen again. mine: the contract they left, with leftDone, how far each line was then. done: how far each line is now. What others did meanwhile goes in
 // doneBefore (100: they did nothing on it and it is finished, so it is out of their price) or in doneAway ({ n: the points others did, at: how far it was when they came back })
+// v61 (engineering M1): with no leftDone (both phones changed builder at once, and the sync kept this contract without it) nobody can say what was done meanwhile and by whom. Nothing is taken
+// off their price. The lines done by now go in whoseDone, and Builders asks for them to be checked
 export function backAgain(mine, done) {
+  if (!isSet(mine.leftDone)) { const { leftDone, builderName, ...c } = mine, L = Object.entries(done || {}).filter(([w, v]) => !(w in {}) && +v > 0 && !(+c.doneBefore?.[w] >= 100)).map(([w]) => w); return { ...c, ...(L.length ? { whoseDone: L } : {}) }; }
   const { leftDone, builderName, ...c } = mine, before = { ...(c.doneBefore || {}) }, away = { ...(c.doneAway || {}) }, n = v => +v || 0;
   for (const [w, v] of Object.entries(done || {})) { const had = n(leftDone?.[w]); if (w in {} || !(n(v) > had)) continue;
     if (n(v) >= 100 && had <= n(before[w]) + n(away[w]?.n)) { before[w] = 100; delete away[w]; }
@@ -151,7 +154,7 @@ function shape(p) {
   for (const k of ['compliance', 'checks']) for (const [n, v] of Object.entries(p[k] || {})) if (!isSet(v)) delete p[k][n]; // v59: an empty (null) entry too: it stopped Overview opening
   if (p.purchase) { for (const k of ['contacts', 'before', 'qs']) list(p.purchase, k, true); if ('ms' in p.purchase && !isSet(p.purchase.ms)) delete p.purchase.ms; }
   for (const [k, c] of Object.entries(p.oldContracts || {})) if (!isSet(c)) delete p.oldContracts[k];
-  for (const c of [p.contract, ...Object.values(p.oldContracts || {})]) if (c) { for (const k of ['variations', 'stages', 'valuations']) list(c, k); for (const k of ['doneBefore', 'leftDone', 'doneAway']) if (c[k] != null && !isSet(c[k])) delete c[k]; for (const [k, x] of Object.entries(c.doneAway || {})) if (!isSet(x)) delete c.doneAway[k]; }
+  for (const c of [p.contract, ...Object.values(p.oldContracts || {})]) if (c) { for (const k of ['variations', 'stages', 'valuations']) list(c, k); if (c.whoseDone != null) { if (Array.isArray(c.whoseDone)) c.whoseDone = c.whoseDone.filter(x => typeof x === 'string'); else delete c.whoseDone; } if (c.priced != null && !isSet(c.priced)) delete c.priced; for (const k of ['doneBefore', 'leftDone', 'doneAway']) if (c[k] != null && !isSet(c[k])) delete c[k]; for (const [k, x] of Object.entries(c.doneAway || {})) if (!isSet(x)) delete c.doneAway[k]; }
   for (const [k, x] of Object.entries(p.owedTo || {})) if (!isSet(x)) delete p.owedTo[k];
   for (const x of p.scenarios || []) if (x.deal != null && !isSet(x.deal)) delete x.deal;
   if (p.tenancy?.docs != null && !isSet(p.tenancy.docs)) delete p.tenancy.docs;
@@ -296,7 +299,7 @@ export const db = {
     // it is listed (fileUnsent), so a sync knows the next account's cloud hasn't got it and sends it once it can be read
     const unsent = new Set((await tx(['settings'], 'readonly', t => req(t.objectStore('settings').get('fileUnsent'))))?.items || []);
     for (const s of ['photos', 'voice']) for (const id of await tx([s], 'readonly', t => req(t.objectStore(s).getAllKeys())))
-      await txFiles([s], async (t, own) => { const cur = await req(t.objectStore(s).get(id)); if (!cur?.uploaded) return; const { uploaded, ...x } = cur; putIn(t, s, own(x, cur)); }).catch(e => { if (!e?.cause) throw e; unsent.add(s + ':' + id); }); // it doesn't stop the rest
+      await txFiles([s], async (t, own) => { const cur = await req(t.objectStore(s).get(id)); if (!cur?.uploaded) return; const { uploaded, ...x } = cur; putIn(t, s, own(x, cur)); }).catch(() => { unsent.add(s + ':' + id); }); // whatever the reason, it doesn't stop the rest (v61: nor the list being saved). A database that has gone fails in the step below
     await tx(['settings', 'outbox', 'syncbase'], 'readwrite', async t => {
       for (const s of ['outbox', 'syncbase']) t.objectStore(s).clear();
       for (const id of await req(t.objectStore('settings').getAllKeys())) if (/^(seeded|syncCursor):|^(fileTrash|fileRetry|lastSync)$/.test(id)) t.objectStore('settings').delete(id);
