@@ -145,6 +145,7 @@ const NATIVE = () => {
     ok('13 the tenant must pick one of three, "Doesn\'t want to say" among them', await pg.locator('#signf [name=say]').count() === 3 && /Doesn't want to say/.test(await A.text('#signf')));
     await pg.click('#signf .primary'); await nap(300); ok('13 the pad won\'t save without a choice', await pg.locator('#signf').count() === 1);
     await pg.check('#signf [name=say][value=seen]'); await pg.click('#signf .primary'); await pg.waitForSelector('#signf', { state: 'detached' });
+    for (let i = 0; i < 100 && !(await A.prop()).inv.out.signs?.length; i++) await nap(50); // the pad shuts first, then the signature is saved: slower in WebKit
     const d = (await A.prop()).tenancy.depEnd; ok('13 signing "seen but don\'t agree" sets Deposit at the end to Disputed on that day', d?.s === 'disputed' && d.on === day(0) && d.signed === 'seen', d);
     await A.open('p/p1/home'.replace('p/p1/home', ''), 'main'); ok('13 Home shows no "return by" date', !/return (it )?by/i.test(await A.text('main')), (await A.text('main')).slice(0, 300));
     await A.open('p/p1/let', '[data-de=s]'); await A.openAll(); A.dialogs.length = 0;
@@ -463,7 +464,7 @@ const NATIVE = () => {
     ok('24 Swift: share files use .completeUnlessOpen', /completeFileProtectionUnlessOpen|completeUnlessOpen/.test(sw) && !/\.completeFileProtection\b(?!UnlessOpen)/.test(sw.replace(/completeFileProtectionUnlessOpen/g, '')));
     ok('24 Swift: each shot written to tmp as taken and returned by path; Done waits for a shot in progress; orientation keeps the last upright value', /"path":/.test(sw) && /doneAsked/.test(sw) && /lastOrientation/.test(sw) && /o.isPortrait || o.isLandscape/.test(sw));
     ok('24 the iOS workflow sets MARKETING_VERSION from RELEASE (ps-v57 gives 1.57)', /MARKETING_VERSION/.test(ios) && /RELEASE/.test(ios) && /1\.\$/.test(ios) || /MARKETING_VERSION=1\./.test(ios), ios.slice(0, 300));
-    { const line = (ios.match(/^\s*V=\$\(grep.*$/m) || [''])[0].trim(); let v = ''; try { v = require('child_process').execFileSync('bash', ['-ec', line + '; echo $V'], { cwd: require('path').join(__dirname, '..') }).toString().trim(); } catch (e) {} ok('24 the version step really runs and gives 57', v === '57', line + ' -> ' + v); }
+    { const line = (ios.match(/^\s*V=\$\(grep.*$/m) || [''])[0].trim(); let v = ''; try { v = require('child_process').execFileSync('bash', ['-ec', line + '; echo $V'], { cwd: require('path').join(__dirname, '..') }).toString().trim(); } catch (e) {} ok('24 the version step really runs and gives the release number', v === (read('app.js').match(/RELEASE = 'ps-v(\d+)'/) || [])[1] && +v >= 57, line + ' -> ' + v); }
     ok('24 no page errors', !A.errs.length, A.errs); await A.ctx.close();
   });
 
@@ -741,7 +742,7 @@ const NATIVE = () => {
 
   await part('S standing rules', async () => {
     const A = await app(), pg = A.pg; await A.put('properties', HOUSE()); await A.open('p/p1/deal', '.verdict'); await A.openAll();
-    ok('S VERSION and RELEASE are both ps-v57', /const VERSION = 'ps-v57'/.test(read('sw.js')) && /const RELEASE = 'ps-v57'/.test(read('app.js')));
+    ok('S VERSION and RELEASE match, ps-v57 or later (v58 moved both on)', (v => !!v && +v >= 57 && new RegExp(`const RELEASE = 'ps-v${v}'`).test(read('app.js')))(read('sw.js').match(/const VERSION = 'ps-v(\d+)'/)?.[1]));
     const small = await pg.$$eval('input:not([type=checkbox]):not([type=radio]):not([type=hidden]), select, textarea', L => L.filter(e => e.offsetParent && parseFloat(getComputedStyle(e).fontSize) < 16).map(e => e.name || e.id));
     ok('S inputs on Deal are 16 px or more (scenarios too)', !small.length, small);
     ok('S no inline handlers or eval in the new code', !/\son(click|change|input|submit)="/.test(read('app.js')) && !/\beval\(|new Function\(/.test(read('app.js')));

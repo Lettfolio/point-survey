@@ -61,8 +61,8 @@ const letP = o => prop({ status: 'let', tenancy: TEN, compliance: certs, inv: in
   });
   await part('2 EPC', async () => {
     const A = await app(), pg = A.pg, epc = r => ({ ...certs, epc: { ...certs.epc, rating: r } }); await A.put('properties', letP({ compliance: epc('F') })); await A.open('', '.hello'); let t = await A.text('main');
-    ok('2 an F is on the Home list', /EPC rated F · 1 Test Street Below the minimum E for letting\. Check for a registered exemption/.test(t) && !/penalt|fine/i.test(t.match(/EPC rated.{0,120}/)?.[0] || ''), t.slice(0, 700)); await shot(A, 'home');
-    await A.open('p/p1', '#todo'); ok('2 and on the Overview', /EPC rated F: below the minimum E/.test(await A.text('#todo'))); await A.open('p/p1/let', '.certlink'); ok('2 and on Tenancy', /rated F, below E/.test(await A.text('.certlink')));
+    ok('2 an F is on the Home list', /EPC rated F · 1 Test Street Below E\. Check GOV\.UK before you let it\. /.test(t) && !/penalt|fine/i.test(t.match(/EPC rated.{0,120}/)?.[0] || ''), t.slice(0, 700)); await shot(A, 'home');
+    await A.open('p/p1', '#todo'); ok('2 and on the Overview', /EPC rated F: below E\. Check GOV\.UK before you let it/.test(await A.text('#todo'))); await A.open('p/p1/let', '.certlink'); ok('2 and on Tenancy', /rated F, below E/.test(await A.text('.certlink')));
     const home = async p => { await A.put('properties', p); await A.open('', '.hello'); return /EPC rated/.test(await A.text('main')); };
     ok('2 a tenant lined up counts as about to be let', await home(letP({ status: 'works', compliance: epc('G') }))); ok('2 a house being done up does not', !await home(letP({ status: 'works', tenancy: { docs: {} }, compliance: epc('G') }))); ok('2 nor an E', !await home(letP({ compliance: epc('E') }))); await A.ctx.close();
   });

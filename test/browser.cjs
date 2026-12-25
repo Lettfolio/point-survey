@@ -4,6 +4,11 @@
 //   Those checks say "skipped in WebKit" and why; they still run in the Chromium jobs.
 // v57 folded the Deal tab's groups, the Checks groups and certificates, and the Works headline's workings into rows that open. The suites written
 // before v57 expect them open, so every new browser context opens those rows as they appear, unless PS_FOLDS=shut (test/v57.test.cjs checks them shut).
+// v59: under WebKit, what the browser itself prints is kept aside (the last lines), so a page that crashes leaves something to go on: mock-supabase.cjs
+// prints them as DIAG lines. Playwright writes them to stderr when DEBUG names pw:browser; it has to be set before playwright loads
+const said = [], KEEP = (/^webkit$/i.test(process.env.BROWSER || '') || process.env.PS_PERSIST === '1') && !process.env.DEBUG;
+if (KEEP) { process.env.DEBUG = 'pw:browser'; const w = process.stderr.write.bind(process.stderr);
+  process.stderr.write = (b, ...a) => { const t = String(b); if (!t.includes('pw:browser')) return w(b, ...a); said.push(...t.split('\n').filter(l => l.trim() && !/<launching>|command line/.test(l)).map(l => l.slice(0, 300))); said.splice(0, said.length - 200); return true; }; }
 const pw = require('playwright');
 const BROWSER = String(process.env.BROWSER || 'chromium').toLowerCase(), type = pw[BROWSER] || pw.chromium, isWebKit = type === pw.webkit;
 const OPEN_FOLDS = () => { const sel = 'details.dsec, details.chkgrp, details.certrow, details.bhow';
@@ -47,4 +52,4 @@ function persistent(lo) {
   };
   return b;
 }
-module.exports = { chromium: { launch, name: () => type.name() }, webkit: pw.webkit, devices: pw.devices, request: pw.request, BROWSER, isWebKit };
+module.exports = { chromium: { launch, name: () => type.name() }, webkit: pw.webkit, devices: pw.devices, request: pw.request, BROWSER, isWebKit, said };

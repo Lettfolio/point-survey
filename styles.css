@@ -37,6 +37,14 @@
 }
 * { box-sizing: border-box; }
 [hidden] { display: none !important; }
+/* v58 (design M2): what has the focus never stops under a bar. The padding is the height of the bars on the screen: the header; the tab bar at the bottom, with the
+   Works total above it; or a room's own bar, two rows deep on a narrow phone. On the Deal the verdict sticks under the header too */
+/* v59: 32px at the top, not 16: when focus moves to a text box Safari brings its line of text to this mark, not the edge of the box, which is 15px higher */
+html { scroll-padding-top: calc(var(--safe-t) + var(--top-h) + 32px); scroll-padding-bottom: calc(var(--safe-b) + 28px); }
+html:has(.vstick:not([hidden])) { scroll-padding-top: calc(var(--safe-t) + var(--top-h) + 80px); }
+html:has(.bnav) { scroll-padding-bottom: calc(var(--safe-b) + 68px); }
+html:has(.rbar, .wfoot) { scroll-padding-bottom: calc(var(--safe-b) + 128px); }
+html:has(.wbar) { scroll-padding-bottom: calc(var(--safe-b) + 68px + 5.8rem); }
 html { -webkit-text-size-adjust: 100%; -webkit-tap-highlight-color: transparent; overflow-x: hidden; overflow-x: clip; overscroll-behavior-x: none; }
 body { margin: 0; overflow-x: clip; overscroll-behavior-x: none; overflow-wrap: break-word; max-width: 100vw; font: 1rem/1.45 var(--font); background: var(--bg); color: var(--text); padding-bottom: calc(var(--safe-b) + 24px); -webkit-font-smoothing: antialiased; }
 a { color: var(--brand); }
@@ -552,7 +560,7 @@ body.kb .bnav, body.kb .wbar, body.kb .rbar, body.kb .wfoot { display: none; }
 .sowr h3 { display: flex; gap: 8px; align-items: baseline; } .sowr h3 .rtot { margin-left: auto; color: var(--ink); font-variant-numeric: tabular-nums; }
 .print .callout { font-size: .6875rem; }
 .pfoot { margin-top: 28px; border-top: 1px solid #e4ece8; padding-top: 8px; font-size: .6rem; color: #5b6b67; text-align: center; }
-.snagimg { width: 90px; height: 68px; object-fit: cover; border-radius: 3px; }
+.snagimg { width: 90px; min-width: 90px; height: 68px; object-fit: cover; border-radius: 3px; }
 .print .nw, .wt .nw { white-space: nowrap; }
 .snagt td.sign { min-width: 80px; border-bottom: 1px solid #999; }
 .wt.inv td.blank, .wt.sign td.blank { min-width: 120px; height: 28px; }
@@ -1150,10 +1158,10 @@ h3 .dot { display: inline-block; margin-left: 6px; vertical-align: middle; box-s
 .ftin { display: flex; align-items: center; justify-content: space-between; gap: 12px; } .ftin .hint { margin: 6px 0; } .ftin .btn { flex: none; max-width: 45%; }
 .numerr { margin: 4px 0 8px; text-align: left; } .lrow .numerr { grid-column: 1 / -1; } input[aria-invalid] { border-color: var(--bad); }
 [data-lumpnote]:empty { display: none; }
-#bkhead { scroll-margin-top: calc(var(--safe-t, 0px) + 76px); } #bklast { margin: 0 0 6px; }
+#bkhead { scroll-margin-top: 8px; } #bklast { margin: 0 0 6px; }
 
 /* v44 */
-#certs { scroll-margin-top: calc(var(--safe-t, 0px) + 130px); }
+#certs { scroll-margin-top: 62px; }
 .certlink { border-radius: var(--radius); margin: 12px 0; }
 .nophoto { display: grid; place-items: center; aspect-ratio: 4/3; margin: 0; padding: 6px; text-align: center; background: #eef3f1; border-radius: 4px; }
 .repairph figure { margin: 14px 0; } .repairph img { display: block; max-width: 100%; max-height: 380px; border-radius: 4px; }
@@ -1176,7 +1184,7 @@ dialog.gloss { width: min(420px, 92vw); } dialog.gloss p { margin: 8px 0 4px; li
 button.block-link { width: 100%; font-family: inherit; text-align: left; cursor: pointer; }
 /* the verdict in one line, under the tabs */
 .vstick { position: fixed; left: 0; right: 0; z-index: 28; display: flex; align-items: center; flex-wrap: wrap; gap: 4px 10px; padding: 8px 16px; background: rgba(15, 46, 42, .97); border-bottom: 1px solid var(--line); font-size: .9rem; font-weight: 600; font-variant-numeric: tabular-nums; }
-#dealf input, #dealf select { scroll-margin-top: calc(var(--safe-t) + 230px); }
+#dealf input, #dealf select { scroll-margin-top: 160px; }
 .fund { margin: -8px 0 14px; } #askout > .callout { margin-top: 0; }
 .verdict > div { min-width: 0; } .vfoot p { margin: 0 0 8px; } .vfoot p:last-child { margin: 0; } .vfoot b { display: inline; font-size: inherit; color: var(--text-2); }
 /* large text on a small phone: a figure drops to a line of its own before it breaks in two */
@@ -1235,12 +1243,6 @@ main.pad .signimg { background: #fff; border-radius: 8px; padding: 4px 8px; max-
 .qsum span { overflow-wrap: anywhere; } .qsum b { font-size: 1.05rem; font-variant-numeric: tabular-nums; } .qsum small { grid-column: 1 / -1; color: var(--muted); }
 details#ownmore > summary, #tab [data-pt] details > summary { min-height: 44px; display: flex; align-items: center; cursor: pointer; }
 /* v54: one labelled line a figure against the works budget */
-/* a budget tile's extra lines: shown in full, except on a 320 px phone, where they wait behind "n more lines" (v55) */
-.stat .blmore { display: none; }
-@media (max-width: 360px) {
-  .stat .blmore { display: block; min-height: 44px; margin: 0; padding: 0 2px; border: 0; background: none; color: var(--brand); font: inherit; font-size: .82rem; text-decoration: underline; cursor: pointer; }
-  .stat .blrest:not(.open) { display: none; }
-}
 .stat small.bline { display: inline-block; margin-top: 2px; } .stat small.bline.okc { color: var(--ok); } .stat small.bline.bad { color: var(--bad); }
 /* v54 accessibility */
 .sr-only { position: absolute !important; width: 1px; height: 1px; padding: 0; margin: -1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; border: 0; }
@@ -1374,3 +1376,29 @@ h2.h4 { margin: 18px 0 8px; font-family: inherit; font-size: .72rem; font-weight
   .scentab td.n { font-variant-numeric: tabular-nums; }
   .scentab td.sbtn { grid-column: 1 / -1; display: flex; gap: 8px; }
 }
+.asbwarn { border: 2px solid #b3261e; border-radius: 6px; padding: 8px 10px; }
+
+/* v59: right to rent, one adult a row, and the copy of a renewed certificate */
+.rtrrow { border-top: 1px solid var(--line); padding: 10px 0 4px; } .rtrname { display: flex; gap: 8px; align-items: flex-end; } .rtrname label { flex: 1; min-width: 0; } #rtradd { margin: 4px 0 12px; }
+.callout .btnrow { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 8px; } .regive { margin: 0 0 10px 34px; }
+/* the final account, on one page */
+@media print { .print.finr .wt :is(th, td) { padding: 4px 9px; } .print.finr h2 { margin: 16px 0 6px; } .print.finr .kv > div { padding: 5px 0; } .print.finr .phead { padding: 16px 20px; margin-bottom: 10px; } .print.finr .sigs { break-inside: avoid; margin-top: 34px; } .print.finr .pfoot { margin-top: 16px; } }
+/* v59: Home with a lot of houses: tiles that filter, and a short row where there is no photo */
+.summary button { background: var(--card); border: 0; border-radius: 12px; padding: 10px 12px; box-shadow: var(--sh-1); font: inherit; font-size: .74rem; font-weight: 600; color: var(--muted); text-align: left; min-height: 44px; cursor: pointer; }
+.summary button[aria-pressed="true"] { background: #047857; color: #fff; } .summary button[aria-pressed="true"] b { color: #fff; } .summary button:disabled { cursor: default; opacity: .7; }
+.card.prop.slim { min-height: 0; padding: 12px 16px; border-radius: 16px; } .card.prop.slim .prop-b { min-height: 0; padding-right: 0; }
+.card.prop.slim .prop-top { flex-flow: row nowrap; justify-content: space-between; align-items: center; } .card.prop.slim .prop-top b { font-size: 1.1rem; flex: 1 1 auto; min-width: 0; } .card.prop.slim .pill { flex: none; }
+/* v59: the room screen: the bar in one row, all four photo stages, Replaster in one piece */
+.rbar .tag .slim { display: none; } @media (max-width: 429px) { .rbar .tag .wide { display: none; } .rbar .tag .slim { display: inline; } }
+.rbar { flex-wrap: nowrap; gap: 6px; padding-inline: 10px; } .rbar > span:first-child { flex: 0 0 auto; flex-wrap: nowrap; gap: 4px; } .rbar .btn { padding-inline: 10px; } .rbar .btn.selbtn { flex: 0 0 auto; } .rbar a.btn { flex: 1 1 0; min-width: 0; max-width: none; }
+.phstages { display: grid; grid-template-columns: repeat(4, auto); overflow: visible; } .phstages button { padding-inline: 6px; min-width: 0; }
+@media (max-width: 360px) { .rbar > span:first-child { display: none; } .phstages { border-radius: 16px; } .phstages button { border-radius: 13px; line-height: 1.15; } .phstages button small { display: block; margin: 0; } }
+.ts-big .phstages button { white-space: nowrap; } @media (max-width: 420px) { .ts-big .phstages button { font-size: 14px; padding-inline: 3px; } .ts-big .phstages button small { display: block; margin: 0; } }
+.tri3.tri4 button { white-space: nowrap; } @media (max-width: 420px) { .tri3.tri4 button { flex: 1 1 auto; padding-inline: 4px; font-size: 15px; } }
+#hfline { display: flex; align-items: center; justify-content: space-between; gap: 10px; } #hfline[hidden] { display: none; } .pill.works { display: inline-flex; }
+/* v59: printed pages: the programme chart fits the paper, however many weeks (past 15, every second or third week is named), and dates and trades stay whole */
+@media print { .gantt table { table-layout: fixed; width: 100%; min-width: 0; } .gantt th:first-child { width: 23%; } .gantt :is(th, td):not(:first-child) { padding: 3px 0; border-color: #dfe8e4; } .gantt td:first-child { white-space: normal; } .gantt th.lead { font-size: 8px; line-height: 1.3; letter-spacing: -.02em; text-indent: 2px; } .gantt th.lead small { font-size: 7px; } .gantt th.skip { font-size: 0; } .gantt th.skip small { visibility: hidden; font-size: 0; } }
+@media print { .print .wt.snagt :is(th, td) { padding: 6px 5px; } .print .wt.snagt thead th { white-space: normal; } .snagt td:nth-child(4) { min-width: 150px; } .snagt td.sign { min-width: 56px; } }
+.stat small span { display: inline; font: inherit; letter-spacing: normal; } .stat small span:not(.bad) { color: inherit; } /* v59: the small lines in the Portfolio cash tile were drawn as headline figures */
+/* v59 (round 2): the long note under a stage's amount wraps, so the dates beside it print in full */
+#stagest td.n small { white-space: normal; }

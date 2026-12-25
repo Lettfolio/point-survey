@@ -1,7 +1,7 @@
 // A pretend Supabase for the sync tests: sign-in, the ps_records table (owner-only rows, updated_at stamped by the server, filters,
 // conditional PATCH, insert that ignores duplicates) and the ps-photos bucket. Every request that isn't for localhost ends here:
 // calls to the project in config.js are answered from memory, anything else is refused and listed in cloud.stray. Nothing leaves this machine.
-const { chromium, devices } = require('./browser.cjs'); // v57: BROWSER=webkit runs it in WebKit
+const { chromium, devices, said } = require('./browser.cjs'); // v57: BROWSER=webkit runs it in WebKit
 const U = (process.env.PS_URL || process.env.URL || `http://localhost:${process.env.PORT || 8123}/`);
 const HOST = /^https:\/\/[a-z0-9]+\.supabase\.co\//, LOCAL = /^(https?:\/\/(localhost|127\.0\.0\.1)(:\d+)?\/|data:|blob:)/;
 const nap = ms => new Promise(r => setTimeout(r, ms));
@@ -29,11 +29,14 @@ class Cloud {
     if (p.startsWith('/auth/')) return send(200, {});
     if (p === '/rest/v1/ps_records') {
       if (m === 'GET') {
-        const pick = [...this.rows.values()].filter(r => r.owner === me && (!eq('id') || r.id === eq('id')) && (!u.searchParams.get('property_id') || r.property_id === eq('property_id'))
+        const pick = [...this.rows.values()].filter(r => r.owner === me && (!eq('id') || (/^in\./.test(eq('id')) ? eq('id').slice(4, -1).split(',').map(x => x.replace(/^"|"$/g, '')).includes(r.id) : r.id === eq('id'))) && (!u.searchParams.get('property_id') || r.property_id === eq('property_id'))
           && (!/^eq\./.test(u.searchParams.get('store') || '') || r.store === eq('store')) && (!/^neq\./.test(u.searchParams.get('store') || '') || r.store !== u.searchParams.get('store').slice(4))
           && (!/^gt\./.test(u.searchParams.get('updated_at') || '') || stamp(r.updated_at) > stamp(u.searchParams.get('updated_at').slice(3))));
         const by = r => /^updated_at/.test(u.searchParams.get('order') || '') ? stamp(r.updated_at) : r.store + '|' + r.id, from = +(u.searchParams.get('offset') || 0);
-        return send(200, pick.sort((a, b) => by(a) < by(b) ? -1 : 1).slice(from, from + +(u.searchParams.get('limit') || 1000)).map(({ store, id, data, deleted, updated_at }) => ({ store, id, data, deleted, updated_at })));
+        // v59: only the columns asked for come back, as PostgREST does: a column, or name:column->>key (text, null where the row hasn't got the key). Anything else is refused with a 400
+        const cols = (u.searchParams.get('select') || '').split(',').map(c => c.match(/^(?:(\w+):)?(store|id|data|deleted|updated_at|property_id)(?:->>(\w+))?$/)); if (cols.some(c => !c)) return send(400, { code: 'PGRST100', message: 'failed to parse select parameter' });
+        const cell = (r, [, , col, key]) => key ? r[col]?.[key] == null ? null : String(r[col][key]) : r[col];
+        return send(200, pick.sort((a, b) => by(a) < by(b) ? -1 : 1).slice(from, from + +(u.searchParams.get('limit') || 1000)).map(r => Object.fromEntries(cols.map(c => [c[1] || c[3] || c[2], cell(r, c)]))));
       }
       const b = q.postDataJSON(), id = b.id || eq('id'), store = b.store || eq('store'); await this.before?.('row', store + ':' + id, ph);
       const cur = this.row(store, id, me); let how = m;
@@ -74,7 +77,10 @@ async function phone(cloud, name = 'A') {
   await ctx.addInitScript(() => { new MutationObserver(async () => { const c = document.querySelector('dialog[open] #choose:not([data-asked])'); if (!c) return; c.dataset.asked = '1';
     const k = await window.__psPick(c.closest('dialog').innerText.replace(/\s+/g, ' ').trim()); if (k != null) c.querySelector(`[data-choose="${k}"]`)?.click(); }).observe(document, { childList: true, subtree: true, attributes: true, attributeFilter: ['open'] }); });
   const pg = ph.pg = await ctx.newPage(); pg.on('pageerror', e => ph.errs.push(`${errText(e)} [at ${(pg.url().split('#')[1] || '/')}]`)); pg.on('dialog', d => { ph.dialogs.push(d.message()); return ph.yes ? d.accept() : d.dismiss(); });
-  pg.on('crash', () => { ph.errs.push(`the page crashed [at ${(pg.url().split('#')[1] || '/')}]`); console.log(`DIAG the page of phone ${name} crashed at ${pg.url().split('#')[1] || '/'}`); }); // v58.1: said, not only "Target page … has been closed" // v58: a page error says the screen it happened on, to trace it
+  pg.on('crash', () => { ph.errs.push(`the page crashed [at ${(pg.url().split('#')[1] || '/')}]`); console.log(`DIAG the page of phone ${name} crashed at ${pg.url().split('#')[1] || '/'}`);
+    console.log(`DIAG its last requests: ${JSON.stringify(ph.reqs.slice(-10))}`); setTimeout(() => said.slice(-40).forEach(l => console.log(`DIAG browser: ${l}`)), 500); });
+  // v59: the last requests and how each ended (a crash prints them)
+  ph.reqs = []; for (const [ev, w] of [['request', 'asked'], ['requestfinished', 'done'], ['requestfailed', 'failed']]) pg.on(ev, r => { ph.reqs.push(`${Date.now() % 1e6} ${w} ${r.method()} ${r.url().replace(/^https?:\/\/[^/]+/, '').slice(0, 70)}`); if (ph.reqs.length > 40) ph.reqs.shift(); }); // v58.1: said, not only "Target page … has been closed" // v58: a page error says the screen it happened on, to trace it
   await pg.goto(U); await pg.waitForTimeout(400);
   ph.run = (f, a) => pg.evaluate(`(async a => { const { db } = await import('/db.js'), S = await import('/sync.js'); return (${f})(a, { db, S }); })(${JSON.stringify(a ?? null)})`);
   ph.get = (s, id) => ph.run(async ([s, id], { db }) => { const x = await db.get(s, id); return x ? JSON.parse(JSON.stringify(x)) : null; }, [s, id]);

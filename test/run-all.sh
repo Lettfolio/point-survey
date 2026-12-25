@@ -12,7 +12,7 @@ cd "$(dirname "$0")/.."
 PORT="${PORT:-8123}"
 export PORT URL="http://127.0.0.1:${PORT}/" PS_URL="http://127.0.0.1:${PORT}/"
 
-SUITES=(app sw-release release-c v27 v28 v29 lidar scan-file raw-scan v36 sync v37 v38 v39 v40 v41 v42 v43 v44 v45 v46 v47 v48 v49 v50 v52 v53 v54 v55 v56 v57)
+SUITES=(app sw-release release-c v27 v28 v29 lidar scan-file raw-scan v36 sync v37 v38 v39 v40 v41 v42 v43 v44 v45 v46 v47 v48 v49 v50 v52 v53 v54 v55 v56 v57 v58 v59)
 if [ "$#" -gt 0 ]; then
   pick=(); for s in "${SUITES[@]}"; do for w in "$@"; do [[ "$s" == *"$w"* ]] && { pick+=("$s"); break; }; done; done
   SUITES=("${pick[@]}")
@@ -47,7 +47,7 @@ for s in "${SUITES[@]}"; do
   echo "$(printf '%-12s %-6s %6s %6s %6ss' "$s" "$r" "$p" "$x" "$secs")" >&2
   if [ "$r" = FAILED ]; then grep -E '^FAIL|Error' "$LOGS/$s.log" | head -20 | sed 's/^/    /' >&2
     # v58.1: DIAG lines are what a failed check recorded to explain itself (WebKit is only run in CI, and its artifact can't always be fetched)
-    grep -E '^DIAG' "$LOGS/$s.log" | head -10 | cut -c1-4000 | sed 's/^/    /' >&2
+    grep -E '^DIAG' "$LOGS/$s.log" | head -60 | cut -c1-4000 | sed 's/^/    /' >&2
     # v58: and how it ended, so a suite that stops early (no FAIL line) can be read from the job's own log; CI's artifact can't always be fetched
     echo "    -- last lines of $s:" >&2; tail -n 12 "$LOGS/$s.log" | cut -c1-600 | sed 's/^/    | /' >&2; fi
 done
