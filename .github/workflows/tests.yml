@@ -75,9 +75,11 @@ jobs:
           path: ${{ runner.temp }}/test-logs
           retention-days: 14
 
+  # v61: on macOS, the nearer one to an iPhone. WebKit's Linux build crashes by itself in the long sync checks (7 of 60 runs, against 0 of 60 on macOS: webkit-crash.yml,
+  # PR 59), which turned this job red with nothing wrong in the app. The same suites, none left out
   webkit:
-    runs-on: ubuntu-latest
-    timeout-minutes: 40
+    runs-on: xcode-27
+    timeout-minutes: 70
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
 
@@ -90,14 +92,14 @@ jobs:
         id: pwcache
         uses: actions/cache/restore@0057852bfaa89a56745cba8c7296529d2fc39830 # v4.3.0
         with:
-          path: ~/.cache/ms-playwright
+          path: ~/Library/Caches/ms-playwright
           key: pw-webkit-${{ runner.os }}-${{ hashFiles('test/package-lock.json') }}
 
       - name: Install Playwright and WebKit
         working-directory: test
         run: |
           npm ci --ignore-scripts
-          npx playwright install --with-deps webkit
+          npx playwright install webkit
 
       - name: Run the core suites in WebKit
         env:
@@ -110,7 +112,7 @@ jobs:
         if: always() && steps.pwcache.outputs.cache-hit != 'true'
         uses: actions/cache/save@0057852bfaa89a56745cba8c7296529d2fc39830 # v4.3.0
         with:
-          path: ~/.cache/ms-playwright
+          path: ~/Library/Caches/ms-playwright
           key: pw-webkit-${{ runner.os }}-${{ hashFiles('test/package-lock.json') }}
 
       - name: Keep the logs of a failed run
