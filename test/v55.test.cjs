@@ -132,9 +132,10 @@ const barsOf = pg => pg.evaluate(() => { let h = 0; const seen = []; for (const 
       const t = Date.now(); await A.signIn(); await A.until(async () => !(await A.idle()).pending && cloud.files.size >= N * 2, 120000); const ms = Date.now() - t;
       const up = [...cloud.rows.values()].filter(r => r.store === 'photos').length; await A.ctx.close(); return { ms, most, up, files: cloud.files.size, cloud };
     };
-    const a = await timed(true), b = await timed(false);
-    ok(`5 first upload of ${N} photos: ${a.ms} ms before, ${b.ms} ms now: 3 times as fast or more`, a.up === N && b.up === N && b.files === N * 2 && a.ms >= 3 * b.ms, { before: a.ms, now: b.ms, up: [a.up, b.up] });
-    ok('5 no more than 4 files go up at once', b.most <= 4 && b.most > 1, b.most);
+    // v61: each timed twice, by turns, and the quicker kept: a machine busy with something else can only make a run slower (2.9 times on a shared Mac runner, once). Still 3 times or more
+    const a0 = await timed(true), b0 = await timed(false), a1 = await timed(true), b1 = await timed(false), best = (x, y) => x.ms <= y.ms ? x : y, a = best(a0, a1), b = best(b0, b1);
+    ok(`5 first upload of ${N} photos: ${a.ms} ms before, ${b.ms} ms now: 3 times as fast or more`, a.up === N && b.up === N && b.files === N * 2 && a.ms >= 3 * b.ms, { before: a.ms, now: b.ms, up: [a.up, b.up], all: [a0.ms, a1.ms, b0.ms, b1.ms] });
+    ok('5 no more than 4 files go up at once', [b0, b1].every(x => x.most <= 4 && x.most > 1), [b0.most, b1.most]);
     // a second phone: the rows come first, then the thumbnails, then the photos
     const seq = [], cl = b.cloud, orig = cl.answer.bind(cl); cl.answer = (route, ph) => { const u = route.request().url(); if (route.request().method() === 'GET') seq.push(/\/storage\//.test(u) ? (/_t\.jpg/.test(u) ? 't' : 'f') : /ps_records/.test(u) ? 'r' : ''); return orig(route, ph); };
     const B = await app('B2', cl); await B.signIn(); await B.until(async () => (await B.run(async (_, { db }) => (await db.all('photos')).filter(p => p.blob).length)) === N, 60000);
