@@ -1,6 +1,6 @@
 // Cloud sync with Supabase (plain fetch, no SDK). The phone stays the primary copy:
 // every change is saved locally first and pushed from the outbox when there's signal.
-import { db, SYNCED, setClockSkew, nowIso, noPeople, AUDIO_EXT, sane, tooDeep, setOwner, readable, contractWho, backAgain, mendRows } from './db.js';
+import { db, SYNCED, setClockSkew, nowIso, noPeople, AUDIO_EXT, sane, tooDeep, setOwner, readable, contractWho, backAgain, mendRows, alsoId } from './db.js';
 import { CONFIG } from './config.js';
 
 const URL_ = CONFIG.supabaseUrl, KEY = CONFIG.supabaseKey, BUCKET = 'ps-photos';
@@ -286,7 +286,8 @@ export function merge3(b, l, r, localWins) {
   for (const k of new Set([...Object.keys(l), ...Object.keys(r), ...Object.keys(b || {})])) {
     if (LOCAL_ONLY.has(k)) continue;
     if (k in {}) { delete out[k]; continue; } // a name every object already has (__proto__, constructor): never one of ours
-    const v = (k === 'inv' ? mergeInv : mergeVal)(b ? b[k] : undefined, l[k], r[k], !!b, localWins);
+    // v61: the date a builder's price was first seen. Two phones can each put one on: the earlier stands, or a line added between the two would be taken as in the price
+    const v = k === 'priced' && isObj(l[k]) && isObj(r[k]) && l[k].by === r[k].by ? first(l[k], r[k]) : (k === 'inv' ? mergeInv : mergeVal)(b ? b[k] : undefined, l[k], r[k], !!b, localWins);
     if (v === undefined) delete out[k]; else out[k] = v;
   }
   return fileContracts(fileTen(out, b, l, r, localWins), b, l, r, localWins);
@@ -350,7 +351,6 @@ const lost = (b, o, m, hasBase, path = '') => { // what the other had that the r
   const kids = v => isObj(v) ? v : byId(v) ? Object.fromEntries(v.map(x => [x.id, x])) : null, B = kids(b) || {}, O = kids(o), M = kids(m);
   if (O && M) return [...new Set([...Object.keys(O), ...(hasBase ? Object.keys(B) : [])])].filter(k => !(k in {}) && k !== 'id' && !INV_SEALED.has(k)).flatMap(k => lost(B[k], O[k], M[k], hasBase, path ? path + '.' + k : k));
   return [{ k: path, v: isBlank(o) ? '' : typeof o === 'object' ? JSON.stringify(o) : String(o) }]; };
-const alsoId = (k, v) => { let h = 5381, g = 52711; for (const c of k + '\n' + v) { h = Math.imul(h, 33) ^ c.codePointAt(0); g = Math.imul(g, 31) + c.codePointAt(0) | 0; } return 'a' + (h >>> 0).toString(36) + (g >>> 0).toString(36); };
 const partAt = (o, path) => path.split('.').reduce((v, k) => Array.isArray(v) ? v.find(x => x?.id === k) : v?.[k], o);
 function foldTen(b, main, other) {
   const has = isObj(b), B = bare(b), M = bare(main), O = bare(other), t = merge3(has ? B : null, M, has ? unclear(B, O) : O, true), bi = invOr(b?.inv), oi = invOr(other.inv);

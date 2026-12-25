@@ -155,6 +155,7 @@ function shape(p) {
   if (p.purchase) { for (const k of ['contacts', 'before', 'qs']) list(p.purchase, k, true); if ('ms' in p.purchase && !isSet(p.purchase.ms)) delete p.purchase.ms; }
   for (const [k, c] of Object.entries(p.oldContracts || {})) if (!isSet(c)) delete p.oldContracts[k];
   for (const c of [p.contract, ...Object.values(p.oldContracts || {})]) if (c) { for (const k of ['variations', 'stages', 'valuations']) list(c, k); if (c.whoseDone != null) { if (Array.isArray(c.whoseDone)) c.whoseDone = c.whoseDone.filter(x => typeof x === 'string'); else delete c.whoseDone; } if (c.priced != null && !isSet(c.priced)) delete c.priced; for (const k of ['doneBefore', 'leftDone', 'doneAway']) if (c[k] != null && !isSet(c[k])) delete c[k]; for (const [k, x] of Object.entries(c.doneAway || {})) if (!isSet(x)) delete c.doneAway[k]; }
+  for (const b of p.builders || []) if (b.priced != null && !isSet(b.priced)) delete b.priced;
   for (const [k, x] of Object.entries(p.owedTo || {})) if (!isSet(x)) delete p.owedTo[k];
   for (const x of p.scenarios || []) if (x.deal != null && !isSet(x.deal)) delete x.deal;
   if (p.tenancy?.docs != null && !isSet(p.tenancy.docs)) delete p.tenancy.docs; if (p.tenancy) list(p.tenancy, 'also');
@@ -188,7 +189,19 @@ function clean(o, k) {
 // v61: a right to rent row made from a tenant's name has an id made from the name too. One with an accent (José) isn't a safe id, and the other phone refused the whole house for it.
 // Every phone works out the same safe one, for new rows and for rows saved before
 export const nameId = key => 'n-' + String(key).replace(/ /g, '-').replace(/[^\w-]/gu, c => '_' + c.codePointAt(0).toString(16)).slice(0, 98);
-export function mendRows(p) { for (const t of [p?.tenancy, ...(Array.isArray(p?.pastTen) ? p.pastTen : [])]) for (const x of Array.isArray(t?.rtrs) ? t.rtrs : []) if (typeof x?.id === 'string' && x.id.startsWith('n-') && !SAFE_ID.test(x.id)) x.id = nameId(x.id.slice(2)); }
+export function mendRows(p) { for (const t of [p?.tenancy, ...(Array.isArray(p?.pastTen) ? p.pastTen : [])]) { const L = Array.isArray(t?.rtrs) ? t.rtrs : [], old = new Set();
+  for (const x of L) if (typeof x?.id === 'string' && x.id.startsWith('n-') && !SAFE_ID.test(x.id)) { x.id = nameId(x.id.slice(2)); old.add(x); }
+  const by = new Map(); for (const x of L) if (typeof x?.id === 'string' && x.id.startsWith('n-')) by.set(x.id, [...(by.get(x.id) || []), x]);
+  for (const same of by.values()) if (same.length > 1) foldRows(t, same.sort((a, b) => old.has(a) - old.has(b))); } }
+// An older phone's merge can keep one tenant's row twice, under the old id and the safe one. They are put together: the row that had the safe id stands and takes what only the other has.
+// Where both have something different, the other's is listed on the tenancy (t.also) until somebody has read it
+function foldRows(t, [main, ...rest]) {
+  const none = v => v === undefined || v === null || v === '';
+  for (const x of rest) for (const [k, v] of Object.entries(x)) { if (k === 'id' || k in {} || none(v) || main[k] === v) continue; if (none(main[k])) { main[k] = v; continue; }
+    const path = `rtrs.${main.id}.${k}`, y = { id: alsoId(path, String(v)), k: path, v: String(v) }, L = Array.isArray(t.also) ? t.also : []; if (!L.some(z => z?.id === y.id)) t.also = [...L, y]; }
+  t.rtrs = t.rtrs.filter(x => !rest.includes(x));
+}
+export const alsoId = (k, v) => { let h = 5381, g = 52711; for (const c of k + '\n' + v) { h = Math.imul(h, 33) ^ c.codePointAt(0); g = Math.imul(g, 31) + c.codePointAt(0) | 0; } return 'a' + (h >>> 0).toString(36) + (g >>> 0).toString(36); };
 // A record from a backup or the cloud: tidy it, or refuse it if its id (or a voice note's file type) isn't safe
 function tidy(s, obj, cloud) {
   if (tooDeep(obj)) return false; if (s === 'properties') mendRows(obj);
