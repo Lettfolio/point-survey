@@ -7460,6 +7460,10 @@ async function render3d(P, scanId) {
   const loader = new T.TextureLoader();
   const cached = (k, make) => { if (!S.texCache.has(k)) S.texCache.set(k, make()); return S.texCache.get(k); };
   const label = (text, sub) => { const tex = cached('l:' + text + sub, () => { const c = document.createElement('canvas'); c.width = 512; c.height = 160; const g = c.getContext('2d'); g.fillStyle = 'rgba(15,46,42,.85)'; g.beginPath(); g.roundRect(0, 0, 512, 160, 30); g.fill(); g.fillStyle = '#fff'; g.font = '700 54px -apple-system, sans-serif'; g.textAlign = 'center'; g.fillText(text.slice(0, 18), 256, 70); g.font = '40px -apple-system, sans-serif'; g.fillText(sub, 256, 128); return new T.CanvasTexture(c); }); const s = new T.Sprite(new T.SpriteMaterial({ map: tex, depthTest: false })); s.scale.set(1.6, 0.5, 1); s.renderOrder = 10; return s; };
+  const outlineOf = r => { const S = scanOf(r), d = dims(r), L = d.L || Math.sqrt(d.floor), W = d.W || Math.sqrt(d.floor);
+    return S && Array.isArray(S.shape) && S.shape.length >= 3 && S.shape.every(q => isFinite(+q[0]) && isFinite(+q[1])) ? S.shape.map(q => [+q[0], +q[1]]) : [[0, 0], [L, 0], [L, W], [0, W]]; };
+  const tidy = new Map(); for (const f of FLOORS) { const l = rooms.filter(r => r.floor === f); if (l.length) tidy.set(f, tidyRooms(T, l.map(r => ({ id: r.id, o: outlineOf(r).map(([x, z]) => [x + r.px, z + r.py]), ops: openingsOf(scanOf(r), r.px, r.py) })))); }
+  for (let i = rooms.length; i--;) if (!(tidy.get(rooms[i].floor)?.get(rooms[i].id)?.mid)) rooms.splice(i, 1); // wholly under another room: there is nothing of it to show
   const build = () => {
     // textures are cached and freed on exit; geometries and materials are freed here
     groups.forEach(g => { scene.remove(g); g.traverse(x => { x.geometry?.dispose(); for (const m of [].concat(x.material || [])) m.dispose(); }); }); groups.length = 0; pickables.length = 0; box.makeEmpty();
@@ -7467,20 +7471,16 @@ async function render3d(P, scanId) {
       if (only !== 'all' && r.floor !== only) continue;
       const d = dims(r), lvl = LEVEL[r.floor] ?? 0, y0 = lvl * (2.9 + spread);
       const L = d.L || Math.sqrt(d.floor), Wd = d.W || Math.sqrt(d.floor), h = wallMode === 'low' && !here ? 1.0 : d.H;
-      const g = new T.Group(); g.position.set(r.px, y0, r.py);
-      const S = scanOf(r), outline = S && Array.isArray(S.shape) && S.shape.length >= 3 && S.shape.every(q => isFinite(+q[0]) && isFinite(+q[1])) ? S.shape.map(q => [+q[0], +q[1]]) : null;
-      const fm = new T.MeshStandardMaterial({ color: COL[r.type] || '#e4e4e4' });
-      let floor;
-      if (outline) { const sh = new T.Shape(outline.map(([x, y]) => new T.Vector2(x, -y))); floor = new T.Mesh(new T.ExtrudeGeometry(sh, { depth: 0.08, bevelEnabled: false }), fm); floor.rotation.x = -Math.PI / 2; floor.position.y = -0.04; }
-      else { floor = new T.Mesh(new T.BoxGeometry(L, 0.08, Wd), fm); floor.position.set(L / 2, 0, Wd / 2); }
-      floor.userData.room = r; g.add(floor); pickables.push(floor);
-      const wm = new T.MeshStandardMaterial({ color: '#ffffff', transparent: true, opacity: here ? 1 : wallMode === 'low' ? 0.95 : 0.55 });
-      if (S) for (const m of scanWalls(T, S, outline || [[0, 0], [L, 0], [L, Wd], [0, Wd]], h, d.H, wm)) g.add(m);
-      else for (const [w, dd, x, z] of [[L, 0.08, L / 2, 0], [L, 0.08, L / 2, Wd], [0.08, Wd, 0, Wd / 2], [0.08, Wd, L, Wd / 2]]) { const m = new T.Mesh(new T.BoxGeometry(w, h, dd), wm); m.position.set(x, h / 2, z); g.add(m); }
-      if (here) for (const m of g.children.filter(x => x.material === wm)) { const { width, depth } = m.geometry.parameters, a = m.rotation.y + (depth > width ? Math.PI / 2 : 0); m.material = new T.MeshBasicMaterial({ color: new T.Color('#f4f7f6').lerp(new T.Color('#d3dcd9'), Math.sin(a) ** 2) }); } // from inside, walls that meet differ in shade, or a corner can't be seen
-      const lb = label(r.name, `${f1(d.floor)} m²`); lb.position.set(L / 2, h + 0.5, Wd / 2); if (!here) g.add(lb);
+      const g = new T.Group(), Z = tidy.get(r.floor).get(r.id), [mx, mz] = Z.mid; g.position.y = y0;
+      const fp = new Float32Array(Z.polys.flatMap(q => q.slice(2).flatMap((c, i) => [q[0], c, q[i + 1]].flatMap(([x, z]) => [x, .04, z])))), fg = new T.BufferGeometry(); fg.setAttribute('position', new T.BufferAttribute(fp, 3)); fg.setAttribute('normal', new T.BufferAttribute(fp.map((_, i) => i % 3 === 1 ? 1 : 0), 3));
+      const floor = new T.Mesh(fg, new T.MeshStandardMaterial({ color: COL[r.type] || '#e4e4e4', side: T.DoubleSide })); floor.userData.room = r; g.add(floor); pickables.push(floor);
+      const wm = new T.MeshStandardMaterial({ color: '#ffffff', transparent: !here && wallMode !== 'low', opacity: here || wallMode === 'low' ? 1 : 0.55 });
+      for (const m of scanWalls(T, Z, h, d.H, wm)) g.add(m);
+      if (here) for (const m of g.children.filter(x => x.material === wm)) { const a = m.rotation.y; m.material = new T.MeshBasicMaterial({ color: new T.Color('#f4f7f6').lerp(new T.Color('#d3dcd9'), Math.sin(a) ** 2) }); } // from inside, walls that meet differ in shade, or a corner can't be seen
+      if (here) wm.dispose();
+      if (!here) { const lb = label(r.name, `${f1(d.floor)} m²`); lb.position.set(mx, h + 0.5, mz); g.add(lb); }
       const ph = P.photos.filter(p => p.roomId === r.id && p.stage !== 'utility' && p.stage !== 'receipt').slice(-1)[0];
-      if (showPh && ph?.thumb instanceof Blob) { const url = photoUrl(ph); if (url) { const tex = cached('p:' + ph.id, () => { const t = loader.load(url); t.colorSpace = T.SRGBColorSpace; return t; }); const pl = new T.Mesh(new T.PlaneGeometry(Math.min(L, Wd) * 0.7, Math.min(L, Wd) * 0.525), new T.MeshBasicMaterial({ map: tex, side: T.DoubleSide })); pl.rotation.x = -Math.PI / 2; pl.position.set(L / 2, 0.06, Wd / 2); pl.userData.room = r; g.add(pl); pickables.push(pl); } }
+      if (showPh && ph?.thumb instanceof Blob) { const url = photoUrl(ph); if (url) { const tex = cached('p:' + ph.id, () => { const t = loader.load(url); t.colorSpace = T.SRGBColorSpace; return t; }); const pl = new T.Mesh(new T.PlaneGeometry(Math.min(L, Wd) * 0.7, Math.min(L, Wd) * 0.525), new T.MeshBasicMaterial({ map: tex, side: T.DoubleSide })); pl.rotation.x = -Math.PI / 2; pl.position.set(mx, 0.06, mz); pl.userData.room = r; g.add(pl); pickables.push(pl); } }
       scene.add(g); groups.push(g); box.expandByObject(g);
     }
   };
@@ -7491,18 +7491,10 @@ async function render3d(P, scanId) {
   const barIn = () => { head.data = here ? here.name : '3D view'; inb.textContent = here ? 'Step outside' : 'Centre in room'; inb.classList.toggle('primary', !!here); nxb.hidden = !here || shownRooms().length < 2; document.getElementById('v3walls').hidden = document.getElementById('v3x').hidden = !!here; };
   const goIn = r => {
     here = r; build(); sheet.hidden = true;
-    const d = dims(r), S = scanOf(r), L = d.L || Math.sqrt(d.floor), Wd = d.W || Math.sqrt(d.floor), y0 = (LEVEL[r.floor] ?? 0) * (2.9 + spread);
-    const o = S && Array.isArray(S.shape) && S.shape.length >= 3 && S.shape.every(q => isFinite(+q[0]) && isFinite(+q[1])) ? S.shape.map(q => [+q[0], +q[1]]) : [[0, 0], [L, 0], [L, Wd], [0, Wd]], segs = outlineSegs(o);
-    // an L-shaped room's middle can fall outside it: start from the point inside with the most space round it
-    const xs = o.map(q => q[0]), zs = o.map(q => q[1]), x0 = Math.min(...xs), x1 = Math.max(...xs), z0 = Math.min(...zs), z1 = Math.max(...zs); let at = null, most = 0;
-    for (let i = 1; i < 20; i++) for (let j = 1; j < 20; j++) { const x = x0 + (x1 - x0) * i / 20, z = z0 + (z1 - z0) * j / 20; let inside = false, near = Infinity;
-      for (let k = 0; k < segs.length; k += 4) { const [ax, az, bx, bz] = segs.slice(k, k + 4), l = (bx - ax) ** 2 + (bz - az) ** 2, t = l ? Math.min(1, Math.max(0, ((x - ax) * (bx - ax) + (z - az) * (bz - az)) / l)) : 0;
-        near = Math.min(near, Math.hypot(x - ax - t * (bx - ax), z - az - t * (bz - az))); if ((az > z) !== (bz > z) && x < (bx - ax) * (z - az) / (bz - az) + ax) inside = !inside; }
-      if (inside && near > most) { most = near; at = [x, z]; } }
-    const m = roomMiddle(segs, ...(at || [L / 2, Wd / 2]), Math.max(x1 - x0, z1 - z0, 1) * 1.5);
-    view.step(new T.Vector3(r.px + m.x, y0 + Math.min(1.5, d.H * .6), r.py + m.z), m.dir); barIn();
+    const d = dims(r), y0 = (LEVEL[r.floor] ?? 0) * (2.9 + spread), F = tidy.get(r.floor), m = roomMiddle(F.segs, ...F.get(r.id).mid, 14, 1.2);
+    view.step(new T.Vector3(m.x, y0 + Math.min(1.5, d.H * .6), m.z), m.dir); barIn();
   };
-  const goOut = () => { if (!here) return; here = null; build(); view.out(); sheet.hidden = true; barIn(); };
+  const goOut = (redraw = true) => { if (!here) return; here = null; if (redraw) build(); view.out(); sheet.hidden = true; barIn(); };
   const askRoom = () => {
     sheet.innerHTML = `<div class="v3sh"><b>Which room?</b><button class="x" id="v3close" aria-label="Close">${ic('x')}</button></div><div class="v3rooms">${shownRooms().map(r => `<button class="btn small" data-in="${r.id}">${esc(r.name)}</button>`).join('')}</div>`;
     sheet.hidden = false; document.getElementById('v3close').onclick = () => { sheet.hidden = true; };
@@ -7521,7 +7513,7 @@ async function render3d(P, scanId) {
       <div class="thumbs">${ps.slice(-8).map(p => `<img src="${photoUrl(p)}" data-view="${p.id}">`).join('')}</div><div class="btnrow"><a class="btn small primary" href="#/p/${P.p.id}/r/${r.id}">Open room</a>${r === here ? '' : '<button class="btn small" id="v3here">Centre in this room</button>'}</div>`;
     sheet.hidden = false; bindViewer(P); document.getElementById('v3close').onclick = () => { sheet.hidden = true; }; document.getElementById('v3here')?.addEventListener('click', () => goIn(r));
   });
-  document.querySelectorAll('#v3f [data-f]').forEach(b => b.onclick = () => { goOut(); sheet.hidden = true; only = b.dataset.f; document.querySelectorAll('#v3f button').forEach(x => x.classList.toggle('on', x === b)); build(); fit(); });
+  document.querySelectorAll('#v3f [data-f]').forEach(b => b.onclick = () => { goOut(false); sheet.hidden = true; only = b.dataset.f; document.querySelectorAll('#v3f button').forEach(x => x.classList.toggle('on', x === b)); build(); fit(); });
   document.getElementById('v3walls').onclick = e => { wallMode = wallMode === 'low' ? 'full' : 'low'; e.target.textContent = `Walls: ${wallMode}`; build(); };
   document.getElementById('v3ph').onclick = e => { showPh = !showPh; e.target.textContent = `Photos: ${showPh ? 'on' : 'off'}`; build(); };
   document.getElementById('v3x').onclick = e => { spread = spread ? 0 : 2.5; e.target.textContent = spread ? 'Stack floors' : 'Spread floors'; build(); fit(); };
@@ -7577,7 +7569,55 @@ function roomMiddle(segs, x, z, far, gap = far / 8) {
   const wide = sh.map((_, i) => [-2, -1, 0, 1, 2].reduce((t, k) => t + Math.min(far, sh[(i + k + N) % N]), 0)), best = wide.indexOf(Math.max(...wide));
   return { x, z, dir: cs[best], open: sh.filter(d => !(d < far)).length / N };
 }
-const outlineSegs = o => o.flatMap(([x, z], i) => [x, z, ...o[(i + 1) % o.length]]);
+
+// v62: rooms measured by hand or scanned one at a time never meet exactly: they overlap by a few centimetres, sometimes by half a metre, and drawn as they are the boxes run
+// through each other. For the 3D view only (no size, area or place on the plan changes) each floor is tidied: where two rooms overlap the smaller keeps the space and the
+// larger is cut back to it, and where two walls stand within 25 cm of each other one wall is drawn, as thick as the gap.
+// list: [{ id, o, ops }], o the room's outline on the floor [[x, z], ...], ops its doors and windows (openingsOf). Gives a Map of id to { polys: the floor left, in convex pieces, runs(i): the parts of outline edge i that
+// still have a wall, [from, to] in metres along it, fill: [x1, z1, x2, z2, thickness] of wall between two rooms, mid: the most open spot, ops: every opening on
+// the floor, as a door on record in only one of two rooms goes through the wall they share }, and .segs: every wall on the floor
+export function tidyRooms(T, list, near = .25) {
+  const area = q => Math.abs(q.reduce((t, a, i) => { const b = q[(i + 1) % q.length]; return t + a[0] * b[1] - b[0] * a[1]; }, 0)) / 2, sum = P => P.reduce((t, q) => t + area(q), 0);
+  const inside = (o, x, z) => { let v = false; for (let i = 0; i < o.length; i++) { const [ax, az] = o[i], [bx, bz] = o[(i + 1) % o.length]; if ((az > z) !== (bz > z) && x < (bx - ax) * (z - az) / (bz - az) + ax) v = !v; } return v; };
+  // the outline as triangles, all turning the same way
+  const tris = o => { const pts = o.map(([x, z]) => new T.Vector2(x, z)); return T.ShapeUtils.triangulateShape(T.ShapeUtils.isClockWise(pts) ? pts.reverse() : pts, []).map(t => t.map(i => [pts[i].x, pts[i].y])).filter(q => area(q) > 1e-6); };
+  // a convex piece cut along the line a to b: [what is on its inner side, what is outside]
+  const split = (q, a, b) => { const side = ([x, z]) => (b[0] - a[0]) * (z - a[1]) - (b[1] - a[1]) * (x - a[0]), I = [], O = [];
+    q.forEach((p, i) => { const n = q[(i + 1) % q.length], sp = side(p), sn = side(n); if (sp >= 0) I.push(p); if (sp <= 0) O.push(p); if ((sp > 0 && sn < 0) || (sp < 0 && sn > 0)) { const f = sp / (sp - sn), m = [p[0] + (n[0] - p[0]) * f, p[1] + (n[1] - p[1]) * f]; I.push(m); O.push(m); } });
+    return [I, O].map(v => v.length > 2 && area(v) > 1e-6 ? v : null); };
+  const both = (P, Q) => P.flatMap(q => Q.map(c => c.reduce((v, a, i) => v && split(v, a, c[(i + 1) % c.length])[0], q)).filter(Boolean));
+  const less = (P, Q) => Q.reduce((P, c) => P.flatMap(q => { const out = []; let v = q; for (let i = 0; i < c.length && v; i++) { const [I, O] = split(v, c[i], c[(i + 1) % c.length]); if (O) out.push(O); v = I; } return out; }), P);
+  const L = list.map(x => { const t = tris(x.o); return { ...x, t, a: sum(t), polys: t, off: [], within: null }; }).sort((p, q) => p.a - q.a), res = new Map(), segs = [];
+  L.forEach((s, i) => { for (const b of L.slice(i + 1)) { const v = both(s.t, b.t), a = sum(v); if (a < 1e-4) continue;
+    // mostly inside a much larger one: a room scanned by itself, over a scan of the whole floor. It stays, but only as far as that outline goes
+    if (!s.within && a >= .6 * s.a && b.a > 1.5 * s.a) { s.within = b; s.polys = both(s.polys, b.t); }
+    else b.off.push(s);
+    b.polys = less(b.polys, s.t); } });
+  for (const r of L) {
+    const E = r.o.map((a, i) => { const b = r.o[(i + 1) % r.o.length], len = Math.hypot(b[0] - a[0], b[1] - a[1]); return { a, len, u: len ? [(b[0] - a[0]) / len, (b[1] - a[1]) / len] : [1, 0] }; }), fill = [], runs = [], done = segs.slice();
+    for (const { a, len, u } of E) {
+      const at = t => [a[0] + u[0] * t, a[1] + u[1] * t], along = (x, z) => (x - a[0]) * u[0] + (z - a[1]) * u[1], off = (x, z) => (z - a[1]) * u[0] - (x - a[0]) * u[1], cuts = [0, len];
+      // the walls already drawn that run beside this one, and everywhere another room's outline crosses it
+      const beside = done.map(([x1, z1, x2, z2]) => ({ t0: Math.min(along(x1, z1), along(x2, z2)), t1: Math.max(along(x1, z1), along(x2, z2)), d: (off(x1, z1) + off(x2, z2)) / 2, skew: Math.abs(off(x1, z1) - off(x2, z2)) })).filter(q => q.t1 - q.t0 > .05 && q.skew < .1 * (q.t1 - q.t0) && Math.abs(q.d) <= near);
+      for (const q of beside) cuts.push(q.t0, q.t1);
+      for (const { o } of [...r.off, ...(r.within ? [r.within] : [])]) o.forEach((p, i) => { const n = o[(i + 1) % o.length], sp = off(...p), sn = off(...n); if ((sp > 0) !== (sn > 0)) cuts.push(along(p[0] + (n[0] - p[0]) * sp / (sp - sn), p[1] + (n[1] - p[1]) * sp / (sp - sn))); });
+      const c = cuts.filter(t => t >= 0 && t <= len).sort((p, q) => p - q), run = [];
+      for (let k = 0; k + 1 < c.length; k++) { const t0 = c[k], t1 = c[k + 1]; if (t1 - t0 < .005) continue; const t = (t0 + t1) / 2, m = at(t);
+        if (r.off.some(x => inside(x.o, ...m)) || (r.within && !inside(r.within.o, ...m))) continue;
+        const q = beside.filter(q => q.t0 <= t && q.t1 >= t).sort((p, q) => Math.abs(p.d) - Math.abs(q.d))[0];
+        if (q) { if (Math.abs(q.d) > .02) { const d = q.d / 2, g = [-u[1] * d, u[0] * d]; fill.push([at(t0)[0] + g[0], at(t0)[1] + g[1], at(t1)[0] + g[0], at(t1)[1] + g[1], Math.abs(q.d) + .08]); } continue; }
+        if (run.length && t0 - run.at(-1)[1] < .01) run.at(-1)[1] = t1; else run.push([t0, t1]); }
+      runs.push(run); for (const [t0, t1] of run) segs.push([...at(t0), ...at(t1)]);
+    }
+    res.set(r.id, { o: r.o, ops: L.flatMap(x => (x.ops || []).map(q => ({ ...q, own: x === r }))), polys: r.polys, runs: i => runs[i] || [], fill, mid: null, area: sum(r.polys) });
+  }
+  // the outline of a larger room around one inside it was drawn last, so what that one lost to it is known by now: the most open spot of each room
+  for (const r of L) { const v = res.get(r.id), xs = r.o.map(q => q[0]), zs = r.o.map(q => q[1]), x0 = Math.min(...xs), x1 = Math.max(...xs), z0 = Math.min(...zs), z1 = Math.max(...zs); let most = 0;
+    for (let i = 1; i < 24; i++) for (let j = 1; j < 24; j++) { const x = x0 + (x1 - x0) * i / 24, z = z0 + (z1 - z0) * j / 24; if (!v.polys.some(q => inside(q, x, z))) continue;
+      let d = Infinity; for (const [ax, az, bx, bz] of segs) { const l = (bx - ax) ** 2 + (bz - az) ** 2, t = l ? Math.min(1, Math.max(0, ((x - ax) * (bx - ax) + (z - az) * (bz - az)) / l)) : 0; d = Math.min(d, Math.hypot(x - ax - t * (bx - ax), z - az - t * (bz - az))); }
+      if (d > most + 1e-6) { most = d; v.mid = [x, z]; } } }
+  res.segs = segs.flat(); return res;
+}
 
 // Scan viewer tools: a button per storey, a cut-away height to look inside, and tap-to-measure.
 function scanTools(T, { scene, camera, renderer, controls, root, alive, floor, links = 0 }) {
@@ -7599,7 +7639,7 @@ function scanTools(T, { scene, camera, renderer, controls, root, alive, floor, l
   else seg.remove();
   cut.oninput = setCut; bar.hidden = false; frame(all);
   // v62: standing in a room. A scan is one mesh with no list of rooms, so in a house you tap the room; the walls round that spot give its middle
-  const inb = document.getElementById('v3in'), nxb = document.getElementById('v3next'), view = standIn(T, camera, controls), unit = (d => d > 1500 ? 1000 : d > 150 ? 100 : 1)(all.max.y - all.min.y);
+  const inb = document.getElementById('v3in'), nxb = document.getElementById('v3next'), view = standIn(T, camera, controls), unit = (d => d > 1500 ? 1000 : d > 15 ? 100 : 1)(all.max.y - all.min.y);
   let picking = false, cutWas = null; // the cut-away as it was before a room was asked for
   const isShown = o => { for (let n = o; n; n = n.parent) if (!n.visible) return false; return true; };
   const eachTri = f => { const a = new T.Vector3(), b = new T.Vector3(), c = new T.Vector3(); root.updateMatrixWorld(true);
@@ -7621,7 +7661,7 @@ function scanTools(T, { scene, camera, renderer, controls, root, alive, floor, l
   const leave = () => { if (!view.in && !picking) return; picking = false; view.out(); uncut(); sheet.hidden = true; barIn(); };
   // tries: spots to start from, [x, z], the likeliest first
   const goIn = (near, ...tries) => {
-    let m, eye; for (const [x, z] of tries) { eye = floorAt(x, z, near) + 1.5 * unit; m = roomMiddle(slice(eye), x, z, 12 * unit); if (m.open <= .5) break; }
+    let m, eye; for (const [x, z] of tries) { eye = floorAt(x, z, near) + 1.5 * unit; for (const down of [0, .5]) { m = roomMiddle(slice(eye - down * unit), x, z, 12 * unit); if (m.open <= .5) break; } if (m.open <= .5) break; } // half a metre lower too: a scan can stop short of eye height
     if (m.open > .5) { say('No room found there. Tap the floor in the middle of a room'); return; } // most looks meet no wall: a yard, or a gap in the scan
     cutWas ??= cut.value; cut.value = 100; setCut(); picking = false; view.step(new T.Vector3(m.x, eye, m.z), m.dir, unit); sheet.hidden = true; barIn();
   };
@@ -7663,28 +7703,31 @@ function scanTools(T, { scene, camera, renderer, controls, root, alive, floor, l
   });
 }
 
-// Walls of a scanned room for the 3D view, following its outline, with gaps for doors and windows.
+// The doors and windows of a scanned room, moved to where the room stands: q [x1, z1, x2, z2] on the floor, from sill to top in metres
+function openingsOf(S, px, py) {
+  const ok = a => Array.isArray(a) ? a.filter(q => Array.isArray(q) && q.length === 4 && q.every(v => isFinite(+v))).map(q => q.map((v, i) => +v + (i % 2 ? py : px))) : [];
+  return !S ? [] : [...ok(S.doors).map((q, i) => ({ q, sill: 0, top: +(S.dsz?.[i]?.[1]) || 2.0 })),
+    ...ok(S.windows).map((q, i) => { const z = S.wsz?.[i] || [], sill = isFinite(+z[2]) ? +z[2] : .9; return { q, sill, top: sill + (+z[1] || 1.2) }; })];
+}
+// Walls of a room for the 3D view, with gaps for doors and windows. Z: the room as tidyRooms gives it.
 // h is how high the walls are drawn (1 m in low mode), H the room's real height.
-function scanWalls(T, S, outline, h, H, wm) {
-  const out = [], ok = a => Array.isArray(a) ? a.filter(q => Array.isArray(q) && q.length === 4 && q.every(v => isFinite(+v))).map(q => q.map(Number)) : [];
-  const ops = [...ok(S.doors).map((q, i) => ({ q, door: true, top: +(S.dsz?.[i]?.[1]) || 2.0, sill: 0 })),
-    ...ok(S.windows).map((q, i) => { const z = S.wsz?.[i] || []; const sill = isFinite(+z[2]) ? +z[2] : .9; return { q, door: false, sill, top: sill + (+z[1] || 1.2) }; })];
-  const piece = (x1, z1, x2, z2, b, t) => { t = Math.min(t, h); if (t - b < .02) return; const len = Math.hypot(x2 - x1, z2 - z1); if (len < .02) return;
-    const m = new T.Mesh(new T.BoxGeometry(len, t - b, 0.08), wm); m.position.set((x1 + x2) / 2, (b + t) / 2, (z1 + z2) / 2); m.rotation.y = -Math.atan2(z2 - z1, x2 - x1); out.push(m); };
-  for (let i = 0; i < outline.length; i++) {
-    const [x1, z1] = outline[i], [x2, z2] = outline[(i + 1) % outline.length], len = Math.hypot(x2 - x1, z2 - z1); if (len < .05) continue;
-    const ux = (x2 - x1) / len, uz = (z2 - z1) / len, along = (x, z) => (x - x1) * ux + (z - z1) * uz, off = (x, z) => Math.abs(-(x - x1) * uz + (z - z1) * ux);
-    // openings that sit on this edge, as spans along it
-    const spans = ops.filter(o => off(o.q[0], o.q[1]) < .2 && off(o.q[2], o.q[3]) < .2).map(o => { const a = along(o.q[0], o.q[1]), b = along(o.q[2], o.q[3]); return { ...o, a: Math.max(0, Math.min(a, b)), b: Math.min(len, Math.max(a, b)) }; }).filter(o => o.b - o.a > .05).sort((p, q) => p.a - q.a);
-    const at = t => [x1 + ux * t, z1 + uz * t];
-    let pos = 0;
-    for (const o of spans) {
-      if (o.a > pos) piece(...at(pos), ...at(o.a), 0, h);
-      if (!o.door) piece(...at(o.a), ...at(o.b), 0, o.sill);
-      piece(...at(o.a), ...at(o.b), Math.min(o.top, H), H);
-      pos = Math.max(pos, o.b);
+export function scanWalls(T, Z, h, H, wm) {
+  const out = [];
+  const piece = ([x1, z1], [x2, z2], b, t, w) => { t = Math.min(t, h); const len = Math.hypot(x2 - x1, z2 - z1); if (t - b < .02 || len < .02) return;
+    const m = new T.Mesh(new T.BoxGeometry(len, t - b, w), wm); m.position.set((x1 + x2) / 2, (b + t) / 2, (z1 + z2) / 2); m.rotation.y = -Math.atan2(z2 - z1, x2 - x1); out.push(m); };
+  // a wall's free ends run on by half its thickness, so two that meet close the corner
+  const lines = [...Z.o.map((a, i) => ({ a, b: Z.o[(i + 1) % Z.o.length], w: .08, runs: Z.runs(i), end: .04 })), ...Z.fill.map(([x1, z1, x2, z2, w]) => ({ a: [x1, z1], b: [x2, z2], w, end: 0 }))];
+  for (const { a: [x1, z1], b: [x2, z2], w, end, runs } of lines) {
+    const len = Math.hypot(x2 - x1, z2 - z1); if (len < .02) continue;
+    const ux = (x2 - x1) / len, uz = (z2 - z1) / len, along = (x, z) => (x - x1) * ux + (z - z1) * uz, off = (x, z) => Math.abs(-(x - x1) * uz + (z - z1) * ux), at = t => [x1 + ux * t, z1 + uz * t];
+    // openings that sit on this wall, as spans along it. The room's own lie on its outline; next door's are across the thickness of the wall
+    const spans = Z.ops.filter(o => { const far = o.own && end ? .2 : .35; return off(o.q[0], o.q[1]) < far && off(o.q[2], o.q[3]) < far; }).map(o => { const a = along(o.q[0], o.q[1]), b = along(o.q[2], o.q[3]); return { ...o, a: Math.min(a, b), b: Math.max(a, b) }; }).filter(o => Math.min(len, o.b) - Math.max(0, o.a) > .05);
+    for (const [r0, r1] of runs || [[0, len]]) {
+      const c = [r0, r1, ...spans.flatMap(o => [o.a, o.b]).filter(t => t > r0 && t < r1)].sort((p, q) => p - q);
+      for (let k = 0; k + 1 < c.length; k++) { const s = c[k], e = c[k + 1], here = spans.filter(o => o.a < (s + e) / 2 && o.b > (s + e) / 2), p = at(s <= r0 ? s - end : s), q = at(e >= r1 ? e + end : e);
+        if (!here.length) { piece(p, q, 0, h, w); continue; }
+        piece(p, q, 0, Math.min(...here.map(o => o.sill)), w); piece(p, q, Math.min(H, Math.max(...here.map(o => o.top))), H, w); }
     }
-    if (pos < len) piece(...at(pos), ...at(len), 0, h);
   }
   return out;
 }
