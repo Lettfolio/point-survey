@@ -1,0 +1,74 @@
+# An experiment, not a check: how often does WebKit's own page process crash, and is it only on Linux? iPhones don't run WebKit's Linux build, so macOS is the nearer one.
+# Runs the two checks it has crashed in (v58 1c, v59 11d) about 30 times each on Linux and macOS (test/webkit-crash.sh). The count is on the RESULT line at the end of
+# each job's log and on the run's summary. It is green however many crashes there are, and red only when the browser or the app won't start.
+# It runs by hand, or on a pull request that changes this file, and nothing else waits for it. No secrets, and nothing here talks to Supabase.
+name: WebKit crash count
+
+on:
+  workflow_dispatch:
+    inputs:
+      runs:
+        description: How many times to run each of the two checks
+        default: '30'
+  pull_request:
+    paths: ['.github/workflows/webkit-crash.yml']
+
+permissions:
+  contents: read
+
+concurrency:
+  group: webkit-crash-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  count:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, xcode-27]  # xcode-27: the macOS runner ios.yml uses
+    name: crash count (${{ matrix.os }})
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 75
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
+        with:
+          node-version: 24
+
+      - name: Install Playwright and WebKit
+        working-directory: test
+        run: |
+          npm ci --ignore-scripts
+          npx playwright install --with-deps webkit
+
+      - name: Run the two checks over and over
+        env:
+          RUNS: ${{ inputs.runs || '30' }}
+          MINUTES: 50
+          NAME: ${{ matrix.os }}
+          BROWSER: webkit
+          LOGS: ${{ runner.temp }}/crash-logs
+        run: bash test/webkit-crash.sh
+
+      # what the system wrote about a process that crashed: a report on macOS, a line in the kernel's log on Linux
+      - name: Gather the system's crash reports
+        if: always()
+        env:
+          LOGS: ${{ runner.temp }}/crash-logs
+        run: |
+          mkdir -p "$LOGS/system"
+          if [ "$(uname -s)" = Darwin ]; then
+            cp "$HOME"/Library/Logs/DiagnosticReports/*WebKit* "$LOGS/system/" 2>/dev/null || true
+          else
+            sudo dmesg 2>/dev/null | grep -iE 'webkit|WPE|segfault|killed process|oom' > "$LOGS/system/dmesg.txt" || true
+          fi
+          ls -la "$LOGS/system"
+
+      - name: Keep the logs
+        if: always()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: webkit-crash-${{ matrix.os }}
+          path: ${{ runner.temp }}/crash-logs
+          retention-days: 14
