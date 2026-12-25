@@ -18,7 +18,7 @@ permissions:
 
 concurrency:
   group: webkit-crash-${{ github.ref }}
-  cancel-in-progress: false  # a count half way through is worth more than a fresh start: a new one waits its turn
+  cancel-in-progress: false  # a count half way through is worth more than a fresh start: the newest one waits its turn
 
 jobs:
   count:
@@ -59,12 +59,16 @@ jobs:
         run: |
           mkdir -p "$LOGS/system"
           if [ "$(uname -s)" = Darwin ]; then
-            cp "$HOME"/Library/Logs/DiagnosticReports/*WebKit* "$LOGS/system/" 2>/dev/null || true
+            # the same here: no report, and a folder that couldn't be read, are said apart
+            D="$HOME/Library/Logs/DiagnosticReports"
+            if [ -d "$D" ] && ! ls "$D" >/dev/null; then echo "::warning::The Mac's crash reports couldn't be read"
+            elif ls "$D"/*WebKit* >/dev/null 2>&1; then cp "$D"/*WebKit* "$LOGS/system/" || echo "::warning::The Mac's crash reports couldn't be copied"
+            else echo "No WebKit crash report on this Mac"; fi
           else
             # a log that couldn't be read must not look like a log with no crash in it
             if sudo dmesg > "$RUNNER_TEMP/dmesg-all.txt" 2> "$LOGS/system/dmesg-error.txt"; then
               rm -f "$LOGS/system/dmesg-error.txt"
-              grep -iE 'webkit|WPE|segfault|killed process|oom' "$RUNNER_TEMP/dmesg-all.txt" > "$LOGS/system/dmesg.txt" || echo "The kernel's log was read: no crash in it" | tee "$LOGS/system/dmesg.txt"
+              grep -iE 'webkit|WPE|segfault|killed process|oom' "$RUNNER_TEMP/dmesg-all.txt" > "$LOGS/system/dmesg.txt" || { [ $? -eq 1 ] && echo "The kernel's log was read: no crash in it" | tee "$LOGS/system/dmesg.txt"; } || echo "::warning::The kernel's log couldn't be searched"
             else
               echo "::warning::The kernel's log couldn't be read, so it can't say whether anything crashed"
               cat "$LOGS/system/dmesg-error.txt"

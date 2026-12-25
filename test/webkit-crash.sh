@@ -23,7 +23,7 @@ one() { # suite, part, run number
   n=$(grep -c '^DIAG the page of phone .* crashed' "$f"); p=$(grep -c '^PASS' "$f"); x=$(grep -c '^FAIL' "$f")
   ran=$((ran + 1)); crashes=$((crashes + n)); checks=$((checks + p + x))
   if [ "$n" -gt 0 ]; then hit=$((hit + 1)); per="$per $1/$2#$3"; grep '^DIAG' "$f" | cut -c1-600 | sed 's/^/    /'
-  elif [ "$code" -ge 128 ]; then slow=$((slow + 1)); elif [ "$x" -gt 0 ] || [ "$code" -ne 0 ]; then other=$((other + 1)); grep '^FAIL' "$f" | head -5 | cut -c1-400 | sed 's/^/    /'; fi
+  elif [ "$code" -eq 142 ]; then slow=$((slow + 1)); elif [ "$x" -gt 0 ] || [ "$code" -ne 0 ]; then other=$((other + 1)); grep '^FAIL' "$f" | head -5 | cut -c1-400 | sed 's/^/    /'; fi
   echo "run $3 of $RUNS, $1 $2: $p passed, $x failed, $n crashed. So far: $crashes crashes in $ran runs"
 }
 # looked at before every run, not only every round: a run can take up to 7 minutes, so the most it goes over by is one run
