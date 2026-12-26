@@ -15,7 +15,7 @@ const csv = t => { const R = [[]]; let c = '', q = false; for (let i = 0; i < t.
 async function app(name = 'A', cloud = new Cloud(), init) {
   const A = await phone(cloud, name); const pg = A.pg; pg.setDefaultTimeout(15000);
   if (init) { await A.ctx.addInitScript(init); await pg.reload(); await nap(300); }
-  A.open = async (h, sel) => { await pg.goto(U0 + '#/' + h); await pg.reload(); await pg.waitForSelector(sel || (/^p\/\w+\/print/.test(h) ? 'article.print' : /^p\//.test(h) ? '#tab > :not([hidden])' : 'main')); };
+  A.open = async (h, sel) => { await A.load(h); await pg.waitForSelector(sel || (/^p\/\w+\/print/.test(h) ? 'article.print' : /^p\//.test(h) ? '#tab > :not([hidden])' : 'main')); };
   A.text = async s => (await pg.locator(s).first().innerText()).replace(/\s+/g, ' ');
   A.prop = (id = 'p1') => A.get('properties', id);
   A.until = async (f, ms = 6000) => { const t = Date.now(); let v; do { v = await f(); if (v) return v; await nap(60); } while (Date.now() - t < ms); return v; };
