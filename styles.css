@@ -1403,3 +1403,9 @@ h2.h4 { margin: 18px 0 8px; font-family: inherit; font-size: .72rem; font-weight
 .stat small span { display: inline; font: inherit; letter-spacing: normal; } .stat small span:not(.bad) { color: inherit; } /* v59: the small lines in the Portfolio cash tile were drawn as headline figures */
 /* v59 (round 2): the long note under a stage's amount wraps, so the dates beside it print in full */
 #stagest td.n small { white-space: normal; }
+
+/* v62: the four figures on Overview don't touch the to-do list when no shortcut sits between them; the rooms to stand in, in the 3D view */
+.todo-list + .stats, .allgood + .stats { margin-top: 14px; }
+.v3bar .btnrow { flex-wrap: wrap; }
+.v3rooms { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 10px; max-height: 34vh; overflow-y: auto; }
+.v3bar [hidden] { display: none; }
