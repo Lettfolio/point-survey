@@ -17,7 +17,9 @@ async function app(name = 'A', { cloud = new Cloud(), old } = {}) {
   A.all$ = async (s = 'body') => (await pg.locator(s).first().evaluate(e => e.textContent)).replace(/\s+/g, ' ');
   A.openAll = () => pg.evaluate(() => document.querySelectorAll('details').forEach(d => { d.open = true; }));
   A.until = async (f, ms = 12000) => { const t = Date.now(); let v; do { v = await f(); if (v) return v; await nap(60); } while (Date.now() - t < ms); return v; };
-  A.set = async (sel, v) => { const l = pg.locator(sel).first(); if ((await l.evaluate(e => e.tagName)) === 'SELECT') await l.selectOption(v); else { await l.fill(v); await l.blur(); } await A.still(); };
+  A.set = async (sel, v) => { const l = pg.locator(sel).first(); if ((await l.evaluate(e => e.tagName)) === 'SELECT') await l.selectOption(v); else {
+    // the check-in date draws the page again once it is saved, which can come after still() has seen a quiet page: wait for the new field, or a room opened next is shut again
+    const old = /data-ih/.test(sel) && (await l.inputValue()) !== v ? await l.elementHandle() : null; await l.fill(v); await l.blur(); if (old) await A.until(() => old.evaluate(e => !e.isConnected)); } await A.still(); };
   A.p = () => A.get('properties', 'p1');
   A.home = async () => { await A.open(''); if (await pg.locator('#duemore').count()) await pg.click('#duemore'); return await pg.locator('#due').count() ? A.all$('#due') : ''; };
   A.sign = async (role, name, say) => { await pg.click(`[data-sign=${role}]`); await pg.waitForSelector('#signf'); if (say) await pg.check(`#signf [value=${say}]`); await pg.fill('#signf [name=name]', name); const b = await pg.locator('.signpad canvas').boundingBox(); await pg.mouse.move(b.x + 20, b.y + 40); await pg.mouse.down(); for (let i = 0; i < 12; i++) await pg.mouse.move(b.x + 20 + i * 14, b.y + 40 + (i % 2) * 25); await pg.mouse.up(); await pg.click('#signf .btn.primary'); await pg.waitForSelector('#signf', { state: 'detached' }); await A.still(); };
