@@ -14,7 +14,7 @@ async function app(name = 'A', cloud = new Cloud(), init) {
   A.native = []; pg.on('dialog', d => A.native.push(d.message())); // the browser's own pop-ups: none of the v56 flows should raise one
   if (init) { await A.ctx.addInitScript(init); await pg.reload(); await nap(300); }
   // v58: CI also runs this suite with the rows shut (PS_FOLDS=shut). What a check waits for is then opened the way a person would: the rows around it
-  A.open = async (h, sel) => { await pg.goto(U0 + '#/' + h); await pg.reload(); const s = sel || (/^p\/\w+\/print/.test(h) ? 'article.print' : /^p\//.test(h) ? '#tab > :not([hidden])' : 'main');
+  A.open = async (h, sel) => { await A.load(h); const s = sel || (/^p\/\w+\/print/.test(h) ? 'article.print' : /^p\//.test(h) ? '#tab > :not([hidden])' : 'main');
     await pg.waitForSelector(s, { state: 'attached' }); await pg.evaluate(s => { for (let d = document.querySelector(s)?.closest('details'); d; d = d.parentElement?.closest('details')) d.open = true; }, s); await pg.waitForSelector(s); };
   A.text = async s => (await pg.locator(s).first().innerText()).replace(/\s+/g, ' ');
   A.prop = (id = 'p1') => A.get('properties', id);
