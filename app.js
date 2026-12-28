@@ -69,7 +69,7 @@ const ICONS = {
 const ic = (name, cls = '') => `<svg class="ic ${cls}" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${ICONS[name] || ''}</svg>`;
 
 const $app = document.getElementById('app');
-const RELEASE = 'ps-v62'; // the same as VERSION in sw.js, which checks it: a release whose files don't all match is not installed. Bump both
+const RELEASE = 'ps-v63'; // the same as VERSION in sw.js, which checks it: a release whose files don't all match is not installed. Bump both
 const APP_VERSION = RELEASE.slice(4); // the version shown comes from sw.js; this is for when there is none
 // Ask the running service worker for its VERSION ('ps-v19' -> '19'); falls back when there is none
 function swVersion() {
@@ -1005,6 +1005,7 @@ async function route() {
       if (parts[2] === 'r') return await renderRoom(P, parts[3]);
       if (parts[2] === 'edit') return await renderPropForm(P.p);
       if (parts[2] === 'walk') return await renderWalk(P, parts[3], parts[4]);
+      if (parts[2] === 'brief') return await renderBrief(P);
       if (parts[2] === '3d') return await render3d(P);
       if (parts[2] === 'scan') return await render3d(P, parts[3]);
       if (parts[2] === 'print') { await renderPrint(P, parts[3] || 'builder', parts[4]); wrapTables(); hiRes(); return; }
@@ -1635,6 +1636,7 @@ async function tabOverview(P, el) {
     <span class="pill ${P.p.status}">${esc(statusLabel(P.p.status))}</span>
     <p class="haddr">${esc(P.p.address)}</p>
     <p>${[esc(P.p.postcode || ''), P.p.price ? gbp(P.p.price) : '', `${P.rooms.length} rooms`, `${P.photos.length} photos`].filter(Boolean).join(' · ')}</p></div></div>
+  ${briefCard(P)}
   <h3 class="first">Still to do</h3>
   ${next.length ? `<div class="todo-list" id="todo">${next.slice(0, shown).join('')}${next.length > shown ? `<button class="todo-row more" id="todoall"><span>Show all ${next.length}</span>${ic('chevron-down')}</button>` : ''}</div>` : `<div class="allgood">${ic('circle-check')}All the basics are captured.</div>`}
   ${shortcuts.length ? `<div class="tiles ${shortcuts.length === 2 ? 'two' : 'one'}">${shortcuts.map(([k, l, sub, i, g]) => `<a class="tile t-${g}" href="#/p/${P.p.id}/${k}"><span class="tile-ic" aria-hidden="true">${ic(i)}</span><b>${l}</b><small>${sub}</small></a>`).join('')}</div>` : ''}
@@ -9044,6 +9046,192 @@ async function renderWalk(P, rid, step) {
   bindViewer(P);
 }
 
+// ---------- house summary and second opinion (v63) ----------
+// The app works out every figure and lists what it knows as numbered facts, each with the screen or photo it came from. The AI only puts them into words:
+// each point it makes names the facts behind it, and one that names none, or gives a number or a verdict that isn't in them, is thrown away.
+// secondLook() is worked out here on the phone, so it needs no signal, costs nothing and is never out of date.
+
+// What people write about a problem, and the works that would answer it. room: work in another room is no answer. own: the words say "no" themselves ("no heating")
+const LOOK_FOR = [
+  { k: 'damp', re: /\b(?:damp(?![- ]?(?:proof|course))|tide[- ]?marks?|wet patch(?:es)?|water stain\w*)\b/i, say: 'Damp', none: 'damp work', works: ['damp', 'hackoff', 'ground'], desc: /damp|\bdpc\b/i, room: true },
+  { k: 'mould', re: /\b(?:mould\w*|condensation)\b/i, say: 'Mould or condensation', none: 'mould treatment or extractor fan', works: ['mould', 'fan'], desc: /mould|ventilat|extractor/i, room: true },
+  { k: 'crack', re: /\b(?:crack(?:s|ed|ing)?(?! (?:tiles?|panes?|glass|sink|basin|toilet|seal|socket|plaster))|subsidence|bowing|bulging)\b/i, say: 'Cracks or movement', none: "engineer's look or repair", works: ['lintel'], desc: /structural|engineer|crack|lintel|\bties?\b/i },
+  { k: 'rot', re: /\b(?:dry rot|wet rot|rotten|rotting|woodworm|(?:bouncy|spongy|soft) (?:floor\w*|joists?|boards?))\b/i, say: 'Rot, woodworm or a soft floor', none: 'timber or floor repair', works: ['subfloor', 'window', 'baywin', 'door', 'frontdoor', 'backdoor'], desc: /\brot\b|rotten|woodworm|timber|joist|floorboard/i, room: true },
+  { k: 'wiring', re: /\b(?:needs? (?:a )?(?:full )?re-?wir(?:e|ing)|old wiring|rubber cables?|round[- ]pin|fuse ?wire|re-?wir(?:e)?able fuses?|no rcd)\b/i, say: 'Old wiring or fuses', none: 'rewire or new consumer unit', works: ['rewire', 'cu'], desc: /re-?wire|consumer unit|fuse ?box/i, own: true },
+  { k: 'roof', re: /\b(?:roof (?:is )?leak\w*|leak\w* roof|(?:slipped|missing|broken|loose) slates?|sagging roof)\b/i, say: 'A roof problem', none: 'roof work', works: ['roof', 'reroof', 'offshoot', 'flatroof'], desc: /\broof|slates?\b/i },
+  { k: 'heating', re: /\b(?:no (?:central )?heating|no boiler|back boiler|boiler (?:is )?(?:old|broken|dead|condemned|not working)|(?:old|broken|condemned) boiler)\b/i, say: 'Missing or failing heating', none: 'boiler or heating work', works: ['boiler', 'ch'], desc: /boiler|heating/i, own: true },
+  { k: 'window', re: /\b(?:single[- ]glaz\w*|blown (?:windows?|units?|glazing|panes?)|broken windows?)\b/i, say: 'Single-glazed or failed windows', none: 'new window', works: ['window', 'baywin'], desc: /window|glaz/i, room: true },
+  { k: 'lead', re: /\blead (?:water )?(?:pipe\w*|main)\b/i, say: 'Lead pipework', none: 'pipe replacement', works: [], desc: /\blead\b.*\b(?:pipe|main)|pipework/i },
+  { k: 'knotweed', re: /\bknotweed\b/i, say: 'Japanese knotweed', none: 'knotweed survey or treatment', works: [], desc: /knotweed/i },
+];
+const NOT_SO = /\b(?:no|not|never|without|free of|free from|nor)\b/i;
+// is it said here, and not said to be absent? "No damp", "no damp, mould or cracks" and "damp free" are not a problem; "no radiators, damp on the back wall" is
+function saysSo(txt, t) {
+  for (const s of String(txt || '').split(/[.;\n]+/)) { const m = t.re.exec(s); if (!m) continue; if (t.own) return true;
+    const before = s.slice(0, m.index), list = /\b(?:or|nor)\b/i.test(s.slice(m.index - 4)) || /\b(?:or|nor)\b[^,]*$/i.test(before);
+    if (NOT_SO.test(list ? before : before.split(',').pop()) || /^[- ]?free\b/i.test(s.slice(m.index + m[0].length))) continue;
+    return true; }
+  return false;
+}
+const DAMP_HIGH = 20; // the same line as the readings table draws in red
+const priced = w => num(w.rate) > 0;
+function secondLook(P) {
+  const out = [], add = (k, text, to) => out.push({ k, text, to }), rb = Object.fromEntries(P.rooms.map(r => [r.id, r])), est = w => lineCost(w, rb[w.roomId]), quiet = letQuiet(P), topics = new Set();
+  const answers = (t, w) => (t.works.includes(w.key) || t.desc.test(w.desc || '')) && (w.key !== 'custom' || priced(w));
+  if (!quiet) for (const t of LOOK_FOR) {
+    const inRoom = P.rooms.filter(r => saysSo(r.notes, t) || t.k === 'damp' && (r.damp || []).some(x => num(x.v) >= DAMP_HIGH)).filter(r => !P.works.some(w => answers(t, w) && (!t.room || !w.roomId || w.roomId === r.id || rb[w.roomId]?.type === 'external')));
+    const inHouse = !inRoom.length && (saysSo(P.p.quickNotes, t) || saysSo(P.p.notes, t)) && !P.works.some(w => answers(t, w));
+    if (!inRoom.length && !inHouse) continue; topics.add(t.k);
+    add('note', inRoom.length ? `${t.say} noted in ${inRoom.length > 3 ? `${inRoom.slice(0, 2).map(r => r.name).join(', ')} and ${inRoom.length - 2} other rooms` : andList(inRoom.map(r => r.name))}, but no ${t.none} is in the works${t.room && P.works.some(w => answers(t, w)) ? ' there' : ''}.` : `${t.say} noted for the house, but no ${t.none} is in the works.`, inRoom.length ? `r/${inRoom[0].id}` : 'overview');
+  }
+  for (const [k, c] of Object.entries(P.p.checks || {})) { const n = k.split('|')[1]; if (c?.s !== 'issue' || !CHECK_WORKS[k] || k === ASB_CHECK || cwOf(P, k).some(x => cwPriced(P, k, x)) || LOOK_FOR.some(t => topics.has(t.k) && t.re.test(n))) continue;
+    if (!quiet) add('check', `“${n}” is marked as a problem, but nothing is in the works for it.`, 'checks'); }
+  for (const d of openDefects(P)) { const what = `${d.element}: ${d.desc || 'no description'}`.slice(0, 160);
+    if (noCause(P, d)) add('problem', `The cause isn't known yet for “${what}”, so the repair isn't priced.`, 'defects');
+    else if (num(d.sev) >= 2 && !(num(d.cost) > 0) && !defectWorks(P, d).some(priced)) add('problem', `“${what}” is logged as a problem, but has no price.`, 'defects'); }
+  if (quiet) return out;
+  if (P.works.some(w => w.status !== 'done') && asbNeed(P)) add('asbestos', `${asbSeen(P).length ? 'Something noted here may hold asbestos' : 'The works disturb old surfaces'}, but no asbestos test or survey is in the works.`, 'works');
+  // what each quote leaves out, at our own estimate. Once a builder is chosen, only theirs matters
+  const B = (P.p.builders || []).filter(b => (P.p.contractor ? b.id === P.p.contractor : true) && builderTotal(P, b) > 0);
+  if (!jobDone(P.p)) for (const b of B) { const g = scopeOf(P, b), L = [...g.exc, ...g.none].filter(w => w.status !== 'done').sort((x, y) => est(y) - est(x)), sum = L.reduce((t, w) => t + est(w), 0); if (!L.length || sum < LUMP_MIN && !L.some(w => w.key === 'rewire')) continue;
+    const top = L.filter(w => w.key === 'rewire').concat(L.filter(w => w.key !== 'rewire')).slice(0, 2), more = L.length - top.length;
+    add('quote', `${b.name || 'A builder'}'s quote leaves out ${top.map(w => `“${printDesc(w)}”`).join(more ? ', ' : ' and ')}${more ? ` and ${more} more line${more === 1 ? '' : 's'}` : ''}${sum ? `: ${gbp(sum)} at your own estimate` : ''}.`, 'builders'); }
+  const open = P.works.filter(w => w.status !== 'done'), dbl = overlaps(P).filter(o => o.w.status !== 'done' && est(o.w) > 0);
+  if (dbl.length) add('twice', `${dbl.slice(0, 2).map(o => `“${printDesc(o.w)}”${rb[o.w.roomId] ? ` (${rb[o.w.roomId].name})` : ''}`).join(' and ')}${dbl.length > 2 ? ` and ${dbl.length - 2} more` : ''} may be counted twice: already part of ${andList([...new Set(dbl.map(o => COVERS[o.by].what))].slice(0, 2))}.`, 'works');
+  if (open.some(w => ['strip', 'ripkitchen', 'ripbath', 'hackoff', 'kitchen', 'bathroom', 'reroof'].includes(w.key)) && !P.works.some(w => w.key === 'skip' || /\bskips?\b|waste/i.test(w.desc || ''))) add('skip', 'There is stripping out in the works, but no skip or waste removal.', 'works');
+  if (open.some(w => w.key === 'chimney') && !P.works.some(w => ['chimaccess', 'scaffold', 'reroof'].includes(w.key) || /scaffold|tower/i.test(w.desc || ''))) add('access', 'Chimney work is in the works, but no scaffold or other way up to it.', 'works');
+  if (!isOwned(P.p) && !P.p.owned && num(P.p.deal?.gdv) > 0 && !isSimple(dealOf(P)) && !(P.p.comps || []).length) add('value', `The end value of ${gbp(num(P.p.deal.gdv))} has no comparable sales behind it yet.`, 'deal');
+  return out;
+}
+const lookSafe = P => { try { return secondLook(P); } catch (e) { console.error('Second opinion', e); return []; } };
+
+// Takes out what the app knows to be personal before anything is sent: the address, the tenants, the agent, builders and contacts, phone numbers, emails and links
+function scrubber(P) {
+  const p = P.p, B = (p.builders || []).filter(b => b?.name), swap = [], put = (s, to) => { s = String(s || '').trim(); if (s.length >= 3 && /[a-z]/i.test(s) && !/^(?:the )?builder$/i.test(s)) swap.push([s, to]); };
+  const street = String(p.address || '').split(',')[0]; put(p.address, 'the house'); put(street, 'the house'); if (/[a-z]{3,} \w+/i.test(street.replace(/^\W*\d+\w?\s+/, ''))) put(street.replace(/^\W*\d+\w?\s+/, ''), 'the street'); put(p.postcode, 'the area');
+  (p.builders || []).forEach((b, i) => { put(b?.name, `Builder ${i + 1}`); put(String(b?.name || '').replace(/[\s,]+(ltd|limited|llp|plc)\.?$/i, ''), `Builder ${i + 1}`); });
+  const people = [p.tenancy, ...(Array.isArray(p.pastTen) ? p.pastTen : [])].flatMap(t => String(t?.tenants || '').split(/,|&|\/|\band\b/));
+  for (const n of people) { put(n, 'the tenant'); n.trim().split(/\s+/).filter(x => /^\p{Lu}\p{L}{2,}/u.test(x)).forEach(x => swap.push([x, 'the tenant', true])); }
+  put(p.agent, 'the agent'); for (const c of buyOf(p).contacts) { put(c?.name, `the ${String(c?.role || 'contact').toLowerCase()}`); put(c?.firm, `the ${String(c?.role || 'contact').toLowerCase()}`); }
+  const L = swap.sort((a, b) => b[0].length - a[0].length).map(([s, to, cs]) => [new RegExp(`(?<![\\p{L}\\p{N}])${s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&').replace(/\s+/g, '\\s+')}(?![\\p{L}\\p{N}])`, cs ? 'gu' : 'giu'), to]);
+  return { out: s => { let t = String(s ?? '').replace(/https?:\/\/\S+/gi, 'a link').replace(/[^\s@]+@[^\s@]+\.[^\s@]+/g, 'an email address').replace(/(?:\+\d{2}[\s()-]*|(?<![\d£.,])0)(?:\d[\s()-]*){9,10}(?!\d)/g, 'a phone number '); for (const [re, to] of L) t = t.replace(re, to);
+      return t.replace(/\b[A-Z]{1,2}\d[A-Z\d]? ?\d[A-Z]{2}\b/g, 'the area').replace(/\s+/g, ' ').trim(); },
+    back: s => s.replace(/\bBuilder (\d+)\b/g, (m, n) => B.length && p.builders[n - 1]?.name || m) };
+}
+
+// Everything the summary may say, as { id, text, l: the link's words, to: the screen, ph: a photo }
+const FACT_TEXT = 400, FACT_MAX = 110;
+async function houseCalc(P) {
+  const prefs = await getPrefs(), R = await db.byProp('receipts', P.p.id).catch(() => []), spentW = spentOf(P, R);
+  return { prefs, spentW, t: worksTotals(P, prefs), c: dealCalc(P, prefs, spentW, actualsOf(R.filter(x => !isWorksCost(x)))), M: moneyOf(P, R) };
+}
+const dealWhy = (P, { c }) => { const off = c.rag && c.rag !== 'g' ? misses(c.d, c.a).txt : ''; return [off && `Against the targets: ${off}.`, c.capped.length && `Held at MAYBE because ${andList(c.capped)}.`].filter(Boolean).join(' '); };
+function houseFacts(P, H) {
+  const { prefs, spentW, t, c, M } = H, { d, a, simple } = c, p = P.p, F = [], S = scrubber(P), rb = Object.fromEntries(P.rooms.map(r => [r.id, r])), m = v => gbp(v / 12);
+  const add = (l, to, text, ph) => { text = S.out(text).slice(0, FACT_TEXT); if (text && F.length < FACT_MAX) F.push({ id: 'F' + (F.length + 1), text, l, to, ...(ph ? { ph } : {}) }); };
+  const f = factsOf(p), word = (L, k) => L.find(x => x[0] === k)?.[1], price = dealPrice(p), rag = c.rag;
+  add('Overview', 'overview', `Stage: ${statusLabel(p.status)}${p.owned ? ', a house already owned before the app' : ''}. In ${inWales(p) ? 'Wales' : 'England'}.${f.age ? ` Built: ${word(AGE_BANDS, f.age)}.` : ' The age of the house is not recorded.'}${f.type ? ` Type: ${word(HOUSE_TYPES, f.type)}.` : ''}${f.walls ? ` Walls: ${word(WALL_TYPES, f.walls)}.` : ''}`);
+  // the deal, worked out by the app
+  add('Deal', 'deal', rag ? `The app's verdict on the deal is ${VERDICT[rag]}. ${dealWhy(P, H)}` : `The app has no verdict on the deal yet. Missing: ${andList([!price && 'the price', !c.hasGdv && 'the end value', !c.hasRent && 'the rent', c.noWorks && 'a works figure'].filter(Boolean)) || 'nothing'}.`);
+  if (price) add('Deal', 'deal', `Price used: ${gbp(price)} (${{ asking: 'the asking price', paid: 'the price paid', agreed: 'agreed', offer: 'offered, not agreed', mine: 'typed by the owner' }[priceIs(p)] || 'typed by the owner'}).${num(p.asking) && num(p.asking) !== price ? ` Asking price: ${gbp(num(p.asking))}.` : ''} Paid for with: ${word(FUNDS, d.fund)}.`);
+  if (!simple && num(d.gdv)) add('Deal', 'deal', `End value used: ${gbp(num(d.gdv))}. Comparable sales recorded: ${(p.comps || []).length}.`);
+  if (c.hasRent) add('Deal', 'deal', `Rent used: ${gbp(num(d.rent))} a month.`);
+  if (!c.noWorks) add('Deal', 'deal', `Works figure used in the deal: ${gbp(c.works)} (${worksIs(c)}).${c.gap ? ` It includes ${gbp(c.gap)} the builder hasn't priced.` : ''}`);
+  if (rag) { add('Deal', 'deal', simple ? `Cash needed: ${gbp(a.leftIn)}. Return on that cash: ${pcR(a.roi)}, against a target of ${pcR(num(d.minRoi) / 100)}.` : `All-in cost: ${gbp(a.allIn)}. ${a.leftIn < 0 ? `Cash out after the refinance: ${gbp(-a.leftIn)}` : `Money left in after the refinance: ${gbp(a.leftIn)}`}, against a target of ${gbp(num(d.target))} or less.`);
+    add('Deal', 'deal', `Profit: ${m(a.net)} a month, against a target of ${gbp(num(d.minNet))} or more.`);
+    if (!isOwned(p) && !p.owned && c.maxOffer && c.meets) add('Deal', 'deal', c.over ? 'The price used is under the highest price that meets the targets.' : `Highest price that meets the targets: ${gbp(c.maxOffer)}.`);
+    if (!c.plan && !isLetAt(p)) for (const w of whatIfs(d, price, c.works, c.held)) add('What if', 'deal', `What if: ${w.l}: ${VERDICT[w.rag]}, ${w.a.leftIn < 0 ? `${gbp(-w.a.leftIn)} cash out` : `${gbp(w.a.leftIn)} ${simple ? 'put in' : 'left in'}`}, ${m(w.a.net)} a month.`); }
+  // the works
+  const L = P.works.map(w => ({ w, v: lineCost(w, rb[w.roomId]) })).sort((x, y) => y.v - x.v), top = L.slice(0, 16), rest = L.slice(16);
+  if (L.length) add('Works', 'works', `Works list: ${L.length} line${L.length === 1 ? '' : 's'}, ${gbp(t.sub)} plus ${num(prefs.contingency)}% contingency, ${gbp(t.total)} in all.${t.done ? ` Done so far: ${gbp(t.done)}.` : ''}${num(p.budget) ? ` Works budget: ${gbp(num(p.budget))}.` : ''}`);
+  else add('Works', 'works', `No works are listed.${num(p.budget) ? ` Works budget: ${gbp(num(p.budget))}.` : ''}`);
+  if (spentW) add('Costs', 'costs', `Spent on the works so far: ${gbp(spentW)}.${M.chosen ? ` Forecast for the whole job: ${gbp(M.whole)}.` : ''}`);
+  for (const { w, v } of top) add('Works', 'works', `Works line: ${printDesc(w)}, ${rb[w.roomId]?.name || 'whole house'}: ${needsSize(w, workQty(w, rb[w.roomId])) ? 'no size yet' : v ? gbp(v) : 'no price'}${w.status && w.status !== 'planned' ? `, ${w.status}` : ''}.`);
+  if (rest.length) add('Works', 'works', `The other ${rest.length} works lines come to ${gbp(rest.reduce((s, x) => s + x.v, 0))}: ${[...new Set(rest.map(x => printDesc(x.w)))].join('; ')}`);
+  (p.builders || []).forEach((b, i) => { const v = builderTotal(P, b); if (v > 0) add('Quotes', 'builders', `Builder ${i + 1} quoted ${gbp(v)}${b.id === p.contractor ? ' and is the chosen builder' : ''}.${b.notes ? ` Note on the quote: ${b.notes}` : ''}`); });
+  // what was seen
+  const cov = c.cov; add('Rooms', 'rooms', cov.of ? `Rooms looked at: ${cov.n} of ${cov.of}.${areaSay(P)}` : 'No rooms have been added.');
+  if (!cov.mine) add('Checks', 'checks', `Viewing checks answered: ${cov.answered} of ${cov.checks}.`);
+  for (const r of P.rooms.slice(0, 20)) { const D = dims(r), bad = Object.entries(r.cond || {}).filter(([k, v]) => COND_EL[k] && v && v !== 'ok').map(([k, v]) => `${COND_EL[k].l}: ${v === 'replace' ? COND_EL[k].rl || 'Replace' : v === 'skim' ? 'Skim' : 'Tired'}`);
+    const say = [bad.length && `Condition: ${bad.join(', ')}.`, (r.damp || []).length && `Damp meter: ${r.damp.map(x => `${x.wall}${x.h ? ` at ${x.h} cm` : ''} ${x.v}`).join('; ')}.`, r.notes && `Notes: ${r.notes}`].filter(Boolean);
+    add(r.name, `r/${r.id}`, `Room: ${r.name}, ${ROOM_TYPES[r.type]?.label || r.type || 'room'}${D.has ? `, ${f1(D.floor)} m²` : r.type === 'external' ? '' : ', not measured'}. ${say.join(' ') || (lookedAt(P, r) ? 'Nothing noted.' : 'Not looked at yet.')}`); }
+  const all = checksFor(p).flatMap(([g, i]) => i.map(x => [x, p.checks?.[`${g}|${x}`]]));
+  for (const [x, v] of all.filter(([, v]) => v?.s === 'issue').slice(0, 14)) add('Checks', 'checks', `Viewing check marked as a problem: ${x}.${v.note ? ` Note: ${v.note}` : ''}`);
+  const un = all.filter(([, v]) => !v?.s).map(([x]) => x); if (un.length && !cov.mine) add('Checks', 'checks', `Viewing checks not answered: ${un.join('; ')}`);
+  for (const x of openDefects(P).sort((q, r) => num(r.sev) - num(q.sev)).slice(0, 14)) { const v = noCause(P, x) ? 0 : defectCost(P, x); add('Problems', 'defects', `Problem logged (${sevOf(x.sev)[0]}): ${x.element}${rb[x.roomId] ? `, ${rb[x.roomId].name}` : ''}: ${x.desc || ''}. ${noCause(P, x) ? "The cause isn't known, so the repair isn't priced." : v ? `Priced at ${gbp(v)}.` : 'Not priced.'}`); }
+  if (p.quickNotes) add('Notes', 'overview', `Notes on the day: ${p.quickNotes}`); if (p.notes) add('Notes', 'overview', `Notes on the house: ${p.notes}`);
+  for (const x of P.photos.filter(x => x.caption && x.roomId && ['viewing', 'before', 'during', 'after'].includes(x.stage)).slice(0, 12)) add(`Photo: ${rb[x.roomId]?.name || 'house'}`, '', `Photo in ${rb[x.roomId]?.name || 'the house'}${x.prompt ? ` (${x.prompt})` : ''}, captioned: ${x.caption}`, x.id);
+  const oc = overdueCerts(P), none = noCerts(p); if (oc.length || none) add('Certificates', 'checks/certs', [oc.length && `Certificates out of date: ${oc.map(certName).join(', ')}.`, none && `${none}.`].filter(Boolean).join(' '));
+  if (epcLow(p)) add('Certificates', 'checks/certs', `EPC rating ${epcLow(p)}, below E.`);
+  if (p.status === 'accepted') { const nx = nextMilestone(p); if (nx) add('Purchase', 'buy', `Next step in the purchase: ${nx[1]}.`); }
+  for (const x of lookSafe(P)) add('Second opinion', x.to, `The app's own check found: ${x.text}`);
+  return { F, S };
+}
+const areaSay = P => { const x = areaOf(P.rooms); return x.v ? ` Internal area: ${f1(x.v)} m²${x.all ? '' : `, from ${x.part}`}.` : ''; };
+// changes when anything the summary was written from does
+const factsMark = F => { let h = 5381; for (const ch of F.map(x => x.text).join('\n')) h = (h * 33 ^ ch.codePointAt(0)) >>> 0; return h.toString(36) + '.' + F.length; };
+
+// Every number in a point has to be in the facts it names, with its £ or %, and so does a verdict. Sums in words can't be checked, so they aren't taken either
+const figuresIn = s => [...String(s).matchAll(/(£?)\s?(\d[\d,]*(?:\.\d+)?)\s?(%?)/g)].map(([, l, n, r]) => ({ l, n: String(parseFloat(n.replace(/,/g, ''))), r }));
+function backedUp(text, facts) {
+  const src = facts.map(x => x.text).join('\n'), have = figuresIn(src);
+  if (/\b(?:hundred|thousand|million|grand|per ?cent)\b/i.test(text) || /£\s?[\d,.]+\s?[km]\b|\d\s?k\b/i.test(text)) return false;
+  return figuresIn(text).every(x => have.some(y => y.n === x.n && (!x.l || y.l) && (!x.r || y.r))) && (text.match(/\b(?:GO|MAYBE|NO)\b/g) || []).every(v => new RegExp(`\\b${v}\\b`).test(src));
+}
+const BRIEF = [['sum', 'summary', 3], ['risks', 'risks', 5], ['miss', 'missing', 5], ['next', 'next', 5], ['gaps', 'gaps', 4]]; // kept as, sent as, at most
+const plainTxt = (s, n = 320) => typeof s === 'string' ? s.replace(/[\u0000-\u001f\u007f\u2028\u2029\u202a-\u202e\u2066-\u2069]+/g, ' ').replace(/\s+/g, ' ').trim().slice(0, n) : '';
+// The AI's answer, checked against the facts it was given
+function takeBrief(res, F, S) {
+  const by = new Map(F.map(x => [x.id, x])), out = {}; let dropped = 0;
+  for (const [k, from, max] of BRIEF) out[k] = (Array.isArray(res?.[from]) ? res[from] : []).flatMap(x => {
+    const text = plainTxt(x?.text), facts = [...new Set(Array.isArray(x?.refs) ? x.refs : [])].map(id => by.get(id)).filter(Boolean);
+    if (!text || !facts.length || !backedUp(text, facts)) { dropped++; return []; }
+    const refs = []; for (const f of facts) if (!refs.some(r => r.l === f.l && r.to === f.to && r.ph === f.ph)) refs.push({ l: f.l, to: f.to, ...(f.ph ? { ph: f.ph } : {}) });
+    return [{ text: S.back(text), refs: refs.slice(0, 3) }];
+  }).slice(0, max);
+  return { out, dropped };
+}
+// Kept on the house as one piece of text, so two phones never mix two summaries. Read back as if it came from anywhere
+function readBrief(p) {
+  try { if (typeof p.brief !== 'string' || p.brief.length > 40000) return null; const b = JSON.parse(p.brief); if (!b || b.v !== 1 || !okDate(new Date(b.at))) return null;
+    const o = { at: b.at, mark: String(b.mark || '') };
+    for (const [k, , max] of BRIEF) o[k] = (Array.isArray(b[k]) ? b[k] : []).slice(0, max).map(x => ({ text: plainTxt(x?.text), refs: (Array.isArray(x?.refs) ? x.refs : []).slice(0, 3).map(r => ({ l: plainTxt(r?.l, 60), to: /^(?:[a-z]+(?:\/[a-z]+)?|r\/[\w:-]{1,80})$/.test(r?.to || '') ? r.to : '', ph: typeof r?.ph === 'string' ? r.ph : '' })) })).filter(x => x.text);
+    return BRIEF.some(([k]) => o[k].length) ? o : null; } catch { return null; }
+}
+const lookN = n => `${n} likely gap${n === 1 ? '' : 's'} found`;
+function briefCard(P) {
+  const b = readBrief(P.p), n = lookSafe(P).length, first = b?.sum[0]?.text || '';
+  return `<a class="card rcard" id="briefcard" href="#/p/${P.p.id}/brief"><span class="rico">${ic('sparkles')}</span><div><b>House summary</b><div class="muted">${first ? esc(first.length > 110 ? first.slice(0, first.lastIndexOf(' ', 107)) + '…' : first) : 'The top risks, what is missing and what to do next'}</div>${n ? `<div class="bgaps">${ic('triangle-alert', 's')} ${lookN(n)}</div>` : ''}</div>${ic('chevron-right')}</a>`;
+}
+async function renderBrief(P) {
+  const H = await houseCalc(P), { c } = H, { F } = houseFacts(P, H), mark = factsMark(F), b = readBrief(P.p), look = lookSafe(P), id = P.p.id;
+  const bare = !P.rooms.length && !P.works.length && !dealPrice(P.p) && !(P.p.quickNotes || P.p.notes), old = b && b.mark !== mark;
+  const ref = r => r.ph ? (x => x ? `<img class="bph" data-view="${esc(x.id)}" src="${photoUrl(x)}" alt="">` : '')(P.photos.find(x => x.id === r.ph))
+    : r.to && (!r.to.startsWith('r/') || P.rooms.some(x => x.id === r.to.slice(2))) ? `<a class="bref" href="#/p/${id}/${esc(r.to)}">${esc(r.l || 'Open')}</a>` : '';
+  const list = L => `<ul class="blist">${L.map(x => `<li><p>${esc(x.text)}</p><div class="brefs">${x.refs.map(ref).join('')}</div></li>`).join('')}</ul>`;
+  const sec = (k, title) => b?.[k].length ? `<h3>${title}</h3>${list(b[k])}` : '';
+  $app.innerHTML = topbar('House summary', `#/p/${id}`, syncBadge(), P.p.address) + `<main class="pad" id="brief">
+    ${c.rag ? `<div class="verdict ${c.rag}" id="bverdict"><span class="vbadge">${VERDICT[c.rag]}</span><div><b>${{ g: 'Meets your targets', a: c.capped.length ? 'Could work, with things still to settle' : 'Close to your targets', r: 'Misses your targets' }[c.rag]}</b><p>${esc(dealWhy(P, H))} <a href="#/p/${id}/deal">Open the deal</a></p></div></div>` : ''}
+    ${b ? `${old ? `<div class="callout a" id="bold"><b>The house has changed since this was written.</b> Write it again to bring it up to date.</div>` : ''}<section id="bsum">${b.sum.length ? `<h3 class="first">In short</h3>${list(b.sum)}` : ''}${sec('risks', 'Top risks')}${sec('miss', "What's missing")}${sec('next', 'What to do next')}</section>` : ''}
+    ${bare ? '<p class="hint" id="bbare">Add a price, some rooms or a note first, so there is something to sum up.</p>' : `<button class="btn ${b && !old ? '' : 'primary'} block" id="bgo">${ic('sparkles')} ${b ? 'Write it again' : 'Write the summary'}</button>
+    <p class="hint" id="bhint">${b ? `Written ${dmyt(b.at)}. ` : ''}Sends this house's figures and notes to the AI, which costs a few pence. The address, photos, and the names, phone numbers and emails the app knows are left out. A name typed in a note could still go.</p>`}
+    <h3>Second opinion</h3>
+    ${look.length ? `<div class="todo-list" id="blook">${look.map(x => `<a class="todo-row" data-look="${x.k}" href="#/p/${id}/${x.to}"><b>${ic('triangle-alert')}</b><span>${esc(x.text)}</span>${ic('chevron-right')}</a>`).join('')}</div>` : `<div class="allgood" id="blook0">${ic('circle-check')}No likely gaps found in what is recorded.</div>`}
+    ${b?.gaps.length ? `<h3>The AI also noticed</h3><div id="bgaps">${list(b.gaps)}</div>` : ''}
+    <p class="hint">The app works out the figures and the second opinion itself. The AI only puts what is recorded into words, and it can be wrong or miss something. It is no substitute for a survey.</p></main>`;
+  pageTitle = `House summary · ${P.p.address || 'Property'}`;
+  bindViewer(P);
+  const go = document.getElementById('bgo'); if (go) go.onclick = () => writeBrief(P);
+}
+async function writeBrief(P) {
+  const { F, S } = houseFacts(P, await houseCalc(P)), res = await aiRun('Writing the summary…', `From ${F.length} facts about this house.`, 'brief', [], { facts: F.map(({ id, text }) => ({ id, text })) });
+  if (!res) return;
+  const { out } = takeBrief(res, F, S);
+  if (!BRIEF.some(([k]) => out[k].length)) { modal("<h3>Nothing to show</h3><p>The answer didn't match what is recorded for this house, so it wasn't kept. Try again.</p>"); return; }
+  P.p.brief = JSON.stringify({ v: 1, at: new Date().toISOString(), mark: factsMark(F), ...out });
+  await saveProp(P, ['brief']); scheduleSync(); render(); toast('Summary written');
+}
+
 // ---------- AI reading: floor plans -> rooms and sizes, photos -> condition notes and works ----------
 // The server function (supabase/functions/ps-ai) reads the images with Claude. Nothing is written
 // to the property until the user ticks the suggestions and taps Apply, and Apply can be undone.
@@ -9074,6 +9262,7 @@ async function aiRead(mode, blobs, extra = {}, signal) {
       headers: { apikey: CONFIG.supabaseKey, Authorization: `Bearer ${a.access}`, 'Content-Type': 'application/json' },
       body: JSON.stringify({ mode, images, ...extra }) });
     const j = await r.json().catch(() => ({}));
+    if (mode === 'brief' && r.status === 400 && j.error === 'Bad mode') throw new Error("The AI service hasn't been updated for summaries yet.");
     if (!r.ok) throw new Error(j.error || (r.status === 404 ? 'AI reading isn’t switched on on the server yet.' : `AI reading failed (${r.status}). Try again.`));
     return j.result;
   } catch (e) {
@@ -9085,13 +9274,13 @@ async function aiRead(mode, blobs, extra = {}, signal) {
 // Busy dialog. Closing it cancels the read, so a late answer never pops up on another screen.
 async function aiRun(title, sub, mode, blobs, extra) {
   const ac = new AbortController(); let finished = false;
-  const m = modal(`<h3>${esc(title)}</h3><div class="aibusy">${ic('sparkles', 'spin')}<p>${esc(sub)}</p></div><div class="aisteps"><span class="on">Sending</span><span>Reading</span><span>Writing suggestions</span><b id="aisec">0s</b></div><div class="aibar"><i></i></div><p class="hint">Usually 20–60 seconds, longer if the app syncs first. Keep the app open.</p>`);
+  const m = modal(`<h3>${esc(title)}</h3><div class="aibusy">${ic('sparkles', 'spin')}<p>${esc(sub)}</p></div><div class="aisteps"><span class="on">Sending</span><span>Reading</span><span>${mode === 'brief' ? 'Checking' : 'Writing suggestions'}</span><b id="aisec">0s</b></div><div class="aibar"><i></i></div><p class="hint">Usually 20–60 seconds, longer if the app syncs first. Keep the app open.</p>`);
   // Doherty threshold: a read takes far longer than 0.4s, so show it moving: a clock and the likely step (by time taken, not reported by the server)
   const t0 = Date.now(), steps = m.querySelectorAll('.aisteps span'), sec = m.querySelector('#aisec'), bar = m.querySelector('.aibar i');
   const tick = setInterval(() => { const s = Math.round((Date.now() - t0) / 1000); sec.textContent = s + 's'; const k = s < 4 ? 0 : s < 30 ? 1 : 2; steps.forEach((x, i) => { x.classList.toggle('on', i === k); x.classList.toggle('done', i < k); }); bar.style.width = Math.min(92, 100 * (1 - Math.exp(-s / 25))) + '%'; }, 500);
   m.addEventListener('close', () => { clearInterval(tick); if (!finished) ac.abort(); });
   try { return await aiRead(mode, blobs, extra, ac.signal); }
-  catch (e) { if (ac.signal.aborted && e.name === 'AbortError') return null; finished = true; m.close(); modal(`<h3>Couldn't read ${mode === 'plan' ? 'the plan' : 'the photos'}</h3><p>${esc(e.message)}</p>`); return null; }
+  catch (e) { if (ac.signal.aborted && e.name === 'AbortError') return null; finished = true; m.close(); modal(`<h3>Couldn't ${mode === 'brief' ? 'write the summary' : mode === 'plan' ? 'read the plan' : 'read the photos'}</h3><p>${esc(e.message)}</p>`); return null; }
   finally { if (!finished) { finished = true; m.close(); } }
 }
 const normName = s => String(s || '').toLowerCase().replace(/\b(room|the)\b/g, '').replace(/[^a-z0-9]/g, '');

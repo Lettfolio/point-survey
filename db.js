@@ -216,7 +216,7 @@ const putIn = (t, s, obj, at) => { if (!obj) return; t.objectStore(s).put(obj); 
 // The last copy of a deleted property is kept for recovery, so the people in it come out first: the tenancy, past tenancies, the
 // inventories, the agent, the access note, builders' phone and email, and the contacts on the Purchase tab. Undo has its own full copy, and so does a phone that edited the property after the delete
 export function noPeople(p) {
-  const { tenancy, pastTen, inv, agent, access, ...rest } = p;
+  const { tenancy, pastTen, inv, agent, access, brief, ...rest } = p; // brief (v63): the house summary can name a builder
   if (rest.purchase?.contacts) { const { contacts, ...b } = rest.purchase; rest.purchase = b; }
   if (Array.isArray(rest.builders)) rest.builders = rest.builders.filter(b => b && typeof b === 'object').map(({ contact, ...b }) => b);
   return rest;

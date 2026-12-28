@@ -45,6 +45,8 @@ class Cloud {
       this.log.push([ph.name, how, store, id]);
       return send(m === 'POST' ? 201 : 200, [{ updated_at: this.write(me, m === 'PATCH' ? { ...cur, ...b } : b).updated_at }]);
     }
+    // v63: the AI service. cloud.ai(body, phone) gives { status, body }, or a result to send back; every request it gets is kept in cloud.asked
+    if (p === '/functions/v1/ps-ai') { const b = q.postDataJSON(); (this.asked ||= []).push(b); const a = await this.ai?.(b, ph) ?? { status: 404, body: {} }; return send(a.status || 200, a.body || { result: a }); }
     if (p.startsWith('/storage/v1/object/')) {
       const f = decodeURIComponent(p.replace(/^\/storage\/v1\/object(\/authenticated)?\/ps-photos\/?/, ''));
       if (m === 'POST') { await this.before?.('file', f, ph); this.files.set(f, q.postDataBuffer() || Buffer.from('x')); return send(200, {}); }
