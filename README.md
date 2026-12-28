@@ -15,3 +15,11 @@ No build step: plain ES modules. Serve the folder over HTTPS (GitHub Pages). Bum
 - Needs signal and a cloud sync sign-in. The function checks the caller with `ps_ai_take()` (`supabase/005_ai.sql`, latest version `008_ai_brief.sql`): allow-listed accounts only, 40 reads a day, each read logged in `ps_ai_log`.
 - The Anthropic key is the edge function secret `ANTHROPIC_API_KEY` (Supabase dashboard, Edge Functions, Secrets). It is never in this repo or the app.
 - Deploy the function with `verify_jwt` off (set in `supabase/config.toml`): it checks the user's token itself through `ps_ai_take()`.
+
+## Pricing links (v65)
+
+On the Builders tab, "Send a pricing link" makes a private page (`quote.html`) where a builder with no account prices the job. The prices wait until the owner looks through them and applies them, in the same review the price sheet uses.
+
+- `linkPack()` in `app.js` builds the copy the builder sees, and `readReply()` checks what comes back. The page itself (`quote.js`, `quote.css`) loads nothing of the app's but `config.js`, and only ever puts text on the page as text.
+- The database part is `supabase/009_links.sql`: two tables only the owner can reach, and three functions open to people without a sign-in, each of which needs the link's token. How to undo it is at the top of that file. Until it is applied, the app says pricing links aren't switched on, and everything else works as before.
+- `test/links-db.sh` runs every migration on a throwaway Postgres and checks who can do what.

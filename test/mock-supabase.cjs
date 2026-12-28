@@ -6,7 +6,7 @@ const U = (process.env.PS_URL || process.env.URL || `http://localhost:${process.
 const HOST = /^https:\/\/[a-z0-9]+\.supabase\.co\//, LOCAL = /^(https?:\/\/(localhost|127\.0\.0\.1)(:\d+)?\/|data:|blob:)/;
 const nap = ms => new Promise(r => setTimeout(r, ms));
 class Cloud {
-  constructor() { this.rows = new Map(); this.files = new Map(); this.log = []; this.stray = []; this.last = 0; this.before = null; this.badFile = null; this.mfa = {}; this.asked = []; } // before(kind, what, phone): runs ahead of a write or upload; badFile: { re, status }
+  constructor() { this.rows = new Map(); this.files = new Map(); this.log = []; this.stray = []; this.last = 0; this.before = null; this.badFile = null; this.mfa = {}; this.asked = []; this.links = new Map(); } // before(kind, what, phone): runs ahead of a write or upload; badFile: { re, status }
   now() { this.last = Math.max(Date.now() * 1000, this.last + 1); return new Date(Math.floor(this.last / 1000)).toISOString().slice(0, -1) + String(this.last % 1000).padStart(3, '0') + '+00:00'; } // microseconds, like Postgres
   key(owner, store, id) { return [owner, store, id].join('|'); }
   row(store, id, owner = 'u-dan') { return this.rows.get(this.key(owner, store, id)); }
@@ -47,6 +47,21 @@ class Cloud {
     }
     // v63: the AI service. cloud.ai(body, phone) gives { status, body }, or a result to send back; every request it gets is kept in cloud.asked
     if (p === '/functions/v1/ps-ai') { const b = q.postDataJSON(); this.asked.push(b); const a = await this.ai?.(b, ph) ?? { status: 404, body: {} }; return send(a.status || 200, a.body || { result: a }); }
+    // v65: builder links, as supabase/009_links.sql has them (test/links-db.sh checks the real rules). cloud.links = null: the database hasn't got them yet
+    if (/^\/rest\/v1\/(ps_links|ps_link_photos|rpc\/ps_link_)/.test(p)) {
+      if (!this.links) return send(404, { code: 'PGRST205' }); const L = this.links, b = /POST|PATCH/.test(m) ? q.postDataJSON() : null, live = t => [...L.values()].find(l => l.token === t && Date.parse(l.expires_at) > Date.now() && !this.row('properties', l.property_id, l.owner)?.deleted);
+      this.log.push([ph.name, m, p.split('/').pop(), eq('id') || '']);
+      if (p.includes('/rpc/')) { const l = live(b.p_token), f = p.split('ps_link_')[1]; if (!l) return send(200, null);
+        if (f === 'open') { l.opened_at ||= this.now(); return send(200, { id: l.id, pack: l.pack, expires: l.expires_at, sent: l.replied_at }); } if (f === 'photo') return send(200, l.photos.get(b.p_n) ?? null);
+        l.reply = b.p_reply; l.replied_at = this.now(); l.replies++; return send(200, l.replied_at); }
+      const mine = [...L.values()].filter(l => l.owner === me && (!eq('id') || l.id === eq('id'))), cols = l => Object.fromEntries((u.searchParams.get('select') || 'id').split(',').map(c => [c, l[c]]));
+      if (p.endsWith('ps_link_photos')) { if (m === 'POST') { if (this.badPhoto) return send(500, {}); L.get(b.link).photos.set(b.n, b.jpg); return send(201, []); }
+        const l = L.get(eq('link')), keep = (u.searchParams.get('n') || '').match(/\((.*)\)/)?.[1].split(',').map(Number) || []; for (const n of [...l.photos.keys()]) if (!keep.includes(n)) l.photos.delete(n); return send(200, []); }
+      if (m === 'GET') return send(200, mine.map(cols)); if (m === 'DELETE') { for (const l of mine) L.delete(l.id); return send(200, []); }
+      if (m === 'PATCH') { for (const l of mine) Object.assign(l, b); return send(200, mine.map(cols)); }
+      if ([...L.values()].some(l => l.owner === me && l.property_id === b.property_id && l.builder_id === b.builder_id)) return send(409, { code: '23505' });
+      const l = { id: require('crypto').randomUUID(), owner: me, created_at: this.now(), opened_at: null, reply: null, replied_at: null, replies: 0, photos: new Map(), ...b }; L.set(l.id, l); return send(201, [cols(l)]);
+    }
     if (p.startsWith('/storage/v1/object/')) {
       const f = decodeURIComponent(p.replace(/^\/storage\/v1\/object(\/authenticated)?\/ps-photos\/?/, ''));
       if (m === 'POST') { await this.before?.('file', f, ph); this.files.set(f, q.postDataBuffer() || Buffer.from('x')); return send(200, {}); }
