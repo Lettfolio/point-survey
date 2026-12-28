@@ -286,7 +286,7 @@ function toast(msg, action, next, ms = 2200) {
     const left = () => { if (t.isConnected && action.within && location.hash.split('/')[2] === action.within) return; removeEventListener('hashchange', left); t.remove(); };
     addEventListener('hashchange', left);
   }
-  floatMsg(t); if (held) { const h = held.getBoundingClientRect(); if (document.querySelector('.vfoot')) t.style.top = `${h.bottom + 8}px`; else t.style.bottom = `${innerHeight - h.top + 8}px`; } // viewing mode has its messages at the top
+  floatMsg(t); if (held) { const h = held.getBoundingClientRect(); if (document.querySelector('.vdock')) t.style.top = `${h.bottom + 8}px`; else t.style.bottom = `${innerHeight - h.top + 8}px`; } // viewing mode has its messages at the top
   setTimeout(() => t.remove(), action || next ? action?.ms || (next ? UNDO_MS : 6000) : ms);
 }
 // A save that fails (phone storage full, database error) gets a red bar that stays until closed,
@@ -9246,7 +9246,7 @@ document.addEventListener('visibilitychange', () => { if (!document.hidden && wa
 async function renderView(P, rid, arg) {
   const base = `#/p/${P.p.id}/view`, R = P.rooms, seen = R.filter(r => lookedAt(P, r)).length, checks = viewChecks(P), ans = k => P.p.checks?.[k]?.s || '', left = checks.filter(c => !ans(c.k)).length;
   const frame = (title, sub, pc, body, foot) => { $app.innerHTML = `<div class="walkfs vmode"><div class="whead"><a class="back" href="#/p/${P.p.id}" aria-label="Leave viewing mode">${ic('x')}</a><div><h2>${esc(title)}</h2><small>${esc(sub)}</small></div></div>
-    <div class="wprog"><i style="width:${Math.round(pc * 100)}%"></i></div><main class="pad vtop">${body}</main><div class="vfoot">${foot}</div></div>`;
+    <div class="wprog"><i style="width:${Math.round(pc * 100)}%"></i></div><main class="pad vtop">${body}</main><div class="vdock">${foot}</div></div>`;
     pageTitle = `${title} · Viewing · ${P.p.address || 'Property'}`; const b = document.getElementById('vrooms'); if (b) b.onclick = () => roomSheet(); };
   const big = (id, icon, label, sub = '', cls = '') => `<button type="button" class="btn vbig ${cls}" id="${id}">${ic(icon)}<span>${esc(label)}${sub ? `<small>${esc(sub)}</small>` : ''}</span></button>`;
   const nav = (prev, mid, next) => `<div class="vnav">${prev ? `<a class="btn wback" href="${prev}" aria-label="Back">${ic('chevron-left')}</a>` : ''}<button type="button" class="btn" id="vrooms" aria-haspopup="dialog">${mid}</button>${next}</div>`;
