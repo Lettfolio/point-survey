@@ -1614,7 +1614,7 @@ async function tabOverview(P, el) {
   if (openSnags) go('snags', openSnags, `open snag${openSnags > 1 ? 's' : ''}`, 'bad');
   { const oc = overdueCerts(P); if (oc.length) { go('checks/certs', oc.length, `certificate${oc.length > 1 ? 's' : ''} overdue: ${oc.map(certName).join(', ')}`, 'bad'); od.push(next.pop()); } }
   { const none = noCerts(P.p); if (none) { go('checks/certs', '', none, 'bad', 'triangle-alert'); od.push(next.pop()); } if (epcLow(P.p)) { go('checks/certs', '', `EPC rated ${epcLow(P.p)}: ${EPC_LOW}`, 'bad', 'triangle-alert'); od.push(next.pop()); } }
-  { const L = await getLinks(), wait = (P.p.builders || []).filter(b => linkNew(b, L.find(l => l.property_id === P.p.id && l.builder_id === b.id))); if (wait.length) { go('builders', '', `Prices are in from ${esc(andList(wait.map(b => b.name || 'a builder')))}: look through them`, 'go', 'hard-hat'); od.push(next.pop()); } }
+  { const L = await getLinks().catch(() => []), wait = (P.p.builders || []).filter(b => linkNew(b, L.find(l => l.property_id === P.p.id && l.builder_id === b.id))); if (wait.length) { go('builders', '', `Prices are in from ${esc(andList(wait.map(b => b.name || 'a builder')))}: look through them`, 'go', 'hard-hat'); od.push(next.pop()); } }
   next.unshift(...od); const shown = Math.max(od.length, next.length > 6 ? 5 : 6);
   const cover = P.photos.find(p => p.stage === 'viewing' && P.rooms.find(r => r.id === p.roomId)?.type === 'external') || P.photos.find(p => p.stage === 'viewing' && p.roomId) || P.photos.find(p => p.roomId && p.thumb);
   const promptsTot = P.rooms.reduce((s, r) => s + (ROOM_TYPES[r.type]?.prompts || []).length, 0);
@@ -3191,7 +3191,7 @@ async function reviewPrices(P, bid, R) {
     const was = structuredClone(P.p); Object.assign(b, priced(b, s)); // read again: a sync may have changed them since
     if (from) { b.link = from; if (also.name && (!b.name || /^Builder \d+$/.test(b.name))) b.name = also.name; if (also.contact && !b.contact) b.contact = also.contact; if (also.say) b.notes = [b.notes, also.say].filter(Boolean).join('\n'); }
     if (left.length) b.notes = [b.notes, `On their price ${from ? 'link' : 'sheet'}, not in the total: ${left.map(x => `${x.desc}${x.p ? ' ' + rateTxt(x.p) : ''}`).join('; ')}`].filter(Boolean).join('\n');
-    try { for (const x of s.add) await db.put('works', x.w); await saveProp(P, ['builders']); } catch (err) { for (const x of s.add) await db.del('works', x.w.id).catch(() => {}); m.close(); throw err; }
+    try { for (const x of s.add) await db.put('works', x.w); await saveProp(P, ['builders']); } catch (err) { for (const x of s.add) await db.del('works', x.w.id).catch(() => {}); for (const k of Object.keys(b)) delete b[k]; Object.assign(b, was.builders.find(x => x.id === bid)); m.close(); throw err; } // not saved: a later save here must not bring the prices in unseen
     const now = structuredClone(P.p), k = s.found.length + s.add.length; m.close(); routeState.openB = bid; scheduleSync(9000); render();
     toast(lump ? 'Price added' : `${n(k, 'price')} added`, { label: 'Undo', ms: UNDO_MS, within: P.p.id, fn: async () => { for (const x of s.add) await db.del('works', x.w.id); await undoProp(was, now); } });
   };
@@ -3208,7 +3208,7 @@ function linkPack(P, prefs) {
   const used = new Set([...lines.map(l => l.room), ...P.rooms.filter(r => asb && asbIn(P, r)).map(r => r.id)]);
   const rooms = P.rooms.filter(r => used.has(r.id)).map(r => { const d = dims(r); return { id: r.id, name: cut(r.name, 100), floor: cut(r.floor, 40), size: d.has ? sizeTxt(d) : '', asb: !!asb && asbIn(P, r) }; });
   const pack = { v: 1, address: cut(P.p.address, 300), postcode: cut(P.p.postcode, 20), by: cut(prefs.company, 100), who: cut(prefs.preparer, 100), contact: cut(prefs.contact, 200), back: P.p.quoteBy || '', start: P.p.worksStart || '', asb: asb ? ASB_WARN : '', rooms, lines, probs };
-  return { pack, mark: alsoId('', JSON.stringify([rooms, lines, probs, pack.asb, pack.back])) }; // mark: whether the job has changed, so not who is asking
+  return { pack, mark: alsoId('', JSON.stringify([rooms, lines, probs, pack.asb, pack.back, pack.address, pack.postcode, pack.start])) }; // mark: whether what they see of the job has changed, so not who is asking
 }
 // the photos the pack prints, of the rooms with something to price
 const linkShots = P => { const on = new Set(packLines(P).map(l => l.w.roomId)), by = P.rooms.filter(r => on.has(r.id)).map(r => withoutMarkedOriginals(P.photos.filter(p => p.roomId === r.id && ['before', 'viewing'].includes(p.stage))).slice(-4)); return by.flat().slice(0, LINK_PHOTOS_MAX); };
@@ -5747,7 +5747,7 @@ async function tabDefects(P, el) {
 // who a payment went to: a builder taken off the list keeps their name on what they were paid
 const paidTo = (B, x) => B.find(b => b.id === x.builderId)?.name || (x.builderName ? `${x.builderName} (removed)` : '');
 async function tabBuilders(P, el) {
-  const prefs = await getPrefs(), lnk = new Map((await getLinks()).filter(l => l.property_id === P.p.id).map(l => [l.builder_id, l]));
+  const prefs = await getPrefs(), lnk = new Map((await getLinks().catch(() => [])).filter(l => l.property_id === P.p.id).map(l => [l.builder_id, l]));
   const roomById = Object.fromEntries(P.rooms.map(r => [r.id, r]));
   const line = w => lineCost(w, roomById[w.roomId]);
   const sections = [{ id: 'house', name: 'Whole house' }, ...P.rooms.filter(r => P.works.some(w => w.roomId === r.id)).map(r => ({ id: r.id, name: r.name }))];

@@ -96,5 +96,26 @@ const work = (id, key, o = {}) => ({ id, propertyId: 'p1', key, desc: key, unit:
     cloud.links = null; await A.run(async (_, { db }) => { const p = await db.get('properties', 'p1'); p.builders.push({ id: 'b1', name: 'New' }); await db.put('properties', p); }); await open(); await pg.click('[data-bid=b1] [data-lk=new]'); await pg.click('#lkgo'); await until(async () => /switched on/.test(await text(pg, '#lkerr'))); ok('8 before the cloud has them, it says so', /aren't switched on/.test(await text(pg, '#lkerr')), await text(pg, '#lkerr'));
     ok('8 and sync carries on without them', !(await A.sync()).error); ok('8 no page errors', !A.errs.length, A.errs); await B.ctx.close();
   });
+
+  await part('9 faults on this phone, and a deleted house', async () => {
+    const cl = new Cloud(), C = await phone(cl, 'C'), p = C.pg, L = () => [...cl.links.values()][0], c1 = async () => (await C.get('properties', 'p1')).builders[0]; p.setDefaultTimeout(20000);
+    await C.put('properties', prop({ address: '9 Cobden Street', postcode: 'L6 6AB', worksStart: '2027-02-01', builders: [{ id: 'b1', name: 'Ace', lines: { w1: { p: 100, s: 'inc' } } }] })); await C.put('works', work('w1', 'x', { desc: 'New door' }));
+    await C.signIn(); const tab = async () => { await C.load('p/p1/builders'); await p.click('details.bq > summary'); }; await tab(); await p.click('[data-lk=new]'); await p.click('#lkgo'); await p.waitForSelector('#lkurl'); await p.click('.mclose');
+    await tab(); const same = await p.locator('[data-lkold]').count(); await C.patch('properties', 'p1', { worksStart: '2027-03-01' }); await tab(); ok('9 a new start date: it says the builder sees the old one', !same && await p.locator('[data-lkold]').count() === 1, same);
+    await C.patch('properties', 'p1', { worksStart: '2027-02-01', address: '11 Cobden Street' }); await tab(); ok('9 and a new address', await p.locator('[data-lkold]').count() === 1);
+    L().reply = { mode: 'lines', lines: [{ id: 'w1', p: 900 }], extras: [{ d: 'Skip', p: 60 }], name: 'Ace' }; L().replies = 1; await C.sync(); await tab(); await p.click('[data-lk=read]'); await p.click('[data-ra]');
+    // the phone won't save the house: nothing of theirs may come in with the next thing typed
+    await p.evaluate(() => { const O = IDBObjectStore.prototype.put; window.__put = () => { IDBObjectStore.prototype.put = O; }; IDBObjectStore.prototype.put = function (...a) { if (this.name === 'properties') throw new DOMException('full', 'QuotaExceededError'); return O.apply(this, a); }; });
+    await p.click('#rapply'); await until(async () => !await p.locator('#rapply').count()); await until(async () => (await C.all('works')).length === 1); await p.evaluate(() => window.__put()); for (const d of await p.locator('dialog[open] .mclose').all()) await d.click();
+    await p.fill('[data-bf=weeks]', '7'); await p.locator('[data-bf=weeks]').blur(); await until(async () => String((await c1()).weeks) === '7'); const b = await c1(); ok('9 prices that could not be saved do not come in later unseen', String(b.weeks) === '7' && b.lines.w1.p === 100 && !b.link && (await C.all('works')).length === 1, b);
+    await tab(); ok('9 and they are still waiting to be looked through', await p.locator('[data-lk=read]').count() === 1);
+    // the list of links can't be read: the house still opens
+    const noList = `(() => { const O = IDBObjectStore.prototype.get; IDBObjectStore.prototype.get = function (k) { if (k === 'links') throw new DOMException('damaged', 'UnknownError'); return O.call(this, k); }; })()`; await p.evaluate(noList);
+    await p.evaluate(() => { location.hash = '#/p/p1/overview'; }); await until(async () => /11 Cobden Street/.test(await text(p, '#app')) && !await p.locator('[data-lkst]').count() && await p.locator('#tab').innerText().then(t => /Still to do/i.test(t))); ok('9 the Overview opens without the list of links', /Still to do/i.test(await text(p, '#tab')), await text(p, '#tab'));
+    await p.evaluate(() => { location.hash = '#/p/p1/builders'; }); await until(() => p.locator('details.bq').count()); ok('9 and so does Builders', await p.locator('details.bq').count() === 1);
+    // a unit that is missing on the builder's page
+    L().pack.lines[0].qty = '4'; L().pack.lines[0].q = 4; delete L().pack.lines[0].unit; const D = await phone(cl, 'D'); await D.pg.goto(p.url().split('#')[0].replace(/[^/]*$/, '') + 'quote.html#' + L().token); await D.pg.fill('[data-line=w1]', '80'); ok('9 a line with no unit has no "per undefined"', (await text(D.pg, '[data-id=w1] .per')) === '', await text(D.pg, '[data-id=w1]')); await D.ctx.close();
+    L().created_at = new Date(Date.now() - 36e5).toISOString(); await C.load('p/p1/overview'); await C.run(async (_, { db }) => { await db.delProp('p1', 0); }); await C.sync(); ok('9 the house is deleted: the link, its copy and the prices go from the cloud', !cl.links.size, [...cl.links.values()]); await C.ctx.close();
+  });
   await close(); console.log(fails ? `${fails} FAILED` : 'all passed'); process.exit(fails ? 1 : 0);
 })();

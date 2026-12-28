@@ -62,7 +62,7 @@ function amount(get, set, a) {
 }
 const STATES = [['inc', 'My price'], ['ps', 'A guess for now'], ['exc', 'Not in my price']];
 function lineCard(l) {
-  const v = lineOf(l.id), per = el('small.per'), rate = () => { const m = money(lineOf(l.id).p), q = +l.q; per.textContent = m > 0 && q > 0 && !/^(item|each)$/.test(l.unit) ? `${gbp(Math.round(m / q * 100) / 100)} per ${l.unit}` : ''; };
+  const v = lineOf(l.id), per = el('small.per'), rate = () => { const m = money(lineOf(l.id).p), q = +l.q; per.textContent = m > 0 && q > 0 && str(l.unit) && !/^(item|each)$/.test(l.unit) ? `${gbp(Math.round(m / q * 100) / 100)} per ${l.unit}` : ''; };
   const [i, err] = amount(() => v.p, p => { setLine(l.id, { p }); rate(); }, { 'aria-label': `Price for line ${l.no}, ${l.desc}` }); i.dataset.line = l.id;
   const st = el('select', { 'aria-label': `Line ${l.no}: is it in your price?`, onchange: () => { setLine(l.id, { s: st.value }); show(); } }, STATES.map(([k, t]) => el('option', { value: k, selected: (v.s || 'inc') === k }, t)));
   const note = el('textarea', { rows: 2, maxlength: 300, 'aria-label': `Note on line ${l.no}`, placeholder: 'Your note on this line', value: v.n || '', oninput: () => setLine(l.id, { n: note.value }) }), add = el('button.link', { type: 'button', onclick: () => { note.hidden = false; add.hidden = true; note.focus(); } }, 'Add a note');
