@@ -101,7 +101,23 @@ const house = (o = {}) => prop({ address: '9 Cobden Street', postcode: 'L6 6AB',
         const p = S.syncNow(); await here; const x = await f(); go(); await p; window.fetch = real; return [x, (await S.signLinks.get()).map(l => l.id)]; };
       const [l, made] = await during(() => S.signLinks.make({ property_id: 'p1', lock: LOCK, signer: 'Sam Obi', pack: {}, mark: '' }, [])), [, off] = await during(() => S.signLinks.close(l.id)); return { id: l.id, made, off };
     }, LOCK);
+    const kept = await F.run(async (LOCK, { db, S }) => { // and one made while the sync is storing it
+      const real = db.get; let on, go, held = false; const here = new Promise(r => { on = r; }), gate = new Promise(r => { go = r; });
+      db.get = async function (s, id) { const x = await real.call(db, s, id); if (!held && s === 'settings' && id === 'signs') { held = true; on(); await gate; } return x; };
+      const p = S.syncNow(); await here; const m = S.signLinks.make({ property_id: 'p1', lock: LOCK, signer: 'Ana Diaz', pack: {}, mark: '' }, []); await Promise.race([m, new Promise(r => setTimeout(r, 800))]); go(); const l = await m; await p; db.get = real; return (await S.signLinks.get()).some(x => x.id === l.id); }, LOCK);
+    ok('8 one made while the list is being stored stays too', kept);
     ok('8 the new link stays in the list', got.made.join() === got.id, got); ok('8 and one turned off does not come back', !got.off.length, got);
+  });
+
+  await part('9 somebody else signed first', async () => {
+    const cl = new Cloud(), G = await phone(cl, 'G'); await G.signIn(); const l = await G.run((LOCK, { S }) => S.signLinks.make({ property_id: 'p1', lock: LOCK, signer: 'Sam Obi', pack: { signer: 'Sam Obi', address: '9 Cobden Street', locked: LOCK, rooms: [], photos: [] }, mark: '' }, []), LOCK);
+    const H = await phone(cl, 'H'), h = H.pg, kept = () => h.evaluate(() => Object.keys(localStorage).filter(k => k.startsWith('pss:')).length); await h.goto(url(l)); await h.waitForSelector('#send'); await h.fill('#end textarea', 'Mine'); ok('9 what is typed is kept on the phone', await kept() === 1); await draw(h);
+    // the record changes while they read, in a browser that keeps nothing
+    await h.evaluate(() => { localStorage.clear(); window.__set = Storage.prototype.setItem; Storage.prototype.setItem = () => { throw new Error('refused'); }; }); await h.fill('#end textarea', 'Still mine'); cl.signs.get(l.id).pack_at = new Date(Date.now() + 1000).toISOString();
+    await h.click('#send'); await h.click('dialog .go'); await until(async () => /has been updated/.test(await text(h, 'dialog'))); ok('9 the record changed: the comments are still there, as it says', await h.inputValue('#end textarea') === 'Still mine'); await h.click('dialog .go');
+    await h.evaluate(() => { Storage.prototype.setItem = window.__set; }); await h.fill('#end textarea', 'Mine'); await draw(h);
+    Object.assign(cl.signs.get(l.id), { signed_at: cl.now(), reply: { name: 'Sam Obi', img: PNG, key: 'x'.repeat(32) } }); await h.click('#send'); await h.click('dialog .go'); await until(async () => /Already signed/.test(await text(h, 'dialog')));
+    ok('9 it says so, and that nothing was sent', /what you typed was not sent/.test(await text(h, 'dialog'))); ok('9 and what was typed is not left behind', await kept() === 0);
   });
 
   await close(); console.log(fails ? `${fails} failed` : 'all passed'); process.exit(fails ? 1 : 0);
