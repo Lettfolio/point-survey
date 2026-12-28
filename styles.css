@@ -1442,6 +1442,6 @@ body:has(.vmode) { padding-bottom: 0; }
 .vnav { display: flex; gap: 10px; } .vnav .btn { min-height: 56px; flex: 0 0 auto; } .vnav .btn.wback { width: 56px; padding: 8px; } .vnav .btn:last-child { flex: 1 1 0; min-width: 0; } .vnav .btn:last-child span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .btn.sev3 { background: var(--bad-soft); color: var(--bad); } .btn.sev2 { background: var(--warn-soft); color: var(--warn); }
 .vsheet h3 { margin: 16px 0 10px; } .qasheet .vgrid, .qasheet .cnd, .qasheet .vbig, #vlist { clear: both; } .vsheet .vbig { margin-bottom: 10px; } .vsheet .tri3 button { min-height: 48px; }
-body:has(.vdock) .toast { bottom: auto; top: calc(var(--safe-t) + 76px); }
+body:has(.vdock) .toast { bottom: auto; top: var(--under, calc(var(--safe-t) + 76px)); }
 @media (max-height: 620px) { .btn.vbig { min-height: 60px; } #vcam { min-height: 70px; } .vdock { gap: 8px; } .vnav .btn, .btn.vmid { min-height: 48px; } .vstrip img { height: 68px; width: 68px; } }
 @media (max-width: 350px) { .vgrid.v3 { gap: 8px; } .v3 .btn.vmid { padding: 6px 4px; font-size: .95rem; } .btn.vbig { font-size: 1rem; gap: 7px; padding: 8px; } .btn.vbig .ic { width: 22px; height: 22px; } }

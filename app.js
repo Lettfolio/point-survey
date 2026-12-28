@@ -286,7 +286,7 @@ function toast(msg, action, next, ms = 2200) {
     const left = () => { if (t.isConnected && action.within && location.hash.split('/')[2] === action.within) return; removeEventListener('hashchange', left); t.remove(); };
     addEventListener('hashchange', left);
   }
-  floatMsg(t); if (held) { const h = held.getBoundingClientRect(); if (document.querySelector('.vdock')) t.style.top = `${h.bottom + 8}px`; else t.style.bottom = `${innerHeight - h.top + 8}px`; } // viewing mode has its messages at the top
+  floatMsg(t); if (held) { const h = held.getBoundingClientRect(); if (document.querySelector('.vdock')) t.style.setProperty('--under', `${h.bottom + 8}px`); else t.style.bottom = `${innerHeight - h.top + 8}px`; } // viewing mode has its messages at the top; --under counts only there, so one still up when you leave drops to its usual place
   setTimeout(() => t.remove(), action || next ? action?.ms || (next ? UNDO_MS : 6000) : ms);
 }
 // A save that fails (phone storage full, database error) gets a red bar that stays until closed,
