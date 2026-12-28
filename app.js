@@ -9215,7 +9215,7 @@ async function renderWalk(P, rid, step) {
     const first = steps.find(st => !stepDone(P, st, stage));
     $app.innerHTML = topbar('Walkthrough', `#/p/${P.p.id}/rooms`) + `<main class="pad walk">
       <p class="hint">One step at a time: each prompted photo, then the room's sizes, then on to the next room. Everything saves as you go, so you can stop any time and pick up where you left off.</p>
-      ${P.rooms.length ? `<a class="btn block" id="wview" href="#/p/${P.p.id}/view">${ic('footprints')} Short of time? Use viewing mode</a>` : ''}
+      ${P.rooms.length && stage === defaultStage(P) ? `<a class="btn block" id="wview" href="#/p/${P.p.id}/view">${ic('footprints')} Short of time? Use viewing mode</a>` : ''}
       <div class="seg" id="wstage" role="group" aria-label="Photo stage">${[['viewing', 'Viewing'], ['before', 'Before'], ['during', 'During'], ['after', 'After']].map(([k, l]) => `<button data-v="${k}" class="${stage === k ? 'on' : ''}">${l}</button>`).join('')}</div>
       <div class="wprog"><i style="width:${steps.length ? Math.round(done / steps.length * 100) : 0}%"></i></div><p class="muted">${done} of ${steps.length} steps done</p>
       ${P.rooms.length ? `<a class="btn primary block big" href="${first ? `${base}/${first.r.id}/${first.i}` : `${base}/done/0`}">${first ? (done ? 'Carry on' : 'Start walkthrough') : 'All done'}${ic('chevron-right')}</a>` : `<p>Add rooms first.</p>`}
@@ -9412,7 +9412,7 @@ async function renderView(P, rid, arg) {
 
   const i = R.findIndex(r => r.id === rid), r = R[i]; if (!r) { location.replace(base); return; }
   routeState.lastRoom = { pid: P.p.id, rid: r.id };
-  const stage = walkStage(P), survey = stage === 'viewing' || stage === 'before', ph = P.photos.filter(p => p.roomId === r.id && p.stage === stage), miss = missingPrompts(r, P.photos, stage), probs = openDefects(P).filter(d => d.roomId === r.id), voices = (await db.byProp('voice', P.p.id).catch(() => [])).filter(v => v.roomId === r.id).length;
+  const stage = defaultStage(P) /* the house's own, not one picked for other photos */, survey = stage === 'viewing' || stage === 'before', ph = P.photos.filter(p => p.roomId === r.id && p.stage === stage), miss = missingPrompts(r, P.photos, stage), probs = openDefects(P).filter(d => d.roomId === r.id), voices = (await db.byProp('voice', P.p.id).catch(() => [])).filter(v => v.roomId === r.id).length;
   const els = condEls(r), rated = els.filter(k => r.cond?.[k]), bad = rated.filter(k => r.cond[k] !== 'ok').length, done = rated.length === els.length, next = R[i + 1], ready = ph.length && (!survey || done);
   frame(r.name, `Room ${i + 1} of ${R.length}`, (i + 1) / R.length, `${ph.length ? `<div class="vstrip">${ph.slice().reverse().map(p => `<img src="${photoUrl(p)}" data-view="${p.id}" alt="${esc(p.prompt || 'Photo')}">`).join('')}</div>` : ''}
     <div class="tags">${ph.length ? `<span class="tag ok">${ic('camera')}${ph.length} photo${ph.length === 1 ? '' : 's'}</span>` : ''}${voices ? `<span class="tag ok">${ic('mic')}${voices} voice note${voices === 1 ? '' : 's'}</span>` : ''}${probs.map(d => `<span class="tag warn">${ic('triangle-alert')}${esc(EL_SHORT[d.element] || d.element)}</span>`).join('')}</div>
