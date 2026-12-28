@@ -783,6 +783,7 @@ final class Dictation {
 
     /// done(nil) once it is listening, or done(what to tell the person)
     func start(_ done: @escaping (String?) -> Void) {
+        ended?() // a stop still waiting for its last words is over now, so its timer can't close the new session
         guard !on, !starting else { done(on ? nil : "The microphone is still starting. Try again."); return }
         starting = true
         let finish: (String?) -> Void = { self.starting = false; done($0) }

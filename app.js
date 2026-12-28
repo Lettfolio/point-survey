@@ -9827,13 +9827,18 @@ const talkNow = () => { const el = document.getElementById('vheard'); if (el && 
 async function talkKeep(force) { const t = talkText(); if (t === talk.saved || !force && Date.now() - talk.savedAt < 3000) return; talk.savedAt = Date.now(); await saveTalk(talk.pid, talk.tid, t); talk.saved = t; }
 const talkTake = r => { for (const x of Array.isArray(r?.results) ? r.results : []) if (x && typeof x === 'object') talk.ear.take({ text: String(x.text || ''), end: !!x.end, final: !!x.final }); };
 async function talkStart(P, rid) {
-  const D = PSDictate(); if (!D || talk.on || talk.busy) return false; talk.busy = true;
+  const D = PSDictate(); if (!D || talk.on || talk.busy) return false; talk.busy = true; let open = false;
+  const off = async () => { open = false; try { await D.stop(); } catch { /* it had stopped already */ } };
   try {
-    await D.start();
-    const p = await db.get('properties', P.p.id), t = p && openTalk(p); if (!p) { await D.stop().catch(() => {}); return false; }
+    await talkEnding; // the last go is still settling its words
+    await D.start(); open = true;
+    const p = await db.get('properties', P.p.id), t = p && openTalk(p);
+    // it can take a while to start (the first time, the phone asks): they may have left, or be in another room by now
+    const [, a, b, c, d] = location.hash.split('/'); if (!p || a !== 'p' || b !== P.p.id || !['view', 'talk'].includes(c)) { await off(); return false; }
+    if (c === 'view' && d) rid = P.rooms.some(r => r.id === d) ? d : null;
     Object.assign(talk, { on: true, pid: P.p.id, tid: t?.id || uid(), rid, base: inRoom(t?.text || '', roomSaid(P, rid), headsOf(P)), ear: hearing(), savedAt: Date.now(), saved: t?.text || '' });
     haptic(); talkPoll(talk.tid); return true;
-  } catch (e) { modal(`<h3>Couldn't start listening</h3><p>${esc(e?.message || 'The microphone could not be used.')}</p><p class="hint">You can still type it, or tap the microphone on the keyboard.</p><a class="btn primary block" id="talktype" href="#/p/${P.p.id}/talk${rid ? '/' + rid : ''}">Type it instead</a>`).querySelector('#talktype').addEventListener('click', e2 => e2.target.closest('dialog').close()); return false;
+  } catch (e) { if (open) await off(); modal(`<h3>Couldn't start listening</h3><p>${esc(e?.message || 'The microphone could not be used.')}</p><p class="hint">You can still type it, or tap the microphone on the keyboard.</p><a class="btn primary block" id="talktype" href="#/p/${P.p.id}/talk${rid ? '/' + rid : ''}">Type it instead</a>`).querySelector('#talktype').addEventListener('click', e2 => e2.target.closest('dialog').close()); return false;
   } finally { talk.busy = false; }
 }
 function talkPoll(tid) {
