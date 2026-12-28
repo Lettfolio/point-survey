@@ -2,7 +2,7 @@
 
 Offline web app (PWA) for property viewings and refurbs: room-by-room photo prompts, room sizes, floor plan, schedule of works, utilities, checklists and PDF reports.
 
-All property data is stored on the device (IndexedDB) and, once you sign in, synced to Supabase. Back up from Settings. AI reading (below) sends only the images you choose to read.
+All property data is stored on the device (IndexedDB) and, once you sign in, synced to Supabase. Back up from Settings. AI reading (below) sends only what you tap to send: the images you choose, or a house's facts for its summary.
 
 No build step: plain ES modules. Serve the folder over HTTPS (GitHub Pages). Bump `VERSION` in `sw.js` on each release.
 
@@ -10,6 +10,8 @@ No build step: plain ES modules. Serve the folder over HTTPS (GitHub Pages). Bum
 
 "Read rooms from a plan" (Plan tab) and "Suggest from photos" (room screen, or a photo's viewer) send the image to the Supabase edge function `ps-ai` (`supabase/functions/ps-ai`), which reads it with Claude (`claude-opus-5-5`) and returns suggestions. The app shows them for review and writes only what the user ticks, with Undo.
 
-- Needs signal and a cloud sync sign-in. The function checks the caller with `ps_ai_take()` (`supabase/005_ai.sql`): allow-listed accounts only, 40 reads a day, each read logged in `ps_ai_log`.
+"House summary" (Overview, v63) sends no images. `houseFacts()` in `app.js` turns the house into numbered facts, with every figure already worked out by the app and known names and the address taken out. The function's `brief` mode returns short points that each name the facts behind them, and `takeBrief()` drops any point that names none or gives a number or verdict that isn't in them. The "Second opinion" list (`secondLook()`) is plain rules on the phone, with no AI.
+
+- Needs signal and a cloud sync sign-in. The function checks the caller with `ps_ai_take()` (`supabase/005_ai.sql`, latest version `008_ai_brief.sql`): allow-listed accounts only, 40 reads a day, each read logged in `ps_ai_log`.
 - The Anthropic key is the edge function secret `ANTHROPIC_API_KEY` (Supabase dashboard, Edge Functions, Secrets). It is never in this repo or the app.
 - Deploy the function with `verify_jwt` off (set in `supabase/config.toml`): it checks the user's token itself through `ps_ai_take()`.

@@ -1409,3 +1409,9 @@ h2.h4 { margin: 18px 0 8px; font-family: inherit; font-size: .72rem; font-weight
 .v3bar .btnrow { flex-wrap: wrap; }
 .v3rooms { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 10px; max-height: 34vh; overflow-y: auto; }
 .v3bar [hidden] { display: none; }
+
+/* v63: the house summary: its card on Overview, and each point with the screens or photos behind it */
+#briefcard { margin: 12px 0 4px; } #briefcard > div { flex: 1; min-width: 0; overflow-wrap: anywhere; } .bgaps { display: flex; align-items: center; gap: 6px; margin-top: 6px; font-size: .85rem; font-weight: 650; color: var(--warn); }
+.blist { list-style: none; margin: 0 0 14px; padding: 0; display: grid; gap: 8px; } .blist li { background: var(--card); border: 1px solid var(--line-2); border-radius: var(--radius); padding: 12px 14px 6px; overflow-wrap: anywhere; } .blist p { margin: 0 0 4px; line-height: 1.5; }
+.brefs { display: flex; flex-wrap: wrap; align-items: center; gap: 0 16px; min-height: 6px; } .bref { display: inline-flex; align-items: center; min-height: 44px; min-width: 44px; color: var(--brand-2); font-weight: 650; font-size: .88rem; } .bph { width: 56px; height: 56px; border-radius: 10px; object-fit: cover; margin-bottom: 6px; }
+#blook .todo-row { overflow-wrap: anywhere; } #blook .todo-row > span { min-width: 0; }

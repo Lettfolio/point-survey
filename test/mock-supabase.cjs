@@ -6,7 +6,7 @@ const U = (process.env.PS_URL || process.env.URL || `http://localhost:${process.
 const HOST = /^https:\/\/[a-z0-9]+\.supabase\.co\//, LOCAL = /^(https?:\/\/(localhost|127\.0\.0\.1)(:\d+)?\/|data:|blob:)/;
 const nap = ms => new Promise(r => setTimeout(r, ms));
 class Cloud {
-  constructor() { this.rows = new Map(); this.files = new Map(); this.log = []; this.stray = []; this.last = 0; this.before = null; this.badFile = null; this.mfa = {}; } // before(kind, what, phone): runs ahead of a write or upload; badFile: { re, status }
+  constructor() { this.rows = new Map(); this.files = new Map(); this.log = []; this.stray = []; this.last = 0; this.before = null; this.badFile = null; this.mfa = {}; this.asked = []; } // before(kind, what, phone): runs ahead of a write or upload; badFile: { re, status }
   now() { this.last = Math.max(Date.now() * 1000, this.last + 1); return new Date(Math.floor(this.last / 1000)).toISOString().slice(0, -1) + String(this.last % 1000).padStart(3, '0') + '+00:00'; } // microseconds, like Postgres
   key(owner, store, id) { return [owner, store, id].join('|'); }
   row(store, id, owner = 'u-dan') { return this.rows.get(this.key(owner, store, id)); }
@@ -45,6 +45,8 @@ class Cloud {
       this.log.push([ph.name, how, store, id]);
       return send(m === 'POST' ? 201 : 200, [{ updated_at: this.write(me, m === 'PATCH' ? { ...cur, ...b } : b).updated_at }]);
     }
+    // v63: the AI service. cloud.ai(body, phone) gives { status, body }, or a result to send back; every request it gets is kept in cloud.asked
+    if (p === '/functions/v1/ps-ai') { const b = q.postDataJSON(); this.asked.push(b); const a = await this.ai?.(b, ph) ?? { status: 404, body: {} }; return send(a.status || 200, a.body || { result: a }); }
     if (p.startsWith('/storage/v1/object/')) {
       const f = decodeURIComponent(p.replace(/^\/storage\/v1\/object(\/authenticated)?\/ps-photos\/?/, ''));
       if (m === 'POST') { await this.before?.('file', f, ph); this.files.set(f, q.postDataBuffer() || Buffer.from('x')); return send(200, {}); }
