@@ -69,7 +69,7 @@ const ICONS = {
 const ic = (name, cls = '') => `<svg class="ic ${cls}" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${ICONS[name] || ''}</svg>`;
 
 const $app = document.getElementById('app');
-const RELEASE = 'ps-v65'; // the same as VERSION in sw.js, which checks it: a release whose files don't all match is not installed. Bump both
+const RELEASE = 'ps-v67'; // the same as VERSION in sw.js, which checks it: a release whose files don't all match is not installed. Bump both
 const APP_VERSION = RELEASE.slice(4); // the version shown comes from sw.js; this is for when there is none
 // Ask the running service worker for its VERSION ('ps-v19' -> '19'); falls back when there is none
 function swVersion() {
@@ -286,7 +286,7 @@ function toast(msg, action, next, ms = 2200) {
     const left = () => { if (t.isConnected && action.within && location.hash.split('/')[2] === action.within) return; removeEventListener('hashchange', left); t.remove(); };
     addEventListener('hashchange', left);
   }
-  floatMsg(t); if (held) t.style.bottom = `${innerHeight - held.getBoundingClientRect().top + 8}px`;
+  floatMsg(t); if (held) { const h = held.getBoundingClientRect(); if (document.querySelector('.vfoot')) t.style.top = `${h.bottom + 8}px`; else t.style.bottom = `${innerHeight - h.top + 8}px`; } // viewing mode has its messages at the top
   setTimeout(() => t.remove(), action || next ? action?.ms || (next ? UNDO_MS : 6000) : ms);
 }
 // A save that fails (phone storage full, database error) gets a red bar that stays until closed,
@@ -308,7 +308,7 @@ addEventListener('unhandledrejection', e => { if (e.reason?.psGone) return e.pre
 // The last 20 errors are kept on this phone only, for "Copy details" in Settings: when, the release, the screen (property ids hidden) and the error's
 // own message and first lines of stack. No property text is added, and nothing is sent anywhere
 const ERR_KEY = 'ps-errors', BUSY_KEY = 'ps-busy';
-const errScreen = () => (location.hash || '#/').replace(/\/p\/[^/]+/, '/p/…').replace(/\/(r|scan|inspection|checkout|inventory)\/[^/]+/g, '/$1/…');
+const errScreen = () => (location.hash || '#/').replace(/\/p\/[^/]+/, '/p/…').replace(/\/(r|view|scan|inspection|checkout|inventory)\/[^/]+/g, '/$1/…');
 const errsOf = () => { try { const L = JSON.parse(localStorage.getItem(ERR_KEY) || '[]'); return Array.isArray(L) ? L.filter(x => x && x.at) : []; } catch { return []; } };
 function logErr(e, kind = 'error') {
   try { if (!e || e.psGone) return; const msg = String(e?.message || e?.reason || e || 'Unknown error').slice(0, 300), stack = String(e?.stack || '').split('\n').slice(0, 6).join('\n').slice(0, 800);
@@ -895,7 +895,7 @@ let lastHash = null;
 // Where this screen was opened from, and how far down each screen had been scrolled. Going back to one puts it where it was: its Back arrow, the phone's
 // own back, or finishing on a screen and landing on the one before. A tab or a link to it starts at the top. Never Settings or a walkthrough step
 let cameFrom = '';
-const scrolledTo = new Map(), keepsPlace = h => !/^#\/(settings|new|own|p\/[^/]+\/walk\/)/.test(h);
+const scrolledTo = new Map(), keepsPlace = h => !/^#\/(settings|new|own|p\/[^/]+\/(walk|view)\/)/.test(h);
 // one render at a time: a render asked for mid-render runs once the current one finishes
 let rendering = null, renderAgain = false, erased = false; // erased: from another window, so this one shows nothing more
 // A tap that redraws the screen it's on keeps its place, for a keyboard or VoiceOver: find the same control again and focus it.
@@ -952,7 +952,7 @@ function render() {
         lastHash = location.hash; if (!same) navTap = null;
         if (!same && prev !== null) { scrolledTo.set(prev || '#/', y); cameFrom = prev || '#/'; }
         const top = same ? y : back && keepsPlace(lastHash) ? scrolledTo.get(lastHash || '#/') || 0 : 0;
-        const draw = async () => { document.body.classList.toggle('navin', !same); const k = same ? focusKey() : null; pageTitle = ''; await route(); announce(same); window.scrollTo(0, top); if (!same && location.hash === '#/settings' && !/^#\/p\//.test(prev || '') && document.getElementById('bkdue')) document.getElementById('bkhead')?.scrollIntoView(); /* what the red dot is about; a link from inside a property wants another part */ if (!same && !top && location.hash.endsWith('/checks/certs')) document.getElementById('certs')?.scrollIntoView(); bindWipes(); refocus(k); };
+        const draw = async () => { document.body.classList.toggle('navin', !same); const k = same ? focusKey() : null; pageTitle = ''; await route(); announce(same); window.scrollTo(0, top); if (!same && location.hash === '#/settings' && !/^#\/p\//.test(prev || '') && document.getElementById('bkdue')) document.getElementById('bkhead')?.scrollIntoView(); /* what the red dot is about; a link from inside a property wants another part */ if (!same && !top && location.hash.endsWith('/checks/certs')) document.getElementById('certs')?.scrollIntoView(); if (!same && !top && location.hash.endsWith('/deal/offers')) document.getElementById('offers')?.scrollIntoView({ block: 'center' }); bindWipes(); refocus(k); };
         if (!same && prev !== null && document.startViewTransition && !reduceMotion() && !document.querySelector('dialog[open]')) await viewTransition(draw, prev);
         else await draw();
         runPulses();
@@ -992,6 +992,7 @@ const wrapTables = () => document.querySelectorAll('.print table').forEach(t => 
 async function route() {
   dispose3d();
   const parts = location.hash.replace(/^#\/?/, '').split('/').filter(Boolean);
+  keepAwake(parts[0] === 'p' && parts[2] === 'view');
   if (parts[2] !== 'print') hiFree(); // left the reports: let the 1000 px copies go
   try {
     if (!parts.length) return await renderHome();
@@ -1005,6 +1006,7 @@ async function route() {
       if (parts[2] === 'r') return await renderRoom(P, parts[3]);
       if (parts[2] === 'edit') return await renderPropForm(P.p);
       if (parts[2] === 'walk') return await renderWalk(P, parts[3], parts[4]);
+      if (parts[2] === 'view') return await renderView(P, parts[3], parts[4]);
       if (parts[2] === 'brief') return await renderBrief(P);
       if (parts[2] === '3d') return await render3d(P);
       if (parts[2] === 'scan') return await render3d(P, parts[3]);
@@ -1035,6 +1037,7 @@ const tryProp = (p, fn, or) => { try { return fn(p); } catch (e) { console.error
 const byNew = (a, b) => String(b.created || '').localeCompare(String(a.created || ''));
 const badCard = p => `<div class="card prop-bad" data-bad="${esc(p.id)}" data-q="${esc(String(p.address || '').slice(0, 300).toLowerCase())}"><b>${esc(String(p.address || 'A property').slice(0, 120))}</b><p class="muted">This property can't be shown: its record is damaged. The others are not affected. Back up in Settings before you delete it, in case it can be put right.</p><button type="button" class="btn danger small" data-baddel="${esc(p.id)}">${ic('trash-2', 's')} Delete this property</button></div>`;
 let homeSt = ''; // v59: the Home tile that is on, so its houses are still the ones shown after opening one
+const byPid = L => { const m = new Map(); for (const x of L) m.has(x.propertyId) ? m.get(x.propertyId).push(x) : m.set(x.propertyId, [x]); return m; };
 async function renderHome() {
   const props = (await db.all('properties')).filter(p => !p.deleted).sort(byNew);
   // v55: counted, and one cover read each, not every photo on the phone
@@ -1044,6 +1047,9 @@ async function renderHome() {
   const groups = PF_GROUPS.slice(1, 4).map(([k, l, ss]) => [l, ss, k]);
   const view = props.length > 1 && localStorage.getItem('ps-homeview') === 'numbers' ? 'numbers' : 'cards';
   const pf = view === 'numbers' ? await portfolioHtml(props) : '';
+  // v67: each house's one next step. Rooms, works and snags are small records; no photo is read for it
+  const nx = new Map(); if (view === 'cards' && props.length) { const prefs = await getPrefs(), [R, W, S, U] = await Promise.all(['rooms', 'works', 'snags', 'utilities'].map(async s => byPid(await db.all(s).catch(() => []))));
+    for (const p of props) { const n = tryProp(p, () => nextStep({ p, rooms: (R.get(p.id) || []).sort((a, b) => (a.order ?? 0) - (b.order ?? 0)), works: W.get(p.id) || [], utils: U.get(p.id) || [], photos: [] }, prefs, { snags: S.get(p.id) || [] }), null); if (n) nx.set(p.id, n); } }
   const hour = new Date().getHours();
   const inG = (p, k) => PF_GROUPS.find(g => g[0] === k)?.[2]?.includes(p.status), nG = k => props.filter(p => inG(p, k)).length, tile = () => view === 'numbers' ? routeState.pfSt : homeSt; if (homeSt && !nG(homeSt)) homeSt = '';
   $app.innerHTML = topbar('Point Survey', null, `${syncBadge()}<a class="icon-btn" href="#/new" aria-label="New property">${ic('plus')}</a><a class="icon-btn${stale || syncState.second ? ' todo' : ''}" href="#/settings" aria-label="${stale ? 'Settings: a backup is due' : syncState.second ? 'Settings: finish signing in' : 'Settings'}">${ic('settings')}</a>`) + `
@@ -1065,11 +1071,11 @@ async function renderHome() {
     ${props.map(q => tryProp(q, p => {
       const [pc, cover] = pcs.get(p.id) || [0, null];
       const soon = p.viewDate && p.viewDate >= today() ? `Viewing ${dmy(p.viewDate)}` : '';
-      const dsa = p.status === 'accepted' ? daysSinceAccepted(p) : null, nx = p.status === 'accepted' ? nextMilestone(p) : null;
+      const dsa = p.status === 'accepted' ? daysSinceAccepted(p) : null, n = nx.get(p.id);
       return `<a class="card prop st-${esc(p.status || 'viewing')}${cover ? '' : ' slim'}" href="#/p/${p.id}" data-st="${esc(p.status || '')}" data-q="${esc(`${p.address} ${p.postcode || ''} ${p.agent || ''}`.toLowerCase())}">${cover ? `<img class="cover" src="${photoUrl(cover)}" alt="">` : ''}
         <div class="prop-b"><div class="prop-top"><b>${esc(p.address)}</b><span class="pill ${p.status}">${esc(statusLabel(p.status))}</span></div>
         <div class="prop-meta">${[esc(p.postcode || ''), p.price ? gbp(p.price) : '', `${pc} photo${pc === 1 ? '' : 's'}`].filter(Boolean).join(' · ')}</div>
-        ${soon || dsa !== null ? `<div class="tags">${soon ? `<span class="tag warn">${ic('calendar-plus')}${soon}</span>` : ''}${dsa !== null ? `<span class="tag">${ic('handshake')}Day ${dsa} since accepted${nx ? ' · next: ' + esc(nx[1].split(',')[0]) : ''}</span>` : ''}</div>` : ''}</div></a>`;
+        ${soon || dsa !== null ? `<div class="tags">${soon ? `<span class="tag warn">${ic('calendar-plus')}${soon}</span>` : ''}${dsa !== null ? `<span class="tag">${ic('handshake')}Day ${dsa} since accepted</span>` : ''}</div>` : ''}${n ? `<div class="nxline ${n.tone}"><b>${n.tone === 'wait' ? 'Next up' : 'Next step'}</b> ${esc(n.text)}</div>` : ''}</div></a>`;
     }, badCard(q))).join('')}
     <p class="muted" id="qnone" hidden>No property matches that search.</p>
     </div>`}
@@ -1567,6 +1573,72 @@ const QA = {
 
 // A let house with no works under way: no prompts for refurb photos, sizes or works (v55)
 const letQuiet = P => P.p.status === 'let' && !(P.works.some(w => w.status !== 'done') && P.p.contractor && !contractOf(P).pcDate && P.p.worksStart);
+// ---------- the next step (v67) ----------
+// One thing to do next for each house, from the first viewing to the let: at the top of Overview, and on its card on Home. Worked out from what is recorded, on the phone.
+// It never waits for perfection: rooms and checks stop being "next" at the same point the verdict stops holding for them (coverage); what is left stays under Still to do.
+// { to: the screen that does it, text, sub, tone: 'go' to do, 'bad' overdue, 'wait' nothing to do until then, icon, same: the to-do row that says the same thing, pass: offer to pass on it }
+const dealUnrun = (P, prefs) => !dealPrice(P.p) || !(isSimple(dealOf(P, prefs)) ? dealFacts(P, prefs).rent : P.p.deal?.gdv);
+const daysTo = d => Math.round((Date.parse(d) - Date.parse(today())) / 864e5), inDays = d => { const n = daysTo(d); return n === 0 ? 'today' : n === 1 ? 'tomorrow' : `in ${n} days`; }, agoDays = d => { const n = -daysTo(d); return n <= 0 ? 'today' : n === 1 ? 'yesterday' : `${n} days ago`; };
+function nextStep(P, prefs, { snags = [], from = [] } = {}) {
+  const p = P.p, st = p.status || 'viewing', now = today(), step = (to, text, sub, icon, o = {}) => ({ to, text, sub, icon, tone: 'go', ...o }), s = n => n === 1 ? '' : 's';
+  if (st === 'passed') return null;
+  if (st === 'viewing') {
+    const cov = coverage(P), left = cov.of - cov.n, ahead = isDay(p.viewDate) && p.viewDate > now, noDeal = !p.owned && dealUnrun(P, prefs);
+    if (!cov.of) return step('view', 'Add the rooms', 'Then you can walk round and photo each one', 'house', { same: /Walk the house/ });
+    if (ahead && noDeal && !cov.n) return step('deal', 'Run the numbers before you go', `Viewing ${dmy(p.viewDate)}, ${inDays(p.viewDate)}`, 'pound-sterling', { same: /Run the deal numbers/ });
+    if (ahead && !cov.n) return step('view', `Viewing ${inDays(p.viewDate)}`, `${dmy(p.viewDate)}. Open viewing mode when you get there`, 'calendar-plus', { tone: 'wait', same: /Walk the house/ });
+    if (cov.low) return step('view', cov.n ? 'Carry on with the viewing' : 'Start the viewing', cov.n ? `${left} of ${cov.of} rooms not looked at yet` : `${cov.of} room${s(cov.of)}: photos, problems and condition, one-handed`, 'footprints', { same: /Walk the house/ });
+    if (cov.few) return step('view/check', 'Answer the viewing checks', `${cov.checks - cov.answered} left, one big question at a time`, 'list-checks', { same: /viewing checks not answered/ });
+    const probs = openDefects(P).filter(d => d.sev >= 2 && !defectWorks(P, d).length).length, iss = unpricedIssues(P);
+    if (probs) return step('defects', `Price the ${probs === 1 ? 'problem' : `${probs} problems`} you found`, 'Not in the works yet, so not in the figures', 'triangle-alert', { same: /problems? not in the works yet/ });
+    if (iss) return step('checks', `Price the ${iss === 1 ? 'issue' : `${iss} issues`} you flagged`, 'Not in the works yet, so not in the figures', 'triangle-alert', { same: /flagged issues? not in the works yet/ });
+    if (!P.works.length && !p.owned) return step('works', 'List the works it needs', 'So the deal is judged on a real cost', 'hammer', { same: /Build the schedule/ });
+    if (noDeal) return step('deal', 'Run the numbers', 'Price, rent and end value give you a go or no-go', 'pound-sterling', { same: /Run the deal numbers/ });
+    if (p.owned) return null;
+    const v = VERDICT[dealCalc(P, prefs).rag];
+    return step('deal/offers', 'Make an offer, or pass', v ? `The deal says ${v}` : 'You have what you need to decide', 'handshake', { pass: true });
+  }
+  if (st === 'offer') {
+    const O = p.offers || [], made = madeOf(p), last = O.at(-1);
+    if (acceptedOf(p)) return step('edit', 'Mark it as Offer accepted', 'That opens the steps to completion', 'handshake');
+    if (made) return step('deal/offers', 'Chase the agent for an answer', `${gbp(num(made.amount))} offered${isDay(made.date) ? ` ${agoDays(made.date)}` : ''}`, 'phone');
+    return last ? step('deal/offers', 'Offer again, or pass', `Your ${gbp(num(last.amount))} was ${last.status === 'withdrawn' ? 'withdrawn' : 'turned down'}`, 'handshake', { pass: true }) : step('deal/offers', 'Record the offer you made', 'So you can see how long it has been waiting', 'handshake');
+  }
+  if (st === 'accepted') {
+    const nx = nextMilestone(p), d = nx && msDate(p, nx[0]); if (!nx) return step('edit', 'Mark it as Bought', 'Completion is ticked', 'key-round');
+    const MS = { accepted: 'Tick off the accepted offer', mos: 'Get the memorandum of sale', solicitor: 'Instruct the solicitor', searches: 'Get the searches ordered', survey: 'Get the survey done', valuation: 'Get the bridge valuation done', loan: 'Get the loan offer', enquiries: 'Get the enquiries answered', exchange: 'Exchange', completion: 'Complete' };
+    return step('buy', MS[nx[0]] || nx[1], isDay(d) ? (d < now ? `Was due ${dmy(d)}` : `By ${dmy(d)}, ${inDays(d)}`) : 'No date set for it yet', 'handshake', { tone: isDay(d) && d < now ? 'bad' : 'go', same: /Next step: / });
+  }
+  if (st === 'bought' || st === 'works') {
+    const B = p.builders || [], open = P.works.filter(w => w.status !== 'done').length, done = P.works.length - open, snag = snags.filter(x => x.status === 'open').length;
+    if (!P.works.length) return step('works', 'List the works', 'Then builders can price them', 'hammer', { same: /Build the schedule/ });
+    if (open) {
+      if (!p.contractor && from.length) return step('builders', `Look through the prices from ${andList(from)}`, 'Sent back on your pricing link', 'hard-hat', { same: /Prices are in/ });
+      if (!p.contractor) { const n = B.filter(b => builderTotal(P, b) > 0).length; return step('builders', n ? 'Choose a builder' : 'Get builders to price it', n ? `${n} quote${s(n)} in` : 'Send each one a pricing link or a price sheet', 'hard-hat', { same: /Choose a builder/ }); }
+      if (!isDay(p.worksStart)) return step('edit', 'Set the works start date', 'It builds the programme and the reminders', 'calendar-plus', { same: /works start date/ });
+      if (p.worksStart > now) return step('builders', `Works start ${inDays(p.worksStart)}`, dmy(p.worksStart), 'calendar-plus', { tone: 'wait' });
+      return step('works', 'Keep the works moving', `${done} of ${P.works.length} done. Tick each one off as it finishes`, 'hammer');
+    }
+    if (snag) return step('snags', `Get ${snag === 1 ? 'the last snag' : `${snag} snags`} fixed`, 'The works are done', 'clipboard-check', { same: /open snags?/ });
+    if (p.contractor && !isDay(p.contract?.pcDate)) return step('builders', 'Record practical completion', 'The works are done. This starts the defects period', 'clipboard-check');
+    const none = LET_CERTS.filter(([k]) => { const v = p.compliance?.[k]; return !v || !(v.s || v.date || v.expiry); }).map(x => x[1]);
+    return none.length ? step('checks/certs', 'Get the certificates for letting', cap1(andList(none)), 'file-text') : step('let', 'Find a tenant', 'Fill in Tenancy, then mark the house as Let', 'door-open');
+  }
+  // let: what is overdue, then the tenancy itself, then the refinance, then what is due soonest
+  const D = dueOf(p, alarmList(P)).sort((a, b) => String(a.due).localeCompare(String(b.due))), late = D.find(x => x.over), t = p.tenancy || {}, T = x => step(x.to, x.what, x.sub, x.over ? 'triangle-alert' : 'calendar-plus', { tone: x.over ? 'bad' : 'go', same: x.to !== 'checks/certs' || !x.over ? null : /^No /.test(x.what) ? /<span>No .* record</ : /^EPC rated/.test(x.what) ? /EPC rated/ : /certificate overdue/ });
+  if (late) return T(late);
+  if (!t.tenants && !t.start) return step('let', 'Fill in the tenancy', 'Tenant, rent, start date and deposit', 'door-open');
+  if (!lockAt(p.inv) && isDay(t.start) && Math.abs(daysTo(t.start)) <= 14) return step('inventory', 'Do the check-in inventory', `The tenancy ${t.start < now ? 'started' : 'starts'} ${t.start < now ? agoDays(t.start) : inDays(t.start)}`, 'clipboard-check');
+  if (D.length) return T(D[0]);
+  { const d = dealOf(P, prefs); if (!p.owned && !isSimple(d) && dealPrice(p) && num(p.deal?.gdv) && !(num(p.refi?.loan) > 0)) return step('deal', 'Refinance it', 'To take your money back out for the next one', 'banknote'); }
+  const e = calEvents(P, prefs).find(x => x.date >= now); return e ? step('let', 'Nothing to do now', `Next: ${e.title.split(' · ')[0]}, ${dmy(e.date)}`, 'circle-check', { tone: 'wait' }) : null;
+}
+const nextCard = (P, n) => !n ? '' : `<section class="nextstep ${n.tone}" id="nextstep" aria-label="Next step"><a href="#/p/${P.p.id}/${n.to}"><span class="nsic" aria-hidden="true">${ic(n.icon)}</span><span class="nstx"><small>${n.tone === 'bad' ? 'Next step, overdue' : n.tone === 'wait' ? 'Next up' : 'Next step'}</small><b>${esc(n.text)}</b><span>${esc(n.sub)}</span></span>${ic('chevron-right')}</a>${n.pass ? '<button type="button" class="btn" id="nspass">Pass on this one</button>' : ''}</section>`;
+function bindNext(P) {
+  const b = document.getElementById('nspass'); if (!b) return;
+  b.onclick = async () => { const was = structuredClone(P.p); P.p.status = 'passed'; await saveProp(P, ['status']); const now = structuredClone(P.p); render(); toast('Marked as Passed', { label: 'Undo', fn: () => undoProp(was, now) }); };
+}
+
 async function tabOverview(P, el) {
   const prefs = await getPrefs();
   const t = worksTotals(P, prefs);
@@ -1607,14 +1679,16 @@ async function tabOverview(P, el) {
   if (after && P.works.length && !P.p.contractor) go('builders', '', 'Choose a builder (add quotes in Builders)', '', 'hard-hat');
   if (after && !P.p.worksStart && !P.p.owned) go('edit', '', 'Set the works start date for the programme', '', 'calendar-plus');
   }
-  const openSnags = after ? (await db.byProp('snags', P.p.id).catch(() => [])).filter(x => x.status === 'open').length : 0;
+  const snags = after ? await db.byProp('snags', P.p.id).catch(() => []) : [], openSnags = snags.filter(x => x.status === 'open').length;
+  let from = []; // builders whose prices are in
   const od = []; // overdue: these go first, and are never behind "Show all"
   if (tabShown(P.p, 'let')) for (const [tone, m, late] of tenancyChecks(P)) { go('let', '', m, tone === 'bad' ? 'bad' : '', 'door-open'); if (late) od.push(next.pop()); }
   { const u = openDefects(P).filter(d => d.sev === 3).length; if (u) go('defects', u, `urgent problem${u > 1 ? 's' : ''} logged`, 'bad'); }
   if (openSnags) go('snags', openSnags, `open snag${openSnags > 1 ? 's' : ''}`, 'bad');
   { const oc = overdueCerts(P); if (oc.length) { go('checks/certs', oc.length, `certificate${oc.length > 1 ? 's' : ''} overdue: ${oc.map(certName).join(', ')}`, 'bad'); od.push(next.pop()); } }
   { const none = noCerts(P.p); if (none) { go('checks/certs', '', none, 'bad', 'triangle-alert'); od.push(next.pop()); } if (epcLow(P.p)) { go('checks/certs', '', `EPC rated ${epcLow(P.p)}: ${EPC_LOW}`, 'bad', 'triangle-alert'); od.push(next.pop()); } }
-  { const L = await getLinks().catch(() => []), wait = (P.p.builders || []).filter(b => linkNew(b, L.find(l => l.property_id === P.p.id && l.builder_id === b.id))); if (wait.length) { go('builders', '', `Prices are in from ${esc(andList(wait.map(b => b.name || 'a builder')))}: look through them`, 'go', 'hard-hat'); od.push(next.pop()); } }
+  { const L = await getLinks().catch(() => []), wait = (P.p.builders || []).filter(b => linkNew(b, L.find(l => l.property_id === P.p.id && l.builder_id === b.id))); from = wait.map(b => b.name || 'a builder'); if (wait.length) { go('builders', '', `Prices are in from ${esc(andList(wait.map(b => b.name || 'a builder')))}: look through them`, 'go', 'hard-hat'); od.push(next.pop()); } }
+  const ns = nextStep(P, prefs, { snags, from }); if (ns?.same) for (const L of [od, next]) { const i = L.findIndex(h => ns.same.test(h)); if (i >= 0) { L.splice(i, 1); break; } } // v67: said once, on the card
   next.unshift(...od); const shown = Math.max(od.length, next.length > 6 ? 5 : 6);
   const cover = P.photos.find(p => p.stage === 'viewing' && P.rooms.find(r => r.id === p.roomId)?.type === 'external') || P.photos.find(p => p.stage === 'viewing' && p.roomId) || P.photos.find(p => p.roomId && p.thumb);
   const promptsTot = P.rooms.reduce((s, r) => s + (ROOM_TYPES[r.type]?.prompts || []).length, 0);
@@ -1630,13 +1704,14 @@ async function tabOverview(P, el) {
     let: ['let', 'Tenancy', 'Tenant, deposit, documents', 'door-open', 'teal'],
   };
   // v55: a shortcut the to-do list already links to isn't shown twice
-  const linked = k => next.some(h => h.includes(`href="#/p/${P.p.id}/${k}"`)), shortcuts = { pre: ['walk', 'deal'], accepted: ['buy', 'walk'], works: ['works', 'builders'], let: ['let', 'report'] }[stg].filter(k => !linked(k)).map(k => SC[k]);
+  const linked = k => ns?.to === k || next.some(h => h.includes(`href="#/p/${P.p.id}/${k}"`)), shortcuts = { pre: ['walk', 'deal'], accepted: ['buy', 'walk'], works: ['works', 'builders'], let: ['let', 'report'] }[stg].filter(k => !linked(k)).map(k => SC[k]);
   const photoPc = promptsTot ? Math.round((promptsTot - missing) / promptsTot * 100) : 0;
   el.innerHTML = `
   <div class="hero ${cover ? 'has-img' : ''}">${cover ? `<img src="${photoUrl(cover, true)}" alt="">` : ''}<div>
     <span class="pill ${P.p.status}">${esc(statusLabel(P.p.status))}</span>
     <p class="haddr">${esc(P.p.address)}</p>
     <p>${[esc(P.p.postcode || ''), P.p.price ? gbp(P.p.price) : '', `${P.rooms.length} rooms`, `${P.photos.length} photos`].filter(Boolean).join(' · ')}</p></div></div>
+  ${nextCard(P, ns)}
   ${briefCard(P)}
   <h3 class="first">Still to do</h3>
   ${next.length ? `<div class="todo-list" id="todo">${next.slice(0, shown).join('')}${next.length > shown ? `<button class="todo-row more" id="todoall"><span>Show all ${next.length}</span>${ic('chevron-down')}</button>` : ''}</div>` : `<div class="allgood">${ic('circle-check')}All the basics are captured.</div>`}
@@ -1661,7 +1736,7 @@ async function tabOverview(P, el) {
   ${P.p.notes ? `<p class="note">${esc(P.p.notes).replace(/\n/g, '<br>')}</p>` : ''}
   <h3>Notes on the day</h3><div id="ovoice"></div>
   <label class="form"><textarea id="qn" rows="4" aria-label="Quick notes" placeholder="Anything you notice: smells, neighbours, agent comments...">${esc(P.p.quickNotes || '')}</textarea></label>`;
-  mountVoice(P, document.getElementById('ovoice'), null);
+  mountVoice(P, document.getElementById('ovoice'), null); bindNext(P);
   const ta = document.getElementById('todoall'); if (ta) ta.onclick = () => { document.getElementById('todo').innerHTML = next.join(''); document.querySelectorAll('#todo a')[shown]?.focus(); };
   const ics = document.getElementById('ics'); if (ics) ics.onclick = () => exportCalendar(P, calEvents(P, prefs).filter(e => e.date >= today()));
   const qn = document.getElementById('qn');
@@ -2061,6 +2136,8 @@ function condHtml(r) {
     return `<div class="cnd-row"><span>${COND_EL[el].l}</span><div class="tri3${COND_EL[el].skim ? ' tri4' : ''}" role="group" aria-label="${COND_EL[el].l}">${[['ok', 'OK'], ['tired', 'Tired'], ...(COND_EL[el].skim ? [['skim', 'Skim']] : []), ['replace', COND_EL[el].rl || 'Replace']].map(([k, l]) => `<button type="button" data-cel="${el}" data-cv="${k}" class="${v === k ? 'on ' + k : ''}" aria-pressed="${v === k}">${l}</button>`).join('')}</div></div>`; }).join('')}
     ${condEls(r).every(el => r.cond?.[el]) ? '' : `<button type="button" class="btn block" data-callok>${ic('check')} ${Object.values(r.cond || {}).some(v => v && v !== 'ok') ? 'The rest is OK' : 'Nothing to do here: it is all OK'}</button>`}</div>`;
 }
+// every part of the room not rated yet is OK. Resolves the room as it was, for Undo
+function condAllOk(r) { const run = condQ.then(async () => { const was = structuredClone(r); r.cond = { ...(r.cond || {}) }; for (const el of condEls(r)) r.cond[el] ||= 'ok'; await saveRec('rooms', r); return was; }); condQ = run.catch(() => {}); return run; }
 function bindCond(P, root, after) {
   const paint = (box, el, v) => box.querySelectorAll(`[data-cel="${el}"]`).forEach(x => { const on = x.dataset.cv === v; x.className = on ? 'on ' + v : ''; x.setAttribute('aria-pressed', on); });
   root.querySelectorAll('[data-cel]').forEach(b => b.onclick = async () => {
@@ -2077,8 +2154,7 @@ function bindCond(P, root, after) {
   // a room that needs nothing: every part not rated yet is marked OK, so it counts as looked at
   root.querySelectorAll('[data-callok]').forEach(b => b.onclick = async () => {
     const box = b.closest('[data-room]'), r = P.rooms.find(x => x.id === box.dataset.room); if (!r) return; b.disabled = true;
-    const run = condQ.then(async () => { const was = structuredClone(r); r.cond = { ...(r.cond || {}) }; for (const el of condEls(r)) r.cond[el] ||= 'ok'; await saveRec('rooms', r); return was; }); condQ = run.catch(() => {});
-    let was; try { was = await run; } catch (e) { b.disabled = false; throw e; }
+    let was; try { was = await condAllOk(r); } catch (e) { b.disabled = false; throw e; }
     const now = structuredClone(r); for (const el of condEls(r)) paint(box, el, r.cond[el]); b.remove();
     toast('Marked OK', { label: 'Undo', fn: () => undoRec('rooms', was, now) }); after?.();
   });
@@ -2531,6 +2607,25 @@ function cwHtml(P, k, rates) {
       <button class="btn small" data-cw="${i}">${ic('plus', 's')} ${esc(cwLabel(x))}${price ? ` · ${gbp(price)}${ITEM[x.key]?.unit && !['item', 'each'].includes(ITEM[x.key].unit) ? '/' + ITEM[x.key].unit : ''}` : ''}</button></div>`;
   }).join('')}</div>`;
 }
+// Answer one viewing check. ask: false in viewing mode, where a damp or offshoot problem is noted without stopping to ask its cause: it stays on "not in the works yet"
+async function setCheck(P, k, s, { ask = true } = {}) {
+  const checks = P.p.checks || (P.p.checks = {}); // (an Undo or a sync can replace it)
+  const c = checks[k] || (checks[k] = {}), was = c.s; c.s = s; await saveProp(P, ['checks']);
+  // an issue puts its usual fix straight into the works (and the estimate); clearing it takes off what it added and nobody has quoted or done
+  if (CHECK_WORKS[k] && c.s === 'issue' && was !== 'issue') {
+    if (ask && k === OFFSHOOT && !c.what) { const what = await choose('<h3>What is wrong with the offshoot?</h3>', Object.entries(OFF_WHAT).map(([v, [l]]) => [v, l])); if (what) { c.what = what; await saveProp(P, ['checks']); } }
+    if (ask && DAMP_CHECKS.has(k) && !c.cause) { const cause = await pickDampCause(c); if (cause) { c.cause = cause; await saveProp(P, ['checks']); } } // the fix depends on the cause: ask, as Defects does
+    const ids = await addSuggested(P, cwOf(P, k), await getRates(), { checkKey: k, cwAuto: true });
+    if (ids.length) toast(`${ids.length} added to works`);
+  } else if (CHECK_WORKS[k] && was === 'issue' && c.s !== 'issue') {
+    const rates = await getRates(), untouched = w => [...cwOf(P, k), ...CHECK_WORKS[k]].some(x => sameItem(w, x) && num(w.rate) === num(x.key === 'custom' ? x.rate : rates[x.key])); // price not changed by hand
+    const mine = (await db.byProp('works', P.p.id)).filter(w => w.checkKey === k && w.cwAuto && untouched(w) && (!w.status || w.status === 'planned') // only what the tap added,
+      && !(P.p.builders || []).some(b => b.lines?.[w.id]) && !(P.p.defects || []).some(d => (d.workIds || []).includes(w.id))); // and not priced by a builder or used by a defect
+    for (const w of mine) await db.del('works', w.id);
+    if (mine.length) toast(`${mine.length} taken off works`);
+    if (k === OFFSHOOT && c.what) { delete c.what; await saveProp(P, ['checks']); } // asked again if it is flagged again
+  }
+}
 async function tabChecks(P, el) {
   const rates = await getRates();
   const checks = P.p.checks || (P.p.checks = {}), comp = P.p.compliance || (P.p.compliance = {});
@@ -2589,23 +2684,7 @@ async function tabChecks(P, el) {
       const ids = await addSuggested(P, cwOf(P, k), await getRates(), { checkKey: k, cwAuto: true }); if (ids.length) toast(`${ids.length} added to works`); render(); return; }
     const b = e.target.closest('.tri button'); if (!b) return;
     chkKeep.add(b.closest('[data-k]')?.dataset.k); // keep the row on screen while filtered, so a note can be added
-    const checks = P.p.checks || (P.p.checks = {}); // (an Undo or a sync can replace it)
-    const k = b.closest('[data-k]').dataset.k; const c = checks[k] || (checks[k] = {});
-    const was = c.s; c.s = c.s === b.dataset.s ? '' : b.dataset.s; await saveProp(P, ['checks']);
-    // an issue puts its usual fix straight into the works (and the estimate); clearing it takes off what it added and nobody has quoted or done
-    if (CHECK_WORKS[k] && c.s === 'issue' && was !== 'issue') {
-      if (k === OFFSHOOT && !c.what) { const what = await choose('<h3>What is wrong with the offshoot?</h3>', Object.entries(OFF_WHAT).map(([v, [l]]) => [v, l])); if (what) { c.what = what; await saveProp(P, ['checks']); } }
-      if (DAMP_CHECKS.has(k) && !c.cause) { const cause = await pickDampCause(c); if (cause) { c.cause = cause; await saveProp(P, ['checks']); } } // the fix depends on the cause: ask, as Defects does
-      const ids = await addSuggested(P, cwOf(P, k), await getRates(), { checkKey: k, cwAuto: true });
-      if (ids.length) toast(`${ids.length} added to works`);
-    } else if (CHECK_WORKS[k] && was === 'issue' && c.s !== 'issue') {
-      const rates = await getRates(), untouched = w => [...cwOf(P, k), ...CHECK_WORKS[k]].some(x => sameItem(w, x) && num(w.rate) === num(x.key === 'custom' ? x.rate : rates[x.key])); // price not changed by hand
-      const mine = (await db.byProp('works', P.p.id)).filter(w => w.checkKey === k && w.cwAuto && untouched(w) && (!w.status || w.status === 'planned') // only what the tap added,
-        && !(P.p.builders || []).some(b => b.lines?.[w.id]) && !(P.p.defects || []).some(d => (d.workIds || []).includes(w.id))); // and not priced by a builder or used by a defect
-      for (const w of mine) await db.del('works', w.id);
-      if (mine.length) toast(`${mine.length} taken off works`);
-      if (k === OFFSHOOT && c.what) { delete c.what; await saveProp(P, ['checks']); } // asked again if it is flagged again
-    }
+    const k = b.closest('[data-k]').dataset.k; await setCheck(P, k, (P.p.checks?.[k] || {}).s === b.dataset.s ? '' : b.dataset.s);
     render();
   };
   el.querySelector('#cwall')?.addEventListener('click', async e => {
@@ -8976,57 +9055,61 @@ const TIPS = {
   'Floor': 'Point down at the worst area. Lift a carpet corner if you can.',
   'Boiler / appliances': 'Get the boiler data plate in focus if you can.',
 };
+// the iPhone app's own camera, open for a list of a room's prompts. Resolves null when there is no such camera here
+async function shootRun(P, r, stage, prompts) {
+  const res = await cameraShots(prompts.map(pr => ({ title: pr, tip: TIPS[pr] || '', place: r.name })), 0, { propertyId: P.p.id, roomId: r.id, stage }); if (!res) return null;
+  if (res.got.length) toast('Saving…');
+  let n = 0; const saved = [];
+  for (const { i, file } of res.got) { const k = await savePhotoFiles([file], { propertyId: P.p.id, roomId: r.id, stage, prompt: prompts[i] }); n += k; if (k) saved.push(i); }
+  if (n === res.got.length) await res.done(); // all saved: the camera's files on the phone can go
+  else camKeep(res.run, saved); // some not saved (storage full?): the camera's copies stay on the phone and are tried again when the app next opens
+  if (n) haptic();
+  return res;
+}
 const walkStage = P => routeState.stage || defaultStage(P);
 // The services stop at the end of a viewing or before walkthrough: where things are, a photo, and meter readings
 const SVC = { id: 'services', name: 'Services', type: 'services' };
 const SVC_KEYS = ['boiler', 'cu', 'gasmeter', 'elecmeter', 'water', 'stopcock'];
-// Quick: the wide photo of each room (front and back outside) and its condition, then the boiler and the fuse box. Problems are logged from any step
-const QUICK_SVC = ['boiler', 'cu'], quickShots = r => (ROOM_TYPES[r.type]?.prompts || []).slice(0, r.type === 'external' ? 2 : 1);
-const walkQuick = () => { try { return localStorage.getItem('ps-walkquick') === '1'; } catch { return false; } };
-function walkSteps(P, stage, quick = false) {
+function walkSteps(P, stage) {
   const steps = [], survey = stage === 'viewing' || stage === 'before';
   for (const r of P.rooms) {
-    const prompts = quick ? quickShots(r) : ROOM_TYPES[r.type]?.prompts || [];
-    prompts.forEach((pr, i) => steps.push({ r, i, pr }));
+    (ROOM_TYPES[r.type]?.prompts || []).forEach((pr, i) => steps.push({ r, i, pr }));
     if (survey) steps.push({ r, i: 'size' }); // sizes (inside rooms) and condition
   }
-  if (survey && P.rooms.length) for (const k of quick ? QUICK_SVC : SVC_KEYS) steps.push({ r: SVC, i: k, pr: UTILITY_TYPES.find(t => t.key === k).label });
+  if (survey && P.rooms.length) for (const k of SVC_KEYS) steps.push({ r: SVC, i: k, pr: UTILITY_TYPES.find(t => t.key === k).label });
   return steps;
 }
 const svcDone = (P, k) => !!P.utils.find(u => u.type === k)?.location || P.photos.some(p => p.utilityId === k);
-const stepDone = (P, st, stage, quick = false) => st.r === SVC ? svcDone(P, st.i)
-  : st.i === 'size' ? (quick || st.r.type === 'external' ? condEls(st.r).every(el => st.r.cond?.[el]) : dims(st.r).has && !sizeFromPlan(st.r))
+const stepDone = (P, st, stage) => st.r === SVC ? svcDone(P, st.i)
+  : st.i === 'size' ? (st.r.type === 'external' ? condEls(st.r).every(el => st.r.cond?.[el]) : dims(st.r).has && !sizeFromPlan(st.r))
   : P.photos.some(p => p.roomId === st.r.id && p.stage === stage && p.prompt === st.pr);
 async function renderWalk(P, rid, step) {
-  const stage = walkStage(P), quick = walkQuick() && (rid === 'done' || !rid || walkSteps(P, stage, true).some(st => st.r.id === rid && String(st.i) === String(step))), steps = walkSteps(P, stage, quick), base = `#/p/${P.p.id}/walk`;
-  const done = steps.filter(st => stepDone(P, st, stage, quick)).length;
+  const stage = walkStage(P), steps = walkSteps(P, stage), base = `#/p/${P.p.id}/walk`;
+  const done = steps.filter(st => stepDone(P, st, stage)).length;
   if (!rid) { // start screen
-    const first = steps.find(st => !stepDone(P, st, stage, quick));
+    const first = steps.find(st => !stepDone(P, st, stage));
     $app.innerHTML = topbar('Walkthrough', `#/p/${P.p.id}/rooms`) + `<main class="pad walk">
-      <div class="seg" id="wmode" role="group" aria-label="How much to cover"><button data-q="" class="${quick ? '' : 'on'}" aria-pressed="${!quick}">Full: ${walkSteps(P, stage).length} steps</button><button data-q="1" class="${quick ? 'on' : ''}" aria-pressed="${quick}">Quick: ${walkSteps(P, stage, true).length} steps</button></div>
-      <p class="hint">${quick ? `The essentials: one wide photo of each room${stage === 'viewing' || stage === 'before' ? ' and its condition, then the boiler and the fuse box' : ''}. Tap Problem here for anything wrong. You can switch to Full later and it carries on from what you've done.` : "One step at a time: each prompted photo, then the room's sizes, then on to the next room."} Everything saves as you go, so you can stop any time and pick up where you left off.</p>
+      <p class="hint">One step at a time: each prompted photo, then the room's sizes, then on to the next room. Everything saves as you go, so you can stop any time and pick up where you left off.</p>
+      ${P.rooms.length ? `<a class="btn block" id="wview" href="#/p/${P.p.id}/view">${ic('footprints')} Short of time? Use viewing mode</a>` : ''}
       <div class="seg" id="wstage" role="group" aria-label="Photo stage">${[['viewing', 'Viewing'], ['before', 'Before'], ['during', 'During'], ['after', 'After']].map(([k, l]) => `<button data-v="${k}" class="${stage === k ? 'on' : ''}">${l}</button>`).join('')}</div>
       <div class="wprog"><i style="width:${steps.length ? Math.round(done / steps.length * 100) : 0}%"></i></div><p class="muted">${done} of ${steps.length} steps done</p>
       ${P.rooms.length ? `<a class="btn primary block big" href="${first ? `${base}/${first.r.id}/${first.i}` : `${base}/done/0`}">${first ? (done ? 'Carry on' : 'Start walkthrough') : 'All done'}${ic('chevron-right')}</a>` : `<p>Add rooms first.</p>`}
-      <div class="cards">${[...P.rooms, ...(steps.some(st => st.r === SVC) ? [SVC] : [])].map(r => { const rs = steps.filter(st => st.r === r), rd = rs.filter(st => stepDone(P, st, stage, quick)).length;
+      <div class="cards">${[...P.rooms, ...(steps.some(st => st.r === SVC) ? [SVC] : [])].map(r => { const rs = steps.filter(st => st.r === r), rd = rs.filter(st => stepDone(P, st, stage)).length;
         return `<a class="card wroomc" href="${base}/${r.id}/${rs[0]?.i ?? 0}"><b>${esc(r.name)}</b><span class="tag ${rd === rs.length ? 'ok' : rd ? 'warn' : ''}">${rd === rs.length ? ic('check') + 'Done' : `${rd}/${rs.length}`}</span></a>`; }).join('')}</div>
     </main>`;
-    document.querySelectorAll('#wmode [data-q]').forEach(b => b.onclick = () => { try { localStorage.setItem('ps-walkquick', b.dataset.q); } catch { /* private mode: full */ } render(); });
     document.querySelectorAll('#wstage [data-v]').forEach(b => b.onclick = () => { routeState.stage = b.dataset.v; render(); });
     return;
   }
   if (rid === 'done') {
-    const miss = steps.filter(st => !stepDone(P, st, stage, quick));
-    $app.innerHTML = topbar('Walkthrough done', base) + `<main class="pad walk"><h2>${miss.length ? `${miss.length} step${miss.length > 1 ? 's' : ''} skipped` : 'Every room captured'}</h2>${miss.length ? '<p class="hint">Tap one to go back to it.</p>' : `<div class="allgood">${ic('circle-check')}${quick ? 'The quick walkthrough is done.' : 'Photos and sizes are in for every room.'}</div>`}
+    const miss = steps.filter(st => !stepDone(P, st, stage));
+    $app.innerHTML = topbar('Walkthrough done', base) + `<main class="pad walk"><h2>${miss.length ? `${miss.length} step${miss.length > 1 ? 's' : ''} skipped` : 'Every room captured'}</h2>${miss.length ? '<p class="hint">Tap one to go back to it.</p>' : `<div class="allgood">${ic('circle-check')}Photos and sizes are in for every room.</div>`}
       ${miss.length ? `<div class="todo-list">${[...new Set(miss.map(st => st.r))].map(r => { const ms = miss.filter(st => st.r === r), ph = ms.filter(st => r !== SVC && st.i !== 'size').length;
-        const what = r === SVC ? ms.map(st => st.pr).join(', ') : [ph && `${ph} photo${ph > 1 ? 's' : ''}`, ms.some(st => st.i === 'size') && (quick || r.type === 'external' ? 'condition' : 'sizes and condition')].filter(Boolean).join(', ');
+        const what = r === SVC ? ms.map(st => st.pr).join(', ') : [ph && `${ph} photo${ph > 1 ? 's' : ''}`, ms.some(st => st.i === 'size') && (r.type === 'external' ? 'condition' : 'sizes and condition')].filter(Boolean).join(', ');
         return `<a class="todo-row" href="${base}/${r.id}/${ms[0].i}"><b>${ic(r === SVC ? 'plug' : ph ? 'camera' : 'ruler')}</b><span>${esc(r.name)}: ${esc(what)}</span>${ic('chevron-right')}</a>`; }).join('')}</div>` : ''}
       <h3>Next</h3><div class="todo-list">
-      ${quick ? `<button class="todo-row" id="wfull"><b>${ic('footprints')}</b><span>Go on to the full walkthrough: the other photos and the sizes</span>${ic('chevron-right')}</button>` : ''}
       <a class="todo-row" href="#/p/${P.p.id}/works"><b>${ic('hammer')}</b><span>Check the works your condition taps added</span>${ic('chevron-right')}</a>
       <a class="todo-row" href="#/p/${P.p.id}/checks"><b>${ic('list-checks')}</b><span>Run through the viewing checklist</span>${ic('chevron-right')}</a>
       <a class="todo-row" href="#/p/${P.p.id}/overview"><b>${ic('house')}</b><span>Back to the property</span>${ic('chevron-right')}</a></div></main>`;
-    document.getElementById('wfull')?.addEventListener('click', () => { try { localStorage.setItem('ps-walkquick', ''); } catch { /* private mode */ } location.hash = base; });
     return;
   }
   const idx = steps.findIndex(st => st.r.id === rid && String(st.i) === String(step));
@@ -9072,16 +9155,15 @@ async function renderWalk(P, rid, step) {
   }
   if (st.i === 'size') {
     const d = dims(r), ext = r.type === 'external', fromPlan = sizeFromPlan(r);
-    $app.innerHTML = `<div class="walkfs">${head}<main class="pad walk"><h2>${ext || quick ? 'Condition' : 'Sizes and condition'}</h2>
-      ${quick && !ext ? condHtml(r) : ''}
-      ${ext ? '' : `${quick ? '<details><summary>Sizes (they can wait)</summary>' : ''}${fromPlan ? `<div class="callout a">${ic('ruler')}<span>These sizes came from the agent's plan. Check them, then tap <b>Sizes are right</b> or type what you measure.</span></div>` : `<p class="hint">${ftIn() ? `${RoomScan() ? 'Scan it, or type' : 'Type'} the sizes in feet, or in metres with an m after them.` : RoomScan() ? 'Scan it, or type metres, e.g. 3.65.' : 'Metres, e.g. 3.65. Use a laser or the Measure app.'} Skip if you can't get in.</p>`}
+    $app.innerHTML = `<div class="walkfs">${head}<main class="pad walk"><h2>${ext ? 'Condition' : 'Sizes and condition'}</h2>
+      ${ext ? '' : `${fromPlan ? `<div class="callout a">${ic('ruler')}<span>These sizes came from the agent's plan. Check them, then tap <b>Sizes are right</b> or type what you measure.</span></div>` : `<p class="hint">${ftIn() ? `${RoomScan() ? 'Scan it, or type' : 'Type'} the sizes in feet, or in metres with an m after them.` : RoomScan() ? 'Scan it, or type metres, e.g. 3.65.' : 'Metres, e.g. 3.65. Use a laser or the Measure app.'} Skip if you can't get in.</p>`}
       ${RoomScan() ? `<button class="btn block" id="wscan">${ic('box')} Scan this room</button>` : ''}
       <form id="wsz" class="wsz"><label>Length<input name="length" ${sizeKb()} value="${esc(sizeOut(r.length || ''))}"></label><label>Width<input name="width" ${sizeKb()} value="${esc(sizeOut(r.width || ''))}"></label><label>Height<input name="height" ${sizeKb()} value="${esc(sizeOut(r.height || ''))}"></label></form>
       ${ftinHtml()}
       <p id="wszout" class="muted"></p>
-      ${fromPlan ? `<button class="btn block" id="wszok">${ic('check')} Sizes are right</button>` : ''}${quick ? '</details>' : ''}`}
-      ${ext || quick ? '' : '<h3>Condition</h3>'}<p class="hint">Tired, Skim or Replace adds the usual works for it. Tap again to clear.</p>
-      ${quick && !ext ? '' : condHtml(r)}
+      ${fromPlan ? `<button class="btn block" id="wszok">${ic('check')} Sizes are right</button>` : ''}`}
+      ${ext ? '' : '<h3>Condition</h3>'}<p class="hint">Tired, Skim or Replace adds the usual works for it. Tap again to clear.</p>
+      ${condHtml(r)}
       <label class="form">Notes<textarea id="wnote" rows="3" placeholder="Tap the mic on the keyboard to dictate">${esc(r.notes || '')}</textarea></label>
       <div id="wvoice"></div>
       </main>${foot}</div>`;
@@ -9130,14 +9212,8 @@ async function renderWalk(P, rid, step) {
   // v56, in the iPhone app: the camera stays open for the rest of this room's photos, one tap a shot, each saved to its own prompt
   const run = []; for (let k = idx; k < steps.length && steps[k].r === r && steps[k].i !== 'size'; k++) run.push(steps[k]);
   const goRun = async () => {
-    const res = await cameraShots(run.map(x => ({ title: x.pr, tip: TIPS[x.pr] || '', place: r.name })), 0, { propertyId: P.p.id, roomId: r.id, stage });
+    const res = await shootRun(P, r, stage, run.map(x => x.pr));
     if (!res) return go(true, false); // no camera of our own here: the system one, one photo
-    if (res.got.length) toast('Saving…');
-    let n = 0; const saved = [];
-    for (const { i, file } of res.got) { const k = await savePhotoFiles([file], { propertyId: P.p.id, roomId: r.id, stage, prompt: run[i].pr }); n += k; if (k) saved.push(i); }
-    if (n === res.got.length) await res.done(); // all saved: the camera's files on the phone can go
-    else camKeep(res.run, saved); // some not saved (storage full?): the camera's copies stay on the phone and are tried again when the app next opens
-    if (n) haptic();
     const land = res.closed ? steps[idx + Math.min(res.at, run.length - 1)] : steps[idx + run.length];
     if (land === st) render(); else location.replace(href(land));
   };
@@ -9149,6 +9225,115 @@ async function renderWalk(P, rid, step) {
   mountVoice(P, document.getElementById('wvoice'), r.id);
   bindViewer(P);
 }
+
+// ---------- viewing mode (v67) ----------
+// For a viewing with one hand on the phone: one screen a room, nothing to type, and every button in the bottom half where a thumb reaches. It took the place of the
+// Quick walkthrough and saves into the same photos, condition ratings, problems, voice notes and checks. The screens: view/<room>, view/done (the house as a whole), view/check/<n>
+const viewChecks = P => checksFor(P.p).flatMap(([g, items]) => items.map(it => ({ k: `${g}|${it}`, g, it })));
+const EL_SHORT = { 'Walls and ceilings (inside)': 'Walls or ceiling', 'Floors and joists': 'Floor', 'Windows and doors': 'Window or door', 'Plumbing and drainage': 'Plumbing', 'Heating and gas': 'Heating', 'Gutters and downpipes': 'Gutters', 'External walls and pointing': 'Brickwork', 'Yard, walls and paths': 'Yard', 'Lintels and structure': 'Structure' };
+const viewParts = r => r.type === 'external' ? ['Roof', 'Chimney', 'Gutters and downpipes', 'External walls and pointing', 'Windows and doors', 'Yard, walls and paths', 'Damp', 'Other']
+  : [...({ kitchen: ['Kitchen'], bathroom: ['Bathroom'], hall: ['Stairs'], landing: ['Stairs'], loft: ['Roof'], cellar: ['Lintels and structure'] }[r.type] || []), 'Damp', 'Walls and ceilings (inside)', 'Floors and joists', 'Windows and doors', 'Electrics', 'Heating and gas', 'Plumbing and drainage', 'Other'];
+const viewWords = el => ({ Damp: ['Tide mark', 'Wet patch', 'Mould', 'Stain', 'Peeling', 'Musty smell'], Electrics: ['Old fuse box', 'Old sockets', 'Burn marks', 'Loose', 'Broken', 'Missing'], Roof: ['Slipped slates', 'Leaking', 'Sagging', 'Rotten', 'Damaged', 'Missing'] })[el] || ['Cracked', 'Leaking', 'Broken', 'Worn out', 'Rotten', 'Missing'];
+// The screen stays on while viewing mode is open, where the phone allows it: unlocking it again takes the other hand
+let wake = null, wantWake = false;
+async function keepAwake(on) {
+  wantWake = on;
+  if (!on) { const w = wake; wake = null; try { await w?.release(); } catch { /* gone already */ } return; }
+  if (!navigator.wakeLock || wake && !wake.released || document.hidden) return;
+  try { const w = await navigator.wakeLock.request('screen'); if (wantWake && (!wake || wake.released)) wake = w; else await w.release(); } catch { /* low battery, or not allowed here */ }
+}
+document.addEventListener('visibilitychange', () => { if (!document.hidden && wantWake) keepAwake(true); }); // the phone drops it whenever the app is left
+async function renderView(P, rid, arg) {
+  const base = `#/p/${P.p.id}/view`, R = P.rooms, seen = R.filter(r => lookedAt(P, r)).length, checks = viewChecks(P), ans = k => P.p.checks?.[k]?.s || '', left = checks.filter(c => !ans(c.k)).length;
+  const frame = (title, sub, pc, body, foot) => { $app.innerHTML = `<div class="walkfs vmode"><div class="whead"><a class="back" href="#/p/${P.p.id}" aria-label="Leave viewing mode">${ic('x')}</a><div><h2>${esc(title)}</h2><small>${esc(sub)}</small></div></div>
+    <div class="wprog"><i style="width:${Math.round(pc * 100)}%"></i></div><main class="pad vtop">${body}</main><div class="vfoot">${foot}</div></div>`;
+    pageTitle = `${title} · Viewing · ${P.p.address || 'Property'}`; const b = document.getElementById('vrooms'); if (b) b.onclick = () => roomSheet(); };
+  const big = (id, icon, label, sub = '', cls = '') => `<button type="button" class="btn vbig ${cls}" id="${id}">${ic(icon)}<span>${esc(label)}${sub ? `<small>${esc(sub)}</small>` : ''}</span></button>`;
+  const nav = (prev, mid, next) => `<div class="vnav">${prev ? `<a class="btn wback" href="${prev}" aria-label="Back">${ic('chevron-left')}</a>` : ''}<button type="button" class="btn" id="vrooms" aria-haspopup="dialog">${mid}</button>${next}</div>`;
+  const roomSheet = () => { const m = modal(`<h3>Go to</h3><div class="todo-list" id="vlist">${R.map(r => `<a class="todo-row${lookedAt(P, r) ? ' go' : ''}" href="${base}/${r.id}"><b>${ic(lookedAt(P, r) ? 'check' : 'circle')}</b><span>${esc(r.name)}</span></a>`).join('')}
+      <a class="todo-row" href="${base}/done"><b>${ic('house')}</b><span>The house: boiler, fuse box, checks</span></a><a class="todo-row" href="#/p/${P.p.id}"><b>${ic('log-out')}</b><span>Leave viewing mode</span></a></div>`);
+    m.classList.add('qasheet'); m.querySelectorAll('a').forEach(a => a.addEventListener('click', () => m.close())); };
+  if (!R.length) {
+    frame('Viewing mode', P.p.address || '', 0, '<p class="vsay">Add the rooms first. You can rename, add or take any away later.</p>', `${big('vpreset', 'plus', 'Add the usual rooms', 'Hall, 2 receptions, kitchen, landing, 2 bedrooms, bathroom, outside', 'primary')}<a class="btn block" href="#/p/${P.p.id}/rooms">Add them one by one</a>`);
+    document.getElementById('vpreset').onclick = async e => { e.currentTarget.disabled = true; let i = 0; for (const [name, type, floor] of TERRACE_PRESET) await db.put('rooms', { id: uid(), propertyId: P.p.id, name, type, floor, ...startH(P.p, floor), order: i++ }); location.replace(base); render(); };
+    return;
+  }
+  if (!rid) { location.replace(`${base}/${(R.find(r => !lookedAt(P, r)) || { id: 'done' }).id}`); return; } // carry on where it was left
+
+  if (rid === 'check') {
+    const i = arg == null ? checks.findIndex(c => !ans(c.k)) : Math.min(checks.length - 1, Math.max(0, Math.round(num(arg)))), c = checks[i]; if (!c) { location.replace(`${base}/done`); return; }
+    const after = () => { let j = checks.findIndex((x, n) => n > i && !ans(x.k)); if (j < 0) j = checks.findIndex((x, n) => n !== i && !ans(x.k)); return j < 0 ? `${base}/done` : `${base}/check/${j}`; }, now = ans(c.k), on = s => now === s ? ' on' : '';
+    frame('Viewing checks', `${checks.length - left} of ${checks.length} answered`, (checks.length - left) / checks.length, `<p class="wstage">${esc(c.g)}</p><p class="vq">${esc(c.it)}</p>${now === 'issue' ? '<p class="hint">Marked as an issue. Add a note to it on Checks later.</p>' : ''}`,
+      `<div class="vgrid"><button type="button" class="btn vbig vok${on('ok')}" data-vs="ok" aria-pressed="${now === 'ok'}">${ic('check')}<span>Fine</span></button><button type="button" class="btn vbig warnb${on('issue')}" data-vs="issue" aria-pressed="${now === 'issue'}">${ic('triangle-alert')}<span>Issue</span></button></div>
+      <div class="vgrid"><button type="button" class="btn vmid${on('na')}" data-vs="na" aria-pressed="${now === 'na'}">Not applicable</button><button type="button" class="btn vmid" id="vskip">Can't tell</button></div>
+      <div class="vnav"><a class="btn wback" href="${i ? `${base}/check/${i - 1}` : `${base}/done`}" aria-label="Back">${ic('chevron-left')}</a><a class="btn" href="${base}/done">Stop here</a></div>`);
+    let busyNow = false; document.querySelectorAll('[data-vs]').forEach(b => b.onclick = async () => { if (busyNow) return; busyNow = true; haptic();
+      try { await setCheck(P, c.k, b.dataset.vs, { ask: false }); } finally { busyNow = false; } location.replace(after()); });
+    document.getElementById('vskip').onclick = () => { const j = checks.findIndex((x, n) => n > i && !ans(x.k)); location.replace(j < 0 ? `${base}/done` : `${base}/check/${j}`); };
+    return;
+  }
+
+  if (rid === 'done') {
+    const miss = R.filter(r => !lookedAt(P, r)), probs = openDefects(P).length, issues = checks.filter(c => ans(c.k) === 'issue').length, svc = k => svcDone(P, k), said = [`${P.photos.length} photo${P.photos.length === 1 ? '' : 's'}`, probs && `${probs} problem${probs === 1 ? '' : 's'}`, issues && `${issues} check${issues === 1 ? '' : 's'} flagged`].filter(Boolean).join(' · ');
+    frame('The house', `${seen} of ${R.length} rooms seen`, seen / R.length, `<p class="vsay">${said}</p>${miss.length ? `<h3>Not looked at yet</h3><div class="todo-list">${miss.map(r => `<a class="todo-row" href="${base}/${r.id}"><b>${ic('circle')}</b><span>${esc(r.name)}</span>${ic('chevron-right')}</a>`).join('')}</div>` : `<div class="allgood">${ic('circle-check')}Every room has been looked at.</div>`}`,
+      `<div class="vgrid">${['boiler', 'cu'].map(k => `<button type="button" class="btn vbig${svc(k) ? ' on' : ''}" data-vsvc="${k}">${ic(svc(k) ? 'check' : 'camera')}<span>${k === 'cu' ? 'Fuse box' : 'Boiler'}</span></button>`).join('')}</div>
+      ${left ? `<a class="btn vbig" id="vchecks" href="${base}/check">${ic('list-checks')}<span>Viewing checks<small>${left} left</small></span></a>` : ''}${big('vsayh', 'mic', 'Say it', 'A voice note about the house')}
+      ${nav(`${base}/${R.at(-1).id}`, 'Rooms', `<a class="btn primary" id="vfin" href="#/p/${P.p.id}">Finish${ic('chevron-right', 's')}</a>`)}`);
+    document.querySelectorAll('[data-vsvc]').forEach(b => b.onclick = async () => { const k = b.dataset.vsvc, label = UTILITY_TYPES.find(t => t.key === k).label, files = await pickPhotos({ title: label }); if (!files.length) return; toast('Saving…');
+      if (await savePhotoFiles(files.slice(0, 1), { propertyId: P.p.id, roomId: null, utilityId: k, stage: 'utility', prompt: label })) toast(`${k === 'cu' ? 'Fuse box' : 'Boiler'} photo saved`); render(); });
+    document.getElementById('vsayh').onclick = () => recordVoice(P, null);
+    return;
+  }
+
+  const i = R.findIndex(r => r.id === rid), r = R[i]; if (!r) { location.replace(base); return; }
+  routeState.lastRoom = { pid: P.p.id, rid: r.id };
+  const stage = walkStage(P), survey = stage === 'viewing' || stage === 'before', ph = P.photos.filter(p => p.roomId === r.id && p.stage === stage), miss = missingPrompts(r, P.photos, stage), probs = openDefects(P).filter(d => d.roomId === r.id), voices = (await db.byProp('voice', P.p.id).catch(() => [])).filter(v => v.roomId === r.id).length;
+  const els = condEls(r), rated = els.filter(k => r.cond?.[k]), bad = rated.filter(k => r.cond[k] !== 'ok').length, done = rated.length === els.length, next = R[i + 1], ready = ph.length && (!survey || done);
+  frame(r.name, `Room ${i + 1} of ${R.length}`, (i + 1) / R.length, `${ph.length ? `<div class="vstrip">${ph.slice().reverse().map(p => `<img src="${photoUrl(p)}" data-view="${p.id}" alt="${esc(p.prompt || 'Photo')}">`).join('')}</div>` : ''}
+    <div class="tags">${ph.length ? `<span class="tag ok">${ic('camera')}${ph.length} photo${ph.length === 1 ? '' : 's'}</span>` : ''}${voices ? `<span class="tag ok">${ic('mic')}${voices} voice note${voices === 1 ? '' : 's'}</span>` : ''}${probs.map(d => `<span class="tag warn">${ic('triangle-alert')}${esc(EL_SHORT[d.element] || d.element)}</span>`).join('')}</div>
+    ${ph.length || probs.length ? '' : `<p class="vsay">${esc(TIPS[miss[0]] || 'Take a wide photo first, then say how it looks.')}</p>`}`,
+    `${big('vcam', 'camera', miss.length ? 'Take photo' : 'Another photo', miss[0] || '', ready ? '' : ph.length ? '' : 'primary')}
+    <div class="vgrid">${big('vprob', 'triangle-alert', 'Problem', '', 'warnb')}${big('vsay', 'mic', 'Say it')}</div>
+    ${!survey ? '' : done ? `<button type="button" class="btn vbig on" id="vcond" aria-haspopup="dialog">${ic('check')}<span>${bad ? `${bad} part${bad === 1 ? '' : 's'} need${bad === 1 ? 's' : ''} work` : 'All OK'}<small>Tap to change</small></span></button>`
+      : `<div class="vgrid">${big('vok', 'check', bad ? 'The rest is OK' : 'All OK', '', 'vok')}<button type="button" class="btn vbig" id="vcond" aria-haspopup="dialog">${ic('hammer')}<span>Needs work</span></button></div>`}
+    ${nav(i ? `${base}/${R[i - 1].id}` : '', `${i + 1} of ${R.length}`, `<a class="btn${ready ? ' primary' : ''}" id="vnext" href="${base}/${next ? next.id : 'done'}"><span>${next ? esc(next.name) : 'The house'}</span>${ic('chevron-right', 's')}</a>`)}`);
+  document.getElementById('vcam').onclick = async () => {
+    const res = miss.length ? await shootRun(P, r, stage, miss) : null;
+    if (!res) { const files = await pickPhotos({ title: miss[0] || r.name, tip: TIPS[miss[0]] || '' }); if (!files.length) return; toast('Saving…'); if (await savePhotoFiles(files.slice(0, 1), { propertyId: P.p.id, roomId: r.id, stage, prompt: miss[0] || '' })) toast('Photo saved'); }
+    render();
+  };
+  document.getElementById('vprob').onclick = () => viewProblem(P, r, stage);
+  document.getElementById('vsay').onclick = () => recordVoice(P, r.id);
+  document.getElementById('vok')?.addEventListener('click', async e => { const b = e.currentTarget; b.disabled = true; let was; try { was = await condAllOk(r); } catch (err) { b.disabled = false; throw err; } const now = structuredClone(r); haptic(); render(); toast('Marked OK', { label: 'Undo', fn: () => undoRec('rooms', was, now) }); });
+  document.getElementById('vcond')?.addEventListener('click', () => { const m = modal(`<h3>What needs work?</h3>${condHtml(r)}<button type="button" class="btn primary block big" id="vcdone">Done</button>`); m.classList.add('qasheet', 'vsheet'); bindCond(P, m); m.querySelector('#vcdone').onclick = () => m.close(); m.addEventListener('close', () => render()); });
+  bindViewer(P);
+}
+// A problem in three taps: the part, what is wrong (optional), how bad. Its works are left for later, at a table: until then it stands under "not in the works yet"
+function viewProblem(P, r, stage) {
+  const m = modal('<div id="vp"></div>'); m.classList.add('qasheet', 'vsheet'); const box = m.querySelector('#vp'), parts = viewParts(r); let el = '', d = null, was = null, now = null;
+  m.setAttribute('aria-label', `Problem in ${r.name}`);
+  const pickPart = () => { box.innerHTML = `<h3>What's the problem with?</h3><div class="vgrid">${parts.map((k, i) => `<button type="button" class="btn vmid" data-pt="${i}">${esc(EL_SHORT[k] || k)}</button>`).join('')}</div>`;
+    box.querySelectorAll('[data-pt]').forEach(b => b.onclick = () => { el = parts[+b.dataset.pt]; pickHow(); }); };
+  const pickHow = () => { const W = viewWords(el); box.innerHTML = `<h3 tabindex="-1">${esc(EL_SHORT[el] || el)}: what's wrong?</h3><div class="vgrid v3">${W.map((w, i) => `<button type="button" class="btn vmid" data-pw="${i}" aria-pressed="false">${esc(w)}</button>`).join('')}</div>
+    <h3>How bad? Tap to save</h3><div class="vgrid v3">${[3, 2, 1].map(k => `<button type="button" class="btn vbig sev${k}" data-ps="${k}"><span>${SEV[k][0]}</span></button>`).join('')}</div><button type="button" class="btn block" id="vpback">${ic('chevron-left', 's')} Another part</button>`;
+    box.querySelector('h3').focus({ preventScroll: true, focusVisible: kbdLast });
+    box.querySelectorAll('[data-pw]').forEach(b => b.onclick = () => { const on = b.classList.toggle('on'); b.setAttribute('aria-pressed', on); });
+    box.querySelector('#vpback').onclick = pickPart;
+    box.querySelectorAll('[data-ps]').forEach(b => b.onclick = async () => { box.querySelectorAll('button').forEach(x => { x.disabled = true; });
+      const words = [...box.querySelectorAll('[data-pw].on')].map(x => W[+x.dataset.pw]); d = { id: uid(), element: el, roomId: r.id, desc: words.length ? cap1(words.join(', ').toLowerCase()) : 'Seen on the viewing', sev: +b.dataset.ps, created: new Date().toISOString() };
+      routeState.lastEl = el; routeState.lastElRoom = r.id; was = structuredClone(P.p); P.p.defects = [...(P.p.defects || []), d];
+      try { await saveProp(P, ['defects']); } catch { P.p.defects = P.p.defects.filter(x => x !== d); toast("Couldn't save that. Check the phone has free space, then try again.", undefined, undefined, FAIL_MS); box.querySelectorAll('button').forEach(x => { x.disabled = false; }); return; }
+      now = structuredClone(P.p); haptic(); render(); saved(); }); };
+  const saved = () => { box.innerHTML = `<h3 tabindex="-1">Saved: ${esc(EL_SHORT[el] || el)}, ${esc(d.desc.toLowerCase())}</h3><button type="button" class="btn primary vbig" id="vpcam">${ic('camera')}<span>Photo of it</span></button><div class="vgrid"><button type="button" class="btn vmid" id="vpundo">Undo</button><button type="button" class="btn vmid" id="vpno">No photo</button></div>`;
+    box.querySelector('h3').focus({ preventScroll: true, focusVisible: kbdLast });
+    box.querySelector('#vpno').onclick = () => m.close();
+    box.querySelector('#vpundo').onclick = async () => { m.close(); await undoProp(was, now); toast('Problem taken off'); };
+    box.querySelector('#vpcam').onclick = async () => { const files = await pickPhotos({ title: d.element }); if (!files.length) return; m.close(); toast('Saving…'); const pid = uid();
+      if (await savePhotoFiles(files.slice(0, 1), { id: pid, propertyId: P.p.id, roomId: r.id, stage, prompt: 'Defect: ' + d.element, caption: d.desc, defectId: d.id })) { const F = await loadProp(P.p.id), x = F?.p.defects?.find(y => y.id === d.id); if (x) { x.photoId = pid; await saveProp(F, ['defects']); } toast('Photo saved'); }
+      render(); }; };
+  pickPart();
+}
+
 
 // ---------- house summary and second opinion (v63) ----------
 // The app works out every figure and lists what it knows as numbered facts, each with the screen or photo it came from. The AI only puts them into words:
