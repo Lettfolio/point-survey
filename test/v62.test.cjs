@@ -36,6 +36,9 @@ const TWO = () => { const a = quads(), b = quads(); HOUSE(a, -1.2, 2.8); HOUSE(b
 
 (async () => {
   const A = await phone(new Cloud(), 'A'), pg = A.pg; pg.setDefaultTimeout(20000);
+  // window.__late(ms) holds back every frame, the one already asked for too, as a busy phone (or a slow test machine) does: v64
+  await A.ctx.addInitScript(() => { const raf = window.requestAnimationFrame.bind(window); let till = 0; window.__late = ms => { till = Date.now() + ms; };
+    window.requestAnimationFrame = f => { const go = t => { const d = till - Date.now(); d > 0 ? setTimeout(() => raf(go), d) : f(t); }; return raf(go); }; });
   const until = async (f, ms = 12000) => { const t = Date.now(); let v; do { v = await f(); if (v) return v; await nap(80); } while (Date.now() - t < ms); return v; };
   const shot = async n => { if (process.env.SHOTS) { await nap(400); await pg.screenshot({ path: `${process.env.SHOTS}/${n}.png` }); } };
   const at0 = async () => { const v = await pg.locator('#v3c').getAttribute('data-at'); return v ? v.split(',').map(Number) : null; }, near = (v, w, d = .15) => !!v && v.every((x, i) => Math.abs(x - w[i]) <= d);
@@ -71,6 +74,9 @@ const TWO = () => { const a = quads(), b = quads(); HOUSE(a, -1.2, 2.8); HOUSE(b
     await btn('v3in').click(); ok('2 Cancel leaves it as it was', !await btn('v3sheet').isVisible() && await says('#v3in') === 'Centre in room' && await pg.inputValue('#v3cut') === cut);
     await btn('v3in').click(); await tapAt(lo, hi, [2.2, -1.2, 3.2]); let v = await stand([1.75, .3, 2]); ok('2 a tap in the first room: its middle, not the house\'s', near(v, [1.75, .3, 2], .2), v); await shot('2-first');
     await btn('v3next').click(); ok('2 Another room goes back out to pick', /Tap the floor/.test(await says('#v3sheet'))); await tapAt(lo, hi, [4.4, -1.2, 1]); v = await stand([4.8, .3, 2]); ok('2 and the second room', near(v, [4.8, .3, 2], .2), v); await shot('2-second');
+    // v64: a tap that comes before the view from outside is drawn used to be aimed with the view from inside the room, and found nothing (WebKit on CI, 28 Dec)
+    await btn('v3next').click(); await tapAt(lo, hi, [2.2, -1.2, 3.2]); await stand([1.75, .3, 2]); await pg.evaluate(() => document.getElementById('v3next').addEventListener('click', () => window.__late(900), { once: true, capture: true }));
+    await btn('v3next').click(); await tapAt(lo, hi, [4.4, -1.2, 1]); v = await stand([4.8, .3, 2]); ok('2 a tap before the new view is drawn still finds the room', near(v, [4.8, .3, 2], .2), v);
     await pg.click('#v3st button:nth-child(3)'); await nap(300); ok('2 choosing a storey steps outside', !await at0() && await says('#v3in') === 'Centre in room');
     await btn('v3in').click(); await tapAt([0, 1.85, 0], [6, 4.45, 4], [2.2, 1.85, 3.2]); v = await stand([1.75, 3.35, 2]); ok('2 upstairs, at eye height above its own floor', near(v, [1.75, 3.35, 2], .2), v);
     await pg.click('#v3st button:nth-child(1)'); await nap(300); await btn('v3in').click(); await tapAt([0, -1.2, 0], [6, 4.45, 4], [4.6, 1.85, 2.6]); v = await stand([4.8, 3.35, 2]); ok('2 with All shown, the top storey\'s rooms are open to tap', near(v, [4.8, 3.35, 2], .2), v);

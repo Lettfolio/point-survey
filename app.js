@@ -69,7 +69,7 @@ const ICONS = {
 const ic = (name, cls = '') => `<svg class="ic ${cls}" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${ICONS[name] || ''}</svg>`;
 
 const $app = document.getElementById('app');
-const RELEASE = 'ps-v63'; // the same as VERSION in sw.js, which checks it: a release whose files don't all match is not installed. Bump both
+const RELEASE = 'ps-v64'; // the same as VERSION in sw.js, which checks it: a release whose files don't all match is not installed. Bump both
 const APP_VERSION = RELEASE.slice(4); // the version shown comes from sw.js; this is for when there is none
 // Ask the running service worker for its VERSION ('ps-v19' -> '19'); falls back when there is none
 function swVersion() {
@@ -7509,7 +7509,7 @@ async function render3d(P, scanId) {
   renderer.domElement.addEventListener('pointerup', e => {
     if (!down || Math.hypot(e.clientX - down[0], e.clientY - down[1]) > 8) return;
     const b = renderer.domElement.getBoundingClientRect(); v.set((e.clientX - b.left) / b.width * 2 - 1, -(e.clientY - b.top) / b.height * 2 + 1);
-    ray.setFromCamera(v, camera); const hit = ray.intersectObjects(pickables)[0]; if (!hit) { sheet.hidden = true; return; }
+    camera.updateMatrixWorld(); ray.setFromCamera(v, camera); const hit = ray.intersectObjects(pickables)[0]; if (!hit) { sheet.hidden = true; return; }
     const r = hit.object.userData.room, d = dims(r), ps = P.photos.filter(p => p.roomId === r.id);
     sheet.innerHTML = `<div class="v3sh"><b>${esc(r.name)}</b> <span class="muted">${sizeTxt(d)} · ${ps.length} photos</span><button class="x" id="v3close" aria-label="Close">${ic('x')}</button></div>
       <div class="thumbs">${ps.slice(-8).map(p => `<img src="${photoUrl(p)}" data-view="${p.id}">`).join('')}</div><div class="btnrow"><a class="btn small primary" href="#/p/${P.p.id}/r/${r.id}">Open room</a>${r === here ? '' : '<button class="btn small" id="v3here">Centre in this room</button>'}</div>`;
@@ -7686,7 +7686,7 @@ function scanTools(T, { scene, camera, renderer, controls, root, alive, floor, l
   renderer.domElement.addEventListener('pointerup', e => {
     if ((!on && !picking && !view.in) || !alive() || !down || Math.hypot(e.clientX - down[0], e.clientY - down[1]) > 8) return;
     const r = renderer.domElement.getBoundingClientRect(); v.set((e.clientX - r.left) / r.width * 2 - 1, -(e.clientY - r.top) / r.height * 2 + 1);
-    ray.setFromCamera(v, camera);
+    camera.updateMatrixWorld(); ray.setFromCamera(v, camera); // where the view is now, also when it has just moved and that frame isn't drawn yet
     const hit = ray.intersectObject(root, true).find(h => h.point.y <= plane.constant + 1e-6 && isShown(h.object));
     if (!hit) return;
     // standing in a room, a tap on the floor you can see through a doorway goes to that room; a tap on a wall does nothing
