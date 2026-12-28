@@ -57,8 +57,8 @@ jobs:
           LOGS: ${{ runner.temp }}/test-logs
         run: bash test/run-all.sh
 
-      # v65: the builder links' access rules, on a throwaway Postgres (the runner has one installed)
-      - name: Check who can reach a builder link
+      # v65, v66: the access rules of the builder links and the signing links, on a throwaway Postgres (the runner has one installed)
+      - name: Check who can reach a private link
         if: always() && matrix.shard == '1/2'
         run: bash test/links-db.sh
 
@@ -117,7 +117,7 @@ jobs:
           BROWSER: webkit
           SHARD: ${{ matrix.shard }}
           LOGS: ${{ runner.temp }}/test-logs
-        run: bash test/run-all.sh app sync sw-release v54 v55 v56 v57 v58 v59 v60 v61a v61b v62 v63 v65 v67
+        run: bash test/run-all.sh app sync sw-release v54 v55 v56 v57 v58 v59 v60 v61a v61b v62 v63 v65 v66 v67
 
       - name: Save the Playwright browsers
         if: always() && steps.pwcache.outputs.cache-hit != 'true'

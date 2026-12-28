@@ -1,5 +1,5 @@
 import { db, alsoId, onPlan, uid, setOnChange, STORES, nowIso, contractWho, nameId, mendRows, backAgain } from './db.js';
-import { syncConfigured, onSyncState, state as syncState, signIn, signOut, syncNow, scheduleSync, stopSync, resumeSync, initSync, merge3, same as alike, heldPhoto, secondStep, tenSlot, sameTen, nameTen, tenNames, nameKey, tenEmpty, openTen, filedAway, getLinks, makeLink, renewLink, closeLink, linkReply } from './sync.js';
+import { syncConfigured, onSyncState, state as syncState, signIn, signOut, syncNow, scheduleSync, stopSync, resumeSync, initSync, merge3, same as alike, heldPhoto, secondStep, tenSlot, sameTen, nameTen, tenNames, nameKey, tenEmpty, openTen, filedAway, priceLinks, signLinks, lockSpot, signId, signSaved } from './sync.js';
 import { CONFIG } from './config.js';
 import { ROOM_TYPES, TERRACE_PRESET, WORK_ITEMS, UTILITY_TYPES, VIEWING_CHECKS, COMPLIANCE, ROOM_MIN, AGE_BANDS, HOUSE_TYPES, WALL_TYPES, LEGAL } from './data.js';
 
@@ -1048,8 +1048,8 @@ async function renderHome() {
   const view = props.length > 1 && localStorage.getItem('ps-homeview') === 'numbers' ? 'numbers' : 'cards';
   const pf = view === 'numbers' ? await portfolioHtml(props) : '';
   // v67: each house's one next step. Rooms, works and snags are small records; no photo is read for it
-  const nx = new Map(); if (view === 'cards' && props.length) { const prefs = await getPrefs(), [R, W, S, U] = await Promise.all(['rooms', 'works', 'snags', 'utilities'].map(async s => byPid(await db.all(s).catch(() => []))));
-    for (const p of props) { const n = tryProp(p, () => nextStep({ p, rooms: (R.get(p.id) || []).sort((a, b) => (a.order ?? 0) - (b.order ?? 0)), works: W.get(p.id) || [], utils: U.get(p.id) || [], photos: [] }, prefs, { snags: S.get(p.id) || [] }), null); if (n) nx.set(p.id, n); } }
+  const nx = new Map(); if (view === 'cards' && props.length) { const prefs = await getPrefs(), PL = await priceLinks.get().catch(() => []), SL = await signLinks.get().catch(() => []), [R, W, S, U] = await Promise.all(['rooms', 'works', 'snags', 'utilities'].map(async s => byPid(await db.all(s).catch(() => []))));
+    for (const p of props) { const n = tryProp(p, () => nextStep({ p, rooms: (R.get(p.id) || []).sort((a, b) => (a.order ?? 0) - (b.order ?? 0)), works: W.get(p.id) || [], utils: U.get(p.id) || [], photos: [] }, prefs, { snags: S.get(p.id) || [], from: (p.builders || []).filter(b => linkNew(b, PL.find(l => l.property_id === p.id && l.builder_id === b.id))).map(b => b.name || 'a builder'), signed: signWaits(p, SL) }), null); if (n) nx.set(p.id, n); } }
   const hour = new Date().getHours();
   const inG = (p, k) => PF_GROUPS.find(g => g[0] === k)?.[2]?.includes(p.status), nG = k => props.filter(p => inG(p, k)).length, tile = () => view === 'numbers' ? routeState.pfSt : homeSt; if (homeSt && !nG(homeSt)) homeSt = '';
   $app.innerHTML = topbar('Point Survey', null, `${syncBadge()}<a class="icon-btn" href="#/new" aria-label="New property">${ic('plus')}</a><a class="icon-btn${stale || syncState.second ? ' todo' : ''}" href="#/settings" aria-label="${stale ? 'Settings: a backup is due' : syncState.second ? 'Settings: finish signing in' : 'Settings'}">${ic('settings')}</a>`) + `
@@ -1458,6 +1458,8 @@ const lastTab = {};
 let viewPid = null;
 async function renderProp(P, tab) {
   if (!TABS.some(([k]) => k === tab)) tab = 'overview';
+  // read before anything is drawn: waiting inside the tab left the screen empty for a moment after every edit
+  if (tab === 'inventory') P.signing = { links: (await signLinks.get().catch(() => [])).filter(l => l.property_id === P.p.id), prefs: await getPrefs() };
   if (viewPid !== P.p.id) { viewPid = P.p.id; wf.st = 'all'; wf.pr = ''; openRooms.clear(); openW.clear(); openU.clear(); chkKeep.clear(); routeState.chk = 'all'; }
   // once let, the last group is where the tenancy lives: call it "Let" and put Tenancy first
   const isLet = P.p.status === 'let';
@@ -1579,7 +1581,7 @@ const letQuiet = P => P.p.status === 'let' && !(P.works.some(w => w.status !== '
 // { to: the screen that does it, text, sub, tone: 'go' to do, 'bad' overdue, 'wait' nothing to do until then, icon, same: the to-do row that says the same thing, pass: offer to pass on it }
 const dealUnrun = (P, prefs) => !dealPrice(P.p) || !(isSimple(dealOf(P, prefs)) ? dealFacts(P, prefs).rent : P.p.deal?.gdv);
 const daysTo = d => Math.round((Date.parse(d) - Date.parse(today())) / 864e5), inDays = d => { const n = daysTo(d); return n === 0 ? 'today' : n === 1 ? 'tomorrow' : `in ${n} days`; }, agoDays = d => { const n = -daysTo(d); return n <= 0 ? 'today' : n === 1 ? 'yesterday' : `${n} days ago`; };
-function nextStep(P, prefs, { snags = [], from = [] } = {}) {
+function nextStep(P, prefs, { snags = [], from = [], signed = [] } = {}) {
   const p = P.p, st = p.status || 'viewing', now = today(), step = (to, text, sub, icon, o = {}) => ({ to, text, sub, icon, tone: 'go', ...o }), s = n => n === 1 ? '' : 's';
   if (st === 'passed') return null;
   if (st === 'viewing') {
@@ -1627,6 +1629,7 @@ function nextStep(P, prefs, { snags = [], from = [] } = {}) {
   // let: what is overdue, then the tenancy itself, then the refinance, then what is due soonest
   const D = dueOf(p, alarmList(P)).sort((a, b) => String(a.due).localeCompare(String(b.due))), late = D.find(x => x.over), t = p.tenancy || {}, T = x => step(x.to, x.what, x.sub, x.over ? 'triangle-alert' : 'calendar-plus', { tone: x.over ? 'bad' : 'go', same: x.to !== 'checks/certs' || !x.over ? null : /^No /.test(x.what) ? /<span>No .* record</ : /^EPC rated/.test(x.what) ? /EPC rated/ : /certificate overdue/ });
   if (late) return T(late);
+  if (signed.length) return step('inventory', 'Save the signed inventory', `${andList(signed.map(signNm))} signed it. Look it through first`, 'pencil', { same: /signed the check-in inventory/ });
   if (!t.tenants && !t.start) return step('let', 'Fill in the tenancy', 'Tenant, rent, start date and deposit', 'door-open');
   if (!lockAt(p.inv) && isDay(t.start) && Math.abs(daysTo(t.start)) <= 14) return step('inventory', 'Do the check-in inventory', `The tenancy ${t.start < now ? 'started' : 'starts'} ${t.start < now ? agoDays(t.start) : inDays(t.start)}`, 'clipboard-check');
   if (D.length) return T(D[0]);
@@ -1680,15 +1683,16 @@ async function tabOverview(P, el) {
   if (after && !P.p.worksStart && !P.p.owned) go('edit', '', 'Set the works start date for the programme', '', 'calendar-plus');
   }
   const snags = after ? await db.byProp('snags', P.p.id).catch(() => []) : [], openSnags = snags.filter(x => x.status === 'open').length;
-  let from = []; // builders whose prices are in
+  let signed = []; let from = []; // builders whose prices are in
   const od = []; // overdue: these go first, and are never behind "Show all"
   if (tabShown(P.p, 'let')) for (const [tone, m, late] of tenancyChecks(P)) { go('let', '', m, tone === 'bad' ? 'bad' : '', 'door-open'); if (late) od.push(next.pop()); }
   { const u = openDefects(P).filter(d => d.sev === 3).length; if (u) go('defects', u, `urgent problem${u > 1 ? 's' : ''} logged`, 'bad'); }
   if (openSnags) go('snags', openSnags, `open snag${openSnags > 1 ? 's' : ''}`, 'bad');
   { const oc = overdueCerts(P); if (oc.length) { go('checks/certs', oc.length, `certificate${oc.length > 1 ? 's' : ''} overdue: ${oc.map(certName).join(', ')}`, 'bad'); od.push(next.pop()); } }
   { const none = noCerts(P.p); if (none) { go('checks/certs', '', none, 'bad', 'triangle-alert'); od.push(next.pop()); } if (epcLow(P.p)) { go('checks/certs', '', `EPC rated ${epcLow(P.p)}: ${EPC_LOW}`, 'bad', 'triangle-alert'); od.push(next.pop()); } }
-  { const L = await getLinks().catch(() => []), wait = (P.p.builders || []).filter(b => linkNew(b, L.find(l => l.property_id === P.p.id && l.builder_id === b.id))); from = wait.map(b => b.name || 'a builder'); if (wait.length) { go('builders', '', `Prices are in from ${esc(andList(wait.map(b => b.name || 'a builder')))}: look through them`, 'go', 'hard-hat'); od.push(next.pop()); } }
-  const ns = nextStep(P, prefs, { snags, from }); if (ns?.same) for (const L of [od, next]) { const i = L.findIndex(h => ns.same.test(h)); if (i >= 0) { L.splice(i, 1); break; } } // v67: said once, on the card
+  { const L = await priceLinks.get().catch(() => []), wait = (P.p.builders || []).filter(b => linkNew(b, L.find(l => l.property_id === P.p.id && l.builder_id === b.id))); from = wait.map(b => b.name || 'a builder'); if (wait.length) { go('builders', '', `Prices are in from ${esc(andList(wait.map(b => b.name || 'a builder')))}: look through them`, 'go', 'hard-hat'); od.push(next.pop()); } }
+  { const w = signed = signWaits(P.p, await signLinks.get().catch(() => [])); if (w.length) { go('inventory', '', `${esc(andList(w.map(signNm)))} signed the check-in inventory: look it through and save it`, 'go', 'pencil'); od.push(next.pop()); } }
+  const ns = nextStep(P, prefs, { snags, from, signed }); if (ns?.same) for (const L of [od, next]) { const i = L.findIndex(h => ns.same.test(h)); if (i >= 0) { L.splice(i, 1); break; } } // v67: said once, on the card
   next.unshift(...od); const shown = Math.max(od.length, next.length > 6 ? 5 : 6);
   const cover = P.photos.find(p => p.stage === 'viewing' && P.rooms.find(r => r.id === p.roomId)?.type === 'external') || P.photos.find(p => p.stage === 'viewing' && p.roomId) || P.photos.find(p => p.roomId && p.thumb);
   const promptsTot = P.rooms.reduce((s, r) => s + (ROOM_TYPES[r.type]?.prompts || []).length, 0);
@@ -3279,7 +3283,7 @@ async function reviewPrices(P, bid, R) {
 // The builder opens a private page (quote.html), prices the same lines the pack and the price sheet number, and sends them back. The page shows a copy made here, linkPack():
 // the address, what to price with its sizes, problems found, and photos if wanted. Never an estimate, a budget, the access note, a room's notes, a caption, or anybody's quote.
 // What comes back is a stranger's typing: readReply() takes only what it knows, checks it against the lines there are now, and nothing is saved until it is looked through
-const LINK_PHOTOS_MAX = 40, linkUrl = l => `${/^https?:$/.test(location.protocol) && !window.Capacitor?.isNativePlatform?.() ? new URL('quote.html', location.href.split('#')[0]).href : 'https://lettfolio.github.io/point-survey/quote.html'}#${l.token}`;
+const LINK_PHOTOS_MAX = 40, linkUrl = (l, page = 'quote.html') => `${/^https?:$/.test(location.protocol) && !window.Capacitor?.isNativePlatform?.() ? new URL(page, location.href.split('#')[0]).href : 'https://lettfolio.github.io/point-survey/' + page}#${l.token}`;
 function linkPack(P, prefs) {
   const asb = asbOpen(P), rb = new Map(P.rooms.map(r => [r.id, r])), L = packLines(P), cut = (v, k) => String(v ?? '').slice(0, k);
   const lines = L.map(({ w, room, no }) => { const q = workQty(w, room); return { id: w.id, no, room: room?.id || '', desc: cut(printDesc(w), 300), spec: cut(w.spec, 1500), qty: qtyTxt(w, q), q: needsSize(w, q) ? 0 : Math.round(num(q) * 100) / 100, unit: cut(w.unit, 20) }; });
@@ -3292,8 +3296,8 @@ function linkPack(P, prefs) {
 // the photos the pack prints, of the rooms with something to price
 const linkShots = P => { const on = new Set(packLines(P).map(l => l.w.roomId)), by = P.rooms.filter(r => on.has(r.id)).map(r => withoutMarkedOriginals(P.photos.filter(p => p.roomId === r.id && ['before', 'viewing'].includes(p.stage))).slice(-4)); return by.flat().slice(0, LINK_PHOTOS_MAX); };
 // smaller copies, drawn afresh, so nothing hidden in the file (where it was taken, say) goes with them
-async function linkPhotos(shots, from) {
-  const out = []; for (const p of shots) { const { rec, ok } = await db.fresh('photos', p.id) || {}; if (!ok || !(rec.blob instanceof Blob)) continue; try { out.push({ n: from + out.length, room: p.roomId, jpg: (await b64(await shrink(rec.blob, 1000, .7))).split(',')[1] }); } catch { /* one that can't be read is left out */ } }
+async function linkPhotos(shots, from, more = () => ({})) {
+  const out = []; for (const p of shots) { const { rec, ok } = await db.fresh('photos', p.id) || {}; if (!ok || !(rec.blob instanceof Blob)) continue; try { out.push({ n: from + out.length, room: p.roomId, ...more(p), jpg: (await b64(await shrink(rec.blob, 1000, .7))).split(',')[1] }); } catch { /* one that can't be read is left out */ } }
   return out;
 }
 const linkNew = (b, l) => !!l && l.replies > (b.link?.id === l.id ? num(b.link.n) : 0), linkDead = l => Date.parse(l.expires_at) <= Date.parse(nowIso());
@@ -3305,12 +3309,20 @@ function linkHtml(P, b, l, prefs) {
     ${old ? '<p class="bad small" data-lkold><b>The works have changed since.</b> The builder still sees the old list until you update it.</p>' : ''}
     <div class="btnrow">${dead ? '' : `<button type="button" class="btn small" data-lk="share">${ic('share', 's')} Share link</button>`}<button type="button" class="btn small${old ? ' primary' : ''}" data-lk="update">${dead ? 'Open it again' : 'Update it'}</button><button type="button" class="btn small danger" data-lk="off">Turn off</button></div></div>`;
 }
-function shareLink(P, b, l) {
-  const url = linkUrl(l), text = `Please price the work at ${P.p.address}${P.p.quoteBy ? ` by ${dmy(P.p.quoteBy)}` : ''}. You can do it on your phone:`;
-  const m = modal(`<h3>Link for ${esc(b.name || 'this builder')}</h3><p>Send this to ${esc(b.name || 'them')} only. Anyone who has it can see the job and send prices, with no sign-in. It works until ${dmy(l.expires_at)}, or until you turn it off.</p>
+const shareLink = (P, b, l) => shareBox({ title: `Link for ${esc(b.name || 'this builder')}`, url: linkUrl(l), text: `Please price the work at ${P.p.address}${P.p.quoteBy ? ` by ${dmy(P.p.quoteBy)}` : ''}. You can do it on your phone:`,
+  say: `Send this to ${esc(b.name || 'them')} only. Anyone who has it can see the job and send prices, with no sign-in. It works until ${dmy(l.expires_at)}, or until you turn it off.` });
+// a link to copy or share. done: called once it has been
+function shareBox({ title, say, text, url, done }) {
+  const m = modal(`<h3>${title}</h3><p>${say}</p>
     <input readonly id="lkurl" aria-label="The link" value="${esc(url)}"><div class="btnrow grow">${navigator.share ? `<button type="button" class="btn" id="lkshare">${ic('share')} Share</button>` : ''}<button type="button" class="btn primary" id="lkcopy">Copy link</button></div>`);
-  m.querySelector('#lkcopy').onclick = async () => { const i = m.querySelector('#lkurl'); try { await navigator.clipboard.writeText(url); toast('Link copied'); m.close(); } catch { i.focus(); i.select(); } };
-  const s = m.querySelector('#lkshare'); if (s) s.onclick = () => navigator.share({ text, url }).then(() => m.close(), () => {});
+  m.querySelector('#lkcopy').onclick = async () => { const i = m.querySelector('#lkurl'); try { await navigator.clipboard.writeText(url); toast('Link copied'); m.close(); done?.(); } catch { i.focus(); i.select(); } };
+  const s = m.querySelector('#lkshare'); if (s) s.onclick = () => navigator.share({ text, url }).then(() => { m.close(); done?.(); }, () => {});
+}
+const linkSay = e => /Failed to fetch|Load failed|NetworkError|^Offline|timed out/i.test(e.message) ? 'No signal, so the link was not sent. Try again when you have some.' : e.message || String(e);
+// waits until the house as it is now is in the cloud
+async function houseUp(pid) {
+  for (let i = 0; i < 3 && (i === 0 || await db.pending('properties:' + pid)); i++) { while (syncState.running) await new Promise(r => setTimeout(r, 100)); await syncNow(); }
+  if (syncState.error || await db.pending('properties:' + pid)) throw new Error(syncState.error || "Your latest changes haven't reached the cloud yet. Try again in a moment.");
 }
 // make a link, or show the builder the works as they are now
 async function sendLink(P, b, l) {
@@ -3329,11 +3341,10 @@ async function sendLink(P, b, l) {
       const pid = P.p.id, put = m.querySelector('#lkph')?.checked ? await (go.textContent = 'Preparing photos…', linkPhotos(shots, l ? Math.floor(Math.random() * 9900) : 0)) : [];
       go.textContent = 'Sending…';
       // the house and this builder have to be in the cloud before the link is: the cloud shuts the links of a house it knows is deleted, and other phones tidy away links for builders they can't find
-      for (let i = 0; i < 3 && (i === 0 || await db.pending('properties:' + pid)); i++) { while (syncState.running) await new Promise(r => setTimeout(r, 100)); await syncNow(); }
-      if (syncState.error || await db.pending('properties:' + pid)) throw new Error(syncState.error || "Your latest changes haven't reached the cloud yet. Try again in a moment.");
-      const sent = { ...pack, photos: put.map(({ n, room }) => ({ n, room })) }, out = l ? await renewLink(l.id, { pack: sent, mark }, put) : await makeLink({ property_id: pid, builder_id: b.id, pack: sent, mark }, put);
+      await houseUp(pid);
+      const sent = { ...pack, photos: put.map(({ n, room }) => ({ n, room })) }, out = l ? await priceLinks.renew(l.id, { pack: sent, mark }, put) : await priceLinks.make({ property_id: pid, builder_id: b.id, pack: sent, mark }, put);
       m.close(); routeState.openB = b.id; render(); if (l) toast('Link updated'); else shareLink(P, b, out);
-    } catch (e) { go.disabled = false; go.textContent = say; m.querySelector('#lkerr').textContent = /Failed to fetch|Load failed|NetworkError|^Offline|timed out/i.test(e.message) ? 'No signal, so the link was not sent. Try again when you have some.' : e.message || String(e); }
+    } catch (e) { go.disabled = false; go.textContent = say; m.querySelector('#lkerr').textContent = linkSay(e); }
   };
 }
 // What came back, in the shape the price sheet's review takes
@@ -3359,7 +3370,7 @@ function readReply(P, r, at) {
 const cameWith = a => { const rows = [['From', [a.name, a.contact].filter(Boolean).join(', ')], ['VAT', a.vat ? `To be added at ${a.vat}%. The total here includes it` : 'In the prices, or not charged'], ['Weeks', a.weeks], ['Can start', a.start && dmy(a.start)], ['Notes', a.notes]].filter(x => x[1]);
   return `<div class="kv" id="ralso">${rows.map(([k, v]) => `<div><span>${k}</span>${esc(v)}</div>`).join('')}</div>`; };
 async function readLink(P, b, l) {
-  const r = await linkReply(l.id), R = readReply(P, r.reply, r.replied_at); R.from = { id: l.id, n: num(r.replies) };
+  const r = await priceLinks.reply(l.id), R = readReply(P, r.reply, r.replied_at); R.from = { id: l.id, n: num(r.replies) };
   await reviewPrices(P, b.id, R);
 }
 const lostHtml = lost => lost.length ? `<h4>Couldn't use</h4><div class="srows" id="rlost">${lost.map(x => `<div class="srow"><span class="srb"><b>${esc(x.what)}</b><small>${esc(x.why)}${x.said ? `. They wrote "${esc(x.said)}"` : ''}</small></span></div>`).join('')}</div>` : '';
@@ -3984,9 +3995,10 @@ const SIGN_ROLE = { tenant: 'Tenant', landlord: 'For the landlord' }, SIGN_MAX =
 const SIGN_SAY = { agree: 'I agree to these deductions', seen: 'I have seen this report but do not agree', none: "Doesn't want to say" }; // what a tenant chose when signing the check-out (v55; v57: one must be picked, and "doesn't want to say" prints)
 const signsOf = o => (o?.signs || []).filter(x => x?.id && !x.off).sort((a, b) => String(a.at).localeCompare(String(b.at)));
 const signImg = x => typeof x?.img === 'string' && x.img.length <= SIGN_MAX * 2 && /^data:image\/png;base64,[\w+/=]+$/.test(x.img) ? `<img class="signimg" src="${x.img}" alt="Signature of ${esc(x.name)}">` : '';
-// the boxes on the PDFs: what was signed on the phone, then an empty one for each still to sign by hand
+const signHow = x => x.via === 'link' ? `signed from a private link${x.seen ? `, on the record as it stood on ${dmyt(x.seen)}` : ''}` : 'signed on the phone';
+// the boxes on the PDFs: what was signed on the phone or from a link (v66), then an empty one for each still to sign by hand
 function signTable(signs, tenants, again = []) {
-  const row = x => { const re = again.filter(c => c.signId === x.id).pop(); return `<tr class="signed"><td>${SIGN_ROLE[x.role] || 'Signed'}<br><small>${esc(x.name)}</small></td><td>${signImg(x)}</td><td>Date</td><td>${dmyt(x.at)}<br><small>signed on the phone${re ? `, and again ${dmy(re.at)}: see the addendum` : ''}</small></td></tr>`; };
+  const row = x => { const re = again.filter(c => c.signId === x.id).pop(); return `<tr class="signed"><td>${SIGN_ROLE[x.role] || 'Signed'}<br><small>${esc(x.name)}</small></td><td>${signImg(x)}</td><td>Date</td><td>${dmyt(x.at)}<br><small>${signHow(x)}${re ? `, and again ${dmy(re.at)}: see the addendum` : ''}</small></td></tr>`; };
   const box = l => `<tr><td>${l}</td><td class="blank"></td><td>Date</td><td class="blank"></td></tr>`, T = signs.filter(x => x.role !== 'landlord'), W = signs.filter(x => x.role === 'landlord');
   return `<table class="wt sign"><tbody>${T.map(row).join('')}${box('Tenant').repeat(Math.max(0, tenants - T.length))}${W.length ? W.map(row).join('') : box('For the landlord')}</tbody></table>`;
 }
@@ -4019,6 +4031,114 @@ function signPad({ role, name = '', what, again, choice, read }) {
       out = { name: who, img: png(), why: (fd.why || '').trim(), ...(fd.say ? { say: fd.say } : {}) }; m.close(); };
   });
 }
+// ---------- signing links (v66) ----------
+// A tenant opens a private page (sign.html), reads the locked check-in, comments and signs on their own phone. The page shows a copy made here, signPack(): what the inventory PDF prints of the
+// record as it was locked, with the corrections made since. Not the rent, who else has signed or commented, photos added later, or the check-out.
+// The cloud takes one signature for each link, for the copy that was on their screen, and nobody can change it after (010_signs.sql). What comes back is a stranger's typing:
+// takeSign() checks it, and nothing goes into the inventory until it has been looked through
+const SIGN_PHOTOS_MAX = 300;
+// a correction in plain words, not escaped: [what, was, now]
+function corrPlain(x, P) {
+  const k = String(x.k || ''), v = t => String(t || '');
+  if (x.f === 'ten') return [TEN_LOCK[k] || 'Tenancy detail', tenVal(k, x.from), tenVal(k, x.to)]; if (x.f === 'rec') return [recLabel(k), recVal(P, k, x.from), recVal(P, k, x.to)];
+  if (x.f === 'doc') return [`${REC_DOCS[k.slice(2)] || 'Document'}: given`, ...[x.from, x.to].map(y => y ? docWords(y, k.slice(2)) : '')]; if (x.f === 'date') return ['Check-in date', dmy(x.from), dmy(x.to)];
+  return [x.f === 'item' ? 'Item added' : [x.item, CORR_F[x.f]?.toLowerCase()].filter(Boolean).join(', '), v(x.from), v(x.to)];
+}
+function signPack(P, prefs, signer) {
+  const inv = P.p.inv, L = lockOf(P), T = L.ten || P.p.tenancy || {}, R = L.rec || recNow(P), S = sealed(P, prefs, L), C = corrOf(inv), WW = walesWords(P.p), live = new Map(P.photos.map(p => [p.id, p])), row = (k, v) => ({ k, v: v || 'Not recorded' });
+  const given = k => { if (!R['d.' + k]) return ''; const { date, how } = docUn(docSealed(P, k)); return ['Yes', date && dmy(date), DOC_PAPER.has(k) && how && `by ${how}`].filter(Boolean).join(', '); }, r = (p, t) => recVal(P, p + '.' + t.key, R[p + '.' + t.key]);
+  const al = L.alarms || [], day0 = L.date || today();
+  const secs = [
+    { h: WW.h, rows: [row(WW.who, T.tenants), row(`${WW.start} date`, dmy(T.start)), row('Check-in date', dmy(L.date)), ...(T.deposit ? [row('Deposit', `${gbpp(num(T.deposit))}${T.scheme ? ' protected with ' + T.scheme : ''}${T.depRef ? ', ref ' + T.depRef : ''}`)] : []), row('Landlord or agent', [S.prefs.company || S.prefs.preparer, S.prefs.contact].filter(Boolean).join(' · '))] },
+    { h: 'Meter readings at check-in', none: 'None were recorded.', rows: UTILITY_TYPES.filter(t => t.meter && ['m', 'l', 's'].some(p => R[p + '.' + t.key])).map(t => ({ k: t.label, v: [r('m', t) || 'No reading recorded', r('s', t) && `Serial ${r('s', t)}`, r('l', t)].filter(Boolean).join('\n') })) },
+    { h: 'Where things are', none: 'Nothing was recorded.', rows: UTILITY_TYPES.filter(t => !t.meter && R['l.' + t.key]).map(t => ({ k: t.label, v: r('l', t) })) },
+    { h: 'Keys handed over', rows: [row('Keys', [T.keysN, T.keysWhat].filter(Boolean).join(': '))] },
+    { h: 'Safety and documents given to you', rows: [...invDocs(T, R, () => false).map(([k, l]) => row(l, [given(k), dmy(R['c.' + REC_CERT[k]]) && `certificate dated ${dmy(R['c.' + REC_CERT[k]])}`].filter(Boolean).join('\n'))), row(T.start && docUn(docSealed(P, 'alarms')).date > T.start ? 'Smoke and CO alarms tested after the start' : REC_DOCS.alarms, given('alarms'))] },
+    ...(al.length ? [{ h: 'Smoke, heat and CO alarms', rows: al.map(a => ({ k: [alarmType(a.type), a.place].filter(Boolean).join(', '), v: [a.expiry && `Expires ${dmy(a.expiry)}${alarmExpired(a, day0) ? ': expired at check-in' : ''}`, a.tested ? `Tested working on ${dmy(a.tested)}` : 'No test recorded'].filter(Boolean).join('\n') })) }] : [])];
+  const rooms = L.rooms.map(x => { const d = dims(x); return { id: x.id, name: x.name || '', size: d.has ? sizeTxt(d) : '', items: (x.items || []).map(it => ({ name: it.name || '', c: it.c || '', cl: it.cl || '', n: it.n || '', ...(f => f.length ? { fix: f } : {})(C.filter(y => y.itemId === it.id && ['c', 'cl', 'n'].includes(y.f)).map(y => ({ f: y.f, at: y.at, to: y.to || '' }))) })) }; });
+  const corr = C.filter(x => !['tc', 'sign'].includes(x.f)).map(x => { const [what, from, to] = corrPlain(x, P); return { at: x.at, room: rooms.find(y => y.id === x.roomId)?.name || '', what, from, to, why: x.why || '' }; });
+  const all = withoutMarkedOriginals(L.photos.filter(m => rooms.some(x => x.id === m.roomId)).map(m => ({ ...live.get(m.id), ...m }))), shots = all.filter(p => p.blob instanceof Blob).slice(0, SIGN_PHOTOS_MAX);
+  const pack = { v: 1, address: S.address, postcode: S.postcode, by: S.prefs.company || '', who: S.prefs.preparer || '', contact: S.prefs.contact || '', signer, locked: L.at, words: { t: WW.t }, secs, corr, rooms };
+  return { pack, shots, gone: all.length - shots.length, mark: alsoId('', JSON.stringify([pack.address, pack.postcode, secs, corr, rooms])) };
+}
+const signWaits = (p, L) => L.filter(l => l.property_id === p.id && l.signed_at && lockSpot(p, l.lock) && !signSaved(p, l)); // signed, and not in the inventory yet
+const signNm = l => l.signer || 'The tenant';
+// the check-in's links on the Inventory tab: one line for each tenant still to sign, and for each link there is
+function signLinksHtml(P, L, links, prefs) {
+  const mine = links.filter(l => l.lock === L.at), have = signedBy(P.p.tenancy || {}, signsOf(L).filter(x => x.role === 'tenant')), names = tenNames(P.p.tenancy || {}), left = (names.length ? names : have.size ? [] : ['']).filter(n => !have.has(nameKey(n)) && !mine.some(l => nameKey(l.signer) === nameKey(n)));
+  if (!left.length && !mine.length) return '';
+  return `<div id="signlinks"><b>Or they sign on their own phone</b><p class="hint">A private link where they read the locked record, comment room by room and sign. It comes back here for you to look through.</p>
+    ${mine.map(l => { const dead = linkDead(l), saved = signSaved(P.p, l), old = !dead && !l.signed_at && signPack(P, prefs, l.signer).mark !== l.mark, till = `It works until ${dmy(l.expires_at)}.`;
+      return `<div class="linkbox" data-slink="${esc(l.id)}">${l.signed_at && !saved ? `<div class="callout i"><b>${esc(signNm(l))} signed on ${dmyt(l.signed_at)}.</b> It isn't in the inventory until you have looked through it.<br><button type="button" class="btn primary block" data-sl="read">Look it through</button></div>` : ''}
+        <p class="hint" data-slst>${l.signed_at ? saved ? `${esc(signNm(l))}'s signature is saved above. ${dead ? 'The link has run out.' : `They can still read it on their link until ${dmy(l.expires_at)}.`}` : '' : dead ? `${esc(signNm(l))}'s link ran out on ${dmy(l.expires_at)}, not signed.` : `${l.signer ? `${esc(l.signer)}'s link` : 'Link'}: made ${dmy(l.created_at)}. ${l.opened_at ? `Opened ${dmyt(l.opened_at)}, not signed yet.` : 'Not opened yet.'} ${till}`}</p>
+        ${old ? '<p class="bad small" data-slold><b>The record has corrections or changes since.</b> They still see the earlier one until you update it.</p>' : ''}
+        <div class="btnrow">${dead || l.signed_at ? '' : `<button type="button" class="btn small" data-sl="share">${ic('share', 's')} Share link</button>`}${l.signed_at ? '' : `<button type="button" class="btn small${old ? ' primary' : ''}" data-sl="update">${dead ? 'Open it again' : 'Update it'}</button>`}<button type="button" class="btn small danger" data-sl="off">Turn off</button></div></div>`; }).join('')}
+    ${left.length ? `<div class="btnrow grow">${left.map(n => `<button type="button" class="btn" data-slnew="${esc(n)}">${ic('share', 's')} ${n ? `Send ${esc(n)} a link` : 'Send a signing link'}</button>`).join('')}</div>` : ''}</div>`;
+}
+const shareSign = (P, l) => shareBox({ title: `Link for ${esc(l.signer || 'the tenant')}`, url: linkUrl(l, 'sign.html'), text: `Please read and sign the check-in inventory for ${P.p.address}. You can do it on your phone:`,
+  say: `Send this to ${esc(l.signer || 'the tenant')} only, to a number or address you know is theirs. Anyone who has it can read the inventory and sign it, with no sign-in. It works until ${dmy(l.expires_at)}, or until you turn it off.`,
+  done: async () => { const F = await loadProp(P.p.id); if (!F?.p.inv || F.p.inv.sent?.date || lockAt(F.p.inv) !== l.lock) return; F.p.inv.sent = { date: today(), how: 'link' }; await saveProp(F, ['inv']); render(); } });
+// make a tenant's link, or show them the record as it is now
+async function sendSign(P, signer, l) {
+  if (!syncState.user) return void modal('<h3>Sign in first</h3><p>A signing link needs cloud sync, so the tenant can reach it and their signature can come back.</p><a class="btn primary block" href="#/settings">Open Settings</a>');
+  const prefs = await getPrefs(), X = signPack(P, prefs, signer), nm = esc(signer || 'the tenant'), n = X.shots.length, blank = inBlank(lockOf(P)), many = (k, w) => `${k} ${w}${k === 1 ? '' : 's'}`;
+  const m = modal(`<h3>${l ? `Update the link for ${nm}` : `A signing link for ${nm}`}</h3><p>${l ? 'They keep the same link, and it works for another 30 days. Comments they have typed but not sent stay on their phone.' : 'They read the locked check-in on their phone, comment on any room, and sign once. It comes back here for you to look through.'}</p>
+    <div class="callout i"><b>They will see:</b> the address, the names on the tenancy, the deposit, keys, meter readings, documents given, ${many(X.pack.rooms.length, 'area')} with every note, ${many(n, 'photo')} with captions${X.pack.corr.length ? `, ${many(X.pack.corr.length, 'correction')}` : ''}, and your name and contact.<br><b>They won't see:</b> the rent, anybody else's signature or comments, photos added after the lock, or anything else about the house.</div>
+    ${X.gone ? `<p class="bad small" id="slgone">${many(X.gone, 'photo')} in the record ${X.gone === 1 ? "isn't" : "aren't"} on this phone${n >= SIGN_PHOTOS_MAX ? ' or over the limit for a link' : ''}, so ${X.gone === 1 ? "it won't" : "they won't"} be in the link, and the page will say so. Sync first, or make it on the phone that took them.</p>` : ''}${blank ? `<p class="bad small">${cap1(blank)}.</p>` : ''}${X.pack.by || X.pack.who ? '' : '<p class="bad small">Your name isn\'t in this record, so they won\'t see who is asking.</p>'}
+    <p class="bad small" id="lkerr" role="alert"></p><button type="button" class="btn primary block" id="lkgo">${l ? 'Update the link' : 'Make the link'}</button>`);
+  const go = m.querySelector('#lkgo'), say = go.textContent;
+  go.onclick = async () => {
+    go.disabled = true; m.querySelector('#lkerr').textContent = '';
+    try {
+      // a check-in locked by an older version has no copy of its own, or of the readings: it gets them now, so what they sign can't move under them
+      const F = await loadProp(P.p.id), i = F?.p.inv; if (!F || lockAt(i) !== X.pack.locked) throw new Error('This inventory was changed on another phone. Close this and look at it again.');
+      if (!i.lock || !i.lock.rec) { if (!i.lock) i.lock = lockOf(F); if (!i.lock.rec) Object.assign(i.lock, { rec: recNow(F), recAt: nowIso() }); await saveProp(F, ['inv']); }
+      const Y = signPack(F, prefs, signer); if (new Blob([JSON.stringify(Y.pack)]).size > 9e5) throw new Error('This inventory is too long for a link. Have it signed on your phone, or send the PDF.');
+      go.textContent = 'Preparing photos…'; const put = await linkPhotos(Y.shots, Math.floor(Math.random() * 2e9), p => ({ cap: p.caption || p.prompt || '', when: photoWhen(p) }));
+      go.textContent = 'Sending…'; await houseUp(P.p.id);
+      const pack = { ...Y.pack, photos: put.map(({ jpg, ...x }) => x), gone: Y.gone + Y.shots.length - put.length }, out = l ? await signLinks.renew(l.id, { pack, mark: Y.mark }, put) : await signLinks.make({ property_id: P.p.id, lock: Y.pack.locked, signer, pack, mark: Y.mark }, put);
+      m.close(); render(); if (l) toast('Link updated'); else shareSign(P, out);
+    } catch (e) { go.disabled = false; go.textContent = say; m.querySelector('#lkerr').textContent = linkSay(e); }
+  };
+}
+// What came back, checked: a name, a signature that is a small picture, and comments on rooms the record has
+function takeSign(rooms, r) {
+  const o = isSetO(r) ? r : {}, txt = (v, k) => typeof v === 'string' ? v.replace(/[\u0000-\u0009\u000b-\u001f\u007f\u200b-\u200f\u202a-\u202e\u2066-\u2069]+/g, ' ').trim().slice(0, k) : '';
+  const name = txt(o.name, 80), img = signImg({ img: o.img, name }) ? o.img : '', seen = new Set(), comments = [];
+  for (const x of Array.isArray(o.comments) ? o.comments.slice(0, 500) : []) { const t = txt(x?.t, 1000), room = rooms.find(y => y.id === x?.r), k = room?.id || ''; if (!t || seen.has(k) && k) continue; seen.add(k); comments.push({ roomId: k, room: room?.name || '', t }); }
+  return { name, img, comments: comments.slice(0, rooms.length + 20) };
+}
+async function readSign(P, l) {
+  const r = await signLinks.reply(l.id), at = Date.parse(r.signed_at) ? new Date(r.signed_at).toISOString() : '', seen = Date.parse(r.pack_at) ? new Date(r.pack_at).toISOString() : '', spot0 = lockSpot(P.p, l.lock), X = takeSign(spot0?.lock?.rooms || [], r.reply), ok = !!(at && X.name && X.img);
+  const T = spot0?.past || P.p.tenancy || {}, names = tenNames(T), odd = X.name && names.length && !names.some(n => nameKey(n) === nameKey(X.name));
+  const m = modal(`<h3>${esc(X.name || signNm(l))} has signed</h3>${spot0?.past ? `<p class="hint">For a past tenancy: ${esc(T.tenants || 'tenant')}${T.endedAt ? `, ended ${dmy(T.endedAt)}` : ''}.</p>` : ''}
+    <div class="kv" id="slkv"><div><span>Name typed</span>${esc(X.name || 'none')}</div><div><span>Signed</span>${at ? dmyt(at) : 'no time'}</div><div><span>Record they saw</span>${seen ? `as it stood on ${dmyt(seen)}` : ''}</div></div>
+    ${X.img ? `<div class="signrow">${signImg({ img: X.img, name: X.name })}</div>` : ''}${ok ? '' : '<p class="bad small">The signature can\'t be read, so it can\'t be saved. Turn the link off and send a new one.</p>'}
+    ${odd ? `<p class="bad small" id="slodd">The link was for ${esc(l.signer || 'the tenant')}, and “${esc(X.name)}” isn't a name on this tenancy exactly as typed. Check it was them.</p>` : ''}
+    <h4>${X.comments.length ? `${X.comments.length} comment${X.comments.length === 1 ? '' : 's'}` : 'No comments'}</h4>${X.comments.map(c => `<div class="srow"><span class="srb"><b>${esc(c.room || 'General')}</b><small class="pre">${esc(c.t)}</small></span></div>`).join('')}
+    <p class="hint">Saving puts the signature in the inventory${X.comments.length ? ', and the comments in its addendum' : ''}, with the time they signed. The locked entries don't change. If it wasn't them, close this and turn the link off.</p>
+    <div class="btnrow grow"><button type="button" class="btn" id="slcancel">Decide later</button><button type="button" class="btn primary" id="slsave" ${ok ? '' : 'disabled'}>Save to the inventory</button></div>`);
+  m.querySelector('#slcancel').onclick = () => m.close();
+  m.querySelector('#slsave').onclick = async e => {
+    e.target.disabled = true; const F = await loadProp(P.p.id), spot = F && lockSpot(F.p, l.lock);
+    if (!spot?.lock) { m.close(); return void modal('<h3>Not saved</h3><p>This check-in was changed or deleted on another phone. Look at the inventory again.</p>'); }
+    const { inv, past, lock } = spot, id = signId(l), has = new Set((inv.corr || []).map(x => x.id));
+    if (!lock.signs?.some(x => x.id === id)) lock.signs = [...(lock.signs || []), { id, at, role: 'tenant', name: X.name, img: X.img, via: 'link', ...(seen ? { seen } : {}) }];
+    inv.corr = [...(inv.corr || []), ...X.comments.map((c, k) => ({ id: `${id}-${k}`, at, f: 'tc', roomId: c.roomId, item: "Tenant's comment", from: '', to: c.t })).filter(x => !has.has(x.id))];
+    if (!past && !spot.alt) { const t = F.p.tenancy ||= { docs: {} }, c = signCount(t, signsOf(lock)); if (c.named.length >= c.need) (t.docs ||= {}).inv = true; } // as when they sign on this phone
+    await saveProp(F, past ? ['pastTen'] : ['inv', 'tenancy']); m.close(); toast(`${X.name}'s signature saved`); render();
+  };
+}
+// the buttons of signLinksHtml, and of the notice for a tenancy that has ended
+function bindSigns(P, el, links) {
+  el.querySelectorAll('[data-slnew]').forEach(b => b.onclick = () => sendSign(P, b.dataset.slnew));
+  el.querySelectorAll('[data-sl]').forEach(b => b.onclick = async () => {
+    const l = links.find(x => x.id === b.closest('[data-slink]').dataset.slink), k = b.dataset.sl; if (!l) return; if (k === 'share') return shareSign(P, l); if (k === 'update') return sendSign(P, l.signer, l);
+    const wait = l.signed_at && !signSaved(P.p, l); if (k === 'off' && !await sure({ title: `Turn off the link for ${l.signer || 'the tenant'}?`, body: wait ? "It stops working at once. Their signature and comments, which you haven't saved, go too." : 'It stops working at once. What is already in the inventory stays.', ok: 'Turn it off' })) return;
+    b.disabled = true; try { if (k === 'read') await readSign(P, l); else { await signLinks.close(l.id); render(); toast('Link turned off'); } }
+    catch (e) { toast(/Failed to fetch|Load failed|NetworkError|timed out/i.test(e.message) ? 'No signal. Try again when you have some.' : e.message || String(e), undefined, undefined, 5000); if (/turned off/.test(e.message)) render(); } finally { b.disabled = false; }
+  });
+}
 // "Read it first" on the pad: the locked check-in, or the check-out as it would be signed, room by room
 function readFirst(P, isOut) {
   const O = outNow(P).items, L = lockOf(P);
@@ -4034,6 +4154,8 @@ function altHtml(P, L, x) {
   const rows = [...new Set([...A.keys(), ...B.keys()])].map(id => { const a = A.get(id), b = B.get(id); return [(a || b).r, (a || b).n, a?.t || '', b?.t || '']; }).filter(r => r[2] !== r[3]); if ((L.date || '') !== (x.date || '')) rows.unshift(['', 'Check-in date', dmy(L.date), dmy(x.date)]);
   return `<h3>Also locked on another phone</h3><p class="small" data-alt="${esc(x.at)}">A second phone locked this check-in on ${dmyt(x.at)}, before the two had synced. The record above is the one that stands. The other is kept, with ${(x.photos || []).length} photo${(x.photos || []).length === 1 ? '' : 's'}${rows.length ? '. Where it differs:' : ', and holds the same entries.'}</p>${rows.length ? diffTable(rows, 'This record', 'The other') : ''}${S.length ? `<table class="wt sign"><tbody>${S.map(s => `<tr><td>${SIGN_ROLE[s.role] || 'Signed'}<br><small>${esc(s.name)}</small></td><td>${signImg(s)}</td><td>signed the other one ${dmyt(s.at)}</td></tr>`).join('')}</tbody></table>` : ''}`;
 }
+// the papers an inventory lists, with what each is called: [key, label]. since: was it changed after the lock
+const invDocs = (T, R, since) => { const old = !!T.start && T.start < RRA_START; return ['statement', 'gsc', 'eicr', 'epc', ...(old || R['d.h2r'] ? ['h2r'] : []), ...(old || R['d.info'] ? ['info'] : []), ...['rhw2', 'w26'].filter(k => R['d.' + k] || since(k)), 'pi'].map(k => [k, k === 'statement' && !old ? 'Written information about the tenancy' : REC_DOCS[k]]); };
 async function renderInventory(P, prefs) {
   const comp = P.p.compliance || {}, inv = P.p.inv || {}, tn = P.p.tenancy || {}, docs = tn.docs || {}, L = lockOf(P), at = lockAt(inv), T = L?.ten || tn, drift = L ? tenDrift(P) : [], R = L?.rec || recNow(P), rdrift = L ? recDrift(P) : [], S = sealed(P, prefs, L), again = sealNote(P, prefs, L, 'locked'), alts = (inv.lockAlt || []).filter(x => x?.at); prefs = S.prefs;
   const rooms = L ? L.rooms : P.rooms.map(r => ({ ...r, items: inv.rooms?.[r.id] || invEls(r).map(n => ({ name: n })) })), roomName = id => (rooms.find(r => r.id === id) || P.rooms.find(r => r.id === id))?.name || '';
@@ -4056,7 +4178,7 @@ async function renderInventory(P, prefs) {
   <p class="small"><b>Condition terms:</b> New: unused. Good: clean, no marks or damage. Fair: minor marks or wear. Poor: worn, damaged or needs attention.</p>
   <div class="pstats"><div><b>${dateTxt}</b>check-in${at ? `<br><small>record locked ${dmy(at)}</small>` : ''}</div><div><b>${rooms.length}</b>areas</div><div><b>${shots.length}</b>photos at check-in${late.length ? `<br><small>${late.length} added since</small>` : ''}</div></div>
   ${CX.length ? `<p class="small"><b>${CX.length} correction${CX.length === 1 ? ' has' : 's have'} been made since the record was locked.</b> Each is shown under the entry it corrects and listed in the addendum.</p>` : ''}${TC.length ? `<p class="small" id="tcnote">The tenant has commented ${TC.length === 1 ? 'once' : TC.length + ' times'}: see the addendum.</p>` : ''}
-  ${inv.sent?.date ? `<p class="small" id="sentnote">Sent to the tenant on <b>${dmy(inv.sent.date)}</b>${inv.sent.how ? ` by ${({ email: 'email', hand: 'hand', post: 'post' })[inv.sent.how] || esc(inv.sent.how)}` : ''}.</p>` : ''}
+  ${inv.sent?.date ? `<p class="small" id="sentnote">Sent to the tenant on <b>${dmy(inv.sent.date)}</b>${inv.sent.how ? ` by ${({ email: 'email', hand: 'hand', post: 'post', link: 'a private link' })[inv.sent.how] || esc(inv.sent.how)}` : ''}.</p>` : ''}
   ${at ? `<p class="small" id="invfroz">The ${L.who ? 'address, landlord, ' : ''}tenancy details, check-in date, items and photographs${L.rec && !L.recAt ? ', meter readings and documents given' : ''} are as they were when the record was locked.${L.rec ? L.recAt ? ` Meter readings and the documents given are as they stood on ${dmy(L.recAt)}: see the addendum.` : '' : ' It was locked by an earlier version of the app, so meter readings and the documents given print as they are now.'}${isSetO(L.docs) ? '' : docCh ? ' The dates the papers were given were not sealed when this record was locked: each is shown as it stood before the first change listed for it.' : ' The dates the papers were given were not sealed when this record was locked; they are shown as recorded now.'}</p>` : ''}
   <h2>${WW.h}</h2><table class="wt inv" id="invten"><tbody><tr><td>${WW.who}</td><td class="${T.tenants ? '' : 'blank'}">${esc(T.tenants || '')}${since('tenants')}</td></tr><tr><td>${WW.start} date</td><td class="${T.start ? '' : 'blank'}">${dmy(T.start)}${since('start')}</td></tr>${T.deposit || since('deposit', 'scheme', 'depRef') ? `<tr><td>Deposit</td><td>${T.deposit ? gbpp(num(T.deposit)) : ''}${T.scheme ? ' protected with ' + esc(T.scheme) : ''}${T.depRef ? ', ref ' + esc(T.depRef) : ''}${since('deposit', 'scheme', 'depRef')}</td></tr>` : ''}${(w => `<tr><td>Landlord / agent</td><td class="${w ? '' : 'blank'}">${w}</td></tr>`)([prefs.company || prefs.preparer, prefs.contact].filter(Boolean).map(esc).join(' · '))}</tbody></table>
   <h2>Meter readings at check-in</h2>
@@ -4066,7 +4188,7 @@ async function renderInventory(P, prefs) {
   <h2>Where things are</h2><table class="wt"><tbody>${UTILITY_TYPES.filter(t => !t.meter).map(t => { const k = 'l.' + t.key; return R[k] || recSince(k) ? `<tr><td>${t.label}</td><td>${esc(recVal(P, k, R[k]))}${recSince(k)}</td></tr>` : ''; }).join('')}</tbody></table>
   <h2>Keys and fobs handed over</h2><table class="wt"><thead><tr><th>Key</th><th>Number</th></tr></thead><tbody>${T.keysN || T.keysWhat || since('keysN', 'keysWhat') ? `<tr id="invkeys"><td>Keys handed over</td><td>${esc([T.keysN, T.keysWhat].filter(Boolean).join(': '))}${since('keysN', 'keysWhat')}</td></tr>` : ''}${R['d.keys'] || recSince('d.keys') ? `<tr><td>${REC_DOCS.keys}</td><td>${R['d.keys'] || ''}${recSince('d.keys')}</td></tr>` : ''}${T.keysN || T.keysWhat ? '' : ['Front door', 'Back door', 'Window keys', 'Other'].map(k => `<tr><td>${k}</td><td class="blank"></td></tr>`).join('')}</tbody></table>
   <h2>Safety and documents given to the tenant</h2><table class="wt"><thead><tr><th>Item</th><th>Date</th><th>Given</th></tr></thead><tbody>
-  ${['statement', 'gsc', 'eicr', 'epc', ...(T.start && T.start < RRA_START || R['d.h2r'] ? ['h2r'] : []), ...(T.start && T.start < RRA_START || R['d.info'] ? ['info'] : []), ...['rhw2', 'w26'].filter(k => R['d.' + k] || recSince('d.' + k)), 'pi'].map(k => given(k, k === 'statement' && !(T.start && T.start < RRA_START) ? 'Written information about the tenancy' : REC_DOCS[k], dmy(R['c.' + REC_CERT[k]]))).join('')}
+  ${invDocs(T, R, k => recSince('d.' + k)).map(([k, l]) => given(k, l, dmy(R['c.' + REC_CERT[k]]))).join('')}
   ${R['d.alarms'] || recSince('d.alarms') ? given('alarms', REC_DOCS.alarms) : given('', 'Smoke alarms tested and working at check-in') + given('', 'CO alarm tested and working at check-in')}</tbody></table>
   ${(AL => AL.length ? `<h2>Smoke, heat and CO alarms</h2><table class="wt" id="invalarms"><thead><tr><th>Alarm</th><th>Where</th><th>Expiry</th><th>Tested working on</th>${inWales(P.p) ? '<th>Mains-wired and interlinked</th>' : ''}</tr></thead><tbody>${AL.map(a => `<tr data-alarm="${esc(a.id)}"><td>${alarmType(a.type)}</td><td>${esc(a.place)}</td><td class="${a.expiry ? '' : 'blank'}">${a.expiry ? dmy(a.expiry) : ''}${alarmExpired(a, invDate || today()) ? ' <b class="bad">Expired</b>' : ''}</td><td class="${a.tested ? '' : 'blank'}">${a.tested ? dmy(a.tested) : ''}</td>${inWales(P.p) ? `<td>${a.mains ? 'Yes' : ''}</td>` : ''}</tr>`).join('')}</tbody></table>${inWales(P.p) && !AL.some(a => a.mains) ? '<p class="small" id="invmains">No alarm is recorded as mains-wired and interlinked.</p>' : ''}` : '')(L?.alarms || (L ? [] : alarmList(P)))}
   ${rooms.map(r => {
@@ -5016,7 +5138,7 @@ const tenSay = x => `${TEN_LOCK[x.k] || 'Tenancy detail'} changed from ${esc(ten
 const recSay = (x, P) => `${esc(recLabel(x.k))} changed from ${esc(recVal(P, x.k, x.from) || 'blank')}${x.k[0] === 'd' && !x.to && x.doc ? ` (${esc(docWords(x.doc, x.k.slice(2)))})` : ''} to ${esc(recVal(P, x.k, x.to) || 'blank')}${x.k[0] === 'd' && x.to && x.doc ? ` (${esc(docWords(x.doc, x.k.slice(2)))})` : ''} on ${dmy(x.at)}`;
 const corrCells = (x, P) => { if (x.f === 'tc') return `<td colspan="3" class="tcrow"><small>Tenant's comment</small><br>${esc(x.to || '')}</td>`; if (x.f === 'doc') { const k = String(x.k).slice(2); return `<td>${esc(REC_DOCS[k] || 'Document')}<br><small>given</small></td><td>${esc(x.from ? docWords(x.from, k) : 'blank')}</td><td>${esc(x.to ? docWords(x.to, k) : 'blank')}</td>`; } if (x.f === 'ten' || x.f === 'rec') return `<td colspan="3">${x.f === 'ten' ? tenSay(x) : recSay(x, P)}</td>`; const v = t => x.f === 'date' && t ? dmy(t) : esc(t || (x.f === 'item' ? '' : 'blank')); return `<td>${x.item ? esc(x.item) + '<br>' : ''}<small>${CORR_F[x.f] || ''}</small></td><td>${v(x.from)}</td><td>${v(x.to)}${x.f === 'sign' ? '<br>' + signImg({ ...x, name: x.to }) : ''}</td>`; };
 async function tabInventory(P, el) {
-  const inv = invOf(P), L = lockOf(P), locked = !!L, late = L ? lateOf(P, L) : [];
+  const { links, prefs: prefs0 } = P.signing, inv = invOf(P), L = lockOf(P), locked = !!L, late = L ? lateOf(P, L) : [];
   const mode = locked && routeState.invMode === 'out' ? 'out' : 'in', fix = locked && mode === 'in' && routeState.invFix === P.p.id, ro = locked && !fix;
   const out = inv.out || (inv.out = { date: '', items: {} }), oSigns = signsOf(out), oro = mode === 'out' && oSigns.length > 0, seen = outNow(P), later = mode === 'out' ? outLater(P) : []; // a signed check-out is read-only until somebody says it has to change
   const rooms = locked ? lockRooms(P) : P.rooms.map(r => ({ ...r, items: invItems(P, r) })), roomName = id => rooms.find(r => r.id === id)?.name || '';
@@ -5036,8 +5158,9 @@ async function tabInventory(P, el) {
   // who has signed, and the buttons to sign. Only once it is locked: what they sign then can't change
   const signsHtml = () => { const S = mode === 'out' ? oSigns : signsOf(L), again = corrOf(inv).filter(x => x.f === 'sign'), has = r => S.some(x => x.role === r);
     return `<div class="formcard" id="signs"><b>Sign on the phone</b><p class="hint">${mode === 'out' ? 'Optional, once everything is noted. Signing holds the check-out as it is.' : 'Optional. They sign the locked record above, and it prints in the signature boxes.'} Otherwise the PDF has boxes to sign by hand.</p>
-      ${S.map(x => `<div class="signrow">${signImg(x)}<span><b>${esc(x.name)}</b><small>${SIGN_ROLE[x.role] || ''} · ${dmyt(x.at)}${again.some(c => c.signId === x.id) ? ' · signed again since' : ''}</small></span>${mode === 'in' ? `<button type="button" class="btn small" data-resign="${x.id}">Sign again</button>` : ''}</div>`).join('')}
+      ${S.map(x => `<div class="signrow">${signImg(x)}<span><b>${esc(x.name)}</b><small>${SIGN_ROLE[x.role] || ''} · ${dmyt(x.at)}${x.via === 'link' ? ' · from a private link' : ''}${again.some(c => c.signId === x.id) ? ' · signed again since' : ''}</small></span>${mode === 'in' ? `<button type="button" class="btn small" data-resign="${x.id}">Sign again</button>` : ''}</div>`).join('')}
       <div class="btnrow grow"><button type="button" class="btn" data-sign="tenant">${ic('pencil', 's')} ${has('tenant') ? 'Another tenant signs' : 'Tenant signs'}</button>${has('landlord') ? '' : `<button type="button" class="btn" data-sign="landlord">${ic('pencil', 's')} Landlord or agent signs</button>`}</div>
+      ${mode === 'in' ? signLinksHtml(P, L, links, prefs0) : ''}
       ${oro ? '<button type="button" class="btn small" id="ochange">Change the check-out</button><p class="hint">They would have to sign again. What they signed stays in the report, marked as signed before the change.</p>' : ''}</div>`; };
   el.innerHTML = `
   <div class="seg" role="group" aria-label="Inventory stage"><button data-im="in" aria-pressed="${mode === 'in'}" class="${mode === 'in' ? 'on' : ''}">Check-in</button><button data-im="out" aria-pressed="${mode === 'out'}" class="${mode === 'out' ? 'on' : ''}" ${locked ? '' : 'disabled'}>Check-out</button></div>
@@ -5047,12 +5170,13 @@ async function tabInventory(P, el) {
       ${fix ? `<div class="callout a"><b>Making corrections.</b> The locked entry stays on the record. Each change you make is listed under it with today's date, and prints on the inventory.</div>`
         : `<p class="hint">The app keeps the items and photos as they were when you locked them. A correction, a photo added now, or a change to the tenancy details, meter readings or documents given, is listed separately with its own date.</p>`}
       <button type="button" class="btn small" id="invfix">${fix ? 'Finish corrections' : 'Correct a mistake'}</button>
-      <div class="row2" id="invsent"><label>Sent to the tenant on<input type="date" data-sent="date" value="${esc(inv.sent?.date || '')}"></label><label>How<select data-sent="how"><option value="">—</option>${DOC_HOW.map(([k, l]) => `<option value="${k}" ${inv.sent?.how === k ? 'selected' : ''}>${l}</option>`).join('')}</select></label></div>
+      <div class="row2" id="invsent"><label>Sent to the tenant on<input type="date" data-sent="date" value="${esc(inv.sent?.date || '')}"></label><label>How<select data-sent="how"><option value="">—</option>${[...DOC_HOW, ['link', 'private link']].map(([k, l]) => `<option value="${k}" ${inv.sent?.how === k ? 'selected' : ''}>${l}</option>`).join('')}</select></label></div>
       ${inv.sent?.date ? `<p class="hint">Comments asked for by ${dmy(addDays(inv.sent.date, 7))}. The tenant's comments go in each room below, dated, as an addendum.</p>` : ''}`
-      : `<p class="hint">Record each item's condition and cleanliness on the day, with After photos. Take the meter readings too, on Utilities. Then lock it: the items, photos, readings and tenancy details are kept as they are, the PDF shows the lock date, and check-out compares against it. Once it is locked, the tenant and you can sign on this phone.</p><button type="button" class="btn primary block" id="invlock" ${inv.date ? '' : 'disabled'}>${ic('check')} Lock the check-in record${inv.date ? '' : ' (set the date first)'}</button>`}`
+      : `<p class="hint">Record each item's condition and cleanliness on the day, with After photos. Take the meter readings too, on Utilities. Then lock it: the items, photos, readings and tenancy details are kept as they are, the PDF shows the lock date, and check-out compares against it. Once it is locked, the tenant and you can sign on this phone, or the tenant can sign from a private link on theirs.</p><button type="button" class="btn primary block" id="invlock" ${inv.date ? '' : 'disabled'}>${ic('check')} Lock the check-in record${inv.date ? '' : ' (set the date first)'}</button>`}`
     : `<div class="row2"><label>Check-out date<input type="date" data-oh="date" value="${esc(seen.date)}" ${oro ? 'disabled' : ''}></label><label>Proposed deductions<input value="${gbpp(charges)}" disabled></label></div>
     <div class="row2"><label>Keys returned<input data-ok="n" inputmode="numeric" value="${esc(seen.keys.n ?? '')}" placeholder="e.g. 4" ${oro ? 'disabled' : ''}></label><label>Which keys<input data-ok="what" value="${esc(seen.keys.what ?? '')}" placeholder="e.g. 2 front, 1 back, 1 window" ${oro ? 'disabled' : ''}></label></div>
     <p class="hint">Note what's worse than at check-in, allowing for fair wear and tear, then tap Same as check-in for the rest of the room. Put a figure against anything you'll claim from the deposit.</p>`}</div>
+  ${signWaits(P.p, links).filter(l => l.lock !== L?.at).map(l => `<div class="callout i linkbox" data-slink="${esc(l.id)}"><b>${esc(signNm(l))} signed ${lockSpot(P.p, l.lock).past ? "a past tenancy's check-in" : 'the check-in locked on another phone'} on ${dmyt(l.signed_at)}.</b> It isn't saved yet.<div class="btnrow"><button type="button" class="btn small primary" data-sl="read">Look it through</button><button type="button" class="btn small danger" data-sl="off">Turn off</button></div></div>`).join('')}
   ${stray.length ? `<div class="callout a" id="invstray"><b>${stray.length} item${stray.length === 1 ? ' was' : 's were'} changed on another phone after the lock:</b> ${esc(stray.map(x => x.name + (invRecorded(x) ? ` (${[x.c, x.cl, x.n].filter(Boolean).join(', ')})` : '')).join('; '))}. ${stray.length === 1 ? "It isn't" : "They aren't"} in the locked record. If ${stray.length === 1 ? "it's" : "they're"} right, add ${stray.length === 1 ? 'it' : 'them'} as corrections.</div>` : ''}
   ${mode === 'in' && (inv.lockAlt || []).length ? `<div class="callout a" id="invalt"><span><b>This check-in was locked on two phones before they synced.</b> The ${signsOf(L).length ? 'signed' : 'earlier'} one, locked ${dmyt(L.at)}, stands. The other is kept, and the inventory PDF lists what differs.</span></div>` : ''}
   ${later.length ? `<div class="callout a" id="outstray"><span><b>${later.length} thing${later.length === 1 ? ' was' : 's were'} changed after this was signed:</b> ${esc(later.map(x => `${x[1]} (${x[3] || 'blank'})`).join('; '))}. What was signed is shown here and in the report, with the change${later.length === 1 ? '' : 's'} listed after it. To take ${later.length === 1 ? 'it' : 'them'} in, tap Change the check-out, then have it signed again.</span></div>` : ''}
@@ -5072,6 +5196,7 @@ async function tabInventory(P, el) {
       ${!oro && P.rooms.some(x => x.id === r.id) ? `<button type="button" class="btn small block" data-iph="${r.id}">${ic('camera', 's')} Add ${mode === 'in' ? locked ? 'photos (dated after check-in)' : 'After photos' : 'check-out photos'}</button>` : ''}</details>`; }).join('')}
   ${mode === 'out' ? signsHtml() : ''}
   <div class="btnrow grow"><a class="btn" href="#/p/${P.p.id}/print/inventory">${ic('file-text')} Inventory PDF</a>${locked ? `<a class="btn" href="#/p/${P.p.id}/print/checkout">${ic('file-text')} Check-out report</a>` : ''}</div>`;
+  bindSigns(P, el, links);
   // one locked before v44 gets its own copy the first time anything is saved to it
   const save = () => { const i = invOf(P); if (lockAt(i) && !i.lock) i.lock = structuredClone(L); return saveProp(P, ['inv']); };
   const correct = x => { const i = invOf(P), id = uid(); i.corr = [...(i.corr || []), { id, at: nowIso(), ...x }]; return id; };
@@ -5542,7 +5667,7 @@ async function tabLet(P, el) {
   // next: what has already been typed for the tenancy after it (v61). True once it has ended
   const endTen = async (end, next = {}) => {
     if (!sureOf(dateDoubt('end', end, P.p.tenancy?.start))) return;
-    await tenSaving; const E = await loadProp(P.p.id), odd = E ? endDoubts(E) : [];
+    await tenSaving; const E = await loadProp(P.p.id), waits = E ? signWaits(E.p, await signLinks.get().catch(() => [])) : [], odd = E ? [...endDoubts(E), ...waits.map(l => `${signNm(l)} signed the check-in from a link, and it isn't saved yet.`)] : [];
     if (!confirm(`${odd.length ? `Before you end it:\n${odd.map(x => `• ${x}`).join('\n')}\n\n` : ''}End the tenancy for ${P.p.tenancy?.tenants || 'this tenant'} on ${dmy(end)}? It moves to Past tenancies with the inventory, and the fields here are cleared.`)) return;
     const F = await loadProp(P.p.id); if (!F) return; // as stored now, with anything another phone has sent
     // v61: check-in photos and meter readings from after it ended, or long after its check-in was locked, may be the next tenant's. Whose they are is asked, never guessed
@@ -5826,7 +5951,7 @@ async function tabDefects(P, el) {
 // who a payment went to: a builder taken off the list keeps their name on what they were paid
 const paidTo = (B, x) => B.find(b => b.id === x.builderId)?.name || (x.builderName ? `${x.builderName} (removed)` : '');
 async function tabBuilders(P, el) {
-  const prefs = await getPrefs(), lnk = new Map((await getLinks().catch(() => [])).filter(l => l.property_id === P.p.id).map(l => [l.builder_id, l]));
+  const prefs = await getPrefs(), lnk = new Map((await priceLinks.get().catch(() => [])).filter(l => l.property_id === P.p.id).map(l => [l.builder_id, l]));
   const roomById = Object.fromEntries(P.rooms.map(r => [r.id, r]));
   const line = w => lineCost(w, roomById[w.roomId]);
   const sections = [{ id: 'house', name: 'Whole house' }, ...P.rooms.filter(r => P.works.some(w => w.roomId === r.id)).map(r => ({ id: r.id, name: r.name }))];
@@ -5950,7 +6075,7 @@ async function tabBuilders(P, el) {
     if (k === 'new') return sendLink(P, b); if (k === 'update') return sendLink(P, b, l); if (k === 'share') return shareLink(P, b, l);
     if (k === 'off' && !await sure({ title: `Turn off ${b.name || 'this builder'}'s link?`, body: linkNew(b, l) ? "It stops working at once. The prices they sent, which you haven't looked through, go too." : 'It stops working at once. Prices already in the app stay.', ok: 'Turn it off' })) return;
     x.disabled = true;
-    try { if (k === 'read') await readLink(P, b, l); else { await closeLink(l.id); render(); toast('Link turned off'); } }
+    try { if (k === 'read') await readLink(P, b, l); else { await priceLinks.close(l.id); render(); toast('Link turned off'); } }
     catch (e) { toast(/Failed to fetch|Load failed|NetworkError|timed out/i.test(e.message) ? 'No signal. Try again when you have some.' : e.message || String(e), undefined, undefined, 5000); if (/turned off/.test(e.message)) render(); } finally { x.disabled = false; }
   });
   el.querySelectorAll('[data-sheet]').forEach(b => b.onclick = () => pickPriceSheet(P, b.dataset.sheet));
@@ -9889,6 +10014,12 @@ window.addEventListener('links-changed', async ev => {
   const l = ev.detail?.fresh?.at(-1), p = l && await db.get('properties', l.property_id), b = p?.builders?.find(x => x.id === l.builder_id);
   if (b && linkNew(b, l)) toast(`${b.name || 'A builder'} has sent prices for ${p.address}`, { label: 'Look', fn: () => { routeState.openB = b.id; location.hash = `#/p/${p.id}/builders`; }, ms: 12000 });
   if (/^#\/p\/[^/]+\/(builders|overview)?$/.test(location.hash) && !/INPUT|TEXTAREA|SELECT/.test(document.activeElement?.tagName || '') && !document.querySelector('dialog[open]') && !unsaved?.dirty()) render();
+});
+// v66: a tenant has signed from their link
+window.addEventListener('signs-changed', async ev => {
+  const l = ev.detail?.fresh?.at(-1), p = l && await db.get('properties', l.property_id);
+  if (p && signWaits(p, [l]).length) toast(`${signNm(l)} has signed the inventory for ${p.address}`, { label: 'Look', fn: () => { routeState.invMode = 'in'; location.hash = `#/p/${p.id}/inventory`; }, ms: 12000 });
+  if (/^#\/p\/[^/]+\/(inventory|overview)?$/.test(location.hash) && !/INPUT|TEXTAREA|SELECT/.test(document.activeElement?.tagName || '') && !document.querySelector('dialog[open]') && !unsaved?.dirty()) render();
 });
 setOnChange(() => scheduleSync());
 // links that pre-pick a room on the Photos compare view (no inline handlers: the CSP blocks them)
