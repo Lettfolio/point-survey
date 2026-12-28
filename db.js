@@ -108,7 +108,7 @@ export function setOnChange(fn) { onChange = fn; }
 // same step as the save: another window may have erased the phone or signed in as somebody else since
 let owner = null;
 export const setOwner = id => { owner = id; };
-const SYNC_NOTE = /^(syncCursor:|fileRetry$|fileTrash$|fileUnsent$|lastSync$|links$)/;
+const SYNC_NOTE = /^(syncCursor:|fileRetry$|fileTrash$|fileUnsent$|lastSync$|links$|signs$)/;
 const still = async (t, me) => { if (me && (await req(t.objectStore('settings').get('auth')))?.value?.user?.id !== me) throw new Error('Sync stopped'); };
 const withSet = (me, l) => me && !l.includes('settings') ? [...l, 'settings'] : l;
 // Records from a backup file or the cloud are checked before they are saved: short code-like fields
@@ -319,7 +319,7 @@ export const db = {
       await txFiles([s], async (t, own) => { const cur = await req(t.objectStore(s).get(id)); if (!cur?.uploaded) return; const { uploaded, ...x } = cur; putIn(t, s, own(x, cur)); }).catch(() => { unsent.add(s + ':' + id); }); // whatever the reason, it doesn't stop the rest (v61: nor the list being saved). A database that has gone fails in the step below
     await tx(['settings', 'outbox', 'syncbase'], 'readwrite', async t => {
       for (const s of ['outbox', 'syncbase']) t.objectStore(s).clear();
-      for (const id of await req(t.objectStore('settings').getAllKeys())) if (/^(seeded|syncCursor):|^(fileTrash|fileRetry|lastSync|links)$/.test(id)) t.objectStore('settings').delete(id);
+      for (const id of await req(t.objectStore('settings').getAllKeys())) if (/^(seeded|syncCursor):|^(fileTrash|fileRetry|lastSync|links|signs)$/.test(id)) t.objectStore('settings').delete(id);
       if (unsent.size) t.objectStore('settings').put({ id: 'fileUnsent', items: [...unsent] });
     });
   },

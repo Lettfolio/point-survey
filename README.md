@@ -23,3 +23,10 @@ On the Builders tab, "Send a pricing link" makes a private page (`quote.html`) w
 - `linkPack()` in `app.js` builds the copy the builder sees, and `readReply()` checks what comes back. The page itself (`quote.js`, `quote.css`) loads nothing of the app's but `config.js`, and only ever puts text on the page as text.
 - The database part is `supabase/009_links.sql`: two tables only the owner can reach, and three functions open to people without a sign-in, each of which needs the link's token. How to undo it is at the top of that file. Until it is applied, the app says pricing links aren't switched on, and everything else works as before.
 - `test/links-db.sh` runs every migration on a throwaway Postgres and checks who can do what.
+
+## Signing links (v66)
+
+On the Inventory tab, once the check-in is locked, "Send … a link" makes a private page (`sign.html`) where a tenant with no account reads the record, comments on any room and signs once. The owner looks it through, and saving puts the signature in the inventory and the comments in its addendum.
+
+- `signPack()` in `app.js` builds the copy the tenant sees, from the locked record and its corrections, and `takeSign()` checks what comes back. The page is `sign.js`; `linkpage.js` has what it shares with the pricing page.
+- The database part is `supabase/010_signs.sql`. A link is signed once, for the copy that was on the tenant's screen, with the server's time, and after that the row can only be deleted. How to undo it is at the top of that file. Until it is applied, the app says signing links aren't switched on, and everything else works as before.
