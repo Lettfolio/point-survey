@@ -1210,7 +1210,7 @@ main.pad .gantt table { font-size: 12px; } main.pad .gantt small { font-size: .6
 .signpad span { position: absolute; left: 20px; right: 20px; bottom: 14px; border-top: 1.5px solid #9fb3ad; padding-top: 4px; color: #4a5955; font-size: 13px; text-align: center; pointer-events: none; }
 .signimg { display: block; max-width: 190px; max-height: 60px; }
 .signrow { display: flex; flex-wrap: wrap; align-items: center; gap: 10px 12px; padding: 10px 0; border-bottom: 1px solid var(--line-2); } .signrow > span { flex: 1 1 9rem; min-width: 0; overflow-wrap: anywhere; } .signrow small { display: block; }
-main.pad .signimg { background: #fff; border-radius: 8px; padding: 4px 8px; max-width: 130px; } main.pad .wt .signimg { max-width: 90px; }
+:is(main.pad, dialog) .signimg { background: #fff; border-radius: 8px; padding: 4px 8px; max-width: 130px; } main.pad .wt .signimg { max-width: 90px; }
 .wt tr.why td { padding-top: 0; } .wt tr.why td:empty { padding: 0; border: 0; } tr.why label { display: block; font-size: .85rem; } tr.why input { width: 100%; margin-top: 4px; }
 .srow > .wtot { text-align: right; } .srow > .wtot small { display: block; font-weight: 500; font-size: .8rem; }
 /* the lender summary is one A4 page: tight rows, two columns on paper */
@@ -1418,3 +1418,4 @@ h2.h4 { margin: 18px 0 8px; font-family: inherit; font-size: .72rem; font-weight
 
 /* v65: a builder's pricing link, in their card on the Builders tab */
 .linkbox { margin: 10px 0; } .linkbox .callout .btn { margin-top: 10px; } #lkurl { margin: 4px 0 12px; text-overflow: ellipsis; }
+#signlinks { margin-top: 14px; padding-top: 12px; border-top: 1px solid var(--line-2); } #slkv { margin: 8px 0; } .pre { white-space: pre-line; }

@@ -695,58 +695,81 @@ async function pull(c) {
   await db.put('settings', { id: cursorKey, at: maxSeen });
 }
 
-// ---------- builder links (v65) ----------
-// A private page where a builder prices the job (quote.html). The link is a row in ps_links (supabase/009_links.sql) with a copy of what the builder may see. This phone keeps
-// the list of its account's links (settings 'links'), without that copy and without the prices sent, so the Builders tab can say how each one stands with no signal
-const LINKS = '/rest/v1/ps_links', LINK_PHOTOS = '/rest/v1/ps_link_photos', LINK_COLS = 'id,token,property_id,builder_id,mark,created_at,expires_at,opened_at,replied_at,replies';
-const JSON_H = { 'Content-Type': 'application/json' }, linkAt = id => `${LINKS}?id=eq.${encodeURIComponent(id)}`;
-let linksOff = false; // the database hasn't got them yet: don't ask again until the app is opened afresh
-const linkErr = e => { if (e.status === 404) return new Error("Pricing links aren't switched on in the cloud yet."); if (e.status === 401 || e.status === 403) return new Error('This account is not approved for sync, or the sign-in expired. Sign out and in again.'); return e; };
-export const getLinks = async () => (await db.get('settings', 'links'))?.items || [];
-const keepLinks = async (me, items) => { const was = await db.get('settings', 'links'); await db.put('settings', { id: 'links', me, items });
-  // one that has just come in: not said the first time this phone hears of the account's links, as those may be old
-  const fresh = was?.me === me ? items.filter(l => l.replies > (was.items.find(x => x.id === l.id)?.replies || 0)) : [];
-  if (JSON.stringify(was?.items || []) !== JSON.stringify(items)) window.dispatchEvent(new CustomEvent('links-changed', { detail: { fresh } })); };
-// a link nobody can want any more: its house is deleted, its builder is off the list, or it ran out a month ago. Only after a sync that went through, so this phone knows; and
-// never one made in the last ten minutes, as the builder it is for may still be on the way here from another phone
-async function deadLink(l) {
-  const now = Date.parse(nowIso()); if (now - Date.parse(l.expires_at) > 30 * 864e5) return true; if (now - Date.parse(l.created_at) < 6e5) return false;
-  const key = 'properties:' + l.property_id; if (await db.pending(key)) return false;
-  const p = await db.get('properties', l.property_id); if (!p) { const b = await db.base(key); return !!b && !b.data; }
-  return !(p.builders || []).some(b => b.id === l.builder_id);
-}
-async function pullLinks(me) {
-  if (linksOff) return; let rows;
-  try { rows = await (await api(`${LINKS}?select=${LINK_COLS}&order=created_at.asc&limit=1000`)).json(); } catch (e) { if (e.status === 404) linksOff = true; return; }
-  if (!Array.isArray(rows)) return; const live = [];
-  for (const l of rows) { if (await deadLink(l)) try { await dropLink(l.id); continue; } catch { /* next time */ } live.push(l); }
-  await keepLinks(me, live);
-}
-const linkRow = async (id, f) => { const me = (await getAuth())?.user?.id, L = (await getLinks()).filter(x => x.id !== id); await keepLinks(me, f ? [...L, f] : L); };
+// ---------- private links: a builder prices the job (v65), a tenant signs the check-in (v66) ----------
+// A private page somebody with no account opens (quote.html, sign.html). Each link is a row in the cloud (ps_links, 009_links.sql; ps_signs, 010_signs.sql) with a copy of what they
+// may see. This phone keeps the list of its account's links (settings 'links' and 'signs'), without that copy and without what was sent back, so the screens can say how each
+// one stands with no signal. Two tables, because a phone still on v65 tidies away what it doesn't know in the first
+const JSON_H = { 'Content-Type': 'application/json' }, uri = encodeURIComponent, linkUntil = days => new Date(Date.parse(nowIso()) + days * 864e5).toISOString();
 const newToken = () => btoa(String.fromCharCode(...crypto.getRandomValues(new Uint8Array(32)))).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '');
-const sendLinkPhotos = async (id, photos) => { let err = null; await pool(photos, FILE_POOL, async x => { try { await api(LINK_PHOTOS, { method: 'POST', headers: { ...JSON_H, Prefer: 'resolution=merge-duplicates,return=minimal' }, body: JSON.stringify({ link: id, n: x.n, jpg: x.jpg }) }, 60000); } catch (e) { err ||= e; return false; } }); if (err) throw err; };
-const linkUntil = days => new Date(Date.parse(nowIso()) + days * 864e5).toISOString();
-// photos: [{ n, jpg (base64) }], named by n in pack.photos. The link is only given out once everything is up; if a photo fails, it is taken down again
-export async function makeLink({ property_id, builder_id, pack, mark, days = 30 }, photos) {
-  try {
-    const [l] = await (await api(`${LINKS}?select=${LINK_COLS}`, { method: 'POST', headers: { ...JSON_H, Prefer: 'return=representation' }, body: JSON.stringify({ token: newToken(), property_id, builder_id, pack, mark, expires_at: linkUntil(days) }) })).json();
-    try { await sendLinkPhotos(l.id, photos); } catch (e) { await api(linkAt(l.id), { method: 'DELETE' }).catch(() => {}); throw e; }
-    linksOff = false; await linkRow(l.id, l); return l;
-  } catch (e) { if (e.status === 409) { await pullLinks((await getAuth())?.user?.id); throw new Error('This builder already has a link, made on another phone. It is shown now.'); } throw linkErr(e); }
+// key: the setting the list is kept in; news: is there something in l that wasn't in the list as it was; gone: can nobody want it any more
+function linkKind({ key, table, photos, cols, back, dupes, news, gone, off, dup, lost, sealed = () => false }) {
+  const T = '/rest/v1/' + table, PH = '/rest/v1/' + photos, at = id => `${T}?id=eq.${uri(id)}`; let none = false, edits = 0; // none: the database hasn't got them yet, so it isn't asked again until the app is opened afresh. edits: changes made to the list here
+  const bad = e => { if (e.status === 404) return new Error(off); if (e.status === 401 || e.status === 403) return new Error('This account is not approved for sync, or the sign-in expired. Sign out and in again.'); return e; };
+  const get = async () => (await db.get('settings', key))?.items || [];
+  const keep = async (me, items) => { const was = await db.get('settings', key); await db.put('settings', { id: key, me, items });
+    // one that has just come in: not said the first time this phone hears of the account's links, as those may be old
+    const fresh = was?.me === me ? items.filter(l => news(l, was.items.find(x => x.id === l.id))) : [];
+    if (JSON.stringify(was?.items || []) !== JSON.stringify(items)) window.dispatchEvent(new CustomEvent(`${key}-changed`, { detail: { fresh } })); };
+  let last = Promise.resolve(); const inTurn = f => { const p = last.then(f); last = p.catch(() => {}); return p; }; // the list is read and stored again by one at a time
+  const row = (id, f) => { edits++; return inTurn(async () => { const me = (await getAuth())?.user?.id, L = (await get()).filter(x => x.id !== id); await keep(me, f ? [...L, f] : L); }); };
+  const drop = id => api(at(id), { method: 'DELETE' });
+  async function pull(me) {
+    if (none) return; let rows; const before = edits;
+    try { rows = await (await api(`${T}?select=${cols}&order=created_at.asc&limit=1000`)).json(); } catch (e) { if (e.status === 404) none = true; return; }
+    if (!Array.isArray(rows)) return; const live = [];
+    for (const l of rows) { if (await gone(l)) try { await drop(l.id); continue; } catch { /* next time */ } live.push(l); }
+    const old = await inTurn(async () => { if (edits !== before) return true; await keep(me, live); }); // a link was made or turned off here meanwhile, so these rows are already old
+    if (old) return pull(me);
+  }
+  const sendPhotos = async (id, list) => { let err = null; await pool(list, FILE_POOL, async x => { try { await api(PH, { method: 'POST', headers: { ...JSON_H, Prefer: `resolution=${dupes}-duplicates,return=minimal` }, body: JSON.stringify({ link: id, n: x.n, jpg: x.jpg }) }, 60000); } catch (e) { err ||= e; return false; } }); if (err) throw err; };
+  return { get, pull,
+    // photos: [{ n, jpg (base64) }], named by n in pack.photos. The link is only given out once everything is up; if a photo fails, it is taken down again
+    async make({ days = 30, ...fields }, list) {
+      try {
+        const [l] = await (await api(`${T}?select=${cols}`, { method: 'POST', headers: { ...JSON_H, Prefer: 'return=representation' }, body: JSON.stringify({ token: newToken(), ...fields, expires_at: linkUntil(days) }) })).json();
+        try { await sendPhotos(l.id, list); } catch (e) { await drop(l.id).catch(() => {}); throw e; }
+        none = false; await row(l.id, l); return l;
+      } catch (e) { if (e.status === 409) { await pull((await getAuth())?.user?.id); throw new Error(dup); } throw bad(e); }
+    },
+    // Show them things as they are now, and start the days again. The new photos go up under new numbers before the page changes over to them, then the old ones go
+    async renew(id, { pack, mark, days = 30 }, list) {
+      try {
+        const [was] = await (await api(`${at(id)}&select=${cols}`)).json(); if (!was || sealed(was)) { await pull((await getAuth())?.user?.id); throw new Error(lost); }
+        await sendPhotos(id, list);
+        const [l] = await (await api(`${at(id)}&select=${cols}`, { method: 'PATCH', headers: { ...JSON_H, Prefer: 'return=representation' }, body: JSON.stringify({ pack, mark, expires_at: linkUntil(days) }) })).json();
+        if (!l) { await pull((await getAuth())?.user?.id); throw new Error(lost); }
+        await api(`${PH}?link=eq.${uri(id)}${list.length ? `&n=not.in.(${list.map(x => +x.n).join(',')})` : ''}`, { method: 'DELETE' }).catch(() => {});
+        await row(id, l); return l;
+      } catch (e) { throw bad(e); }
+    },
+    async close(id) { try { await drop(id); } catch (e) { throw bad(e); } await row(id); },
+    async reply(id) { try { const [l] = await (await api(`${at(id)}&select=${back}`)).json(); if (!l) { await row(id); throw new Error('That link has been turned off.'); } return l; } catch (e) { throw bad(e); } } };
 }
-// Show the builder the works as they are now, and start the days again. The new photos go up under new numbers before the page changes over to them, then the old ones go
-export async function renewLink(id, { pack, mark, days = 30 }, photos) {
-  try {
-    await sendLinkPhotos(id, photos);
-    const [l] = await (await api(`${linkAt(id)}&select=${LINK_COLS}`, { method: 'PATCH', headers: { ...JSON_H, Prefer: 'return=representation' }, body: JSON.stringify({ pack, mark, expires_at: linkUntil(days) }) })).json();
-    if (!l) { await linkRow(id); throw new Error('That link has been turned off.'); }
-    await api(`${LINK_PHOTOS}?link=eq.${encodeURIComponent(id)}${photos.length ? `&n=not.in.(${photos.map(x => +x.n).join(',')})` : ''}`, { method: 'DELETE' }).catch(() => {});
-    await linkRow(id, l); return l;
-  } catch (e) { throw linkErr(e); }
+// is the house a link is for deleted, or still on its way here? Only asked after a sync that went through, so this phone knows; and never of a link made in the last ten minutes, as
+// what it is for may still be on the way from another phone. false: too soon to say; true: gone; else the house
+async function linkHouse(l) {
+  if (Date.parse(nowIso()) - Date.parse(l.created_at) < 6e5) return false;
+  const key = 'properties:' + l.property_id; if (await db.pending(key)) return false;
+  const p = await db.get('properties', l.property_id); if (!p) { const b = await db.base(key); return !!b && !b.data; } return p;
 }
-export async function dropLink(id) { await api(linkAt(id), { method: 'DELETE' }); }
-export async function closeLink(id) { try { await dropLink(id); } catch (e) { throw linkErr(e); } await linkRow(id); }
-export async function linkReply(id) { try { const [l] = await (await api(`${linkAt(id)}&select=reply,replies,replied_at`)).json(); if (!l) { await linkRow(id); throw new Error('That link has been turned off.'); } return l; } catch (e) { throw linkErr(e); } }
+const daysOver = l => (Date.parse(nowIso()) - Date.parse(l.expires_at)) / 864e5; // since it ran out
+export const priceLinks = linkKind({ key: 'links', table: 'ps_links', photos: 'ps_link_photos', cols: 'id,token,property_id,builder_id,mark,created_at,expires_at,opened_at,replied_at,replies', back: 'reply,replies,replied_at', dupes: 'merge',
+  news: (l, was) => l.replies > (was?.replies || 0), off: "Pricing links aren't switched on in the cloud yet.", dup: 'This builder already has a link, made on another phone. It is shown now.', lost: 'That link has been turned off.',
+  // its house is deleted, its builder is off the list, or it ran out a month ago
+  gone: async l => { if (daysOver(l) > 30) return true; const p = await linkHouse(l); return isObj(p) ? !(p.builders || []).some(b => b.id === l.builder_id) : p; } });
+// Where the check-in locked at that time is now: { inv, lock, past }. It moves to a past tenancy when that ends, and is kept in lockAlt when two phones each locked one
+export function lockSpot(p, when) {
+  for (const [inv, past] of [[p?.inv, null], ...(Array.isArray(p?.pastTen) ? p.pastTen : []).map(t => [t?.inv, t])]) { if (!isObj(inv)) continue; if (lockTime(inv) === when) return { inv, past, lock: inv.lock };
+    const alt = (Array.isArray(inv.lockAlt) ? inv.lockAlt : []).find(x => x?.at === when); if (alt) return { inv, past, lock: alt, alt: true }; }
+  return null;
+}
+export const signId = l => 'k' + l.id; // the signature a link gave, in the inventory: the same on every phone that saves it, so two of them make one
+export const signSaved = (p, l) => !!lockSpot(p, l.lock)?.lock?.signs?.some(x => x?.id === signId(l));
+export const signLinks = linkKind({ key: 'signs', table: 'ps_signs', photos: 'ps_sign_photos', cols: 'id,token,property_id,lock,signer,mark,pack_at,created_at,expires_at,opened_at,signed_at', back: 'reply,signed_at,pack_at', dupes: 'ignore',
+  news: (l, was) => !!l.signed_at && !was?.signed_at, off: "Signing links aren't switched on in the cloud yet.", dup: 'This tenant already has a link, made on another phone. It is shown now.', lost: 'That link has been turned off, or they have just signed. Look again.', sealed: l => !!l.signed_at,
+  // its house or its check-in is gone. One nobody signed goes when that tenancy ends, or a month after it ran out; one that was signed, once it is saved and has run out. Signed and not
+  // saved yet, it stays for as long as there is a check-in to save it in
+  gone: async l => { const p = await linkHouse(l); if (!isObj(p)) return p || !l.signed_at && daysOver(l) > 30; const at = lockSpot(p, l.lock); return !at || (l.signed_at ? signSaved(p, l) && daysOver(l) > 0 : daysOver(l) > 30 || !!at.past || !!at.alt); } });
 
 // ---------- orchestration ----------
 let again = false;
@@ -782,7 +805,7 @@ export async function syncNow(all) { // all = the user asked: try every missing 
     await keepList(c);
     if (err ||= c.err) throw err;
     await purgeFiles(c.me).catch(() => {});
-    await pullLinks(c.me).catch(() => {});
+    await priceLinks.pull(c.me).catch(() => {}); await signLinks.pull(c.me).catch(() => {});
     state.lastSync = new Date().toISOString();
     await db.put('settings', { id: 'lastSync', at: state.lastSync });
   } catch (e) { const m = e.message || String(e); state.error = /^Sync stopped/.test(m) ? null : isFull(e) ? 'This phone is out of storage, so some of what other devices sent could not be saved. Free some space, then tap Sync now.' : /^(401|403)|row-level security|42501/.test(m) ? 'This account is not approved for sync, or the sign-in expired. Sign out and in again.' : m; }
