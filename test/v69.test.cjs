@@ -1,5 +1,5 @@
-// v67: viewing mode (one hand, big buttons, nothing to type) and the one next step of each house, from the first viewing to the let.
-//   test/run-all.sh v67      or      python3 -m http.server 8123 &   then   node test/v67.test.cjs   (SHOTS=dir keeps screenshots, ONLY=2 runs one part)
+// v69: viewing mode (one hand, big buttons, nothing to type) and the one next step of each house, from the first viewing to the let.
+//   test/run-all.sh v69      or      python3 -m http.server 8123 &   then   node test/v69.test.cjs   (SHOTS=dir keeps screenshots, ONLY=2 runs one part)
 const { phone, Cloud, prop, room, nap, close } = require('./mock-supabase.cjs');
 let fails = 0; const ok = (n, c, x) => { console.log((c ? 'PASS  ' : 'FAIL  ') + n + (c ? '' : '  ' + JSON.stringify(x ?? '').slice(0, 900))); if (!c) fails++; };
 const until = async (f, ms = 12000) => { const t = Date.now(); let v; do { v = await f(); if (v) return v; await nap(80); } while (Date.now() - t < ms); return v; };

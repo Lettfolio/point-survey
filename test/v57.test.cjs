@@ -610,7 +610,7 @@ const NATIVE = () => {
     const r = { zero: /Math\.max\(0, Math\.round\(num\(r\.windows\)\)\)/.test(t), scaf: /scaffold: \{ keys: \['chimaccess'\]/.test(t), roof: /reroof: \{ keys: \['roof', 'chimaccess'\]/.test(t) };
     ok('R56 a bedroom typed with 0 windows gets no window job from the auto-add', r.zero && /if \(x\.key === 'window' && !winCount\(r\)\) continue;/.test(t), r);
     ok('R56 chimney access is covered by a scaffold or re-roof already priced, so it is not charged twice', r.scaf && r.roof, r);
-    /* v67: goRun's saving moved into shootRun, which viewing mode uses too */ const go = t.slice(t.indexOf('async function shootRun'), t.indexOf('async function shootRun') + 1200), rec = t.slice(t.indexOf('async function camRecover'), t.indexOf('async function camRecover') + 1400);
+    /* v69: goRun's saving moved into shootRun, which viewing mode uses too */ const go = t.slice(t.indexOf('async function shootRun'), t.indexOf('async function shootRun') + 1200), rec = t.slice(t.indexOf('async function camRecover'), t.indexOf('async function camRecover') + 1400);
     ok('R56 walkthrough camera: the phone copies are cleared only when every shot saved; otherwise kept for next time', /if \(n === res\.got\.length\) await res\.done\(\)/.test(go) && /camKeep\(res\.run, saved\)/.test(go), go.slice(0, 500));
     ok('R56 recovery skips shots already saved and clears only when the rest saved', /had\.has\(x\.i\)/.test(rec) && /camKeep\(j\.run, saved\)/.test(rec) && rec.indexOf('camKeep(j.run') < rec.indexOf('C.clear'), rec.slice(0, 500));
     ok('R56 camKeep records which shots saved on the run marker', /function camKeep\(run, saved\) \{[^\n]*JSON\.stringify\(\{ \.\.\.j, saved \}\)/.test(t));
@@ -719,7 +719,7 @@ const NATIVE = () => {
   await part('V6 Settings folds into rows', async () => {
     const A = await app(), pg = A.pg; await A.open('settings', '#bkhead');
     const rows = await pg.$$eval('main details.fold[data-fold^=settings-]', L => L.map(d => ({ k: d.dataset.fold, open: d.open, sum: d.querySelector('summary').innerText.replace(/\s+/g, ' ').trim(), h: d.querySelector('summary h2') ? 1 : 0, ht: d.querySelector('summary').getBoundingClientRect().height })));
-    ok('V6 Spreadsheet, Text size, Report branding, Estimating, and Lending and targets are rows that open, each with an h2 and a summary', rows.length === 5 && rows.every(r => r.h && /·|row|Standard|Large|Follow/.test(r.sum) && r.ht >= 44), rows);
+    ok('V6 App lock (v68), Spreadsheet, Text size, Report branding, Estimating, and Lending and targets are rows that open, each with an h2 and a summary', rows.length === 6 && rows.every(r => r.h && /·|row|Standard|Large|Follow|iPhone app/.test(r.sum) && r.ht >= 44), rows);
     ok('V6 shut by default, except Lending when the mortgage rate needs checking', rows.filter(r => r.k !== 'settings-lend').every(r => !r.open), rows);
     ok('V6 Cloud sync and Backup stay open', await pg.locator('#syncbox').isVisible() && await pg.locator('#exp').isVisible());
     const h = await pg.evaluate(() => document.documentElement.scrollHeight / innerHeight); await pg.evaluate(() => { const d = document.querySelector('[data-fold=settings-lend]'); if (d) d.open = false; }); const h2 = await pg.evaluate(() => document.documentElement.scrollHeight / innerHeight);

@@ -1419,8 +1419,11 @@ h2.h4 { margin: 18px 0 8px; font-family: inherit; font-size: .72rem; font-weight
 /* v65: a builder's pricing link, in their card on the Builders tab */
 .linkbox { margin: 10px 0; } .linkbox .callout .btn { margin-top: 10px; } #lkurl { margin: 4px 0 12px; text-overflow: ellipsis; }
 #signlinks { margin-top: 14px; padding-top: 12px; border-top: 1px solid var(--line-2); } #slkv { margin: 8px 0; } .pre { white-space: pre-line; }
+/* v68: the note above a locked inventory or check-out report, on screen only */
+#sealbar { margin: 4px 12px 12px; }
+#ckout .callout p { margin: 10px 0 0; }
 
-/* v67: the next step, at the top of Overview and on each card on Home */
+/* v69: the next step, at the top of Overview and on each card on Home */
 .nextstep { background: var(--brand-soft); border: 1px solid var(--brand-line); border-radius: var(--radius); margin: 0 0 14px; }
 .nextstep > a { display: flex; align-items: center; gap: 14px; padding: 14px; min-height: 76px; color: var(--text); text-decoration: none; }
 .nsic { flex: none; width: 46px; height: 46px; border-radius: 14px; display: grid; place-items: center; background: var(--brand); color: var(--on-brand); } .nsic .ic { width: 24px; height: 24px; }
@@ -1430,7 +1433,7 @@ h2.h4 { margin: 18px 0 8px; font-family: inherit; font-size: .72rem; font-weight
 .nextstep.wait { background: var(--card); border-color: transparent; } .nextstep.wait .nsic { background: var(--sunk); color: var(--brand-2); }
 .nxline { margin-top: 3px; font-size: .86rem; line-height: 1.3; color: var(--text-2); overflow-wrap: anywhere; } .nxline b { color: var(--brand-2); font-weight: 650; } .nxline.bad b { color: var(--bad); } .nxline.wait b { color: var(--muted); }
 
-/* v67: viewing mode. What is read is at the top, what is tapped is at the bottom, in reach of a thumb */
+/* v69: viewing mode. What is read is at the top, what is tapped is at the bottom, in reach of a thumb */
 body:has(.vmode) { padding-bottom: 0; }
 .vmode { min-height: 100vh; min-height: 100dvh; } .vmode .whead h2 { margin: 0; font-size: 1.3rem; line-height: 1.2; outline-offset: -2px; }
 .vtop { flex: 1; width: 100%; padding-bottom: 8px; } .vsay { font-size: 1.05rem; color: var(--text-2); margin: 8px 0; } .vq { font-size: 1.5rem; line-height: 1.25; font-weight: 700; margin: 6px 0 12px; }

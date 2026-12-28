@@ -138,7 +138,7 @@ const letP = o => prop({ status: 'let', tenancy: TEN, compliance: certs, inv: in
   });
   await part('13 walkthrough', async () => {
     const A = await app(), pg = A.pg; await pg.setViewportSize({ width: 320, height: 640 }); await A.put('properties', prop({ status: 'viewing' })); await A.put('rooms', room({ type: 'living' })); await A.put('rooms', room({ id: 'x', name: 'Outside', type: 'external', floor: 'External', order: 1 })); await A.open('p/p1/walk', '#wstage');
-    /* living 6 photos + sizes, outside 7 + condition, 6 services = 21. v67: viewing mode took the place of the quick walkthrough (v67.test.cjs) */
+    /* living 6 photos + sizes, outside 7 + condition, 6 services = 21. v69: viewing mode took the place of the quick walkthrough (v69.test.cjs) */
     ok('13 it says how many steps, and offers viewing mode', /0 of 21/.test(await A.text('main')) && await pg.locator('#wview').getAttribute('href') === '#/p/p1/view'); ok('13 fits 320', await A.wide() <= 0); await shot(A, 'm-walk');
     await pg.click('main.walk a.btn.primary'); await pg.waitForSelector('#wcamb'); ok('13 the first photo step has Back, and Skip in words', await pg.locator('.wback').isVisible() && /Skip/.test(await A.text('.wskip')) && await pg.locator('#wprob').isVisible()); await shot(A, 'm-photo');
     const b = await pg.locator('.wfoot .btn').evaluateAll(l => l.map(e => { const r = e.getBoundingClientRect(); return [r.width, r.height, e.scrollWidth - e.clientWidth]; })); ok('13 every button is full size and whole at 320', b.length === 3 && b.every(([w, h, o]) => w >= 44 && h >= 44 && o <= 0) && await A.wide() <= 0, b);

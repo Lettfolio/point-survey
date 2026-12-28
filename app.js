@@ -6,6 +6,7 @@ import { ROOM_TYPES, TERRACE_PRESET, WORK_ITEMS, UTILITY_TYPES, VIEWING_CHECKS, 
 // Line icons from Lucide (ISC licence, see vendor/LUCIDE-LICENSE.txt), inlined so they work offline.
 const ICONS = {
   'tag': '<path d="M12.586 2.586A2 2 0 0 0 11.172 2H4a2 2 0 0 0-2 2v7.172a2 2 0 0 0 .586 1.414l8.704 8.704a2.426 2.426 0 0 0 3.42 0l6.58-6.58a2.426 2.426 0 0 0 0-3.42z"/><circle cx="7.5" cy="7.5" r=".5" fill="currentColor"/>',
+  'lock': '<rect width="18" height="11" x="3" y="11" rx="2" ry="2"/><path d="M7 11V7a5 5 0 0 1 10 0v4"/>',
   'house': '<path d="M15 21v-8a1 1 0 0 0-1-1h-4a1 1 0 0 0-1 1v8"/><path d="M3 10a2 2 0 0 1 .709-1.528l7-6a2 2 0 0 1 2.582 0l7 6A2 2 0 0 1 21 10v9a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"/>',
   'hammer': '<path d="m15 12-9.373 9.373a1 1 0 0 1-3.001-3L12 9"/><path d="m18 15 4-4"/><path d="m21.5 11.5-1.914-1.914A2 2 0 0 1 19 8.172v-.344a2 2 0 0 0-.586-1.414l-1.657-1.657A6 6 0 0 0 12.516 3H9l1.243 1.243A6 6 0 0 1 12 8.485V10l2 2h1.172a2 2 0 0 1 1.414.586L18.5 14.5"/>',
   'wrench': '<path d="M14.7 6.3a1 1 0 0 0 0 1.4l1.6 1.6a1 1 0 0 0 1.4 0l3.106-3.105c.32-.322.863-.22.983.218a6 6 0 0 1-8.259 7.057l-7.91 7.91a1 1 0 0 1-2.999-3l7.91-7.91a6 6 0 0 1 7.057-8.259c.438.12.54.662.219.984z"/>',
@@ -69,7 +70,7 @@ const ICONS = {
 const ic = (name, cls = '') => `<svg class="ic ${cls}" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${ICONS[name] || ''}</svg>`;
 
 const $app = document.getElementById('app');
-const RELEASE = 'ps-v67'; // the same as VERSION in sw.js, which checks it: a release whose files don't all match is not installed. Bump both
+const RELEASE = 'ps-v69'; // the same as VERSION in sw.js, which checks it: a release whose files don't all match is not installed. Bump both
 const APP_VERSION = RELEASE.slice(4); // the version shown comes from sw.js; this is for when there is none
 // Ask the running service worker for its VERSION ('ps-v19' -> '19'); falls back when there is none
 function swVersion() {
@@ -1047,7 +1048,7 @@ async function renderHome() {
   const groups = PF_GROUPS.slice(1, 4).map(([k, l, ss]) => [l, ss, k]);
   const view = props.length > 1 && localStorage.getItem('ps-homeview') === 'numbers' ? 'numbers' : 'cards';
   const pf = view === 'numbers' ? await portfolioHtml(props) : '';
-  // v67: each house's one next step. Rooms, works and snags are small records; no photo is read for it
+  // v69: each house's one next step. Rooms, works and snags are small records; no photo is read for it
   const nx = new Map(); if (view === 'cards' && props.length) { const prefs = await getPrefs(), PL = await priceLinks.get().catch(() => []), SL = await signLinks.get().catch(() => []), [R, W, S, U] = await Promise.all(['rooms', 'works', 'snags', 'utilities'].map(async s => byPid(await db.all(s).catch(() => []))));
     for (const p of props) { const n = tryProp(p, () => nextStep({ p, rooms: (R.get(p.id) || []).sort((a, b) => (a.order ?? 0) - (b.order ?? 0)), works: W.get(p.id) || [], utils: U.get(p.id) || [], photos: [] }, prefs, { snags: S.get(p.id) || [], from: (p.builders || []).filter(b => linkNew(b, PL.find(l => l.property_id === p.id && l.builder_id === b.id))).map(b => b.name || 'a builder'), signed: signWaits(p, SL) }), null); if (n) nx.set(p.id, n); } }
   const hour = new Date().getHours();
@@ -1575,7 +1576,7 @@ const QA = {
 
 // A let house with no works under way: no prompts for refurb photos, sizes or works (v55)
 const letQuiet = P => P.p.status === 'let' && !(P.works.some(w => w.status !== 'done') && P.p.contractor && !contractOf(P).pcDate && P.p.worksStart);
-// ---------- the next step (v67) ----------
+// ---------- the next step (v69) ----------
 // One thing to do next for each house, from the first viewing to the let: at the top of Overview, and on its card on Home. Worked out from what is recorded, on the phone.
 // It never waits for perfection: rooms and checks stop being "next" at the same point the verdict stops holding for them (coverage); what is left stays under Still to do.
 // { to: the screen that does it, text, sub, tone: 'go' to do, 'bad' overdue, 'wait' nothing to do until then, icon, same: the to-do row that says the same thing, pass: offer to pass on it }
@@ -1692,7 +1693,7 @@ async function tabOverview(P, el) {
   { const none = noCerts(P.p); if (none) { go('checks/certs', '', none, 'bad', 'triangle-alert'); od.push(next.pop()); } if (epcLow(P.p)) { go('checks/certs', '', `EPC rated ${epcLow(P.p)}: ${EPC_LOW}`, 'bad', 'triangle-alert'); od.push(next.pop()); } }
   { const L = await priceLinks.get().catch(() => []), wait = (P.p.builders || []).filter(b => linkNew(b, L.find(l => l.property_id === P.p.id && l.builder_id === b.id))); from = wait.map(b => b.name || 'a builder'); if (wait.length) { go('builders', '', `Prices are in from ${esc(andList(wait.map(b => b.name || 'a builder')))}: look through them`, 'go', 'hard-hat'); od.push(next.pop()); } }
   { const w = signed = signWaits(P.p, await signLinks.get().catch(() => [])); if (w.length) { go('inventory', '', `${esc(andList(w.map(signNm)))} signed the check-in inventory: look it through and save it`, 'go', 'pencil'); od.push(next.pop()); } }
-  const ns = nextStep(P, prefs, { snags, from, signed }); if (ns?.same) for (const L of [od, next]) { const i = L.findIndex(h => ns.same.test(h)); if (i >= 0) { L.splice(i, 1); break; } } // v67: said once, on the card
+  const ns = nextStep(P, prefs, { snags, from, signed }); if (ns?.same) for (const L of [od, next]) { const i = L.findIndex(h => ns.same.test(h)); if (i >= 0) { L.splice(i, 1); break; } } // v69: said once, on the card
   next.unshift(...od); const shown = Math.max(od.length, next.length > 6 ? 5 : 6);
   const cover = P.photos.find(p => p.stage === 'viewing' && P.rooms.find(r => r.id === p.roomId)?.type === 'external') || P.photos.find(p => p.stage === 'viewing' && p.roomId) || P.photos.find(p => p.roomId && p.thumb);
   const promptsTot = P.rooms.reduce((s, r) => s + (ROOM_TYPES[r.type]?.prompts || []).length, 0);
@@ -3084,11 +3085,13 @@ async function tabReport(P, el) {
     ${rc('after', 'images', 'Before and after', 'Side-by-side photos room by room, for the refinance valuer, the lender or your records.')}
   </div>
   <p class="hint">Each one opens a print view. Tap <b>Save PDF</b>, then on iPhone tap Share (or pinch out on the preview) to save or send it.</p>
+  ${lockAt(P.p.inv) || pastTen(P).some(x => lockAt(x.inv)) ? `<button type="button" class="btn block" id="ckpdf">${ic('search', 's')} Check a signed PDF hasn't been changed</button>` : ''}
   <h3>Data for your deal appraisal</h3>
   <div class="btnrow grow"><button class="btn" id="csv">${ic('download')} Works CSV</button><button class="btn" id="dealcsv">${ic('download')} Deal workings CSV</button><button class="btn" id="summ">${ic('clipboard-check')} Copy summary</button></div>`;
   const rates = await getRates(), prefs = prefs0;
   const roomById = Object.fromEntries(P.rooms.map(r => [r.id, r]));
   document.getElementById('qbrief').onchange = async e => { P.p[e.target.name] = e.target.value; await saveProp(P, [e.target.name]); toast('Saved'); render(); };
+  document.getElementById('ckpdf')?.addEventListener('click', checkPdf);
   document.getElementById('psheet').onclick = () => sendPriceSheet(P);
   document.getElementById('dealcsv').onclick = () => dealCsv(P);
   document.getElementById('csv').onclick = () => {
@@ -3120,14 +3123,15 @@ const slug = s => String(s).toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^
 // plugin is missing or fails, they do what they always did: the print dialog, and the share sheet or a download
 const PrintShare = () => window.Capacitor?.isNativePlatform?.() ? window.Capacitor.Plugins?.PrintShare || null : null;
 const fileName = t => String(t ?? '').replace(/[\/\\:?%*|"<>\u0000-\u001f]+/g, '-').replace(/\s+/g, ' ').trim().slice(0, 120) || 'Point Survey';
-async function printPage(title) {
+// Gives what came of it: { shared, sha256 } from the app, { web } after the print dialog (which can't say more), or null when no PDF was made. done: told the same when Try again works
+async function printPage(title, done = () => {}) {
   const old = document.title, PS = PrintShare(); document.title = title;
   try {
     if (document.querySelector('img[data-hi]')) { while (hiRun) await hiRun; await hiRes(); } // every photo at 1000 px before the page goes
-    if (PS?.printPage) { try { toast('Making the PDF…', undefined, undefined, 8000); await new Promise(r => setTimeout(r, 30)); await PS.printPage({ name: fileName(title) }); document.querySelectorAll('.toast').forEach(x => { if (/Making the PDF/.test(x.textContent)) x.remove(); }); return; } catch (e) { console.error(e); logErr(e, 'printPage');
+    if (PS?.printPage) { try { toast('Making the PDF…', undefined, undefined, 8000); await new Promise(r => setTimeout(r, 30)); const made = await PS.printPage({ name: fileName(title) }); document.querySelectorAll('.toast').forEach(x => { if (/Making the PDF/.test(x.textContent)) x.remove(); }); return made || {}; } catch (e) { console.error(e); logErr(e, 'printPage');
       // the print dialog does nothing in the app's web view: say so, and stay on screen with a way to try again (v55)
-      toast("Couldn't make the PDF. Try again", { label: 'Try again', fn: () => printPage(title), ms: 30000 }); return; } }
-    window.print();
+      toast("Couldn't make the PDF. Try again", { label: 'Try again', fn: () => printPage(title, done).then(done), ms: 30000 }); return null; } }
+    window.print(); return { web: true };
   } finally { setTimeout(() => { document.title = old; }, 1000); }
 }
 const SHARE_STEP = 3 * 1024 * 1024; // bytes a piece: the file goes to the plugin a slice at a time, so it is never held whole as text
@@ -4171,7 +4175,7 @@ async function renderInventory(P, prefs) {
   // a locked entry prints as it was locked, with what it was corrected to under it
   const cell = (it, f) => `<td>${esc(it[f] || '')}${C.filter(x => x.itemId === it.id && x.f === f).map(x => `<br><small>Corrected ${dmy(x.at)}: ${esc(x.to || 'blank')}</small>`).join('')}</td>`;
   const since = (...ks) => C.filter(x => x.f === 'ten' && ks.includes(x.k)).map(x => `<br><small>Changed ${dmy(x.at)}: ${ks.length > 1 ? `${TEN_LOCK[x.k].toLowerCase()} ` : ''}${esc(tenVal(x.k, x.to) || 'blank')}</small>`).join('');
-  const meters = UTILITY_TYPES.filter(t => t.meter);
+  const meters = UTILITY_TYPES.filter(t => t.meter), code = await recCode('inventory', inv);
   const body = `
   ${pastNote(P)}
   <p class="small">This inventory and schedule of condition records the property at the start of the ${WW.t}. Please check it, note anything you disagree with in the comments column, and sign the agreement within 7 days of moving in. Unless noted, items are clean and in good working order. Photographs form part of this record. A date marked “taken” comes from the photo file; any other is the date the photo was added.</p>
@@ -4209,8 +4213,9 @@ async function renderInventory(P, prefs) {
   ${ddrift.map(k => `<p class="small" data-drift="doc.${k}">${esc(REC_DOCS[k])}: given now reads ${esc(docWords(docKey(docAt(tn, k)), k))}. The date of that change was not recorded.</p>`).join('')}
   ${drift.map(k => `<p class="small" data-drift="${k}">${TEN_LOCK[k]} now reads ${esc(tenVal(k, tn[k]) || 'blank')}. The date of that change was not recorded.</p>`).join('')}
   ${again}${alts.map(x => altHtml(P, L, x)).join('')}
-  ${late.length ? `<h3>Photographs added after check-in</h3><div class="pgrid" id="invlate">${withoutMarkedOriginals(late).map(p => photoFig({ ...p, late: p.created > at || p.lateIn ? `added after check-in, ${dmy(p.lateIn ? photoDay(p) : p.created)}` : 'not in the record when it was locked', caption: [roomName(p.roomId), p.caption || p.prompt].filter(Boolean).join(': ') })).join('')}</div>` : ''}</section>` : ''}`;
-  $app.innerHTML = `<div class="noprint printbar">${invBack(P)}<button class="btn primary small" id="doprint">${ic('download', 's')} Save PDF</button></div>
+  ${late.length ? `<h3>Photographs added after check-in</h3><div class="pgrid" id="invlate">${withoutMarkedOriginals(late).map(p => photoFig({ ...p, late: p.created > at || p.lateIn ? `added after check-in, ${dmy(p.lateIn ? photoDay(p) : p.created)}` : 'not in the record when it was locked', caption: [roomName(p.roomId), p.caption || p.prompt].filter(Boolean).join(': ') })).join('')}</div>` : ''}</section>` : ''}
+  ${codeHtml('inventory', code)}`;
+  $app.innerHTML = `<div class="noprint printbar">${invBack(P)}<button class="btn primary small" id="doprint">${ic('download', 's')} Save PDF</button></div>${sealBar(P, code)}
   <article class="print">
     <header class="phead">${brandHtml(prefs)}<h1>Inventory and schedule of condition</h1><p class="addr">${esc(S.address)}${S.postcode ? ', ' + esc(S.postcode) : ''}</p><p>Check-in ${dateTxt}</p></header>
     ${body}
@@ -4218,11 +4223,87 @@ async function renderInventory(P, prefs) {
   </article>`;
   document.getElementById('doprint').onclick = async () => {
     await Promise.all([...document.querySelectorAll('.print img')].map(i => i.complete ? 0 : new Promise(r => { i.onload = i.onerror = r; })));
-    await printPage(`${S.address} - Inventory`);
-    // v55: sending it is what starts the tenant's time to comment, so it is asked once, straight after sharing
-    if (L && !P.past && !inv.sent?.date) toast('Did this go to the tenant?', { label: 'Sent today', fn: async () => { const F = await loadProp(P.p.id); if (!F?.p.inv) return;
-      F.p.inv.sent = { date: today(), how: 'email' }; await saveProp(F, ['inv']); toast('Sent today by email: change the date or how on the Inventory'); render(); } }, undefined, 8000);
+    // v55: sending it is what starts the tenant's time to comment, so it is asked once, straight after sharing. v68: not when it failed (it hid Try again) or was cancelled
+    const kept = async r => { await sealSaved(P, 'inventory', code, r); if (r && r.shared !== false && (r.web || r.sha256) && L && !P.past && !inv.sent?.date) toast('Did this go to the tenant?', { label: 'Sent today', fn: async () => { const F = await loadProp(P.p.id); if (!F?.p.inv) return;
+      F.p.inv.sent = { date: today(), how: 'email' }; await saveProp(F, ['inv']); toast('Sent today by email: change the date or how on the Inventory'); render(); } }, undefined, 8000); };
+    await kept(await printPage(`${S.address} - Inventory`, kept));
   };
+  bindSeal(P, 'inventory', code);
+}
+
+// ---------- is this PDF the one that was signed? (v68) ----------
+// Two checks, because a PDF can come back as a file or on paper.
+//   The file: its SHA-256 fingerprint. In the iPhone app Save PDF gives it (PrintShare); on the website the print dialog doesn't, so the saved file is picked once. It covers
+//     everything in the file, photos included: one byte different and it doesn't match. A match is proof; no match isn't, as some apps re-save a PDF they only passed on.
+//   The record code, printed on the report: made from the locked entries, corrections, check-out and signatures. It says which version of the record a copy came from, not that
+//     the copy's own wording is as printed.
+// Both are kept in the property's p.seals, so they sync: { id, at, kind: inventory | checkout, lock (which check-in), code, sha, by: app | picked }. Nothing about a tenant is in one
+const SEAL_KIND = { inventory: 'check-in inventory', checkout: 'check-out report' }, canHash = () => !!globalThis.crypto?.subtle;
+const sha256 = async data => [...new Uint8Array(await crypto.subtle.digest('SHA-256', data))].map(b => b.toString(16).padStart(2, '0')).join('');
+// the same record gives the same text on every phone: names in order, and what is blank left out, whichever way it is blank
+const steady = v => { if (Array.isArray(v)) return v.map(x => steady(x) ?? null); if (!isSetO(v)) return v === '' || v === undefined ? null : v;
+  const o = {}; for (const k of Object.keys(v).sort()) { const x = steady(v[k]); if (x !== null && x !== false && !(typeof x === 'object' && !Object.keys(x).length)) o[k] = x; } return o; };
+const inTime = l => (l || []).filter(x => x?.id).sort((a, b) => String(a.at).localeCompare(String(b.at)) || String(a.id).localeCompare(String(b.id)));
+const CODE_ABC = '0123456789ABCDEFGHJKMNPQRSTVWXYZ', codeTidy = t => String(t || '').toUpperCase().replace(/O/g, '0').replace(/[IL]/g, '1').replace(/[^0-9A-Z]/g, ''), codeShow = c => c.replace(/(.{4})(?=.)/g, '$1-');
+// 16 characters, 80 bits. '' where there is none: not locked, locked before the app kept its own copy, or a browser that can't
+async function recCode(kind, inv, lock = inv?.lock) {
+  if (!canHash() || !lock?.at || !Array.isArray(lock.rooms)) return '';
+  const { signs, id, ...rest } = lock, out = inv.out || {}, what = { v: 1, kind, lock: rest, signs: inTime(signs), corr: inTime(inv.corr), ...(kind === 'checkout' ? { out: { date: out.date, items: out.items, keys: out.keys, rec: out.rec, signs: inTime(out.signs) } } : {}) };
+  const b = new Uint8Array(await crypto.subtle.digest('SHA-256', new TextEncoder().encode(JSON.stringify(steady(what))))); let c = '', n = 0, v = 0;
+  for (const x of b.slice(0, 10)) { v = v << 8 | x; n += 8; while (n >= 5) { n -= 5; c += CODE_ABC[v >> n & 31]; } v &= (1 << n) - 1; }
+  return c;
+}
+const codeHtml = (kind, code) => code ? `<p class="small" id="reccode"><b>Record code ${codeShow(code)}</b><br>Made from the ${kind === 'checkout' ? 'locked check-in, its corrections, the check-out entries' : 'locked entries, the corrections'} and the signatures. If any of them changes, the code changes. It doesn't cover the photographs.</p>` : '';
+async function addSeal(pid, x) { const F = await loadProp(pid); if (!F) return; F.p.seals = [...(F.p.seals || []), { id: uid(), at: nowIso(), ...x }]; await saveProp(F, ['seals']); }
+// After Save PDF. Cancelled: nothing went out, so nothing is kept. On the website all there is to keep is the code, once
+async function sealSaved(P, kind, code, r) {
+  const lock = lockAt(P.p.inv); if (!r || !lock || r.shared === false) return; const sha = /^[0-9a-f]{64}$/.test(r.sha256 || '') ? r.sha256 : '', lost = () => toast('The PDF was made, but its fingerprint wasn\'t kept, so the app won\'t recognise it later. Save it again to keep one', undefined, undefined, 8000);
+  if (!sha && !r.web) lost(); // the iPhone made the PDF but couldn't read it back
+  try { if (!sha && (!code || (await db.get('properties', P.p.id))?.seals?.some(x => x.code === code && x.kind === kind))) return; await addSeal(P.p.id, { kind, lock, code, ...(sha ? { sha, by: 'app' } : {}) }); }
+  catch (e) { console.error(e); logErr(e, 'sealSaved'); lost(); }
+}
+// above the report on screen, never on the PDF
+const sealBar = (P, code) => !lockAt(P.p.inv) || !canHash() ? '' : `<div class="noprint formcard" id="sealbar"><p class="hint">${PrintShare() ? 'The app keeps a fingerprint of each PDF you save here, so it can tell you later whether a copy has been changed.' : 'To be able to check this PDF later, save it, then pick the file you saved. The app keeps its fingerprint, not the file.'}</p><div class="btnrow">${PrintShare() ? '' : `<button type="button" class="btn small" id="sealpick">${ic('lock', 's')} Keep its fingerprint</button>`}<button type="button" class="btn small" id="sealcheck">${ic('search', 's')} Check a PDF</button></div></div>`;
+function bindSeal(P, kind, code) {
+  document.getElementById('sealcheck')?.addEventListener('click', checkPdf);
+  document.getElementById('sealpick')?.addEventListener('click', async () => { const f = await pickPdf(); if (!f) return;
+    try { const sha = await pdfSha(f); if ((await sealsBy(x => x.sha === sha)).length) return toast('The app already has that file\'s fingerprint'); await addSeal(P.p.id, { kind, lock: lockAt(P.p.inv), code, sha, by: 'picked' }); toast('Fingerprint kept. The app will recognise this file', undefined, undefined, 5000); }
+    catch (e) { toast(e.message || String(e), undefined, undefined, 6000); } });
+}
+const pickPdf = () => new Promise(res => { const i = document.createElement('input'); i.type = 'file'; i.accept = 'application/pdf,.pdf'; i.id = 'pdfpick'; i.style.display = 'none'; document.body.appendChild(i);
+  i.onchange = () => { res(i.files[0]); i.remove(); }; i.addEventListener('cancel', () => { res(null); i.remove(); }); i.click(); });
+async function pdfSha(f) {
+  let b; try { b = await f.arrayBuffer(); } catch { throw new Error("That file couldn't be read. Save it to this phone first, then try again."); }
+  if (new TextDecoder('latin1').decode(b.slice(0, 1024)).indexOf('%PDF-') < 0) throw new Error("That file isn't a PDF."); return sha256(b);
+}
+const sealsBy = async f => (await db.all('properties')).filter(p => !p.deleted).flatMap(p => (Array.isArray(p.seals) ? p.seals : []).filter(x => SEAL_KIND[x?.kind] && f(x)).map(x => ({ p, x }))).sort((a, b) => String(a.x.at).localeCompare(String(b.x.at)));
+// the record a fingerprint was kept for, as it is now: its code, and where its report is
+async function sealNow(p, x) { const at = lockSpot(p, x.lock); return at?.lock ? { code: await recCode(x.kind, at.inv, at.lock), href: at.alt ? '' : `#/p/${p.id}/print/${x.kind}${at.past ? '/' + at.past.id : ''}` } : null; }
+const sealOf = (p, x) => `the ${SEAL_KIND[x.kind]} for ${esc([p.address, p.postcode].filter(Boolean).join(', '))}`;
+const sealState = (now, code) => !now ? 'The record it was made from is no longer in the app.' : !code || !now.code ? '' : now.code === code ? 'The record in the app is still the same.' : 'The record in the app has been added to or changed since, such as a correction or a signature, so a new PDF would not be the same.';
+const sealLink = now => now?.href ? `<p><a class="btn small" href="${esc(now.href)}">${ic('file-text', 's')} Open the record's report</a></p>` : '';
+// "Check a PDF": every house on this phone is looked through, so it doesn't matter which one it is opened from
+function checkPdf() {
+  const m = modal(`<h3>Check a PDF</h3><p>Has an inventory or check-out report been changed since you saved it? Pick the copy you were sent, or were shown.</p>
+    ${canHash() ? `<button type="button" class="btn primary block" id="ckfile">${ic('file-text')} Choose the PDF</button>` : '<p class="bad small">This browser can\'t work out fingerprints. Use the iPhone app, or the website over https.</p>'}
+    <form id="ckcode" class="form"><label>On paper? Type its record code<input name="code" autocomplete="off" autocapitalize="characters" spellcheck="false" maxlength="40" placeholder="e.g. 7K2M-9QXB-41TD-ZC8R"></label><button class="btn block">Look up the code</button></form>
+    <div id="ckout" role="status"></div>`);
+  const out = m.querySelector('#ckout'), say = (tone, html) => { out.innerHTML = `<div class="callout ${tone}">${html}</div>`; out.scrollIntoView({ block: 'nearest' }); };
+  m.addEventListener('click', e => { if (e.target.closest('a[href]')) m.close(); });
+  m.querySelector('#ckfile')?.addEventListener('click', async () => { const f = await pickPdf(); if (!f || !m.isConnected) return;
+    try {
+      say('i', 'Checking…'); const sha = await pdfSha(f), [hit] = await sealsBy(x => x.sha === sha);
+      if (!hit) return say('a', `<b>No match.</b> The app has no fingerprint for this file.<br>It may have been changed. But it would also not match if another app re-saved it, if it was saved before version 68, if it was saved on the website without keeping its fingerprint, or if the phone that saved it hasn't synced.<br>To find out, look up its record code above, open the report and compare the two.`);
+      const { p, x } = hit, now = await sealNow(p, x); say('i', `<b>${ic('circle-check', 's')} Not changed.</b> This is exactly ${sealOf(p, x)} ${x.by === 'picked' ? `whose fingerprint you kept on ${dmyt(x.at)}` : `saved from the app on ${dmyt(x.at)}`}. ${sealState(now, x.code)}${sealLink(now)}`);
+    } catch (e) { say('r', esc(e.message || String(e))); } });
+  m.querySelector('#ckcode').onsubmit = async e => { e.preventDefault(); const code = codeTidy(new FormData(e.target).get('code')); if (code.length !== 16) return say('r', 'A record code has 16 letters and numbers. It is near the end of the report.');
+    try {
+      say('i', 'Checking…'); let [hit] = await sealsBy(x => x.code === code);
+      // printed, but never saved from here: the codes of the records as they are now
+      if (!hit) for (const p of (await db.all('properties')).filter(p => !p.deleted)) for (const inv of [p.inv, ...(p.pastTen || []).map(t => t.inv)]) for (const kind of Object.keys(SEAL_KIND)) if (!hit && inv?.lock && await recCode(kind, inv) === code) hit = { p, x: { kind, lock: inv.lock.at, code } };
+      if (!hit) return say('a', '<b>No record has that code.</b> Check it was typed as printed, and sync first if another phone made the PDF. If it is right, the copy didn\'t come from a record on this phone.');
+      const { p, x } = hit, now = await sealNow(p, x); say('i', `<b>That is a code of ${sealOf(p, x)}</b>${x.at ? `, saved on ${dmyt(x.at)}` : ''}. ${sealState(now, code)}<br>A code says which version of the record a copy came from. It can't show that the wording on the copy is untouched: compare it with the report.${sealLink(now)}`);
+    } catch (err) { say('r', esc(err.message || String(err))); } };
 }
 
 // One defect on a page, to send to the landlord
@@ -4254,7 +4335,7 @@ function claimPage(P, now) {
     <p class="small">Where an item is replaced, the claim allows for its age: the cost new, times the years of life it had left over its expected life. A proposal for agreement with the tenant, or for the deposit scheme if not agreed.</p></section>`;
 }
 async function renderCheckout(P, prefs) {
-  const inv = P.p.inv || { rooms: {} }, out = inv.out || { items: {} }, tn = P.p.tenancy || {};
+  const inv = P.p.inv || { rooms: {} }, out = inv.out || { items: {} }, tn = P.p.tenancy || {}, code = await recCode('checkout', inv);
   const meters = UTILITY_TYPES.filter(t => t.meter);
   const rd = (u, l) => tenReadings(P, u).filter(x => x.label === l).pop(), L = lockOf(P), at = lockAt(inv), inDate = nowDate(inv, L), rec = signsOf(out).length ? out.rec : null, live = new Map(P.photos.map(p => [p.id, p])), outPh = rec ? rec.photos.filter(m => m.stage !== 'quote').map(m => ({ ...live.get(m.id), ...m })) : tenPhotos(P, 'checkout'), hadPh = new Set(outPh.map(p => p.id)), latePh = tenPhotos(P, 'checkout').filter(p => !hadPh.has(p.id)), fixes = corrOf(inv).length, now = outNow(P), later = outLater(P), S = sealed(P, prefs, now.rec), again = sealNote(P, prefs, now.rec, 'signed'), alts = rec ? (out.recAlt || []).filter(x => x?.at) : []; prefs = S.prefs;
   const met = (t, u, i) => { const [r, d] = (rec ? rec.met?.[t.key]?.[i] || '' : readKey(rd(u, ['Check-in', 'Check-out'][i]))).split('\n'); return r ? `${esc(r)} <small>${dmy(d)}</small>` : ''; };
@@ -4286,8 +4367,9 @@ async function renderCheckout(P, prefs) {
   ${outBlank(P) ? `<p class="small" id="outblank"><b>${outBlank(P)}.</b></p>` : ''}${signTable(signsOf(out), 1)}${signsOf(out).map(x => `<p class="small">${esc(x.name)} signed when the proposed deductions were ${gbpp(num(x.ded))}${SIGN_SAY[x.say] ? `, and chose: <b class="signsay">“${SIGN_SAY[x.say]}”</b>` : ''}${alts.some(a => a.at === x.rec) ? ', on a second phone that held a different copy: see below' : ''}.${Array.isArray(x.gaps) && x.gaps.length ? ` <b class="signgaps">Signed with: ${esc(x.gaps.join('; '))}.</b>` : ''}</p>`).join('')}${oldSigns(out)}${(d => d.s ? `<p class="small" id="depout"><b>Deposit at the end:</b> ${d.s === 'agreed' ? 'agreed' : 'disputed'}${d.on ? ` on ${dmy(d.on)}` : ''}${d.ref ? `, scheme reference ${esc(d.ref)}` : ''}.${d.note && d.s === 'agreed' ? ` The tenant signed that they didn't agree; changed since: ${esc(d.note)}.` : ''} <small>As it stands now, not part of what was signed.</small></p>` : '')(depEndOf(tn))}</section>
   ${claimPage(P, now)}
   ${later.length || again || alts.length ? `<section class="pb" id="outadd"><h2>Changed after signing</h2><p class="small">The report above is as it was signed. What follows is not part of what was signed.</p>${later.length ? diffTable(later, 'When signed', 'Entered on the app now', 'outlater') : ''}${again}${alts.map(x => { const d = outDiff(P, rec, x); return `<p class="small" data-alt="${esc(x.at)}">A copy signed on another phone on ${dmyt(x.at)}, before the two had synced, ${d.length ? 'differs here:' : 'holds the same entries.'}</p>${d.length ? diffTable(d, 'This report', 'The other copy') : ''}`; }).join('')}</section>` : ''}
-  ${rec && latePh.length ? `<section class="pb" id="outlate"><h2>Photographs added after signing</h2><p class="small">These were not in the check-out when it was signed.</p><div class="pgrid">${withoutMarkedOriginals(latePh).map(photoFig).join('')}</div></section>` : ''}`;
-  $app.innerHTML = `<div class="noprint printbar">${P.past ? invBack(P) : `<a class="btn small" href="#/p/${P.p.id}/inventory">${ic('chevron-left', 's')} Back</a>`}<button class="btn primary small" id="doprint">${ic('download', 's')} Save PDF</button></div>
+  ${rec && latePh.length ? `<section class="pb" id="outlate"><h2>Photographs added after signing</h2><p class="small">These were not in the check-out when it was signed.</p><div class="pgrid">${withoutMarkedOriginals(latePh).map(photoFig).join('')}</div></section>` : ''}
+  ${codeHtml('checkout', code)}`;
+  $app.innerHTML = `<div class="noprint printbar">${P.past ? invBack(P) : `<a class="btn small" href="#/p/${P.p.id}/inventory">${ic('chevron-left', 's')} Back</a>`}<button class="btn primary small" id="doprint">${ic('download', 's')} Save PDF</button></div>${sealBar(P, code)}
   <article class="print">
     <header class="phead">${brandHtml(prefs)}<h1>Check-out report</h1><p class="addr">${esc(S.address)}${S.postcode ? ', ' + esc(S.postcode) : ''}</p><p>Check-out ${outDate}</p></header>
     ${body}
@@ -4295,8 +4377,9 @@ async function renderCheckout(P, prefs) {
   </article>`;
   document.getElementById('doprint').onclick = async () => {
     await Promise.all([...document.querySelectorAll('.print img')].map(i => i.complete ? 0 : new Promise(r => { i.onload = i.onerror = r; })));
-    printPage(`${S.address} - Check-out`);
+    const kept = r => sealSaved(P, 'checkout', code, r); await kept(await printPage(`${S.address} - Check-out`, kept));
   };
+  bindSeal(P, 'checkout', code);
 }
 
 // ---------- settings ----------
@@ -4305,8 +4388,24 @@ async function renderCheckout(P, prefs) {
 const SETP = { p: { id: 'settings' } };
 const sFold = (k, head, say, inner, open = false) => `<details class="card fold dsec" data-fold="settings-${k}" ${foldOpen(SETP, 'settings-' + k, open) ? 'open' : ''}><summary>${head}<small class="muted">${esc(say)}</small></summary><div class="foldin">${inner}</div></details>`;
 const lastBackupTxt = at => at ? `Last backed up <b>${esc(new Date(at).toLocaleString('en-GB', { dateStyle: 'medium', timeStyle: 'short' }))}</b>` : 'Last backed up: <b>never</b>';
+// The app lock (v68): Face ID, Touch ID or the iPhone's passcode before the app can be seen. All of it is in the iPhone app (AppLock in CapacitorView.swift), because a page can't hold
+// a lock over itself. These are only its settings, kept on this phone and not synced. The website says where it is
+const PSLock = () => window.Capacitor?.isNativePlatform?.() ? window.Capacitor.Plugins?.PSLock || null : null, LOCK_WAIT = [[0, 'Straight away'], [60, 'After 1 minute'], [300, 'After 5 minutes'], [900, 'After 15 minutes']];
+const lockStatus = async () => { try { return await PSLock()?.status?.() || null; } catch (e) { logErr(e, 'lockStatus'); return null; } };
+function lockHtml(l) {
+  const face = !l || l.kind === 'none' ? 'Face ID' : l.kind === 'passcode' ? 'the iPhone\'s passcode' : l.kind, head = `<h2 class="h3 foldh">${ic('lock', 's')} App lock</h2>`;
+  if (!l) return sFold('lock', head, PrintShare() ? 'Not available' : 'In the iPhone app', `<div class="formcard"><p class="hint">${PrintShare() ? "The lock couldn't be reached. Close the app and open it again." : 'The iPhone app can ask for Face ID before it opens. Turn it on there, in Settings. This website has no lock of its own: sign out on a computer you share.'}</p></div>`);
+  return sFold('lock', head, l.on ? `On · ${LOCK_WAIT.find(([k]) => k === l.after)?.[1].toLowerCase() || ''}` : 'Off', `<div class="formcard">${l.kind === 'none' && !l.on ? '<p class="callout a">This iPhone has no passcode, so there is nothing to lock with. Set one in the iPhone\'s Settings first.</p>' : `<label class="tick"><input type="checkbox" id="lockon" ${l.on ? 'checked' : ''}> Ask for ${face} to open Point Survey</label>
+    ${l.on ? `<label>When you leave the app and come back, ask<select id="lockafter">${LOCK_WAIT.map(([k, t]) => `<option value="${k}" ${k === l.after ? 'selected' : ''}>${t}</option>`).join('')}</select></label>` : ''}`}
+    <p class="hint">For when somebody else has your unlocked phone. Your iPhone's passcode always works too, so you can't be shut out. It is for this phone only: turn it on again on any other.</p></div>`);
+}
+function bindLock() {
+  const set = async (o, said) => { try { await PSLock().set(o); toast(said); } catch (e) { toast(e?.message || 'Nothing was changed.'); } render(); };
+  document.getElementById('lockon')?.addEventListener('change', e => set({ on: e.target.checked }, e.target.checked ? 'App lock on' : 'App lock off'));
+  document.getElementById('lockafter')?.addEventListener('change', e => set({ after: +e.target.value }, 'Saved'));
+}
 async function renderSettings() {
-  const rates = await getRates(), prefs = await getPrefs(), bk = await backupDue();
+  const rates = await getRates(), prefs = await getPrefs(), bk = await backupDue(), lk = await lockStatus();
   const bprops = (await db.all('properties')).filter(p => !p.deleted).sort((a, b) => String(a.address).localeCompare(String(b.address)));
   let est = '';
   try { const e = await navigator.storage.estimate(); est = `${(e.usage / 1048576).toFixed(1)} MB of data`; } catch {}
@@ -4323,6 +4422,7 @@ async function renderSettings() {
   ${bprops.length > 1 ? `<label>What to back up<select id="expwhat"><option value="">Everything (${bprops.length} properties)</option>${bprops.map(p => `<option value="${p.id}">${esc(p.address || 'Property')} only</option>`).join('')}</select></label><p class="hint">One property makes a smaller file: easier to keep, send or restore. Restore adds it back alongside the others. A file for every property counts as a backup of the whole phone.</p>` : ''}
   ${nScans ? `<label class="tick"><input type="checkbox" id="expscans" checked> With 3D scans (${nScans}, about ${Math.max(1, Math.round(scanMB))} MB)</label>` : ''}
   <div class="btnrow grow"><button class="btn primary" id="exp">Back up now</button><button class="btn" id="imp">Restore</button></div></div>
+  ${lockHtml(lk)}
   ${sFold('csv', `<h2 class="h3 foldh">${ic('download', 's')} Spreadsheet</h2>`, 'One row a property, for Excel or Numbers', `<div class="formcard"><p class="hint">One row for each property: price, works, value, loan, rent, profit, dates and certificates. No tenant names or contact details. Opens in Excel, Numbers or Google Sheets.</p><button class="btn block" id="pfcsv">Export to a spreadsheet</button></div>`)}
   ${sFold('text', `<h2 class="h3 foldh" id="tshead">${ic('type', 's')} Text size</h2>`, (textSizes().find(([k]) => k === textSize()) || [, 'Standard'])[1], `<div class="formcard"><div class="seg" id="tsize" role="group" aria-labelledby="tshead">${textSizes().map(([k, l]) => `<button type="button" data-ts="${k}" class="${textSize() === k ? 'on' : ''}" aria-pressed="${textSize() === k}">${l}</button>`).join('')}</div>
   <p class="hint">${PSDevice() ? 'Follow the phone uses the Larger Text setting in the iPhone\'s Settings, Accessibility, Display and Text Size.' : 'Larger text for every screen. The PDFs keep their own size.'}</p></div>`)}
@@ -4357,6 +4457,7 @@ async function renderSettings() {
   // v57 (CTO v56 item 24): warn when the phone's storage for the app is nearly full, before a photo or a backup fails
   navigator.storage?.estimate?.().then(e => { const w = document.getElementById('storewarn'); if (!w || !(e?.quota > 0) || e.usage / e.quota < .95) return;
     w.innerHTML = `<b>Storage nearly full.</b> Point Survey is using ${Math.round(e.usage / e.quota * 100)}% of the space this phone gives it (${Math.round(e.usage / 1048576)} MB). Back up now, then free some space on the phone, before new photos stop saving.`; w.hidden = false; }).catch(() => {});
+  bindLock();
   document.getElementById('errcopy2')?.addEventListener('click', () => copyText(errText()));
   document.getElementById('errclear')?.addEventListener('click', () => { try { localStorage.removeItem(ERR_KEY); } catch {} render(); });
   renderSyncBox();
@@ -5195,8 +5296,8 @@ async function tabInventory(P, el) {
       ${mode === 'in' && !ro ? `<form class="inline invadd" data-radd="${r.id}"><input name="name" placeholder="e.g. Curtain pole" aria-label="Add an item to ${esc(r.name)}" required><button class="btn small">${ic('plus', 's')} Add</button></form>` : ''}
       ${!oro && P.rooms.some(x => x.id === r.id) ? `<button type="button" class="btn small block" data-iph="${r.id}">${ic('camera', 's')} Add ${mode === 'in' ? locked ? 'photos (dated after check-in)' : 'After photos' : 'check-out photos'}</button>` : ''}</details>`; }).join('')}
   ${mode === 'out' ? signsHtml() : ''}
-  <div class="btnrow grow"><a class="btn" href="#/p/${P.p.id}/print/inventory">${ic('file-text')} Inventory PDF</a>${locked ? `<a class="btn" href="#/p/${P.p.id}/print/checkout">${ic('file-text')} Check-out report</a>` : ''}</div>`;
-  bindSigns(P, el, links);
+  <div class="btnrow grow"><a class="btn" href="#/p/${P.p.id}/print/inventory">${ic('file-text')} Inventory PDF</a>${locked ? `<a class="btn" href="#/p/${P.p.id}/print/checkout">${ic('file-text')} Check-out report</a>` : ''}</div>${locked ? `<button type="button" class="btn block" id="ckpdf">${ic('search', 's')} Check a PDF hasn't been changed</button>` : ''}`;
+  bindSigns(P, el, links); document.getElementById('ckpdf')?.addEventListener('click', checkPdf);
   // one locked before v44 gets its own copy the first time anything is saved to it
   const save = () => { const i = invOf(P); if (lockAt(i) && !i.lock) i.lock = structuredClone(L); return saveProp(P, ['inv']); };
   const correct = x => { const i = invOf(P), id = uid(); i.corr = [...(i.corr || []), { id, at: nowIso(), ...x }]; return id; };
@@ -9351,7 +9452,7 @@ async function renderWalk(P, rid, step) {
   bindViewer(P);
 }
 
-// ---------- viewing mode (v67) ----------
+// ---------- viewing mode (v69) ----------
 // For a viewing with one hand on the phone: one screen a room, nothing to type, and every button in the bottom half where a thumb reaches. It took the place of the
 // Quick walkthrough and saves into the same photos, condition ratings, problems, voice notes and checks. The screens: view/<room>, view/done (the house as a whole), view/check/<n>
 const viewChecks = P => checksFor(P.p).flatMap(([g, items]) => items.map(it => ({ k: `${g}|${it}`, g, it })));
@@ -9971,7 +10072,7 @@ function bindErase() {
     if (!await sure({ title: 'Erase this phone?', body: `${n ? `${n} change${n === 1 ? " hasn't" : "s haven't"} uploaded yet and will be lost. ` : ''}This deletes every property, photo and setting on this phone.`, ok: 'Erase everything', word: 'ERASE' })) { toast('Nothing erased'); return; }
     tellTabs('erase'); await stopSync(); // a sync still running, here or in another window, would go on writing what it has downloaded
     await signOut('local');
-    await removeScanFiles();
+    await removeScanFiles(); try { await PSLock()?.reset?.(); } catch (e) { console.error(e); }
     for (let i = 0; i < 3 && await db.left().catch(() => 1); i++) await db.wipe().catch(() => {}); // empty it first: another open window can hold up deleting the database itself
     try { for (const k of await caches.keys()) if (/^ps-/.test(k)) await caches.delete(k); } catch {}
     try { await (await navigator.serviceWorker?.getRegistration?.())?.unregister(); } catch {}

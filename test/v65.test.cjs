@@ -52,7 +52,7 @@ const work = (id, key, o = {}) => ({ id, propertyId: 'p1', key, desc: key, unit:
   });
 
   await part('3 looking through the prices', async () => {
-    await A.load('p/p1/overview'); await A.sync(); /* v67: said on the Next step card */ await until(async () => /Look through the prices from Builder 1/.test(await text(pg, '#nextstep'))); ok('3 Overview says prices are in', /Look through the prices from Builder 1/.test(await text(pg, '#nextstep')), await text(pg, '#nextstep'));
+    await A.load('p/p1/overview'); await A.sync(); /* v69: said on the Next step card */ await until(async () => /Look through the prices from Builder 1/.test(await text(pg, '#nextstep'))); ok('3 Overview says prices are in', /Look through the prices from Builder 1/.test(await text(pg, '#nextstep')), await text(pg, '#nextstep'));
     ok('3 nothing has changed by itself', (await b1()).quote.r1 === 777 && !(await b1()).lines); await open(); ok('3 the card says so too', /Their prices are in/.test(await text(pg, '.linkbox')), await text(pg, '.linkbox')); await shot(pg, '3-card');
     await pg.click('[data-lk=read]'); await pg.waitForSelector('#rapply'); const T = await text(pg, dlg); await shot(pg, '3-review');
     ok('3 the review shows who, weeks, start, notes and what is unpriced', /Harker & Sons, 07700 900456/.test(T) && /1 Feb 2027/.test(T) && /Needs a new board/.test(T) && /Skip permit/.test(T) && /Paint/.test(T), T); ok('3 and the total', /3 lines, £4,500\./.test(T), T);
