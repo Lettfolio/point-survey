@@ -4144,7 +4144,7 @@ async function renderInventory(P, prefs) {
   document.getElementById('doprint').onclick = async () => {
     await Promise.all([...document.querySelectorAll('.print img')].map(i => i.complete ? 0 : new Promise(r => { i.onload = i.onerror = r; })));
     // v55: sending it is what starts the tenant's time to comment, so it is asked once, straight after sharing. v68: not when it failed (it hid Try again) or was cancelled
-    const kept = async r => { await sealSaved(P, 'inventory', code, r); if (r && r.shared !== false && L && !P.past && !inv.sent?.date) toast('Did this go to the tenant?', { label: 'Sent today', fn: async () => { const F = await loadProp(P.p.id); if (!F?.p.inv) return;
+    const kept = async r => { await sealSaved(P, 'inventory', code, r); if (r && r.shared !== false && (r.web || r.sha256) && L && !P.past && !inv.sent?.date) toast('Did this go to the tenant?', { label: 'Sent today', fn: async () => { const F = await loadProp(P.p.id); if (!F?.p.inv) return;
       F.p.inv.sent = { date: today(), how: 'email' }; await saveProp(F, ['inv']); toast('Sent today by email: change the date or how on the Inventory'); render(); } }, undefined, 8000); };
     await kept(await printPage(`${S.address} - Inventory`, kept));
   };
@@ -4177,9 +4177,10 @@ const codeHtml = (kind, code) => code ? `<p class="small" id="reccode"><b>Record
 async function addSeal(pid, x) { const F = await loadProp(pid); if (!F) return; F.p.seals = [...(F.p.seals || []), { id: uid(), at: nowIso(), ...x }]; await saveProp(F, ['seals']); }
 // After Save PDF. Cancelled: nothing went out, so nothing is kept. On the website all there is to keep is the code, once
 async function sealSaved(P, kind, code, r) {
-  const lock = lockAt(P.p.inv); if (!r || !lock || r.shared === false) return; const sha = /^[0-9a-f]{64}$/.test(r.sha256 || '') ? r.sha256 : '';
+  const lock = lockAt(P.p.inv); if (!r || !lock || r.shared === false) return; const sha = /^[0-9a-f]{64}$/.test(r.sha256 || '') ? r.sha256 : '', lost = () => toast('The PDF is fine, but its fingerprint wasn\'t kept, so the app won\'t recognise it later. Save it again to keep one', undefined, undefined, 8000);
+  if (!sha && !r.web) lost(); // the iPhone made the PDF but couldn't read it back
   try { if (!sha && (!code || (await db.get('properties', P.p.id))?.seals?.some(x => x.code === code && x.kind === kind))) return; await addSeal(P.p.id, { kind, lock, code, ...(sha ? { sha, by: 'app' } : {}) }); }
-  catch (e) { console.error(e); logErr(e, 'sealSaved'); toast('The PDF is fine, but its fingerprint wasn\'t kept, so the app won\'t recognise it later. Save it again to keep one', undefined, undefined, 8000); }
+  catch (e) { console.error(e); logErr(e, 'sealSaved'); lost(); }
 }
 // above the report on screen, never on the PDF
 const sealBar = (P, code) => !lockAt(P.p.inv) || !canHash() ? '' : `<div class="noprint formcard" id="sealbar"><p class="hint">${PrintShare() ? 'The app keeps a fingerprint of each PDF you save here, so it can tell you later whether a copy has been changed.' : 'To be able to check this PDF later, save it, then pick the file you saved. The app keeps its fingerprint, not the file.'}</p><div class="btnrow">${PrintShare() ? '' : `<button type="button" class="btn small" id="sealpick">${ic('lock', 's')} Keep its fingerprint</button>`}<button type="button" class="btn small" id="sealcheck">${ic('search', 's')} Check a PDF</button></div></div>`;

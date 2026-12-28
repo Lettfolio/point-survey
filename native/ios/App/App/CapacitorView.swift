@@ -525,7 +525,7 @@ final class AppLock {
     private var cover: UIWindow?
     private var screen: LockViewController?
     private var started = false
-    private var locked = false // needs unlocking, not only covered
+    private(set) var locked = false // needs unlocking, not only covered
     private var asked = false  // offered without a tap since it last went up: cancelling leaves the button, it doesn't ask again by itself
     private var asking = false
     private var leftAt: UInt64?
@@ -702,8 +702,8 @@ final class LockViewController: UIViewController {
 
 /// JavaScript: Capacitor.Plugins.PSLock. Only the settings: the locking itself never goes through the web page
 ///   status() -> { on, after, kind }   after: seconds away before it asks (0, 60, 300 or 900). kind: see AppLock.kind
-///   set({ on, after }) -> the same    turning it on or off asks for Face ID or the passcode first; rejects, changing nothing, if that fails
-///   reset()  turns it off without asking: for "Erase this phone", when there is nothing left to lock
+///   set({ on, after }) -> the same    turning it on or off, or a longer wait, asks for Face ID or the passcode first; rejects, changing nothing, if that fails
+///   reset()  turns it off without asking: for "Erase this phone", when there is nothing left to lock. Refused while the app is locked
 @objc(LockPlugin)
 public class LockPlugin: CAPPlugin, CAPBridgedPlugin {
     public let identifier = "LockPlugin"
@@ -728,8 +728,11 @@ public class LockPlugin: CAPPlugin, CAPBridgedPlugin {
                 if let want { AppLock.shared.on = want }
                 self.answer(call)
             }
-            guard let want, want != AppLock.shared.on else { save(); return }
-            AppLock.check(want ? "Turn on the app lock" : "Turn off the app lock") { result in
+            let lock = AppLock.shared, turns = want != nil && want != lock.on
+            // waiting longer weakens the lock as turning it off does, so somebody handed an unlocked phone can't do that either
+            let longer = lock.on && (after ?? 0) > lock.after
+            guard turns || longer else { save(); return }
+            AppLock.check(!turns ? "Change the app lock" : want == true ? "Turn on the app lock" : "Turn off the app lock") { result in
                 switch result {
                 case .yes: save()
                 case .noPasscode: call.reject("Set a passcode on this iPhone first.")
@@ -740,7 +743,11 @@ public class LockPlugin: CAPPlugin, CAPBridgedPlugin {
     }
 
     @objc func reset(_ call: CAPPluginCall) {
-        DispatchQueue.main.async { AppLock.shared.on = false; self.answer(call) }
+        DispatchQueue.main.async {
+            guard !AppLock.shared.locked else { call.reject("Unlock the app first."); return }
+            AppLock.shared.on = false
+            self.answer(call)
+        }
     }
 }
 
