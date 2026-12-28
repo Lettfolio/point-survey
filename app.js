@@ -9065,9 +9065,10 @@ const LOOK_FOR = [
   { k: 'knotweed', re: /\bknotweed\b/i, say: 'Japanese knotweed', none: 'knotweed survey or treatment', works: [], desc: /knotweed/i },
 ];
 const NOT_SO = /\b(?:no|not|never|without|free of|free from|nor)\b/i;
-// is it said here, and not said to be absent? "No damp", "no damp, mould or cracks" and "damp free" are not a problem; "no radiators, damp on the back wall" is
+// is it said here, and not said to be absent? "No damp", "no damp, mould or cracks" and "damp free" are not a problem; "no radiators, damp on the back wall" is.
+// Every mention is judged, so "no damp in the kitchen, damp on the back wall" and "no damp upstairs but damp in the cellar" are one too
 function saysSo(txt, t) {
-  for (const s of String(txt || '').split(/[.;\n]+/)) { const m = t.re.exec(s); if (!m) continue; if (t.own) return true;
+  for (const s of String(txt || '').split(/[.;\n]+|\b(?:but|however|although|though)\b/i)) for (const m of s.matchAll(new RegExp(t.re, 'gi'))) { if (t.own) return true;
     const before = s.slice(0, m.index), list = /\b(?:or|nor)\b/i.test(s.slice(m.index - 4)) || /\b(?:or|nor)\b[^,]*$/i.test(before);
     if (NOT_SO.test(list ? before : before.split(',').pop()) || /^[- ]?free\b/i.test(s.slice(m.index + m[0].length))) continue;
     return true; }
@@ -9114,7 +9115,7 @@ function scrubber(P) {
   for (const n of people) { put(n, 'the tenant'); n.trim().split(/\s+/).filter(x => /^\p{Lu}\p{L}{2,}/u.test(x)).forEach(x => swap.push([x, 'the tenant', true])); }
   put(p.agent, 'the agent'); for (const c of buyOf(p).contacts) { put(c?.name, `the ${String(c?.role || 'contact').toLowerCase()}`); put(c?.firm, `the ${String(c?.role || 'contact').toLowerCase()}`); }
   const L = swap.sort((a, b) => b[0].length - a[0].length).map(([s, to, cs]) => [new RegExp(`(?<![\\p{L}\\p{N}])${s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&').replace(/\s+/g, '\\s+')}(?![\\p{L}\\p{N}])`, cs ? 'gu' : 'giu'), to]);
-  return { out: s => { let t = String(s ?? '').replace(/https?:\/\/\S+/gi, 'a link').replace(/[^\s@]+@[^\s@]+\.[^\s@]+/g, 'an email address').replace(/(?:\+\d{2}[\s()-]*|(?<![\d£.,])0)(?:\d[\s()-]*){9,10}(?!\d)/g, 'a phone number '); for (const [re, to] of L) t = t.replace(re, to);
+  return { out: s => { let t = String(s ?? '').replace(/https?:\/\/\S+/gi, 'a link').replace(/[^\s@]+@[^\s@]+\.[^\s@]+/g, 'an email address').replace(/(?:(?:\+|(?<![\d£.,])00)[\s()-]*(?:\d(?:[\s()-]|\.(?=\d{3}))*){10,14}|(?<![\d£.,])0(?:\d(?:[\s()-]|\.(?=\d{3}))*){9,10})(?!\d)/g, 'a phone number '); for (const [re, to] of L) t = t.replace(re, to);
       return t.replace(/\b[A-Z]{1,2}\d[A-Z\d]? ?\d[A-Z]{2}\b/g, 'the area').replace(/\s+/g, ' ').trim(); },
     back: s => s.replace(/\bBuilder (\d+)\b/g, (m, n) => B.length && p.builders[n - 1]?.name || m) };
 }
@@ -9173,10 +9174,23 @@ const factsMark = F => { let h = 5381; for (const ch of F.map(x => x.text).join(
 
 // Every number in a point has to be in the facts it names, with its £ or %, and so does a verdict. Sums in words can't be checked, so they aren't taken either
 const figuresIn = s => [...String(s).matchAll(/(£?)\s?(\d[\d,]*(?:\.\d+)?)\s?(%?)/g)].map(([, l, n, r]) => ({ l, n: String(parseFloat(n.replace(/,/g, ''))), r }));
+// What an amount is said to be, in a point and in a fact: "the purchase price was £9,000" needs a fact about the price with £9,000 in it, not a builder's quote
+const MEANS = [[/\b(?:(?:purchase|asking|offer|agreed) price|price (?:used|paid|agreed|offered))\b/gi, /\bprice (?:used|paid)|\basking price|\bhighest price/i], [/\b(?:end value|gdv|valuation)\b/gi, /\b(?:end value|valuation)\b/i], [/\brent(?: used)?\b(?! comes)/gi, /\brent\b/i], [/\bprofit\b/gi, /\bprofit\b|\ba month\b/i],
+  [/\bbudget\b/gi, /\bbudget\b/i], [/\ball-in cost\b/gi, /\ball-in\b/i], [/\bquot(?:e|es|ed)\b/gi, /\bquot(?:e|es|ed)\b/i]];
+function meansIt(text, facts) {
+  const has = (f, x) => figuresIn(f.text).some(y => y.l && y.n === x);
+  for (const m of text.matchAll(/£\s?(\d[\d,]*(?:\.\d+)?)/g)) {
+    const n = figuresIn(m[0])[0].n, before = text.slice(0, m.index).split(/[.;£](?:\s|\d|$)/).pop(), after = text.slice(m.index + m[0].length); let at = -1, need = null;
+    for (const [said, fact] of MEANS) { for (const s of before.matchAll(said)) if (s.index > at) { at = s.index; need = fact; } const s = after.matchAll(said).next().value; if (s && /^\s*$/.test(after.slice(0, s.index))) { at = Infinity; need = fact; } }
+    const who = before.match(/\bBuilder \d+\b/g)?.pop(), whoIs = who && new RegExp(`\\b${who}\\b`);
+    if ((need || whoIs) && !facts.some(f => has(f, n) && (!need || need.test(f.text)) && (!whoIs || whoIs.test(f.text)))) return false;
+  }
+  return true;
+}
 function backedUp(text, facts) {
   const src = facts.map(x => x.text).join('\n'), have = figuresIn(src);
   if (/\b(?:hundred|thousand|million|grand|per ?cent)\b/i.test(text) || /£\s?[\d,.]+\s?[km]\b|\d\s?k\b/i.test(text)) return false;
-  return figuresIn(text).every(x => have.some(y => y.n === x.n && (!x.l || y.l) && (!x.r || y.r))) && (text.match(/\b(?:GO|MAYBE|NO)\b/g) || []).every(v => new RegExp(`\\b${v}\\b`).test(src));
+  return figuresIn(text).every(x => have.some(y => y.n === x.n && (!x.l || y.l) && (!x.r || y.r))) && (text.match(/\b(?:GO|MAYBE|NO)\b/g) || []).every(v => new RegExp(`\\b${v}\\b`).test(src)) && meansIt(text, facts);
 }
 const BRIEF = [['sum', 'summary', 3], ['risks', 'risks', 5], ['miss', 'missing', 5], ['next', 'next', 5], ['gaps', 'gaps', 4]]; // kept as, sent as, at most
 const plainTxt = (s, n = 320) => typeof s === 'string' ? s.replace(/[\u0000-\u001f\u007f\u2028\u2029\u202a-\u202e\u2066-\u2069]+/g, ' ').replace(/\s+/g, ' ').trim().slice(0, n) : '';

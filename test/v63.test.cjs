@@ -6,7 +6,7 @@ let fails = 0, checks = 0; const ok = (n, c, x) => { checks++; console.log((c ? 
 const part = async (n, f) => { if (process.env.ONLY && !n.startsWith(process.env.ONLY)) return; try { await f(); } catch (e) { ok(`${n}: ran to the end`, false, e.stack.slice(0, 700)); } };
 const until = async (f, ms = 12000) => { const t = Date.now(); let v; do { v = await f(); if (v) return v; await nap(80); } while (Date.now() - t < ms); return v; };
 
-const HOUSE = () => prop({ address: '9 Cobden Street, Liverpool', postcode: 'L6 6AB', status: 'viewing', price: 80000, age: 'pre1919', htype: 'mid', agent: 'Reeds Bright', notes: 'Agent Reeds Bright says vacant. Ring 07700 900123 or jo@example.com. L6 6AB is a quiet area. Cobden Street side wall leans.',
+const HOUSE = () => prop({ address: '9 Cobden Street, Liverpool', postcode: 'L6 6AB', status: 'viewing', price: 80000, age: 'pre1919', htype: 'mid', agent: 'Reeds Bright', notes: 'Agent Reeds Bright says vacant. Ring 07700 900123 or jo@example.com. Or 0044 7700 900123, 00447700900123, +44 (0)7700 900123, 07700.900123, +1 212 555 0123. L6 6AB is a quiet area. Cobden Street side wall leans.',
   quickNotes: 'Mrs Okafor next door is friendly. See https://example.com/listing/9-cobden', tenancy: { tenants: 'Marta Zielinska and Tom Birch' }, purchase: { contacts: [{ id: 'k1', role: 'Solicitor', name: 'Priya Anand', firm: 'Anand Law' }] },
   deal: { fund: 'bridge', gdv: 130000, rent: 850 }, checks: { 'Structure|Pointing condition': { s: 'issue', note: 'Marta Zielinska says it leaks' }, 'Services|Boiler age and make noted': { s: 'issue' } },
   defects: [{ id: 'd1', element: 'Damp', desc: 'Wet wall by bay', sev: 2, cause: 'unknown', roomId: 'r1' }, { id: 'd2', element: 'Stairs', desc: 'Loose handrail', sev: 3 }],
@@ -35,7 +35,7 @@ const said = async (pg, s) => (await pg.locator(s).allInnerTexts()).map(x => x.r
     ok('1 an end value with no sales behind it', /end value of £130,000 has no comparable sales/.test(T), L);
     ok('1 every line opens a screen of this house', (await pg.$$eval('#blook a', a => a.map(x => x.getAttribute('href')))).every(h => /^#\/p\/p1\/(r\/r1|checks|defects|works|builders|deal)$/.test(h)));
     await pg.click('#bgo'); await until(async () => /No signal|Sign in|connection/i.test((await said(pg, 'dialog.modal')).join(' '))); ok("1 writing one without a sign-in says why it can't", /Couldn't write the summary/.test((await said(pg, 'dialog.modal')).join(' ')), await said(pg, 'dialog.modal')); await pg.click('dialog .mclose');
-    ok('1 and nothing was sent or saved', !cloud.asked && !await brief()); A.offline = false;
+    ok('1 and nothing was sent or saved', !cloud.asked.length && !await brief()); A.offline = false;
   });
 
   await part('2 the gaps go once they are answered', async () => {
@@ -46,6 +46,8 @@ const said = async (pg, s) => (await pg.locator(s).allInnerTexts()).map(x => x.r
     const say = async (n, re) => { await A.patch('rooms', 'r2', { notes: n }); await open(); return re.test((await look()).join('\n')); };
     ok('2 "No radiators, damp on back wall" is damp', await say('No radiators, damp on back wall', /Damp noted in Kitchen/)); ok('2 "No heating" is missing heating only when none is priced', !await say('No heating', /heating/i));
     ok('2 "Damp proof course looks new" is not damp', !await say('Damp proof course looks new. Damp free. Cracked tiles.', /noted/)); ok('2 "Hairline crack above window" is a crack', await say('Hairline crack above window', /Cracks or movement noted in Kitchen/));
+    ok('2 "No damp in the kitchen, damp on the back wall" is damp: every mention is judged', await say('No damp in the kitchen, damp on the back wall', /Damp noted in Kitchen/)); ok('2 "No damp upstairs but damp in the cellar" is damp', await say('No damp upstairs but damp in the cellar', /Damp noted in Kitchen/));
+    ok('2 "No damp in the hall or damp in the loft" is not', !await say('No damp in the hall or damp in the loft. No cracks but no damp either', /noted/));
     await A.patch('properties', 'p1', { status: 'let', tenancy: {} }); await open(); ok('2 a let house is not asked for refurb work', !(await look()).length, await look());
     for (const x of ['w3', 'w4', 'w5', 'w6']) await A.run(async (x, { db }) => { await db.del('works', x); }, x); await fill(A);
   });
@@ -53,7 +55,7 @@ const said = async (pg, s) => (await pg.locator(s).allInnerTexts()).map(x => x.r
   await part('3 what is sent', async () => {
     await A.load(''); await A.signIn(); await A.sync(true); let F; cloud.ai = b => { F = b.facts; return { summary: [], risks: [], missing: [], next: [], gaps: [] }; }; await open(); await pg.click('#bgo'); await until(() => F); const T = F.map(f => f.text).join('\n'), B = cloud.asked[0];
     ok('3 text only: no photo', B.mode === 'brief' && B.images.length === 0 && Object.keys(B).sort().join() === 'facts,images,mode' && F.every(f => Object.keys(f).join() === 'id,text'), Object.keys(B));
-    ok('3 no address, postcode, tenant, agent, builder, contact, phone, email or link', !/Cobden|L6 6AB|Marta|Zielinska|Tom\b|Birch|Reeds|Harker|Vale|Priya|Anand|07700|@|https?:/i.test(T), T.match(/.{0,40}(Cobden|L6 6AB|Marta|Zielinska|Tom\b|Birch|Reeds|Harker|Vale|Priya|Anand|07700|@|https?:).{0,30}/gi));
+    ok('3 no address, postcode, tenant, agent, builder, contact, phone, email or link', !/Cobden|L6 6AB|Marta|Zielinska|Tom\b|Birch|Reeds|Harker|Vale|Priya|Anand|7700|900123|555 0123|@|https?:/i.test(T), T.match(/.{0,40}(Cobden|L6 6AB|Marta|Zielinska|Tom\b|Birch|Reeds|Harker|Vale|Priya|Anand|7700|900123|555 0123|@|https?:).{0,30}/gi));
     ok('3 the builders are numbered, and the notes still read', /Builder 1 looked at it/.test(T) && /Builder 2 quoted £9,000/.test(T) && /the tenant says it leaks/.test(T) && /the street side wall leans/.test(T), T);
     ok('3 the figures are the app\'s own: verdict, price, end value, rent, works and what-ifs', /The app's verdict on the deal is (GO|MAYBE|NO)/.test(T) && /Price used: £80,000/.test(T) && /End value used: £130,000/.test(T) && /Rent used: £850 a month/.test(T) && /What if: Works run 20% over: (GO|MAYBE|NO)/.test(T), T);
     ok('3 rooms, readings, checks, problems and captions', /Damp meter: Bay at 30 cm 28%/.test(T) && /Walls: Replaster/.test(T) && /Problem logged \(Urgent\): Stairs/.test(T) && /captioned: Damp stain by the bay/.test(T) && /Viewing checks not answered:/.test(T));
@@ -61,14 +63,15 @@ const said = async (pg, s) => (await pg.locator(s).allInnerTexts()).map(x => x.r
   });
 
   await part('4 what is kept of an answer', async () => {
-    cloud.ai = b => { const F = b.facts, deal = id(F, /verdict on the deal/), price = id(F, /^Price used/), damp = id(F, /^Room: Front room/), ph = id(F, /^Photo in/), q = id(F, /^Builder 1 quoted/), v = F[1].text.match(/is (GO|MAYBE|NO)/)[1], other = v === 'GO' ? 'NO' : 'GO', P = (text, ...refs) => ({ text, refs });
+    cloud.ai = b => { const F = b.facts, deal = id(F, /verdict on the deal/), price = id(F, /^Price used/), damp = id(F, /^Room: Front room/), ph = id(F, /^Photo in/), q = id(F, /^Builder 1 quoted/), q2 = id(F, /^Builder 2 quoted/), end = id(F, /^End value used/), v = F[1].text.match(/is (GO|MAYBE|NO)/)[1], other = v === 'GO' ? 'NO' : 'GO', P = (text, ...refs) => ({ text, refs });
       return { summary: [P(`The app says ${v} on this house.`, deal), P(`It is really a ${other}.`, deal), P('The price used is £80,000.', price)],
-        risks: [P('The bay wall reads 28% on the damp meter. <img src=x onerror="window.__bad=1"><b>Bold</b>', damp, ph), P('Repairs could reach £12,345.', damp), P('It costs £80k.', price), P('About eighty thousand pounds.', price), P('Nobody says this.'), P('Nor this.', 'F999'), P('The price is 80,000%.', price)],
+        risks: [P('The bay wall reads 28% on the damp meter. <img src=x onerror="window.__bad=1"><b>Bold</b>', damp, ph), P('Repairs could reach £12,345.', damp), P('It costs £80k.', price), P('About eighty thousand pounds.', price), P('Nobody says this.'), P('Nor this.', 'F999'), P('The price is 80,000%.', price), P('The purchase price was £9,000.', price, q2), P('Builder 1 quoted £9,000.', q, q2), P('The £9,000 purchase price looks low.', price, q2), P('The end value is £80,000.', price, end), P('Builder 2 quoted £9,000 against a price paid of £80,000.', price, q2)],
         missing: [P('Find the cause of the damp.', damp), 'junk', null, P(7, damp)], next: [P('Ask Builder 1 to price the rewire.', q)], gaps: [P('The damp may reach the kitchen.', damp)] }; };
     await open(); await pg.click('#bgo'); await pg.waitForSelector('#bsum'); await nap(300); const b = await brief(), all = JSON.stringify(b); await shot('4-summary');
-    ok('4 another verdict, invented figures, "£80k", figures in words and points with no source are dropped', b.sum.length === 2 && b.risks.length === 1 && b.miss.length === 1 && b.next.length === 1 && b.gaps.length === 1, b);
+    ok('4 another verdict, invented figures, "£80k", figures in words and points with no source are dropped', b.sum.length === 2 && b.risks.length === 2 && b.miss.length === 1 && b.next.length === 1 && b.gaps.length === 1, b);
+    ok('4 a real figure said of the wrong thing is dropped, and one said of the right thing stays', !/purchase price|Harker & Sons Ltd quoted|The end value/.test(all) && /Vale Homes quoted £9,000 against a price paid of £80,000/.test(all), b.risks);
     ok("4 the builder's own name is back on the phone", /Ask Harker & Sons Ltd to price the rewire/.test(all)); ok('4 markup is shown as text', !await pg.evaluate(() => window.__bad) && await pg.locator('#bsum li b, #bsum li img[src="x"]').count() === 0 && (await said(pg, '#bsum')).join().includes('<b>Bold</b>'));
-    ok('4 each point has its source: a screen or the photo', await pg.$$eval('#bsum li, #bgaps li', L => L.length === 6 && L.every(x => x.querySelector('.bref, img[data-view]')))); await pg.click('#bsum img[data-view="ph1"]'); ok('4 the photo opens', await until(() => pg.locator('dialog img.full').count())); await pg.click('dialog .mclose');
+    ok('4 each point has its source: a screen or the photo', await pg.$$eval('#bsum li, #bgaps li', L => L.length === 7 && L.every(x => x.querySelector('.bref, img[data-view]')))); await pg.click('#bsum img[data-view="ph1"]'); ok('4 the photo opens', await until(() => pg.locator('dialog img.full').count())); await pg.click('dialog .mclose');
     ok("4 the verdict on top is the app's own", (await said(pg, '#bverdict .vbadge'))[0] === (await (async () => { await A.load('p/p1/deal'); await pg.waitForSelector('.verdict .vbadge'); return said(pg, '.verdict .vbadge'); })())[0]);
     await A.load('p/p1/overview'); await pg.waitForSelector('#briefcard'); ok('4 the card on Overview shows its first line', /The app says/.test((await said(pg, '#briefcard'))[0]));
     await open(); await pg.locator('#bsum .bref', { hasText: 'Front room' }).first().click(); ok('4 a source link opens the room', await until(() => /#\/p\/p1\/r\/r1$/.test(pg.url())));
