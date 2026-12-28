@@ -57,6 +57,11 @@ jobs:
           LOGS: ${{ runner.temp }}/test-logs
         run: bash test/run-all.sh
 
+      # v65: the builder links' access rules, on a throwaway Postgres (the runner has one installed)
+      - name: Check who can reach a builder link
+        if: always() && matrix.shard == '1/2'
+        run: bash test/links-db.sh
+
       # v58 (engineering 7): one core suite again with the folded rows as the app draws them (shut). The other suites open every row first,
       # so a fault that only shows with the rows shut would pass them; v57 checks the rows themselves shut, and this runs v56 that way too
       - name: Run a core suite with the rows shut
@@ -112,7 +117,7 @@ jobs:
           BROWSER: webkit
           SHARD: ${{ matrix.shard }}
           LOGS: ${{ runner.temp }}/test-logs
-        run: bash test/run-all.sh app sync sw-release v54 v55 v56 v57 v58 v59 v60 v61a v61b v62 v63
+        run: bash test/run-all.sh app sync sw-release v54 v55 v56 v57 v58 v59 v60 v61a v61b v62 v63 v65
 
       - name: Save the Playwright browsers
         if: always() && steps.pwcache.outputs.cache-hit != 'true'

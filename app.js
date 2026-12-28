@@ -1,5 +1,5 @@
-import { db, onPlan, uid, setOnChange, STORES, nowIso, contractWho, nameId, mendRows, backAgain } from './db.js';
-import { syncConfigured, onSyncState, state as syncState, signIn, signOut, syncNow, scheduleSync, stopSync, resumeSync, initSync, merge3, same as alike, heldPhoto, secondStep, tenSlot, sameTen, nameTen, tenNames, nameKey, tenEmpty, openTen, filedAway } from './sync.js';
+import { db, alsoId, onPlan, uid, setOnChange, STORES, nowIso, contractWho, nameId, mendRows, backAgain } from './db.js';
+import { syncConfigured, onSyncState, state as syncState, signIn, signOut, syncNow, scheduleSync, stopSync, resumeSync, initSync, merge3, same as alike, heldPhoto, secondStep, tenSlot, sameTen, nameTen, tenNames, nameKey, tenEmpty, openTen, filedAway, getLinks, makeLink, renewLink, closeLink, linkReply } from './sync.js';
 import { CONFIG } from './config.js';
 import { ROOM_TYPES, TERRACE_PRESET, WORK_ITEMS, UTILITY_TYPES, VIEWING_CHECKS, COMPLIANCE, ROOM_MIN, AGE_BANDS, HOUSE_TYPES, WALL_TYPES, LEGAL } from './data.js';
 
@@ -69,7 +69,7 @@ const ICONS = {
 const ic = (name, cls = '') => `<svg class="ic ${cls}" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${ICONS[name] || ''}</svg>`;
 
 const $app = document.getElementById('app');
-const RELEASE = 'ps-v64'; // the same as VERSION in sw.js, which checks it: a release whose files don't all match is not installed. Bump both
+const RELEASE = 'ps-v65'; // the same as VERSION in sw.js, which checks it: a release whose files don't all match is not installed. Bump both
 const APP_VERSION = RELEASE.slice(4); // the version shown comes from sw.js; this is for when there is none
 // Ask the running service worker for its VERSION ('ps-v19' -> '19'); falls back when there is none
 function swVersion() {
@@ -1614,6 +1614,7 @@ async function tabOverview(P, el) {
   if (openSnags) go('snags', openSnags, `open snag${openSnags > 1 ? 's' : ''}`, 'bad');
   { const oc = overdueCerts(P); if (oc.length) { go('checks/certs', oc.length, `certificate${oc.length > 1 ? 's' : ''} overdue: ${oc.map(certName).join(', ')}`, 'bad'); od.push(next.pop()); } }
   { const none = noCerts(P.p); if (none) { go('checks/certs', '', none, 'bad', 'triangle-alert'); od.push(next.pop()); } if (epcLow(P.p)) { go('checks/certs', '', `EPC rated ${epcLow(P.p)}: ${EPC_LOW}`, 'bad', 'triangle-alert'); od.push(next.pop()); } }
+  { const L = await getLinks().catch(() => []), wait = (P.p.builders || []).filter(b => linkNew(b, L.find(l => l.property_id === P.p.id && l.builder_id === b.id))); if (wait.length) { go('builders', '', `Prices are in from ${esc(andList(wait.map(b => b.name || 'a builder')))}: look through them`, 'go', 'hard-hat'); od.push(next.pop()); } }
   next.unshift(...od); const shown = Math.max(od.length, next.length > 6 ? 5 : 6);
   const cover = P.photos.find(p => p.stage === 'viewing' && P.rooms.find(r => r.id === p.roomId)?.type === 'external') || P.photos.find(p => p.stage === 'viewing' && p.roomId) || P.photos.find(p => p.roomId && p.thumb);
   const promptsTot = P.rooms.reduce((s, r) => s + (ROOM_TYPES[r.type]?.prompts || []).length, 0);
@@ -3160,33 +3161,127 @@ function pickPriceSheet(P, bid) {
 async function reviewPrices(P, bid, R) {
   const rates = await getRates(), B0 = (P.p.builders || []).find(b => b.id === bid); if (!B0) return;
   const name = B0.name || 'Builder', extra = R.added.map(x => ({ ...x, w: newWork(P, 'custom', null, rates, { desc: x.desc, rate: x.p, trade: '' }) })), n = (k, s, p = s + 's') => `${k} ${k === 1 ? s : p}`;
-  if (!R.found.length && !R.added.length) return void modal(`<h3>No prices in that sheet</h3><p>${R.lost.length ? 'The app could not match any row to your works. Check it is the sheet for this property.' : 'None of the lines has a rate or a price typed in.'}</p>${lostHtml(R.lost)}`);
+  const from = R.from, also = R.also || {}, lump = num(also.lump); // v65: from a pricing link, which also says the VAT, how long, when, who, and any one price for the whole job
+  if (!from && !R.found.length && !R.added.length) return void modal(`<h3>No prices in that sheet</h3><p>${R.lost.length ? 'The app could not match any row to your works. Check it is the sheet for this property.' : 'None of the lines has a rate or a price typed in.'}</p>${lostHtml(R.lost)}`);
   // the builder with the ticked prices in: the total here is worked out the same way as everywhere else
   const picked = () => { const on = k => [...m.querySelectorAll(`[data-${k}]:checked`)].map(x => +x.dataset[k]), found = on('rf').map(i => R.found[i]), add = on('ra').map(i => extra[i]);
     return { found, add, clear: !!m.querySelector('#rclear')?.checked }; };
   const priced = (b, { found, add, clear }) => { const lines = { ...b.lines }; for (const x of found) lines[x.w.id] = { ...lines[x.w.id], p: x.p, s: x.s }; for (const x of add) lines[x.w.id] = { p: x.p || '', s: 'inc' };
-    return { ...b, lines, ...(clear ? { lump: '', trades: {} } : {}) }; };
+    if (from) for (const l of R.none) delete lines[l.w.id]; // the link is their whole price: a line they left blank has none
+    return { ...b, lines, ...(clear || from ? { lump: '', trades: {} } : {}), ...(from ? { lump: lump || '', quote: {}, vat: also.vat, ...(also.weeks ? { weeks: also.weeks } : {}) } : {}) }; };
   const row = (k, i, on, title, amt, notes) => `<label class="srow"><input type="checkbox" data-${k}="${i}" ${on ? 'checked' : ''}><span class="srb"><b>${title}</b>${notes.length ? `<small>${notes.map(esc).join('. ')}</small>` : ''}</span><b class="wtot">${amt}</b></label>`;
   const m = modal(`<h3>Prices from ${esc(name)}</h3><div class="callout i"><span id="rsum" role="status"></span></div><p class="bad small" id="rtot"></p>
-    ${num(B0.lump) || byTradeMode(B0) ? `<label class="tick"><input type="checkbox" id="rclear"> Use these prices in place of ${num(B0.lump) ? `the ${gbp(num(B0.lump))} lump sum` : 'their prices by trade'}</label><p class="hint">Until you do, ${num(B0.lump) ? 'the lump sum stays' : 'the trade prices stay'} as their total.</p>` : ''}
+    ${from ? cameWith(also) : ''}
+    ${!from && (num(B0.lump) || byTradeMode(B0)) ? `<label class="tick"><input type="checkbox" id="rclear"> Use these prices in place of ${num(B0.lump) ? `the ${gbp(num(B0.lump))} lump sum` : 'their prices by trade'}</label><p class="hint">Until you do, ${num(B0.lump) ? 'the lump sum stays' : 'the trade prices stay'} as their total.</p>` : ''}
     <h4>Lines priced</h4><div class="srows" id="rfound">${R.found.map((x, i) => row('rf', i, x.sure, `${x.no}. ${esc(printDesc(x.w))}<small class="muted">${esc(x.room?.name || 'Whole house')}</small>`, x.s === 'exc' ? 'Excluded' : `${rateTxt(x.p)}${x.s === 'ps' ? '<small>provisional</small>' : ''}`, x.notes)).join('') || '<p class="hint">None.</p>'}</div>
     ${extra.length ? `<h4>Rows they added</h4><p class="hint">Tick the ones you want. They go into your works list as whole-house items at this price. The rest go in this builder's notes.</p><div class="srows" id="radded">${extra.map((x, i) => row('ra', i, false, esc(x.desc), x.p ? rateTxt(x.p) : 'No price', [])).join('')}</div>` : ''}
-    ${lostHtml(R.lost)}${R.none.length ? `<h4>Not priced</h4><p class="small" id="rnone">${esc(R.none.map(l => `${l.no}. ${printDesc(l.w)}`).join('; '))}</p><p class="hint">Any price you had for these stays as it is.</p>` : ''}
-    <button class="btn primary block" id="rapply"></button><button class="btn block" id="rcancel">Cancel</button>`, true);
+    ${lostHtml(R.lost)}${R.none.length ? `<h4>Not priced</h4><p class="small" id="rnone">${esc(R.none.map(l => `${l.no}. ${printDesc(l.w)}`).join('; '))}</p><p class="hint">${lump ? 'Their one price is for the whole job, so these count as in it. Check with them.' : from ? 'These have no price. The comparison adds them back at your estimate.' : 'Any price you had for these stays as it is.'}</p>` : ''}
+    ${from && builderTotal(P, B0) ? `<p class="hint">These take the place of the prices you have for ${esc(name)} now.</p>` : ''}
+    <button class="btn primary block" id="rapply"></button>${from ? '<button class="btn block" id="rskip">Don\'t use these</button>' : ''}<button class="btn block" id="rcancel">${from ? 'Decide later' : 'Cancel'}</button>`, true);
   const paint = () => { const s = picked(), P2 = { ...P, works: [...P.works, ...s.add.map(x => x.w)] }, cnt = s.found.length + s.add.length, sum = [...s.found, ...s.add].reduce((t, x) => t + num(x.p), 0), all = [...R.found, ...extra].reduce((t, x) => t + num(x.p), 0), tot = builderTotal(P2, priced(B0, s));
     m.querySelector('#rsum').innerHTML = `<b>${n(cnt, 'line')}, ${rateTxt(sum)}.</b> ${esc(name)}'s total would be <b>${gbp(tot)}</b>${builderTotal(P, B0) ? ` (now ${gbp(builderTotal(P, B0))})` : ''}.${B0.id === P.p.contractor ? ' They are your chosen builder, so the contract sum changes too.' : ''}`;
+    if (lump) m.querySelector('#rsum').innerHTML = `<b>One price for the whole job.</b> ${esc(name)}'s total would be <b>${gbp(tot)}</b>${builderTotal(P, B0) ? ` (now ${gbp(builderTotal(P, B0))})` : ''}.${B0.id === P.p.contractor ? ' They are your chosen builder, so the contract sum changes too.' : ''}`;
     m.querySelector('#rtot').textContent = num(R.total) && Math.abs(num(R.total) - all) >= 1 ? `The total on their sheet is ${rateTxt(R.total)}, but the rows the app could read add up to ${rateTxt(all)}. Check with them.` : '';
-    const b = m.querySelector('#rapply'); b.textContent = `Apply ${n(cnt, 'price')}`; b.disabled = !cnt; };
+    const b = m.querySelector('#rapply'); b.textContent = lump ? 'Use this price' : `Apply ${n(cnt, 'price')}`; b.disabled = !cnt && !lump; };
+  if (from) m.querySelector('#rskip').onclick = async () => { const b = (P.p.builders || []).find(x => x.id === bid); if (b) { b.link = from; await saveProp(P, ['builders']); } m.close(); render(); toast('Left out. Their link still works'); };
   paint(); m.addEventListener('change', paint); m.querySelector('#rcancel').onclick = () => m.close();
   m.querySelector('#rapply').onclick = async e => {
     e.target.disabled = true; const s = picked(), left = extra.filter(x => !s.add.includes(x));
     const b = (P.p.builders || []).find(x => x.id === bid); if (!b) { m.close(); return toast('That builder has been removed'); }
     const was = structuredClone(P.p); Object.assign(b, priced(b, s)); // read again: a sync may have changed them since
-    if (left.length) b.notes = [b.notes, `On their price sheet, not in the total: ${left.map(x => `${x.desc}${x.p ? ' ' + rateTxt(x.p) : ''}`).join('; ')}`].filter(Boolean).join('\n');
-    try { for (const x of s.add) await db.put('works', x.w); await saveProp(P, ['builders']); } catch (err) { for (const x of s.add) await db.del('works', x.w.id).catch(() => {}); m.close(); throw err; }
+    if (from) { b.link = from; if (also.name && (!b.name || /^Builder \d+$/.test(b.name))) b.name = also.name; if (also.contact && !b.contact) b.contact = also.contact; if (also.say) b.notes = [b.notes, also.say].filter(Boolean).join('\n'); }
+    if (left.length) b.notes = [b.notes, `On their price ${from ? 'link' : 'sheet'}, not in the total: ${left.map(x => `${x.desc}${x.p ? ' ' + rateTxt(x.p) : ''}`).join('; ')}`].filter(Boolean).join('\n');
+    try { for (const x of s.add) await db.put('works', x.w); await saveProp(P, ['builders']); } catch (err) { for (const x of s.add) await db.del('works', x.w.id).catch(() => {}); for (const k of Object.keys(b)) delete b[k]; Object.assign(b, was.builders.find(x => x.id === bid)); m.close(); throw err; } // not saved: a later save here must not bring the prices in unseen
     const now = structuredClone(P.p), k = s.found.length + s.add.length; m.close(); routeState.openB = bid; scheduleSync(9000); render();
-    toast(`${n(k, 'price')} added`, { label: 'Undo', ms: UNDO_MS, within: P.p.id, fn: async () => { for (const x of s.add) await db.del('works', x.w.id); await undoProp(was, now); } });
+    toast(lump ? 'Price added' : `${n(k, 'price')} added`, { label: 'Undo', ms: UNDO_MS, within: P.p.id, fn: async () => { for (const x of s.add) await db.del('works', x.w.id); await undoProp(was, now); } });
   };
+}
+// ---------- pricing links (v65) ----------
+// The builder opens a private page (quote.html), prices the same lines the pack and the price sheet number, and sends them back. The page shows a copy made here, linkPack():
+// the address, what to price with its sizes, problems found, and photos if wanted. Never an estimate, a budget, the access note, a room's notes, a caption, or anybody's quote.
+// What comes back is a stranger's typing: readReply() takes only what it knows, checks it against the lines there are now, and nothing is saved until it is looked through
+const LINK_PHOTOS_MAX = 40, linkUrl = l => `${/^https?:$/.test(location.protocol) && !window.Capacitor?.isNativePlatform?.() ? new URL('quote.html', location.href.split('#')[0]).href : 'https://lettfolio.github.io/point-survey/quote.html'}#${l.token}`;
+function linkPack(P, prefs) {
+  const asb = asbOpen(P), rb = new Map(P.rooms.map(r => [r.id, r])), L = packLines(P), cut = (v, k) => String(v ?? '').slice(0, k);
+  const lines = L.map(({ w, room, no }) => { const q = workQty(w, room); return { id: w.id, no, room: room?.id || '', desc: cut(printDesc(w), 300), spec: cut(w.spec, 1500), qty: qtyTxt(w, q), q: needsSize(w, q) ? 0 : Math.round(num(q) * 100) / 100, unit: cut(w.unit, 20) }; });
+  const probs = openDefects(P).sort((a, b) => b.sev - a.sev).slice(0, 60).map(d => ({ where: cut(rb.get(d.roomId)?.name || 'Whole house', 100), el: cut(d.element, 60), desc: cut(d.desc, 400), sev: sevOf(d.sev)[0] }));
+  const used = new Set([...lines.map(l => l.room), ...P.rooms.filter(r => asb && asbIn(P, r)).map(r => r.id)]);
+  const rooms = P.rooms.filter(r => used.has(r.id)).map(r => { const d = dims(r); return { id: r.id, name: cut(r.name, 100), floor: cut(r.floor, 40), size: d.has ? sizeTxt(d) : '', asb: !!asb && asbIn(P, r) }; });
+  const pack = { v: 1, address: cut(P.p.address, 300), postcode: cut(P.p.postcode, 20), by: cut(prefs.company, 100), who: cut(prefs.preparer, 100), contact: cut(prefs.contact, 200), back: P.p.quoteBy || '', start: P.p.worksStart || '', asb: asb ? ASB_WARN : '', rooms, lines, probs };
+  return { pack, mark: alsoId('', JSON.stringify([rooms, lines, probs, pack.asb, pack.back, pack.address, pack.postcode, pack.start])) }; // mark: whether what they see of the job has changed, so not who is asking
+}
+// the photos the pack prints, of the rooms with something to price
+const linkShots = P => { const on = new Set(packLines(P).map(l => l.w.roomId)), by = P.rooms.filter(r => on.has(r.id)).map(r => withoutMarkedOriginals(P.photos.filter(p => p.roomId === r.id && ['before', 'viewing'].includes(p.stage))).slice(-4)); return by.flat().slice(0, LINK_PHOTOS_MAX); };
+// smaller copies, drawn afresh, so nothing hidden in the file (where it was taken, say) goes with them
+async function linkPhotos(shots, from) {
+  const out = []; for (const p of shots) { const { rec, ok } = await db.fresh('photos', p.id) || {}; if (!ok || !(rec.blob instanceof Blob)) continue; try { out.push({ n: from + out.length, room: p.roomId, jpg: (await b64(await shrink(rec.blob, 1000, .7))).split(',')[1] }); } catch { /* one that can't be read is left out */ } }
+  return out;
+}
+const linkNew = (b, l) => !!l && l.replies > (b.link?.id === l.id ? num(b.link.n) : 0), linkDead = l => Date.parse(l.expires_at) <= Date.parse(nowIso());
+function linkHtml(P, b, l, prefs) {
+  if (!l) return P.works.length ? `<button type="button" class="btn small tint" data-lk="new">${ic('share', 's')} Send a pricing link</button>` : '';
+  const dead = linkDead(l), seen = b.link?.id === l.id && l.replies, fresh = linkNew(b, l), old = !dead && linkPack(P, prefs).mark !== l.mark;
+  const st = dead ? `Their link ran out on ${dmy(l.expires_at)}.` : `Link made ${dmy(l.created_at)}. ${l.replied_at ? `Prices sent ${dmyt(l.replied_at)}.` : l.opened_at ? `Opened ${dmyt(l.opened_at)}, no prices yet.` : 'Not opened yet.'} It works until ${dmy(l.expires_at)}.`;
+  return `<div class="linkbox" data-link="${esc(l.id)}">${fresh ? `<div class="callout i"><b>${seen ? 'New prices are in' : 'Their prices are in'}.</b> Nothing changes until you have looked through them.<br><button type="button" class="btn primary block" data-lk="read">Look through the prices</button></div>` : ''}<p class="hint" data-lkst>${st}</p>
+    ${old ? '<p class="bad small" data-lkold><b>The works have changed since.</b> The builder still sees the old list until you update it.</p>' : ''}
+    <div class="btnrow">${dead ? '' : `<button type="button" class="btn small" data-lk="share">${ic('share', 's')} Share link</button>`}<button type="button" class="btn small${old ? ' primary' : ''}" data-lk="update">${dead ? 'Open it again' : 'Update it'}</button><button type="button" class="btn small danger" data-lk="off">Turn off</button></div></div>`;
+}
+function shareLink(P, b, l) {
+  const url = linkUrl(l), text = `Please price the work at ${P.p.address}${P.p.quoteBy ? ` by ${dmy(P.p.quoteBy)}` : ''}. You can do it on your phone:`;
+  const m = modal(`<h3>Link for ${esc(b.name || 'this builder')}</h3><p>Send this to ${esc(b.name || 'them')} only. Anyone who has it can see the job and send prices, with no sign-in. It works until ${dmy(l.expires_at)}, or until you turn it off.</p>
+    <input readonly id="lkurl" aria-label="The link" value="${esc(url)}"><div class="btnrow grow">${navigator.share ? `<button type="button" class="btn" id="lkshare">${ic('share')} Share</button>` : ''}<button type="button" class="btn primary" id="lkcopy">Copy link</button></div>`);
+  m.querySelector('#lkcopy').onclick = async () => { const i = m.querySelector('#lkurl'); try { await navigator.clipboard.writeText(url); toast('Link copied'); m.close(); } catch { i.focus(); i.select(); } };
+  const s = m.querySelector('#lkshare'); if (s) s.onclick = () => navigator.share({ text, url }).then(() => m.close(), () => {});
+}
+// make a link, or show the builder the works as they are now
+async function sendLink(P, b, l) {
+  if (!syncState.user) return void modal('<h3>Sign in first</h3><p>A pricing link needs cloud sync, so the builder can reach it and their prices can come back.</p><a class="btn primary block" href="#/settings">Open Settings</a>');
+  const prefs = await getPrefs(), { pack, mark } = linkPack(P, prefs), shots = linkShots(P); if (!pack.lines.length) return toast('There is no work to price yet');
+  const gaps = packGaps(P, prefs).filter(x => !/access/.test(x)), nm = b.name || 'this builder';
+  const m = modal(`<h3>${l ? `Update ${esc(nm)}'s link` : `A pricing link for ${esc(nm)}`}</h3><p>${l ? 'They keep the same link, and it works for another 30 days. Prices they have typed but not sent stay on their phone.' : 'They open it on their phone and price each line. Their prices come back here for you to look through.'}</p>
+    <div class="callout i"><b>They will see:</b> the address, ${pack.lines.length} line${pack.lines.length === 1 ? '' : 's'} to price with sizes and specs${pack.probs.length ? `, ${pack.probs.length} problem${pack.probs.length === 1 ? '' : 's'} you logged` : ''}, and your name and contact.<br><b>They won't see:</b> your estimate or budget, other quotes, access and key details, or your notes.</div>
+    ${gaps.length ? `<p class="bad small">Still missing: ${esc(gaps.join(', '))}.</p>` : ''}${packChecks(P).map(x => `<p class="bad small">${x}</p>`).join('')}
+    ${shots.length ? `<label class="tick"><input type="checkbox" id="lkph" checked> Include ${shots.length} room photo${shots.length === 1 ? '' : 's'}</label><p class="hint">Look through them first if someone lives there.</p>` : ''}
+    <p class="bad small" id="lkerr" role="alert"></p><button type="button" class="btn primary block" id="lkgo">${l ? 'Update the link' : 'Make the link'}</button>`);
+  const go = m.querySelector('#lkgo'), say = go.textContent;
+  go.onclick = async () => {
+    go.disabled = true; m.querySelector('#lkerr').textContent = '';
+    try {
+      const pid = P.p.id, put = m.querySelector('#lkph')?.checked ? await (go.textContent = 'Preparing photos…', linkPhotos(shots, l ? Math.floor(Math.random() * 9900) : 0)) : [];
+      go.textContent = 'Sending…';
+      // the house and this builder have to be in the cloud before the link is: the cloud shuts the links of a house it knows is deleted, and other phones tidy away links for builders they can't find
+      for (let i = 0; i < 3 && (i === 0 || await db.pending('properties:' + pid)); i++) { while (syncState.running) await new Promise(r => setTimeout(r, 100)); await syncNow(); }
+      if (syncState.error || await db.pending('properties:' + pid)) throw new Error(syncState.error || "Your latest changes haven't reached the cloud yet. Try again in a moment.");
+      const sent = { ...pack, photos: put.map(({ n, room }) => ({ n, room })) }, out = l ? await renewLink(l.id, { pack: sent, mark }, put) : await makeLink({ property_id: pid, builder_id: b.id, pack: sent, mark }, put);
+      m.close(); routeState.openB = b.id; render(); if (l) toast('Link updated'); else shareLink(P, b, out);
+    } catch (e) { go.disabled = false; go.textContent = say; m.querySelector('#lkerr').textContent = /Failed to fetch|Load failed|NetworkError|^Offline|timed out/i.test(e.message) ? 'No signal, so the link was not sent. Try again when you have some.' : e.message || String(e); }
+  };
+}
+// What came back, in the shape the price sheet's review takes
+function readReply(P, r, at) {
+  const o = r && typeof r === 'object' && !Array.isArray(r) ? r : {}, txt = (v, k = 300) => typeof v === 'string' ? v.replace(/[\u0000-\u0009\u000b-\u001f\u007f\u200b-\u200f\u202a-\u202e\u2066-\u2069]+/g, ' ').trim().slice(0, k) : '';
+  const amt = v => typeof v === 'number' && v > 0 && v <= 1e7 ? Math.round(v * 100) / 100 : 0, list = v => Array.isArray(v) ? v.slice(0, 2000).filter(x => x && typeof x === 'object') : [];
+  const lines = packLines(P), byId = new Map(lines.map(l => [l.w.id, l])), all = new Map(P.works.map(w => [w.id, w])), used = new Set(), out = { found: [], lost: [], added: [], none: [], total: '' }, said = [];
+  const lump = o.mode === 'lump' ? amt(o.lump) : 0;
+  for (const x of list(o.lines)) {
+    const id = txt(x.id, 100), l = byId.get(id), p = lump ? 0 : amt(x.p), exc = x.s === 'exc', note = txt(x.n), what = txt(x.d, 200) || 'A line'; if (!p && !exc && !note || used.has(id)) continue;
+    if (!l) { out.lost.push({ what, said: p ? rateTxt(p) : exc ? 'not in my price' : note, why: all.get(id)?.status === 'done' ? 'This work is marked done now' : 'This line is not in your works any more' }); used.add(id); continue; }
+    if (note) said.push(`${printDesc(l.w)}: ${note}`); if (!p && !exc) continue; used.add(id);
+    const notes = [], q = qtyTxt(l.w, workQty(l.w, l.room)); if (txt(x.q, 40) && txt(x.q, 40) !== q) notes.push(`They priced a quantity of ${txt(x.q, 40)}, yours is now ${q}`); if (what !== 'A line' && what !== printDesc(l.w).slice(0, 200)) notes.push(`It said "${what}" when they priced it`); if (note) notes.push(`Their note: ${note}`);
+    out.found.push({ ...l, p: exc ? '' : p, s: exc ? 'exc' : x.s === 'ps' ? 'ps' : 'inc', sure: true, notes });
+  }
+  for (const x of list(o.extras).slice(0, 30)) { const desc = txt(x.d, 200); if (desc) out.added.push({ desc, room: '', p: amt(x.p) }); }
+  out.found.sort((a, b) => a.no - b.no); out.none = lines.filter(l => !used.has(l.w.id));
+  const start = /^\d{4}-\d{2}-\d{2}$/.test(o.start) && !Number.isNaN(Date.parse(o.start)) ? o.start : '', notes = txt(o.notes, 2000), weeks = typeof o.weeks === 'number' && o.weeks > 0 && o.weeks <= 200 ? Math.round(o.weeks * 10) / 10 : '';
+  out.also = { lump, vat: ['5', '20'].includes(o.vat) ? o.vat : '', weeks, start, name: txt(o.name, 100), contact: txt(o.contact, 200), notes };
+  const bits = [start && `Can start ${dmy(start)}`, notes, ...said].filter(Boolean); out.also.say = bits.length ? `From their link, ${dmy(at)}: ${bits.join('. ')}` : '';
+  return out;
+}
+const cameWith = a => { const rows = [['From', [a.name, a.contact].filter(Boolean).join(', ')], ['VAT', a.vat ? `To be added at ${a.vat}%. The total here includes it` : 'In the prices, or not charged'], ['Weeks', a.weeks], ['Can start', a.start && dmy(a.start)], ['Notes', a.notes]].filter(x => x[1]);
+  return `<div class="kv" id="ralso">${rows.map(([k, v]) => `<div><span>${k}</span>${esc(v)}</div>`).join('')}</div>`; };
+async function readLink(P, b, l) {
+  const r = await linkReply(l.id), R = readReply(P, r.reply, r.replied_at); R.from = { id: l.id, n: num(r.replies) };
+  await reviewPrices(P, b.id, R);
 }
 const lostHtml = lost => lost.length ? `<h4>Couldn't use</h4><div class="srows" id="rlost">${lost.map(x => `<div class="srow"><span class="srb"><b>${esc(x.what)}</b><small>${esc(x.why)}${x.said ? `. They wrote "${esc(x.said)}"` : ''}</small></span></div>`).join('')}</div>` : '';
 
@@ -5652,7 +5747,7 @@ async function tabDefects(P, el) {
 // who a payment went to: a builder taken off the list keeps their name on what they were paid
 const paidTo = (B, x) => B.find(b => b.id === x.builderId)?.name || (x.builderName ? `${x.builderName} (removed)` : '');
 async function tabBuilders(P, el) {
-  const prefs = await getPrefs();
+  const prefs = await getPrefs(), lnk = new Map((await getLinks().catch(() => [])).filter(l => l.property_id === P.p.id).map(l => [l.builder_id, l]));
   const roomById = Object.fromEntries(P.rooms.map(r => [r.id, r]));
   const line = w => lineCost(w, roomById[w.roomId]);
   const sections = [{ id: 'house', name: 'Whole house' }, ...P.rooms.filter(r => P.works.some(w => w.roomId === r.id)).map(r => ({ id: r.id, name: r.name }))];
@@ -5684,10 +5779,11 @@ async function tabBuilders(P, el) {
   const lineRows = b => { const ls = lineSecs(P, b); return sections.map(s => { const ws = P.works.filter(w => secOfWork(w) === s.id); if (!ws.length) return ''; return `<div class="lsec"><b>${esc(s.name)}</b>${ws.map(w => { const l = b.lines?.[w.id] || {}, e = line({ ...w }); return `<div class="lrow ${l.s === 'exc' ? 'exc' : ''}" data-wid="${w.id}"><span>${esc(w.desc)}<small class="muted"><b class="lqty">${esc(sizeOfLine(w))}</b> · est. ${gbp(e)}${nos.has(w.id) ? ` · pack no. ${nos.get(w.id)}` : w.status === 'done' ? ' · already done, not in the pack' : ' · for a specialist, not in the pack'}</small></span><input data-lp="${w.id}" inputmode="decimal" placeholder="£" aria-label="Price for ${esc(w.desc)}" value="${esc(l.p || '')}" ${l.s === 'exc' ? 'disabled' : ''}><select data-ls="${w.id}" aria-label="Included or not">${LINE_ST.map(([k, t]) => `<option value="${k}" ${(l.s || 'inc') === k ? 'selected' : ''}>${t}</option>`).join('')}</select></div>`; }).join('')}${ls.has(s.id) ? '' : '<small class="muted">Not priced line by line: the room price above is used.</small>'}</div>`; }).join(''); };
   el.innerHTML = `
   <h3>Quotes</h3>
-  ${B.length ? '' : '<p class="hint">Add each builder, then type their price per room (or one lump sum). Send them the Builder pack PDF and the price sheet from Reports first.</p>'}
-  ${B.map(b => `<details class="card bq" ${b.id === routeState.openB ? 'open' : ''} data-bid="${b.id}"><summary><b>${esc(b.name || 'Builder')}</b> ${b.id === P.p.contractor ? '<span class="pill let">Chosen</span>' : ''} <span class="muted">${qTotal(b) ? gbp(qTotal(b)) : 'no price yet'}</span></summary>
+  ${B.length ? '' : '<p class="hint">Add each builder, then type their price per room (or one lump sum). Or send them a pricing link from here: they price it on their phone and it comes back to you.</p>'}
+  ${B.map(b => `<details class="card bq" ${b.id === routeState.openB ? 'open' : ''} data-bid="${b.id}"><summary><b>${esc(b.name || 'Builder')}</b> ${b.id === P.p.contractor ? '<span class="pill let">Chosen</span>' : ''} ${linkNew(b, lnk.get(b.id)) ? '<span class="pill accepted">Prices in</span>' : ''} <span class="muted">${qTotal(b) ? gbp(qTotal(b)) : 'no price yet'}</span></summary>
     <div class="form"><div class="row2"><label>Name<input data-bf="name" value="${esc(b.name)}"></label><label>Phone / email<input data-bf="contact" value="${esc(b.contact || '')}"></label></div>
     <div class="row2"><label>Lump sum £ (optional)<input data-bf="lump" inputmode="decimal" value="${esc(b.lump || '')}"></label><label>Duration (weeks)<input data-bf="weeks" inputmode="decimal" value="${esc(b.weeks || '')}"></label></div>
+    ${linkHtml(P, b, lnk.get(b.id), prefs)}
     ${P.works.length ? `<button type="button" class="btn small" data-sheet="${b.id}">${ic('clipboard-check', 's')} Read prices from a sheet</button>` : ''}
     <p class="hint warn" data-lumpnote>${lumpNote(P, b)}</p>
     ${(() => { const ls = lineSecs(P, b); return sections.map(s => ls.has(s.id) ? `<label class="rate"><span>${esc(s.name)} <small class="muted">est. ${gbp(est[s.id])} · from lines</small></span><input data-sec="${s.id}" value="${secVal(b, s.id) ? Math.round(secVal(b, s.id)) : ''}" disabled></label>` : `<label class="rate"><span>${esc(s.name)} <small class="muted">est. ${gbp(est[s.id])}</small></span><input data-bq="${s.id}" inputmode="decimal" value="${esc(b.quote?.[s.id] || '')}"></label>`).join(''); })()}
@@ -5700,7 +5796,7 @@ async function tabBuilders(P, el) {
     ${num(b.vat) ? `<p class="hint">Totals here include VAT at ${num(b.vat)}%.${num(b.vat) === 5 ? ' The 5% rate needs the house to have been empty for two years or more: confirm with the builder or your accountant.' : ''}</p>` : ''}
     <label>Notes (exclusions, start date)<textarea data-bf="notes" rows="2">${esc(b.notes || '')}</textarea></label>
     <div class="btnrow"><button type="button" class="btn small ${b.id === P.p.contractor ? 'tint' : 'primary'}" data-bact="choose">${b.id === P.p.contractor ? ic('check', 's') + ' Chosen' : 'Choose this builder'}</button><button type="button" class="btn small danger" data-bact="del">Remove</button></div></div></details>`).join('')}
-  ${B.length ? '' : `<div class="empty">${ic('hard-hat')}<b>No quotes yet</b><p>Send builders the Builder pack PDF from Reports, then add each quote here to compare.</p></div>`}
+  ${B.length ? '' : `<div class="empty">${ic('hard-hat')}<b>No quotes yet</b><p>Add a builder, then send them a pricing link. Or send the Builder pack PDF from Reports and type their quote in.</p></div>`}
   <button class="btn ${B.length ? '' : 'primary'} block" id="addb">${ic('plus')} Add builder</button>
   ${quoted.length ? fold(P, 'cmp', !chosen, `<b>Comparison</b><span class="muted">${quoted.length} quote${quoted.length === 1 ? '' : 's'}${lowTot ? `, lowest complete ${gbp(lowTot)}` : ''}${estSum ? ` · our estimate ${gbp(estSum)}` : ''}</span>`, `${`<div class="qsum" id="qsum">${[...quoted.map(b => { const g = gaps[b.id], v = g.exc + g.gap; return [esc(b.name || 'Builder') + (b.id === P.p.contractor ? ' <span class="pill let">Chosen</span>' : ''), gbp(qTotal(b)), [num(b.lump) ? 'lump sum' : byTradeMode(b) ? 'by trade' : '', !complete(b) && 'partial', v >= 1 && `${gbp(qTotal(b) + v)} like for like`].filter(Boolean).join(', ')]; }), ['Our estimate', gbp(estSum), '']].map(([l, v, sub]) => `<div><span>${l}</span><b>${v}</b>${sub ? `<small>${sub}</small>` : ''}</div>`).join('')}</div>`}<div class="tablewrap"><table class="wt cmpq"><thead><tr><th>Section</th><th class="n">Our estimate</th>${B.map(b => `<th class="n">${esc(b.name || 'Builder')}</th>`).join('')}</tr></thead><tbody>
     ${sections.map(s => `<tr><td>${esc(s.name)}</td><td class="n">${gbp(est[s.id])}</td>${B.map(b => { const v = secVal(b, s.id); return `<td class="n ${v && v === lows[s.id] && B.length > 1 ? 'low' : ''} ${v && est[s.id] && v > est[s.id] * 1.3 ? 'hi' : ''}">${v ? gbp(v) : '—'}</td>`; }).join('')}</tr>`).join('')}
@@ -5769,6 +5865,14 @@ async function tabBuilders(P, el) {
       await save(); const now = structuredClone(P.p); scheduleSync(9000); render(); // hold the upload while Undo is on screen
       toast(`${name} removed${sum ? `. ${gbp(sum)} paid is kept` : ''}`, { label: 'Undo', fn: () => undoProp(was, now) });
     });
+  });
+  el.querySelectorAll('[data-lk]').forEach(x => x.onclick = async () => {
+    const b = B.find(y => y.id === x.closest('details.bq').dataset.bid), l = lnk.get(b.id), k = x.dataset.lk; routeState.openB = b.id;
+    if (k === 'new') return sendLink(P, b); if (k === 'update') return sendLink(P, b, l); if (k === 'share') return shareLink(P, b, l);
+    if (k === 'off' && !await sure({ title: `Turn off ${b.name || 'this builder'}'s link?`, body: linkNew(b, l) ? "It stops working at once. The prices they sent, which you haven't looked through, go too." : 'It stops working at once. Prices already in the app stay.', ok: 'Turn it off' })) return;
+    x.disabled = true;
+    try { if (k === 'read') await readLink(P, b, l); else { await closeLink(l.id); render(); toast('Link turned off'); } }
+    catch (e) { toast(/Failed to fetch|Load failed|NetworkError|timed out/i.test(e.message) ? 'No signal. Try again when you have some.' : e.message || String(e), undefined, undefined, 5000); if (/turned off/.test(e.message)) render(); } finally { x.disabled = false; }
   });
   el.querySelectorAll('[data-sheet]').forEach(b => b.onclick = () => pickPriceSheet(P, b.dataset.sheet));
   if (chosen) bindContract(P, chosen, save);
@@ -9594,6 +9698,12 @@ window.addEventListener('sync-changed', async ev => {
   const a = document.activeElement;
   if (a && /INPUT|TEXTAREA|SELECT/.test(a.tagName)) { a.addEventListener('blur', () => setTimeout(() => { if (!unsaved?.dirty()) render(); }, 300), { once: true }); return; }
   if (!document.querySelector('dialog[open]') && !unsaved?.dirty()) render(); // a redraw would wipe a half-filled form
+});
+// v65: a builder has opened their pricing link, or sent prices: said once, and the Builders tab redrawn unless something is being typed or read there
+window.addEventListener('links-changed', async ev => {
+  const l = ev.detail?.fresh?.at(-1), p = l && await db.get('properties', l.property_id), b = p?.builders?.find(x => x.id === l.builder_id);
+  if (b && linkNew(b, l)) toast(`${b.name || 'A builder'} has sent prices for ${p.address}`, { label: 'Look', fn: () => { routeState.openB = b.id; location.hash = `#/p/${p.id}/builders`; }, ms: 12000 });
+  if (/^#\/p\/[^/]+\/(builders|overview)?$/.test(location.hash) && !/INPUT|TEXTAREA|SELECT/.test(document.activeElement?.tagName || '') && !document.querySelector('dialog[open]') && !unsaved?.dirty()) render();
 });
 setOnChange(() => scheduleSync());
 // links that pre-pick a room on the Photos compare view (no inline handlers: the CSP blocks them)
