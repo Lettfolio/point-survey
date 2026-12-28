@@ -16,6 +16,11 @@ No build step: plain ES modules. Serve the folder over HTTPS (GitHub Pages). Bum
 - The Anthropic key is the edge function secret `ANTHROPIC_API_KEY` (Supabase dashboard, Edge Functions, Secrets). It is never in this repo or the app.
 - Deploy the function with `verify_jwt` off (set in `supabase/config.toml`): it checks the user's token itself through `ps_ai_take()`.
 
+## Viewing mode and the next step (v69)
+
+- Viewing mode (`#/p/<id>/view`, `renderView()` in `app.js`) is one screen per room for a viewing with one hand: photo, problem, voice note and condition as big buttons at the bottom, nothing to type. It took the place of the Quick walkthrough and saves the same records. Problems and damp checks logged there don't ask about works on the spot: they stay under "not in the works yet".
+- `nextStep()` works out the one next thing to do for a house from what is recorded, by its status. Overview shows it as a card and Home as a line on each house. A to-do row that says the same thing is left out of "Still to do".
+
 ## Pricing links (v65)
 
 On the Builders tab, "Send a pricing link" makes a private page (`quote.html`) where a builder with no account prices the job. The prices wait until the owner looks through them and applies them, in the same review the price sheet uses.

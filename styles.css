@@ -1422,3 +1422,30 @@ h2.h4 { margin: 18px 0 8px; font-family: inherit; font-size: .72rem; font-weight
 /* v68: the note above a locked inventory or check-out report, on screen only */
 #sealbar { margin: 4px 12px 12px; }
 #ckout .callout p { margin: 10px 0 0; }
+
+/* v69: the next step, at the top of Overview and on each card on Home */
+.nextstep { background: var(--brand-soft); border: 1px solid var(--brand-line); border-radius: var(--radius); margin: 0 0 14px; }
+.nextstep > a { display: flex; align-items: center; gap: 14px; padding: 14px; min-height: 76px; color: var(--text); text-decoration: none; }
+.nsic { flex: none; width: 46px; height: 46px; border-radius: 14px; display: grid; place-items: center; background: var(--brand); color: var(--on-brand); } .nsic .ic { width: 24px; height: 24px; }
+.nstx { flex: 1; min-width: 0; display: grid; gap: 1px; overflow-wrap: anywhere; } .nstx small { color: var(--brand-2); font-weight: 700; font-size: .78rem; } .nstx b { font-family: var(--font-d); font-size: 1.16rem; line-height: 1.2; } .nstx > span { color: var(--text-2); font-size: .88rem; line-height: 1.35; }
+.nextstep > .btn { display: flex; width: calc(100% - 28px); margin: 0 14px 14px; }
+.nextstep.bad { background: var(--bad-soft); border-color: var(--bad-line); } .nextstep.bad .nsic { background: var(--bad); color: var(--on-status); } .nextstep.bad .nstx small { color: var(--bad); }
+.nextstep.wait { background: var(--card); border-color: transparent; } .nextstep.wait .nsic { background: var(--sunk); color: var(--brand-2); }
+.nxline { margin-top: 3px; font-size: .86rem; line-height: 1.3; color: var(--text-2); overflow-wrap: anywhere; } .nxline b { color: var(--brand-2); font-weight: 650; } .nxline.bad b { color: var(--bad); } .nxline.wait b { color: var(--muted); }
+
+/* v69: viewing mode. What is read is at the top, what is tapped is at the bottom, in reach of a thumb */
+body:has(.vmode) { padding-bottom: 0; }
+.vmode { min-height: 100vh; min-height: 100dvh; } .vmode .whead h2 { margin: 0; font-size: 1.3rem; line-height: 1.2; outline-offset: -2px; }
+.vtop { flex: 1; width: 100%; padding-bottom: 8px; } .vsay { font-size: 1.05rem; color: var(--text-2); margin: 8px 0; } .vq { font-size: 1.5rem; line-height: 1.25; font-weight: 700; margin: 6px 0 12px; }
+.vstrip { display: flex; gap: 8px; overflow-x: auto; margin: 0 0 10px; } .vstrip img { height: 92px; width: 92px; flex: none; object-fit: cover; border-radius: 14px; }
+.vdock { position: sticky; bottom: 0; z-index: 5; display: grid; gap: 10px; width: 100%; max-width: 760px; margin: 0 auto; padding: 10px 14px calc(var(--safe-b) + 12px); background: var(--bg); } .vdock .btn.block { margin: 0; }
+.vgrid { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; } .vgrid.v3 { grid-template-columns: repeat(3, 1fr); } .vgrid > * { min-width: 0; }
+.btn.vbig { width: 100%; min-height: 72px; font-size: 1.12rem; line-height: 1.15; border-radius: 18px; padding: 10px 12px; gap: 10px; } .btn.vbig .ic { width: 26px; height: 26px; } .btn.vbig span { min-width: 0; overflow-wrap: anywhere; } .btn.vbig small { display: block; font-size: .8rem; font-weight: 500; line-height: 1.25; margin-top: 2px; }
+#vcam { min-height: 88px; } .btn.vmid { min-height: 56px; font-size: 1rem; line-height: 1.15; padding: 8px; overflow-wrap: anywhere; }
+.btn.vok, .vmode .btn.on { color: var(--ok); } .vmode .btn.on, .vsheet .btn.on { box-shadow: inset 0 0 0 2px currentColor; } .vsheet .btn.on { color: var(--brand-2); } .vmode .btn.warnb.on { color: var(--warn); }
+.vnav { display: flex; gap: 10px; } .vnav .btn { min-height: 56px; flex: 0 0 auto; } .vnav .btn.wback { width: 56px; padding: 8px; } .vnav .btn:last-child { flex: 1 1 0; min-width: 0; } .vnav .btn:last-child span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.btn.sev3 { background: var(--bad-soft); color: var(--bad); } .btn.sev2 { background: var(--warn-soft); color: var(--warn); }
+.vsheet h3 { margin: 16px 0 10px; } .qasheet .vgrid, .qasheet .cnd, .qasheet .vbig, #vlist { clear: both; } .vsheet .vbig { margin-bottom: 10px; } .vsheet .tri3 button { min-height: 48px; }
+body:has(.vdock) .toast { bottom: auto; top: var(--under, calc(var(--safe-t) + 76px)); }
+@media (max-height: 620px) { .btn.vbig { min-height: 60px; } #vcam { min-height: 70px; } .vdock { gap: 8px; } .vnav .btn, .btn.vmid { min-height: 48px; } .vstrip img { height: 68px; width: 68px; } }
+@media (max-width: 350px) { .vgrid.v3 { gap: 8px; } .v3 .btn.vmid { padding: 6px 4px; font-size: .95rem; } .btn.vbig { font-size: 1rem; gap: 7px; padding: 8px; } .btn.vbig .ic { width: 22px; height: 22px; } }

@@ -610,7 +610,7 @@ const NATIVE = () => {
     const r = { zero: /Math\.max\(0, Math\.round\(num\(r\.windows\)\)\)/.test(t), scaf: /scaffold: \{ keys: \['chimaccess'\]/.test(t), roof: /reroof: \{ keys: \['roof', 'chimaccess'\]/.test(t) };
     ok('R56 a bedroom typed with 0 windows gets no window job from the auto-add', r.zero && /if \(x\.key === 'window' && !winCount\(r\)\) continue;/.test(t), r);
     ok('R56 chimney access is covered by a scaffold or re-roof already priced, so it is not charged twice', r.scaf && r.roof, r);
-    const go = t.slice(t.indexOf('const goRun = async'), t.indexOf('const goRun = async') + 1200), rec = t.slice(t.indexOf('async function camRecover'), t.indexOf('async function camRecover') + 1400);
+    /* v69: goRun's saving moved into shootRun, which viewing mode uses too */ const go = t.slice(t.indexOf('async function shootRun'), t.indexOf('async function shootRun') + 1200), rec = t.slice(t.indexOf('async function camRecover'), t.indexOf('async function camRecover') + 1400);
     ok('R56 walkthrough camera: the phone copies are cleared only when every shot saved; otherwise kept for next time', /if \(n === res\.got\.length\) await res\.done\(\)/.test(go) && /camKeep\(res\.run, saved\)/.test(go), go.slice(0, 500));
     ok('R56 recovery skips shots already saved and clears only when the rest saved', /had\.has\(x\.i\)/.test(rec) && /camKeep\(j\.run, saved\)/.test(rec) && rec.indexOf('camKeep(j.run') < rec.indexOf('C.clear'), rec.slice(0, 500));
     ok('R56 camKeep records which shots saved on the run marker', /function camKeep\(run, saved\) \{[^\n]*JSON\.stringify\(\{ \.\.\.j, saved \}\)/.test(t));
