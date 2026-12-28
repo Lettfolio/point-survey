@@ -4177,7 +4177,7 @@ const codeHtml = (kind, code) => code ? `<p class="small" id="reccode"><b>Record
 async function addSeal(pid, x) { const F = await loadProp(pid); if (!F) return; F.p.seals = [...(F.p.seals || []), { id: uid(), at: nowIso(), ...x }]; await saveProp(F, ['seals']); }
 // After Save PDF. Cancelled: nothing went out, so nothing is kept. On the website all there is to keep is the code, once
 async function sealSaved(P, kind, code, r) {
-  const lock = lockAt(P.p.inv); if (!r || !lock || r.shared === false) return; const sha = /^[0-9a-f]{64}$/.test(r.sha256 || '') ? r.sha256 : '', lost = () => toast('The PDF is fine, but its fingerprint wasn\'t kept, so the app won\'t recognise it later. Save it again to keep one', undefined, undefined, 8000);
+  const lock = lockAt(P.p.inv); if (!r || !lock || r.shared === false) return; const sha = /^[0-9a-f]{64}$/.test(r.sha256 || '') ? r.sha256 : '', lost = () => toast('The PDF was made, but its fingerprint wasn\'t kept, so the app won\'t recognise it later. Save it again to keep one', undefined, undefined, 8000);
   if (!sha && !r.web) lost(); // the iPhone made the PDF but couldn't read it back
   try { if (!sha && (!code || (await db.get('properties', P.p.id))?.seals?.some(x => x.code === code && x.kind === kind))) return; await addSeal(P.p.id, { kind, lock, code, ...(sha ? { sha, by: 'app' } : {}) }); }
   catch (e) { console.error(e); logErr(e, 'sealSaved'); lost(); }
