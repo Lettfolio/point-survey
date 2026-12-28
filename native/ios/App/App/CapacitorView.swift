@@ -10,6 +10,8 @@ import CoreImage
 import Metal
 import ImageIO
 import AVFoundation
+import CryptoKit
+import LocalAuthentication
 
 public struct CapacitorView: UIViewControllerRepresentable {
     public func makeUIViewController(context: Context) -> CAPBridgeViewController {
@@ -26,6 +28,13 @@ class PointSurveyViewController: CAPBridgeViewController {
         bridge?.registerPluginInstance(PrintSharePlugin())
         bridge?.registerPluginInstance(CameraPlugin())
         bridge?.registerPluginInstance(DevicePlugin())
+        bridge?.registerPluginInstance(LockPlugin())
+    }
+
+    /// v68: the first moment there is a window to put the lock over. The web page is still loading then, so nothing has been drawn
+    override func viewDidAppear(_ animated: Bool) {
+        super.viewDidAppear(animated)
+        if let w = view.window { AppLock.shared.start(over: w) }
     }
 }
 
@@ -33,8 +42,9 @@ class PointSurveyViewController: CAPBridgeViewController {
 
 /// JavaScript: Capacitor.Plugins.PrintShare. The web app falls back to window.print() and the web share sheet
 /// when this is missing or fails, so a mistake here costs a working button, never data.
-///   printPage({ name })        -> { shared }  lays the page out as it prints (A4, the print stylesheet) into
+///   printPage({ name })        -> { shared, sha256 }  lays the page out as it prints (A4, the print stylesheet) into
 ///                                 <name>.pdf and opens the share sheet (Save to Files, Mail, Print...)
+///                                 sha256 (v68) is the finished file's fingerprint, in hex, so the app can recognise that exact file later
 ///   writeChunk({ name, data, first }) appends base64 bytes to a file in the app's share folder; first starts it afresh
 ///   shareFile({ name, mime })  -> { shared }  opens the share sheet for that file
 ///   discardFile({ name })      removes a half-made file from the share folder (v57: a backup whose piece failed)
@@ -76,6 +86,15 @@ public class PrintSharePlugin: CAPPlugin, CAPBridgedPlugin {
         override var printableRect: CGRect { A4Renderer.paper.insetBy(dx: 28, dy: 28) }
     }
 
+    /// v68: read a piece at a time, so a long inventory's photos are never all in memory
+    static func sha256(_ url: URL) throws -> String {
+        let file = try FileHandle(forReadingFrom: url)
+        defer { try? file.close() }
+        var hash = SHA256()
+        while let piece = try file.read(upToCount: 1 << 20), !piece.isEmpty { hash.update(data: piece) }
+        return hash.finalize().map { String(format: "%02x", $0) }.joined()
+    }
+
     @objc func printPage(_ call: CAPPluginCall) {
         guard let base = PrintSharePlugin.safeName(call.getString("name")) else { call.reject("No file name."); return }
         let name = base.lowercased().hasSuffix(".pdf") ? base : base + ".pdf"
@@ -96,7 +115,7 @@ public class PrintSharePlugin: CAPPlugin, CAPBridgedPlugin {
                 }
                 UIGraphicsEndPDFContext()
                 try? (url as NSURL).setResourceValue(URLFileProtection.completeUnlessOpen, forKey: .fileProtectionKey)
-                self.present(url, call)
+                self.present(url, call, sha: try? PrintSharePlugin.sha256(url))
             } catch { call.reject("Could not save the PDF: \(error.localizedDescription)") }
         }
     }
@@ -134,7 +153,7 @@ public class PrintSharePlugin: CAPPlugin, CAPBridgedPlugin {
     }
 
     /// the share sheet over whatever is on top; resolves once, when it closes: shared is false if the person cancelled
-    private func present(_ url: URL, _ call: CAPPluginCall) {
+    private func present(_ url: URL, _ call: CAPPluginCall, sha: String? = nil) {
         var top = bridge?.viewController
         while let next = top?.presentedViewController, !next.isBeingDismissed { top = next }
         // no window to show it on: say so now, or the call would never finish and Save PDF would wait for ever
@@ -146,11 +165,14 @@ public class PrintSharePlugin: CAPPlugin, CAPBridgedPlugin {
         }
         let sheet = UIActivityViewController(activityItems: [url], applicationActivities: nil)
         var done = false
+        var out: [String: Any] = [:]
+        if let sha { out["sha256"] = sha }
         sheet.completionWithItemsHandler = { _, completed, _, _ in
             if done { return }
             done = true
+            out["shared"] = completed
             try? FileManager.default.removeItem(at: url) // the sheet has closed: the copy it made is done, and tenant details don't stay behind
-            call.resolve(["shared": completed])
+            call.resolve(out)
         }
         if let pop = sheet.popoverPresentationController { // iPad: a popover needs somewhere to point
             pop.sourceView = host.view
@@ -483,6 +505,242 @@ public class DevicePlugin: CAPPlugin, CAPBridgedPlugin {
             let body = UIFont.preferredFont(forTextStyle: .body).pointSize // 17 at the standard size
             call.resolve(["scale": Double(body / 17)])
         }
+    }
+}
+
+// MARK: - App lock (v68)
+
+/// Face ID (or Touch ID, or the iPhone's passcode) before the app can be seen. It is kept wholly on this side: a window of its own above
+/// everything the app shows, the share sheet and the scanner included, so the web page can neither draw over it nor be read behind it.
+/// The policy is .deviceOwnerAuthentication, which always offers the iPhone's passcode, so a face that isn't recognised never shuts the owner out.
+///   - Opening the app afresh always asks. Coming back asks once it has been away longer than `after` seconds.
+///   - The cover goes up whenever the app leaves the screen, so the app switcher's picture shows the cover and not a tenant's details.
+///   - It is a lock on the screen. The data's own protection is the iPhone's passcode and encryption.
+/// Settings are this phone's only (UserDefaults) and go when the app is deleted.
+final class AppLock {
+    static let shared = AppLock()
+    static let waits = [0, 60, 300, 900]
+    private let store = UserDefaults.standard
+    private weak var home: UIWindow?
+    private var cover: UIWindow?
+    private var screen: LockViewController?
+    private var started = false
+    private var locked = false // needs unlocking, not only covered
+    private var asked = false  // offered without a tap since it last went up: cancelling leaves the button, it doesn't ask again by itself
+    private var asking = false
+    private var leftAt: UInt64?
+
+    var on: Bool {
+        get { store.bool(forKey: "psLock") }
+        set { store.set(newValue, forKey: "psLock") }
+    }
+    var after: Int {
+        get { let v = store.object(forKey: "psLockAfter") as? Int ?? 60; return AppLock.waits.contains(v) ? v : 60 }
+        set { store.set(newValue, forKey: "psLockAfter") }
+    }
+
+    /// seconds on a clock that keeps going while the phone sleeps and that changing the phone's date doesn't move
+    private var now: UInt64 { clock_gettime_nsec_np(CLOCK_MONOTONIC) / 1_000_000_000 }
+
+    func start(over window: UIWindow) {
+        home = window
+        if started { return }
+        started = true
+        let c = NotificationCenter.default
+        c.addObserver(forName: UIApplication.didEnterBackgroundNotification, object: nil, queue: .main) { [weak self] _ in self?.left() }
+        c.addObserver(forName: UIApplication.didBecomeActiveNotification, object: nil, queue: .main) { [weak self] _ in self?.back() }
+        guard on else { return }
+        locked = true
+        show()
+        if UIApplication.shared.applicationState == .active { back() }
+    }
+
+    private func left() {
+        guard on else { return }
+        if !locked { leftAt = now }
+        asked = false
+        show()
+    }
+
+    private func back() {
+        guard cover != nil else { return }
+        if !locked {
+            if let t = leftAt, now >= t, now - t < UInt64(after) { hide(); return }
+            locked = true
+        }
+        screen?.lock()
+        cover?.makeKeyAndVisible() // takes the keyboard away from the page behind
+        if !asked { asked = true; ask() }
+    }
+
+    private func show() {
+        guard cover == nil, let scene = home?.windowScene else { return }
+        let w = UIWindow(windowScene: scene), s = LockViewController()
+        s.unlock = { [weak self] in self?.ask() }
+        w.windowLevel = UIWindow.Level.alert + 1
+        w.rootViewController = s
+        w.isHidden = false
+        w.layoutIfNeeded() // drawn before iOS takes its picture for the app switcher
+        cover = w
+        screen = s
+    }
+
+    private func hide() {
+        locked = false
+        leftAt = nil
+        cover?.isHidden = true
+        cover = nil
+        screen = nil
+        home?.makeKey()
+    }
+
+    private func ask() {
+        guard locked, !asking else { return }
+        asking = true
+        screen?.say("")
+        AppLock.check("Open your property records") { [weak self] result in
+            guard let self else { return }
+            self.asking = false
+            guard self.locked else { return }
+            switch result {
+            case .yes:
+                if UIApplication.shared.applicationState != .background { self.hide() } // left again meanwhile: it asks on the way back
+            case .noPasscode:
+                // the phone's passcode was taken off, which takes the passcode to do. There is nothing left to check against, so the lock goes off
+                self.on = false
+                self.hide()
+            case .no(let why):
+                self.screen?.say(why)
+            }
+        }
+    }
+
+    enum Result { case yes, no(String), noPasscode }
+
+    /// asks iOS, and answers on the main thread
+    static func check(_ reason: String, _ done: @escaping (Result) -> Void) {
+        let c = LAContext()
+        var e: NSError?
+        guard c.canEvaluatePolicy(.deviceOwnerAuthentication, error: &e) else {
+            let none = e?.code == LAError.Code.passcodeNotSet.rawValue
+            DispatchQueue.main.async { done(none ? .noPasscode : .no("This iPhone couldn't check it was you. Try again.")) }
+            return
+        }
+        c.evaluatePolicy(.deviceOwnerAuthentication, localizedReason: reason) { ok, _ in
+            DispatchQueue.main.async { done(ok ? .yes : .no("Not unlocked. Tap Unlock to try again.")) }
+        }
+    }
+
+    /// "Face ID", "Touch ID", "passcode" (no face or finger set up, or not allowed for this app), or "none" (the phone has no passcode)
+    static var kind: String {
+        let c = LAContext()
+        guard c.canEvaluatePolicy(.deviceOwnerAuthentication, error: nil) else { return "none" }
+        guard LAContext().canEvaluatePolicy(.deviceOwnerAuthenticationWithBiometrics, error: nil) else { return "passcode" }
+        _ = c.canEvaluatePolicy(.deviceOwnerAuthenticationWithBiometrics, error: nil) // biometryType is only filled in after asking
+        switch c.biometryType {
+        case .faceID: return "Face ID"
+        case .touchID: return "Touch ID"
+        default: return "passcode"
+        }
+    }
+}
+
+/// What is shown over the app: its name while it is only covered, and an Unlock button once it is locked
+final class LockViewController: UIViewController {
+    var unlock: (() -> Void)?
+    private let note = UILabel()
+    private let button = UIButton(type: .system)
+    private let head = UILabel()
+
+    override var preferredStatusBarStyle: UIStatusBarStyle { .lightContent }
+
+    override func viewDidLoad() {
+        super.viewDidLoad()
+        view.backgroundColor = UIColor(red: 8 / 255, green: 26 / 255, blue: 23 / 255, alpha: 1) // the app's own background
+        view.accessibilityViewIsModal = true
+        head.text = "Point Survey"
+        head.font = .preferredFont(forTextStyle: .title1)
+        head.textColor = .white
+        note.font = .preferredFont(forTextStyle: .body)
+        note.textColor = UIColor(white: 1, alpha: 0.8)
+        for l in [head, note] { l.adjustsFontForContentSizeCategory = true; l.textAlignment = .center; l.numberOfLines = 0 }
+        var c = UIButton.Configuration.filled()
+        c.title = "Unlock"
+        c.image = UIImage(systemName: "lock.fill")
+        c.imagePadding = 8
+        c.baseBackgroundColor = .white
+        c.baseForegroundColor = UIColor(red: 8 / 255, green: 26 / 255, blue: 23 / 255, alpha: 1)
+        c.contentInsets = NSDirectionalEdgeInsets(top: 14, leading: 28, bottom: 14, trailing: 28)
+        button.configuration = c
+        button.isHidden = true
+        button.addAction(UIAction { [weak self] _ in self?.unlock?() }, for: .touchUpInside)
+        let stack = UIStackView(arrangedSubviews: [head, note, button])
+        stack.axis = .vertical
+        stack.alignment = .center
+        stack.spacing = 20
+        stack.translatesAutoresizingMaskIntoConstraints = false
+        view.addSubview(stack)
+        NSLayoutConstraint.activate([
+            stack.centerYAnchor.constraint(equalTo: view.centerYAnchor),
+            stack.leadingAnchor.constraint(equalTo: view.safeAreaLayoutGuide.leadingAnchor, constant: 24),
+            stack.trailingAnchor.constraint(equalTo: view.safeAreaLayoutGuide.trailingAnchor, constant: -24),
+        ])
+    }
+
+    func lock() {
+        loadViewIfNeeded()
+        button.isHidden = false
+        UIAccessibility.post(notification: .screenChanged, argument: button)
+    }
+
+    func say(_ t: String) {
+        loadViewIfNeeded()
+        note.text = t
+        if !t.isEmpty { UIAccessibility.post(notification: .announcement, argument: t) }
+    }
+}
+
+/// JavaScript: Capacitor.Plugins.PSLock. Only the settings: the locking itself never goes through the web page
+///   status() -> { on, after, kind }   after: seconds away before it asks (0, 60, 300 or 900). kind: see AppLock.kind
+///   set({ on, after }) -> the same    turning it on or off asks for Face ID or the passcode first; rejects, changing nothing, if that fails
+///   reset()  turns it off without asking: for "Erase this phone", when there is nothing left to lock
+@objc(LockPlugin)
+public class LockPlugin: CAPPlugin, CAPBridgedPlugin {
+    public let identifier = "LockPlugin"
+    public let jsName = "PSLock"
+    public let pluginMethods: [CAPPluginMethod] = [
+        CAPPluginMethod(name: "status", returnType: CAPPluginReturnPromise),
+        CAPPluginMethod(name: "set", returnType: CAPPluginReturnPromise),
+        CAPPluginMethod(name: "reset", returnType: CAPPluginReturnPromise),
+    ]
+
+    private func answer(_ call: CAPPluginCall) {
+        call.resolve(["on": AppLock.shared.on, "after": AppLock.shared.after, "kind": AppLock.kind])
+    }
+
+    @objc func status(_ call: CAPPluginCall) { DispatchQueue.main.async { self.answer(call) } }
+
+    @objc func set(_ call: CAPPluginCall) {
+        let want = call.getBool("on"), after = call.getInt("after")
+        DispatchQueue.main.async {
+            let save = {
+                if let after, AppLock.waits.contains(after) { AppLock.shared.after = after }
+                if let want { AppLock.shared.on = want }
+                self.answer(call)
+            }
+            guard let want, want != AppLock.shared.on else { save(); return }
+            AppLock.check(want ? "Turn on the app lock" : "Turn off the app lock") { result in
+                switch result {
+                case .yes: save()
+                case .noPasscode: call.reject("Set a passcode on this iPhone first.")
+                case .no: call.reject("Nothing was changed.")
+                }
+            }
+        }
+    }
+
+    @objc func reset(_ call: CAPPluginCall) {
+        DispatchQueue.main.async { AppLock.shared.on = false; self.answer(call) }
     }
 }
 

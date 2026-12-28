@@ -30,3 +30,12 @@ On the Inventory tab, once the check-in is locked, "Send … a link" makes a pri
 
 - `signPack()` in `app.js` builds the copy the tenant sees, from the locked record and its corrections, and `takeSign()` checks what comes back. The page is `sign.js`; `linkpage.js` has what it shares with the pricing page.
 - The database part is `supabase/010_signs.sql`. A link is signed once, for the copy that was on the tenant's screen, with the server's time, and after that the row can only be deleted. How to undo it is at the top of that file. Until it is applied, the app says signing links aren't switched on, and everything else works as before.
+
+## App lock and "Check a PDF" (v68)
+
+**App lock** (iPhone app only): Settings, App lock asks for Face ID, Touch ID or the iPhone's passcode before the app can be seen. It is all in `AppLock` in `native/ios/App/App/CapacitorView.swift`; the page (`lockHtml()` in `app.js`) only changes its settings. It is a lock on the screen, not encryption, and each phone has its own setting.
+
+**Check a PDF**: tells whether a saved check-in inventory or check-out report has been changed. Two things are kept in the property's `seals`, which sync:
+
+- the SHA-256 of the PDF file. The iPhone app gives it when Save PDF is shared. On the website the print dialog can't, so the saved file is picked once with "Keep its fingerprint". A match proves the file is the same. No match doesn't prove it was tampered with: some apps re-save a PDF they pass on.
+- the record code printed near the end of the report (`recCode()`): made from the locked entries, corrections, check-out and signatures (from a signing link too), not the photos. It says which version of the record a copy came from. Changing what goes into it changes every code already printed, so give it a new `v` and keep the old one working.
