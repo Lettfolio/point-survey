@@ -13,7 +13,7 @@ export function el(tag, ...kids) {
   return e;
 }
 export const str = v => typeof v === 'string' ? v : typeof v === 'number' ? String(v) : '', list = v => Array.isArray(v) ? v.filter(x => x && typeof x === 'object') : [];
-export const day = v => { const d = new Date(v); return Number.isNaN(+d) ? '' : d.toLocaleDateString('en-GB', { day: 'numeric', month: 'long', year: 'numeric' }); };
+export const day = v => { const d = new Date(v ?? NaN); return Number.isNaN(+d) ? '' : d.toLocaleDateString('en-GB', { day: 'numeric', month: 'long', year: 'numeric' }); };
 export const when = v => new Date(v).toLocaleString('en-GB', { day: 'numeric', month: 'long', hour: '2-digit', minute: '2-digit' });
 export async function call(fn, body) {
   const ac = new AbortController(), timer = setTimeout(() => ac.abort(), 45000);

@@ -23,7 +23,6 @@ function makePad() {
   cv.addEventListener('pointerdown', e => { if (line || e.button > 0) return; e.preventDefault(); document.activeElement?.blur?.(); try { cv.setPointerCapture(e.pointerId); } catch { /* already lifted */ } line = { id: e.pointerId, s: [pt(e)] }; S.push(line.s); fail(''); paint(); });
   cv.addEventListener('pointermove', e => { if (line?.id !== e.pointerId) return; for (const x of e.getCoalescedEvents?.().length ? e.getCoalescedEvents() : [e]) { const p = pt(x), q = line.s[line.s.length - 1]; if (Math.hypot(p[0] - q[0], p[1] - q[1]) > 1.2) line.s.push(p); } paint(); });
   for (const n of ['pointerup', 'pointercancel']) cv.addEventListener(n, e => { if (line?.id === e.pointerId) line = null; });
-  addEventListener('resize', () => { if (cv.isConnected) paint(); });
   return { cv, paint, clear: () => { S = []; line = null; paint(); },
     ink: () => S.reduce((t, s) => t + s.reduce((d, p, i) => i ? d + Math.hypot(p[0] - s[i - 1][0], p[1] - s[i - 1][1]) : d, 0), 0),
     // cropped to the ink and drawn small on a clear background, smaller still if it is a dense scribble
@@ -70,17 +69,18 @@ async function send() {
     el('button.btn', { type: 'button', value: 'back' }, 'Go back'), el('button.btn.go', { type: 'button', value: 'send' }, 'Sign and send'));
   if (await new Promise(r => d.addEventListener('close', () => r(d.returnValue))) !== 'send') return;
   b.disabled = true; b.textContent = 'Sending…'; const frozen = [...$job.querySelectorAll('textarea, #end input')]; for (const x of frozen) x.disabled = true;
-  try {
-    const what = { v: 1, name: D.name.trim(), img: pad.png(), comments: C }, now = JSON.stringify(what); if (now !== sendWas) { sendWas = now; sendKey = newKey(); }
-    const r = await call('ps_sign_send', { p_token: token, p_seen: SEEN, p_reply: { ...what, key: sendKey } });
+  try { let r;
+    try {
+      const what = { v: 1, name: D.name.trim(), img: pad.png(), comments: C }, now = JSON.stringify(what); if (now !== sendWas) { sendWas = now; sendKey = newKey(); }
+      r = await call('ps_sign_send', { p_token: token, p_seen: SEEN, p_reply: { ...what, key: sendKey } });
+    } catch (e) { return fail(e.status === 400 ? 'It could not be sent. Clear the signature, sign again, then try once more.' : 'Not sent: there may be no signal. Your signature is still here, so try again in a moment.', b); }
     if (!r) return shut();
     if (r.why === 'changed') { await start(); return void dialog(el('h2', 'The inventory has been updated'), el('p', 'It was changed while you were reading, so nothing has been signed. This is the new one. Your comments are still here: read it again, then sign.'), el('button.btn.go', { type: 'button', value: 'ok' }, 'Read it again')); }
     if (!r.why) try { localStorage.removeItem(KEY); } catch { /* no storage */ }
     draw(r.at); scrollTo(0, 0);
     if (r.why) dialog(el('h2', 'Already signed'), el('p', `This link was signed on ${at(r.at)}, so what you typed was not sent. If that wasn’t you, tell the person who sent it.`), el('button.btn.go', { type: 'button', value: 'ok' }, 'Close'));
     else dialog(el('h2', 'Signed'), el('p', `Thank you. Your signature${C.length ? ` and ${C.length} comment${C.length === 1 ? '' : 's'}` : ''} went on ${at(r.at)}.`), el('button.btn.go', { type: 'button', value: 'ok' }, 'Done'));
-  } catch (e) { fail(e.status === 400 ? 'It could not be sent. Clear the signature, sign again, then try once more.' : 'Not sent: there may be no signal. Your signature is still here, so try again in a moment.', b); }
-  finally { b.disabled = false; b.textContent = 'Sign and send'; for (const x of frozen) x.disabled = false; }
+  } finally { b.disabled = false; b.textContent = 'Sign and send'; for (const x of frozen) x.disabled = false; }
 }
 async function start() {
   if (!/^[A-Za-z0-9_-]{43}$/.test(token)) return shut();
@@ -89,5 +89,6 @@ async function start() {
   const p = r.pack; J = { ...p, expires: r.expires, rooms: list(p.rooms).filter(x => typeof x.id === 'string'), photos: list(p.photos), corr: list(p.corr) };
   SEEN = r.pack_at; sendWas = ''; KEY = 'pss:' + r.id; tidy('pss:'); D = load(); draw(r.signed);
 }
+addEventListener('resize', () => pad?.paint());
 addEventListener('hashchange', () => location.reload());
 start();

@@ -92,5 +92,17 @@ const house = (o = {}) => prop({ address: '9 Cobden Street', postcode: 'L6 6AB',
     await E.run(async (_, { db }) => { await db.del('properties', 'p1'); }); l2.created_at = new Date(Date.now() - 36e5).toISOString(); await E.sync(); await E.sync(); ok('7 the house is deleted: the link goes', !cl2.signs.size); ok('7 no page errors', !C.errs.length && !E.errs.length, [C.errs, E.errs]);
   });
 
+  await part('8 a link made or turned off while a sync is reading the list', async () => {
+    const F = await phone(new Cloud(), 'F'); await F.put('properties', house()); await F.signIn();
+    const got = await F.run(async (LOCK, { S }) => {
+      const real = window.fetch, during = async f => { // f runs once the sync has the cloud's list in hand and before it is stored
+        let on, go, held = false; const here = new Promise(r => { on = r; }), gate = new Promise(r => { go = r; });
+        window.fetch = async (u, o) => { const r = await real(u, o); if (!held && /ps_signs\?.*order=/.test(String(u))) { held = true; on(); await gate; } return r; };
+        const p = S.syncNow(); await here; const x = await f(); go(); await p; window.fetch = real; return [x, (await S.signLinks.get()).map(l => l.id)]; };
+      const [l, made] = await during(() => S.signLinks.make({ property_id: 'p1', lock: LOCK, signer: 'Sam Obi', pack: {}, mark: '' }, [])), [, off] = await during(() => S.signLinks.close(l.id)); return { id: l.id, made, off };
+    }, LOCK);
+    ok('8 the new link stays in the list', got.made.join() === got.id, got); ok('8 and one turned off does not come back', !got.off.length, got);
+  });
+
   await close(); console.log(fails ? `${fails} failed` : 'all passed'); process.exit(fails ? 1 : 0);
 })();

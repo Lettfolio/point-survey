@@ -703,20 +703,21 @@ const JSON_H = { 'Content-Type': 'application/json' }, uri = encodeURIComponent,
 const newToken = () => btoa(String.fromCharCode(...crypto.getRandomValues(new Uint8Array(32)))).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '');
 // key: the setting the list is kept in; news: is there something in l that wasn't in the list as it was; gone: can nobody want it any more
 function linkKind({ key, table, photos, cols, back, dupes, news, gone, off, dup, lost, sealed = () => false }) {
-  const T = '/rest/v1/' + table, PH = '/rest/v1/' + photos, at = id => `${T}?id=eq.${uri(id)}`; let none = false; // none: the database hasn't got them yet, so it isn't asked again until the app is opened afresh
+  const T = '/rest/v1/' + table, PH = '/rest/v1/' + photos, at = id => `${T}?id=eq.${uri(id)}`; let none = false, edits = 0; // none: the database hasn't got them yet, so it isn't asked again until the app is opened afresh. edits: changes made to the list here
   const bad = e => { if (e.status === 404) return new Error(off); if (e.status === 401 || e.status === 403) return new Error('This account is not approved for sync, or the sign-in expired. Sign out and in again.'); return e; };
   const get = async () => (await db.get('settings', key))?.items || [];
   const keep = async (me, items) => { const was = await db.get('settings', key); await db.put('settings', { id: key, me, items });
     // one that has just come in: not said the first time this phone hears of the account's links, as those may be old
     const fresh = was?.me === me ? items.filter(l => news(l, was.items.find(x => x.id === l.id))) : [];
     if (JSON.stringify(was?.items || []) !== JSON.stringify(items)) window.dispatchEvent(new CustomEvent(`${key}-changed`, { detail: { fresh } })); };
-  const row = async (id, f) => { const me = (await getAuth())?.user?.id, L = (await get()).filter(x => x.id !== id); await keep(me, f ? [...L, f] : L); };
+  const row = async (id, f) => { edits++; const me = (await getAuth())?.user?.id, L = (await get()).filter(x => x.id !== id); await keep(me, f ? [...L, f] : L); };
   const drop = id => api(at(id), { method: 'DELETE' });
   async function pull(me) {
-    if (none) return; let rows;
+    if (none) return; let rows; const before = edits;
     try { rows = await (await api(`${T}?select=${cols}&order=created_at.asc&limit=1000`)).json(); } catch (e) { if (e.status === 404) none = true; return; }
     if (!Array.isArray(rows)) return; const live = [];
     for (const l of rows) { if (await gone(l)) try { await drop(l.id); continue; } catch { /* next time */ } live.push(l); }
+    if (edits !== before) return pull(me); // a link was made or turned off here meanwhile, so these rows are already old
     await keep(me, live);
   }
   const sendPhotos = async (id, list) => { let err = null; await pool(list, FILE_POOL, async x => { try { await api(PH, { method: 'POST', headers: { ...JSON_H, Prefer: `resolution=${dupes}-duplicates,return=minimal` }, body: JSON.stringify({ link: id, n: x.n, jpg: x.jpg }) }, 60000); } catch (e) { err ||= e; return false; } }); if (err) throw err; };
