@@ -710,15 +710,16 @@ function linkKind({ key, table, photos, cols, back, dupes, news, gone, off, dup,
     // one that has just come in: not said the first time this phone hears of the account's links, as those may be old
     const fresh = was?.me === me ? items.filter(l => news(l, was.items.find(x => x.id === l.id))) : [];
     if (JSON.stringify(was?.items || []) !== JSON.stringify(items)) window.dispatchEvent(new CustomEvent(`${key}-changed`, { detail: { fresh } })); };
-  const row = async (id, f) => { edits++; const me = (await getAuth())?.user?.id, L = (await get()).filter(x => x.id !== id); await keep(me, f ? [...L, f] : L); };
+  let last = Promise.resolve(); const inTurn = f => { const p = last.then(f); last = p.catch(() => {}); return p; }; // the list is read and stored again by one at a time
+  const row = (id, f) => { edits++; return inTurn(async () => { const me = (await getAuth())?.user?.id, L = (await get()).filter(x => x.id !== id); await keep(me, f ? [...L, f] : L); }); };
   const drop = id => api(at(id), { method: 'DELETE' });
   async function pull(me) {
     if (none) return; let rows; const before = edits;
     try { rows = await (await api(`${T}?select=${cols}&order=created_at.asc&limit=1000`)).json(); } catch (e) { if (e.status === 404) none = true; return; }
     if (!Array.isArray(rows)) return; const live = [];
     for (const l of rows) { if (await gone(l)) try { await drop(l.id); continue; } catch { /* next time */ } live.push(l); }
-    if (edits !== before) return pull(me); // a link was made or turned off here meanwhile, so these rows are already old
-    await keep(me, live);
+    const old = await inTurn(async () => { if (edits !== before) return true; await keep(me, live); }); // a link was made or turned off here meanwhile, so these rows are already old
+    if (old) return pull(me);
   }
   const sendPhotos = async (id, list) => { let err = null; await pool(list, FILE_POOL, async x => { try { await api(PH, { method: 'POST', headers: { ...JSON_H, Prefer: `resolution=${dupes}-duplicates,return=minimal` }, body: JSON.stringify({ link: id, n: x.n, jpg: x.jpg }) }, 60000); } catch (e) { err ||= e; return false; } }); if (err) throw err; };
   return { get, pull,

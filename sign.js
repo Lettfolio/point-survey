@@ -76,7 +76,7 @@ async function send() {
     } catch (e) { return fail(e.status === 400 ? 'It could not be sent. Clear the signature, sign again, then try once more.' : 'Not sent: there may be no signal. Your signature is still here, so try again in a moment.', b); }
     if (!r) return shut();
     if (r.why === 'changed') { await start(); return void dialog(el('h2', 'The inventory has been updated'), el('p', 'It was changed while you were reading, so nothing has been signed. This is the new one. Your comments are still here: read it again, then sign.'), el('button.btn.go', { type: 'button', value: 'ok' }, 'Read it again')); }
-    if (!r.why) try { localStorage.removeItem(KEY); } catch { /* no storage */ }
+    try { localStorage.removeItem(KEY); } catch { /* no storage */ }
     draw(r.at); scrollTo(0, 0);
     if (r.why) dialog(el('h2', 'Already signed'), el('p', `This link was signed on ${at(r.at)}, so what you typed was not sent. If that wasn’t you, tell the person who sent it.`), el('button.btn.go', { type: 'button', value: 'ok' }, 'Close'));
     else dialog(el('h2', 'Signed'), el('p', `Thank you. Your signature${C.length ? ` and ${C.length} comment${C.length === 1 ? '' : 's'}` : ''} went on ${at(r.at)}.`), el('button.btn.go', { type: 'button', value: 'ok' }, 'Done'));
@@ -87,7 +87,7 @@ async function start() {
   let r; try { r = await call('ps_sign_open', { p_token: token }); } catch { return page("The inventory didn't open", el('p', 'There may be no signal.'), el('button.btn.go', { type: 'button', onclick: () => location.reload() }, 'Try again')); }
   if (!r?.pack) return shut();
   const p = r.pack; J = { ...p, expires: r.expires, rooms: list(p.rooms).filter(x => typeof x.id === 'string'), photos: list(p.photos), corr: list(p.corr) };
-  SEEN = r.pack_at; sendWas = ''; KEY = 'pss:' + r.id; tidy('pss:'); D = load(); draw(r.signed);
+  SEEN = r.pack_at; sendWas = ''; KEY = 'pss:' + r.id; tidy('pss:'); D ||= load(); draw(r.signed); // read again after a change: what is on the page stays, also where the browser keeps nothing
 }
 addEventListener('resize', () => pad?.paint());
 addEventListener('hashchange', () => location.reload());
