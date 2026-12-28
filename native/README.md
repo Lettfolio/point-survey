@@ -12,6 +12,7 @@ The web app in the repo root is copied in at build time, so the iPhone app works
 web change on its next build. Sign in with the same account and your properties sync across.
 
 - `ios/App/App/CapacitorView.swift`: the RoomScan plugin and the full-screen scanner, and (v54) the PrintShare plugin: Save PDF lays the page out as A4 and opens the share sheet, and backups and spreadsheets are written in pieces then shared. Without it the web app uses the print dialog and the web share sheet. Check on a TestFlight build: Save PDF on three reports, share a backup and a spreadsheet, on iPhone and iPad.
+- The same file, (v70) the PSDictate plugin: speech to text on the iPhone itself for Talk it through. It needs the microphone and speech recognition reasons in Info.plist, and the phone's Dictation for English (UK). The sound is never recorded or sent. Check on a TestFlight build: Say it in viewing mode, a pause of a few seconds, the next room, a photo while it listens, and a phone call coming in.
 - `app.js` (repo root): `lidarScan()`/`resFromRoomPlan()` (one room) and `lidarHouse()`/`resFromHouse()`
   (whole house) turn a scan into room sizes; the buttons
   only show inside the iPhone app.

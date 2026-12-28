@@ -47,6 +47,7 @@ node test/v61b.test.cjs             # v61, letting and sync: a check-out compare
 node test/v62.test.cjs              # v62: "Centre in room" in the 3D view and in a 3D scan (one room, a two-storey house, a file in centimetres, an L-shaped room), and the gap between the to-do list and the figures on Overview
 node test/v63.test.cjs              # v63: the house summary (what is sent, and what is taken out first; points with no source, invented figures or another verdict dropped; errors, a changed house, sync, a deleted house) and the second opinion, worked out on the phone (what it flags, and what it leaves alone)
 node test/v69.test.cjs              # v69: viewing mode (every button big, whole and in the bottom half at four phone sizes, nothing to type, a problem in a few taps, checks one at a time, the iPhone camera, the screen kept on) and each house's next step from viewing to let, on Overview and Home
+node test/v70.test.cjs              # v70: talk it through (joining up what the phone hears, listening from room to room with a made-up microphone, what is sent, an answer that invents things, the list to tick, Undo). The Swift is only compiled by CI: on TestFlight, tap Say it in viewing mode, pause for a few seconds, go to the next room, take a photo while it listens, then open Draft
 ```
 
 Each prints PASS or FAIL per check and exits non-zero if anything fails. Nothing here talks to Supabase: `mock-supabase.cjs` stands in for it, answers its requests from memory and blocks every other request that isn't for localhost.

@@ -12,6 +12,7 @@ import ImageIO
 import AVFoundation
 import CryptoKit
 import LocalAuthentication
+import Speech
 
 public struct CapacitorView: UIViewControllerRepresentable {
     public func makeUIViewController(context: Context) -> CAPBridgeViewController {
@@ -29,6 +30,7 @@ class PointSurveyViewController: CAPBridgeViewController {
         bridge?.registerPluginInstance(CameraPlugin())
         bridge?.registerPluginInstance(DevicePlugin())
         bridge?.registerPluginInstance(LockPlugin())
+        bridge?.registerPluginInstance(DictatePlugin())
     }
 
     /// v68: the first moment there is a window to put the lock over. The web page is still loading then, so nothing has been drawn
@@ -749,6 +751,173 @@ public class LockPlugin: CAPPlugin, CAPBridgedPlugin {
             self.answer(call)
         }
     }
+}
+
+// MARK: - Talk it through (v70)
+
+/// Turns speech into text while somebody walks round a house. The iPhone does it itself (requiresOnDeviceRecognition): the sound is never
+/// recorded, kept or sent, and where the phone can't do it alone this says so instead of using Apple's servers.
+/// The page asks for what has been heard every third of a second, and joins it up (hearing() in app.js): iOS gives its best guess at the current
+/// words over and over, and from iOS 18 may start again from nothing after a pause.
+final class Dictation {
+    /// The recogniser's current request. The microphone hands over sound on a thread of its own, so the swap to a new request is locked
+    private final class Feed {
+        private let lock = NSLock()
+        private var request: SFSpeechAudioBufferRecognitionRequest?
+        func use(_ r: SFSpeechAudioBufferRecognitionRequest?) { lock.lock(); request = r; lock.unlock() }
+        func take(_ b: AVAudioPCMBuffer) { lock.lock(); request?.append(b); lock.unlock() }
+        func end() { lock.lock(); request?.endAudio(); request = nil; lock.unlock() }
+    }
+
+    private(set) var on = false
+    private(set) var why = "" // why it stopped by itself
+    private let recognizer = SFSpeechRecognizer(locale: Locale(identifier: "en-GB"))
+    private let engine = AVAudioEngine(), feed = Feed()
+    private var task: SFSpeechRecognitionTask?
+    private var heard: [[String: Any]] = [], watching: [NSObjectProtocol] = []
+    private var run = 0, begun = Date.distantPast, short = 0, tapped = false, starting = false
+    private var ended: (() -> Void)?
+
+    /// Everything heard since the last call
+    func collect() -> [[String: Any]] { let h = heard; heard = []; return h }
+
+    /// done(nil) once it is listening, or done(what to tell the person)
+    func start(_ done: @escaping (String?) -> Void) {
+        guard !on, !starting else { done(on ? nil : "The microphone is still starting. Try again."); return }
+        starting = true
+        let finish: (String?) -> Void = { self.starting = false; done($0) }
+        SFSpeechRecognizer.requestAuthorization { status in
+            DispatchQueue.main.async {
+                guard status == .authorized else { finish("Speech recognition is off for Point Survey. Turn it on in the iPhone's Settings, under Point Survey."); return }
+                AVAudioSession.sharedInstance().requestRecordPermission { yes in
+                    DispatchQueue.main.async {
+                        guard yes else { finish("The microphone is off for Point Survey. Turn it on in the iPhone's Settings, under Point Survey."); return }
+                        guard let r = self.recognizer, r.supportsOnDeviceRecognition else { finish("This iPhone can't turn English (UK) speech into text by itself yet. In Settings, General, Keyboard, turn on Dictation for English (UK), then try again on Wi-Fi."); return }
+                        do { try self.open() } catch { self.close(); finish("The microphone could not be started. If you're on a call, end it and try again."); return }
+                        self.on = true; self.why = ""; self.heard = []; self.short = 0
+                        self.watch(); self.listen(); finish(nil)
+                    }
+                }
+            }
+        }
+    }
+
+    /// Stops, waiting a moment for the last words to settle
+    func stop(_ done: @escaping () -> Void) {
+        guard on else { done(); return }
+        on = false; unwatch(); quiet(); feed.end()
+        var told = false
+        let finish = { if told { return }; told = true; self.ended = nil; self.close(); done() }
+        ended = finish
+        DispatchQueue.main.asyncAfter(deadline: .now() + 1.5) { finish() }
+    }
+
+    private func open() throws {
+        let s = AVAudioSession.sharedInstance()
+        try s.setCategory(.record, mode: .measurement, options: [])
+        try? s.setAllowHapticsAndSystemSoundsDuringRecording(true) // the app's own taps still work
+        try s.setActive(true, options: .notifyOthersOnDeactivation)
+        try mic()
+    }
+
+    private func mic() throws {
+        let input = engine.inputNode, format = input.outputFormat(forBus: 0)
+        guard format.sampleRate > 0, format.channelCount > 0 else { throw NSError(domain: "Dictation", code: 1) }
+        let feed = self.feed
+        input.installTap(onBus: 0, bufferSize: 2048, format: format) { buffer, _ in feed.take(buffer) }
+        tapped = true
+        engine.prepare()
+        try engine.start()
+    }
+
+    private func quiet() {
+        if engine.isRunning { engine.stop() }
+        if tapped { engine.inputNode.removeTap(onBus: 0); tapped = false }
+    }
+
+    private func close() {
+        quiet(); feed.use(nil); run += 1; task?.cancel(); task = nil
+        try? AVAudioSession.sharedInstance().setActive(false, options: .notifyOthersOnDeactivation)
+    }
+
+    private func listen() {
+        guard let recognizer else { return }
+        let request = SFSpeechAudioBufferRecognitionRequest()
+        request.shouldReportPartialResults = true
+        request.requiresOnDeviceRecognition = true
+        request.addsPunctuation = true
+        request.taskHint = .dictation
+        request.contextualStrings = ["damp", "tide mark", "skirting", "architrave", "consumer unit", "fuse box", "artex", "lintel", "repoint", "gutters", "downpipe", "flashing", "chimney breast", "joists", "replaster", "skim", "radiator", "combi boiler", "extractor fan", "offshoot", "render", "UPVC"]
+        run += 1; begun = Date()
+        let mine = run
+        feed.use(request)
+        task = recognizer.recognitionTask(with: request) { [weak self] result, error in
+            // read here: the result belongs to the recogniser
+            let text = result?.bestTranscription.formattedString ?? "", final = (result?.isFinal ?? false) || error != nil, end = final || result?.speechRecognitionMetadata != nil
+            DispatchQueue.main.async {
+                guard let self, mine == self.run else { return }
+                self.heard.append(["text": text, "end": end, "final": final])
+                guard final else { return }
+                if let ended = self.ended { ended(); return }
+                guard self.on else { return }
+                // it ends by itself after a while, or when nothing is said: start the next one. Ending at once, over and over, means it can't work
+                self.short = Date().timeIntervalSince(self.begun) < 1 ? self.short + 1 : 0
+                if self.short > 5 { self.halt("The iPhone stopped turning speech into text."); return }
+                self.listen()
+            }
+        }
+    }
+
+    /// Stopped by something other than the person
+    private func halt(_ reason: String) {
+        guard on else { return }
+        on = false; why = reason; unwatch()
+        heard.append(["text": "", "end": true, "final": true]) // keeps the words not settled yet
+        close()
+    }
+
+    private func watch() {
+        let c = NotificationCenter.default
+        watching = [
+            c.addObserver(forName: AVAudioSession.interruptionNotification, object: nil, queue: .main) { [weak self] n in
+                guard (n.userInfo?[AVAudioSessionInterruptionTypeKey] as? UInt) == AVAudioSession.InterruptionType.began.rawValue else { return }
+                self?.halt("Something else took the microphone.")
+            },
+            c.addObserver(forName: UIApplication.didEnterBackgroundNotification, object: nil, queue: .main) { [weak self] _ in self?.halt("Listening stopped when you left the app.") },
+            // headphones put in or taken out: the microphone is a different one, so open it again
+            c.addObserver(forName: .AVAudioEngineConfigurationChange, object: engine, queue: .main) { [weak self] _ in
+                guard let self, self.on else { return }
+                self.quiet()
+                do { try self.mic() } catch { self.halt("The microphone changed and could not be started again.") }
+            },
+        ]
+    }
+
+    private func unwatch() { watching.forEach { NotificationCenter.default.removeObserver($0) }; watching = [] }
+}
+
+/// JavaScript: Capacitor.Plugins.PSDictate
+///   start() -> {}                      asks for the microphone and speech recognition the first time; rejects with what to tell the person
+///   read()  -> { on, results, error }  what was heard since the last read: results [{ text, end, final }], and why it stopped, if it did
+///   stop()  -> the same                once the last words have settled
+@objc(DictatePlugin)
+public class DictatePlugin: CAPPlugin, CAPBridgedPlugin {
+    public let identifier = "DictatePlugin"
+    public let jsName = "PSDictate"
+    public let pluginMethods: [CAPPluginMethod] = [
+        CAPPluginMethod(name: "start", returnType: CAPPluginReturnPromise),
+        CAPPluginMethod(name: "read", returnType: CAPPluginReturnPromise),
+        CAPPluginMethod(name: "stop", returnType: CAPPluginReturnPromise),
+    ]
+    private lazy var ear = Dictation()
+
+    private func answer(_ call: CAPPluginCall) { call.resolve(["on": ear.on, "results": ear.collect(), "error": ear.why]) }
+
+    @objc func start(_ call: CAPPluginCall) {
+        DispatchQueue.main.async { self.ear.start { why in if let why { call.reject(why) } else { call.resolve() } } }
+    }
+    @objc func read(_ call: CAPPluginCall) { DispatchQueue.main.async { self.answer(call) } }
+    @objc func stop(_ call: CAPPluginCall) { DispatchQueue.main.async { self.ear.stop { self.answer(call) } } }
 }
 
 // MARK: - LiDAR room scanner (Apple RoomPlan)

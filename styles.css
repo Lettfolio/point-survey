@@ -1449,3 +1449,8 @@ body:has(.vmode) { padding-bottom: 0; }
 body:has(.vdock) .toast { bottom: auto; top: var(--under, calc(var(--safe-t) + 76px)); }
 @media (max-height: 620px) { .btn.vbig { min-height: 60px; } #vcam { min-height: 70px; } .vdock { gap: 8px; } .vnav .btn, .btn.vmid { min-height: 48px; } .vstrip img { height: 68px; width: 68px; } }
 @media (max-width: 350px) { .vgrid.v3 { gap: 8px; } .v3 .btn.vmid { padding: 6px 4px; font-size: .95rem; } .btn.vbig { font-size: 1rem; gap: 7px; padding: 8px; } .btn.vbig .ic { width: 22px; height: 22px; } }
+/* talk it through (v70) */
+.vheard { margin: 0 0 8px; font-size: 1.05rem; line-height: 1.35; min-height: 2.7em; max-height: 2.7em; overflow: hidden; color: var(--text); overflow-wrap: anywhere; }
+#tmic { margin: 4px 0 12px; } #tmic.on { color: var(--ok); box-shadow: inset 0 0 0 2px currentColor; } #tsaid { min-height: 180px; line-height: 1.5; } #tsaid[readonly] { opacity: .85; } #trooms button { min-height: 44px; }
+.tq { display: block; color: var(--muted); font-style: italic; line-height: 1.4; margin-top: 4px; overflow-wrap: anywhere; } .tused { border-top: 1px solid var(--line-2); padding: 10px 0; } .tused p { margin: 4px 0 8px; overflow-wrap: anywhere; }
+#treview .aibody textarea { width: 100%; margin: 4px 0; min-height: 0; } #treview .aibody .aisug { margin: 8px 0 2px; } #treview .aibody .aisug label { font-size: .9rem; background: var(--bg); }
