@@ -149,7 +149,9 @@ const S = {
   },
   // ---- SEC2-1: ids and file types that go into storage addresses
   async 'unsafe ids'() {
-    const c = new Cloud(), A = await ph(c), out = []; A.ctx.on('request', r => { if (/supabase\.co/.test(r.url()) && !/\/auth\/|\/ps_records/.test(r.url()) && r.method() !== 'OPTIONS') out.push([r.url().replace(/^https:\/\/[^/]+/, ''), r.headers()['content-type']]); });
+    // v65: each sync also asks for the account's pricing links, always with this same address, so nothing from a backup can be in it
+    const LINKS = /^https:\/\/[a-z]+\.supabase\.co\/rest\/v1\/ps_links\?select=[a-z_,]+&order=created_at\.asc&limit=1000$/;
+    const c = new Cloud(), A = await ph(c), out = []; A.ctx.on('request', r => { if (/supabase\.co/.test(r.url()) && !/\/auth\/|\/ps_records/.test(r.url()) && !(r.method() === 'GET' && LINKS.test(r.url())) && r.method() !== 'OPTIONS') out.push([r.url().replace(/^https:\/\/[^/]+/, ''), r.headers()['content-type']]); });
     await A.signIn(); const up = '/../../../../../..', jpg = 'data:text/html;base64,' + Buffer.from('x').toString('base64'), at = { propertyId: 'p1', created: '2026-01-01T00:00:00Z' };
     const data = { app: 'point-survey', version: 1, exported: '2026-12-01', properties: [prop()], rooms: [room(), room({ id: '../r' }), room({ id: 'r3', propertyId: 'p1?x=1' }), room({ id: ['a', 'b'] })], utilities: [{ id: 'p1:gasmeter', propertyId: 'p1', type: 'gasmeter', roomId: '', location: 'Hall' }],
       voice: [{ id: 'v1', ...at, ext: up + '/rest/v1/some_table?x=', blob: jpg }, { id: 'v2', ...at, ext: 'webm', blob: jpg }], photos: [{ id: 'q' + up + '/rest/v1/rpc/f?x=', ...at, stage: 'before', prompt: '', blob: jpg }, { id: 'ph1', ...at, stage: 'before', prompt: '', blob: jpg }] };
