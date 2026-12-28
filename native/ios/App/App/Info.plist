@@ -50,6 +50,8 @@
 	<string>Point Survey uses the camera and LiDAR scanner to measure rooms, and to take photos of properties.</string>
 	<key>NSPhotoLibraryUsageDescription</key>
 	<string>Point Survey lets you add photos of properties from your library.</string>
+	<key>NSFaceIDUsageDescription</key>
+	<string>Point Survey can ask for Face ID before it opens, if you turn on the app lock in Settings.</string>
 	<key>NSMicrophoneUsageDescription</key>
 	<string>Point Survey records voice notes during viewings.</string>
 	<key>ITSAppUsesNonExemptEncryption</key>

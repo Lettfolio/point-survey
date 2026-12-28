@@ -1419,3 +1419,6 @@ h2.h4 { margin: 18px 0 8px; font-family: inherit; font-size: .72rem; font-weight
 /* v65: a builder's pricing link, in their card on the Builders tab */
 .linkbox { margin: 10px 0; } .linkbox .callout .btn { margin-top: 10px; } #lkurl { margin: 4px 0 12px; text-overflow: ellipsis; }
 #signlinks { margin-top: 14px; padding-top: 12px; border-top: 1px solid var(--line-2); } #slkv { margin: 8px 0; } .pre { white-space: pre-line; }
+/* v68: the note above a locked inventory or check-out report, on screen only */
+#sealbar { margin: 4px 12px 12px; }
+#ckout .callout p { margin: 10px 0 0; }

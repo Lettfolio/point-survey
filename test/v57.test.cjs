@@ -719,7 +719,7 @@ const NATIVE = () => {
   await part('V6 Settings folds into rows', async () => {
     const A = await app(), pg = A.pg; await A.open('settings', '#bkhead');
     const rows = await pg.$$eval('main details.fold[data-fold^=settings-]', L => L.map(d => ({ k: d.dataset.fold, open: d.open, sum: d.querySelector('summary').innerText.replace(/\s+/g, ' ').trim(), h: d.querySelector('summary h2') ? 1 : 0, ht: d.querySelector('summary').getBoundingClientRect().height })));
-    ok('V6 Spreadsheet, Text size, Report branding, Estimating, and Lending and targets are rows that open, each with an h2 and a summary', rows.length === 5 && rows.every(r => r.h && /·|row|Standard|Large|Follow/.test(r.sum) && r.ht >= 44), rows);
+    ok('V6 App lock (v68), Spreadsheet, Text size, Report branding, Estimating, and Lending and targets are rows that open, each with an h2 and a summary', rows.length === 6 && rows.every(r => r.h && /·|row|Standard|Large|Follow|iPhone app/.test(r.sum) && r.ht >= 44), rows);
     ok('V6 shut by default, except Lending when the mortgage rate needs checking', rows.filter(r => r.k !== 'settings-lend').every(r => !r.open), rows);
     ok('V6 Cloud sync and Backup stay open', await pg.locator('#syncbox').isVisible() && await pg.locator('#exp').isVisible());
     const h = await pg.evaluate(() => document.documentElement.scrollHeight / innerHeight); await pg.evaluate(() => { const d = document.querySelector('[data-fold=settings-lend]'); if (d) d.open = false; }); const h2 = await pg.evaluate(() => document.documentElement.scrollHeight / innerHeight);
