@@ -1455,3 +1455,5 @@ body:has(.vdock) .toast { bottom: auto; top: var(--under, calc(var(--safe-t) + 7
 .tq { display: block; color: var(--muted); font-style: italic; line-height: 1.4; margin-top: 4px; overflow-wrap: anywhere; } .tused { border-top: 1px solid var(--line-2); padding: 10px 0; } .tused p { margin: 4px 0 8px; overflow-wrap: anywhere; }
 #treview .airows { grid-template-columns: minmax(0, 1fr); } #treview .airow { overflow: hidden; } /* Safari counts the hidden end of a long choice in a select, so the list could be pushed sideways */
 #treview .aibody textarea { width: 100%; margin: 4px 0; min-height: 0; } #treview .aibody .aisug { margin: 8px 0 2px; } #treview .aibody .aisug label { font-size: .9rem; background: var(--bg); }
+/* v71a */
+.voff td { color: var(--muted); } .voff td.n { text-decoration: line-through; } .voff .linkb { min-height: 44px; } #sinceq > div + div { margin-top: 8px; }

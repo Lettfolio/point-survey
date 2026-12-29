@@ -29,6 +29,8 @@ No build step: plain ES modules. Serve the folder over HTTPS (GitHub Pages). Bum
 On the Builders tab, "Send a pricing link" makes a private page (`quote.html`) where a builder with no account prices the job. The prices wait until the owner looks through them and applies them, in the same review the price sheet uses.
 
 - `linkPack()` in `app.js` builds the copy the builder sees, and `readReply()` checks what comes back. The page itself (`quote.js`, `quote.css`) loads nothing of the app's but `config.js`, and only ever puts text on the page as text.
+- Each line of work is paid for one way only (v71): the builder's own price for it, one price for a list that had it on, an agreed extra tied to it, or our estimate until somebody is asked. `coverOf()` is that rule, and the contract sum, the works figure, the valuation and the papers all read it. Every reply carries the lines that were on the builder's page (`seen`). Applying one dates the price (`builder.priced`: `at`, the link and reply in `from`, and `not`, the lines they weren't shown).
+- A phone still on v70 or older ignores all of that: it counts work the builder never saw as in one price, and an extra twice once the builder's price covers it. No stored figure differs, only what that phone shows, so update every phone.
 - The database part is `supabase/009_links.sql`: two tables only the owner can reach, and three functions open to people without a sign-in, each of which needs the link's token. How to undo it is at the top of that file. Until it is applied, the app says pricing links aren't switched on, and everything else works as before.
 - `test/links-db.sh` runs every migration on a throwaway Postgres and checks who can do what.
 
