@@ -287,15 +287,27 @@ export function merge3(b, l, r, localWins) {
     if (LOCAL_ONLY.has(k)) continue;
     if (k in {}) { delete out[k]; continue; } // a name every object already has (__proto__, constructor): never one of ours
     // v61: the date a builder's price was first seen. Two phones can each put one on: the earlier stands, or a line added between the two would be taken as in the price
-    const v = k === 'priced' && isObj(l[k]) && isObj(r[k]) && l[k].by === r[k].by ? first(l[k], r[k]) : (k === 'inv' ? mergeInv : mergeVal)(b ? b[k] : undefined, l[k], r[k], !!b, localWins);
+    const v = k === 'priced' && isObj(l[k]) && isObj(r[k]) && l[k].by === r[k].by ? pricedOf(b, l, r) : (k === 'inv' ? mergeInv : mergeVal)(b ? b[k] : undefined, l[k], r[k], !!b, localWins);
     if (v === undefined) delete out[k]; else out[k] = v;
   }
+  // v71: two replies from one link, one taken on each phone: the whole price is the later one's, not one reply's figure with the other's date
+  const lf = l.priced?.from, rf = r.priced?.from; if (lf && rf && lf.id === rf.id && lf.n !== rf.n && out.priced && !(b && (same(b.priced, l.priced) || same(b.priced, r.priced)))) { const w = lf.n > rf.n ? l : r;
+    for (const k of ['lump', 'lines', 'quote', 'trades', 'vat', 'weeks']) if (w[k] !== undefined) out[k] = w[k]; else delete out[k];
+    if (l.link?.id === lf.id && r.link?.id === lf.id) out.link = l.link.n > r.link.n ? l.link : r.link; }
   return fileContracts(fileTen(out, b, l, r, localWins), b, l, r, localWins);
 }
 // ---------- signed records in a merge ----------
 // A locked check-in and what a signed check-out was signed for are single documents. Merged field by field, two phones that each made one would
 // leave a third that nobody signed. So one is kept whole, and the other is kept beside it (inv.lockAlt, inv.out.recAlt) for the reports to mention
 const liveSigns = o => (Array.isArray(o?.signs) ? o.signs : []).filter(x => x?.id && !x.off), lockTime = inv => inv?.lock?.at || inv?.lockedAt || '';
+// v71: a price that came by link is dated by its reply (priced.from), and the date moves on with each one. So a side that hasn't touched it since the last agreed copy gives way, and of two replies from
+// one link the higher number stands. An older version keeps the earlier date and drops what the reply didn't cover (not): its link still says the reply was used, so the reply's own date stands
+function pricedOf(b, l, r) {
+  const L = l.priced, R = r.priced, lost = (x, y) => (f => isObj(f) && !(y.priced.from?.id === f.id && y.priced.from.n >= f.n) && y.link?.id === f.id && y.link.n >= f.n && !y.link.skip)(x.priced.from);
+  if (lost(l, r)) return L; if (lost(r, l)) return R; if (b?.priced && same(b.priced, L)) return R; if (b?.priced && same(b.priced, R)) return L;
+  if (isObj(L.from) && isObj(R.from) && L.from.id === R.from.id) return L.from.n !== R.from.n ? L.from.n > R.from.n ? L : R : { ...first(L, R), not: [...new Set([L.not, R.not].flatMap(x => Array.isArray(x) ? x : []))].sort() };
+  return first(L, R);
+}
 const first = (a, b) => String(a.at) <= String(b.at) ? a : b;
 const altId = x => 'at' + String(x.at).replace(/\W/g, ''); // an id the app accepts, the same on every phone
 const addAlt = (list, x) => { const { id, ...rest } = x; return [...(Array.isArray(list) ? list : []).filter(y => y?.id !== altId(x)), { id: altId(x), ...rest }]; };
