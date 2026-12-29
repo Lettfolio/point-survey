@@ -49,8 +49,8 @@ node test/v63.test.cjs              # v63: the house summary (what is sent, and 
 node test/v69.test.cjs              # v69: viewing mode (every button big, whole and in the bottom half at four phone sizes, nothing to type, a problem in a few taps, checks one at a time, the iPhone camera, the screen kept on) and each house's next step from viewing to let, on Overview and Home
 node test/v70.test.cjs              # v70: talk it through (joining up what the phone hears, listening from room to room with a made-up microphone, what is sent, an answer that invents things, the list to tick, Undo). The Swift is only compiled by CI: on TestFlight, tap Say it in viewing mode, pause for a few seconds, go to the next room, take a photo while it listens, then open Draft
 node test/v71a.test.cjs             # v71, lot A, what a price covers: one price by link for an old list, an agreed extra the builder then prices, extras with a line-priced builder, the builder's own extra sent twice or taken on two phones, the builder's page (another phone, an extra with no name, a changed list), Remove with prices waiting. With a phone on v69 (from git; v59 where there is no history) and one on v59
-node test/v71b.test.cjs             # v71, lot B: what is due, and what the app tells you
-node test/v71c.test.cjs             # v71, lot C: what was said
+node test/v71b.test.cjs             # v71, lot B: what is due, and what the app tells you: one due list, late completion, the end of the bridge, offers, an out of date summary, typed stamp duty, second opinion
+node test/v71c.test.cjs             # v71, lot C: what was said: the tenant's comments, signature boxes, the tenant's copy, shared talks, the draft, summary figures, waiting signatures
 ```
 
 Each prints PASS or FAIL per check and exits non-zero if anything fails. Nothing here talks to Supabase: `mock-supabase.cjs` stands in for it, answers its requests from memory and blocks every other request that isn't for localhost.

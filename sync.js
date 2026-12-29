@@ -294,7 +294,18 @@ export function merge3(b, l, r, localWins) {
   const lf = l.priced?.from, rf = r.priced?.from; if (lf && rf && lf.id === rf.id && lf.n !== rf.n && out.priced && !(b && (same(b.priced, l.priced) || same(b.priced, r.priced)))) { const w = lf.n > rf.n ? l : r;
     for (const k of ['lump', 'lines', 'quote', 'trades', 'vat', 'weeks']) if (w[k] !== undefined) out[k] = w[k]; else delete out[k];
     if (l.link?.id === lf.id && r.link?.id === lf.id) out.link = l.link.n > r.link.n ? l.link : r.link; }
+  if (Array.isArray(out.talks) && Array.isArray(l.talks) && Array.isArray(r.talks)) out.talks = bothSaid(b?.talks, l.talks, r.talks, out.talks);
   return fileContracts(fileTen(out, b, l, r, localWins), b, l, r, localWins);
+}
+// v71: a phone writes only in its own talk, but one on an older version writes in the last open one. Words that two phones put in the same talk are both kept: the text that
+// didn't stand goes beside it, under an id worked out from its words, so it is the same on every phone and there once
+function bothSaid(b, l, r, out) {
+  const of = (a, id) => (Array.isArray(a) ? a : []).find(x => x?.id === id && typeof x.text === 'string'), more = [];
+  for (const t of out) { const L = of(l, t?.id), R = of(r, t?.id), B = of(b, t?.id)?.text; if (!L || !R || L.text === R.text || L.text === B || R.text === B) continue;
+    const o = t.text === L.text ? R : L; let text = o.text, i = B?.length || 0; if (t.text.includes(text.trim()) || o.used && !(o.upto < text.length)) continue;
+    if (i && text.startsWith(B)) { const line = text.slice(text.lastIndexOf('\n', i - 1) + 1, i), h = /^\s*([^:\n]{1,60}):/.exec(line); while (i > 0 && /\S/.test(text[i]) && /\S/.test(text[i - 1])) i--; text = (h && text[i] !== '\n' ? h[1] + ': ' : '') + text.slice(i).trim(); }
+    const id = 's' + alsoId('', `${t.id}|${text}`); if (text && !of(out, id)) more.push({ id, at: t.at, text }); }
+  return more.length ? [...out, ...more] : out;
 }
 // ---------- signed records in a merge ----------
 // A locked check-in and what a signed check-out was signed for are single documents. Merged field by field, two phones that each made one would
@@ -780,8 +791,11 @@ export const signSaved = (p, l) => !!lockSpot(p, l.lock)?.lock?.signs?.some(x =>
 export const signLinks = linkKind({ key: 'signs', table: 'ps_signs', photos: 'ps_sign_photos', cols: 'id,token,property_id,lock,signer,mark,pack_at,created_at,expires_at,opened_at,signed_at', back: 'reply,signed_at,pack_at', dupes: 'ignore',
   news: (l, was) => !!l.signed_at && !was?.signed_at, off: "Signing links aren't switched on in the cloud yet.", dup: 'This tenant already has a link, made on another phone. It is shown now.', lost: 'That link has been turned off, or they have just signed. Look again.', sealed: l => !!l.signed_at,
   // its house or its check-in is gone. One nobody signed goes when that tenancy ends, or a month after it ran out; one that was signed, once it is saved and has run out. Signed and not
-  // saved yet, it stays for as long as there is a check-in to save it in
-  gone: async l => { const p = await linkHouse(l); if (!isObj(p)) return p || !l.signed_at && daysOver(l) > 30; const at = lockSpot(p, l.lock); return !at || (l.signed_at ? signSaved(p, l) && daysOver(l) > 0 : daysOver(l) > 30 || !!at.past || !!at.alt); } });
+  // saved yet, it stays for as long as there is a check-in to save it in. v71: with no check-in (an older backup was put back), one never seen saved here is kept until somebody turns it
+  // off or a month after it ran out, as it is the only copy
+  gone: async l => { const p = await linkHouse(l); if (!isObj(p)) return p || !l.signed_at && daysOver(l) > 30; const at = lockSpot(p, l.lock);
+    if (!l.signed_at) return !at || daysOver(l) > 30 || !!at.past || !!at.alt; const seen = (await db.get('settings', 'signsSaved'))?.ids || [], had = seen.includes(l.id); if (!at) return had || daysOver(l) > 30;
+    if (!signSaved(p, l)) return false; if (!had) await db.put('settings', { id: 'signsSaved', ids: [...seen, l.id].slice(-500) }); return daysOver(l) > 0; } });
 
 // ---------- orchestration ----------
 let again = false;

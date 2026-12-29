@@ -3949,6 +3949,11 @@ const quotePhotos = (P, items) => { const ids = new Set(Object.values(items || {
 const outRec = (P, prefs) => ({ at: nowIso(), ...(prefs ? { both: true } : {}), date: P.p.inv?.out?.date || '', items: structuredClone(P.p.inv?.out?.items || {}), keys: structuredClone(P.p.inv?.out?.keys || {}), ...(prefs ? { address: P.p.address || '', postcode: P.p.postcode || '', who: whoOf(prefs) } : {}), photos: [...tenPhotos(P, 'checkout'), ...quotePhotos(P, P.p.inv?.out?.items)].map(photoMeta), met: Object.fromEntries(P.utils.map(u => [u.type, ['Check-in', 'Check-out'].map(l => readKey(tenReadings(P, u).filter(x => x.label === l).pop()))]).filter(([, v]) => v.some(Boolean))) });
 // the check-out as it counts: what was signed for while a signature stands, else as it is now. One signed before v52 kept no items, so it goes by today's
 const outNow = P => { const o = P.p.inv?.out || {}, R = outSigned(P) && o.rec?.items ? o.rec : null; return { items: (R || o).items || {}, date: (R || o).date || '', keys: (R ? R.keys : o.keys) || {}, rec: R }; };
+// v71: what the tenant said about the check-in, wherever a claim is made. A signed check-out keeps the ones it showed (rec.tc, made as it is signed) and nothing else is put into it
+const tcAll = inv => corrOf(inv).filter(x => x.f === 'tc' && x.to), tcLine = x => `<b>Tenant's ${x.roomId ? '' : 'general '}comment at check-in, ${dmy(x.at)}:</b> ${esc(x.to)}`, tcIn = L => L.map(x => `<p class="small tcin">${tcLine(x)}</p>`).join('');
+const tcShown = inv => { const L = tcAll(inv), o = inv?.out, had = o?.rec?.tc; return signsOf(o).length ? L.filter(x => Array.isArray(had) && had.includes(x.id)) : L; };
+// above both PDFs, on the screen only: somebody has signed and nobody has looked at it
+async function waitNote(P) { const at = lockAt(P.p.inv), w = at ? signWaits(P.p, await signLinks.get().catch(() => [])).filter(l => l.lock === at) : []; return w.length ? `<div class="noprint callout a" id="sigwait">${w.map(l => `<b>${esc(signNm(l))}'s signed reply is waiting.</b> Look it through before you send this.`).join('<br>')}<div class="btnrow"><a class="btn small" href="#/p/${P.p.id}/inventory">Open the Inventory tab</a></div></div>` : ''; }
 // What a check-out shouldn't be signed without (v54): photos in every room, a check-out reading on each meter, and the keys returned. Said, never refused
 function outGaps(P) {
   const ph = tenPhotos(P, 'checkout'), noPh = lockRooms(P).filter(r => P.rooms.some(x => x.id === r.id) && !ph.some(p => p.roomId === r.id)).map(r => r.name);
@@ -3957,7 +3962,9 @@ function outGaps(P) {
     !have.length ? 'no check-out meter readings' : noRd.length && `no check-out meter reading for ${andList(noRd.map(x => x.toLowerCase()))}`,
     !(String(k.n ?? '').trim() || String(k.what ?? '').trim()) && 'keys returned not recorded',
     (n => n.length && `${n.length} charge${n.length === 1 ? '' : 's'} with no reason given (${andList(n.slice(0, 4))}${n.length > 4 ? ' and more' : ''})`)(lockRooms(P).flatMap(r => r.items).filter(it => noWhy(outNow(P).items[it.id])).map(it => it.name)),
-    (n => n.length && `${n.length} claim${n.length === 1 ? ' is' : 's are'} more than the worked figure for the item's age (${andList(n.slice(0, 4))}${n.length > 4 ? ' and more' : ''})`)(lockRooms(P).flatMap(r => r.items).filter(it => overApport(outNow(P).items[it.id])).map(it => it.name))].filter(Boolean);
+    (n => n.length && `${n.length} claim${n.length === 1 ? ' is' : 's are'} more than the worked figure for the item's age (${andList(n.slice(0, 4))}${n.length > 4 ? ' and more' : ''})`)(lockRooms(P).flatMap(r => r.items).filter(it => overApport(outNow(P).items[it.id])).map(it => it.name)),
+    ...signWaits(P.p, P.signing?.links || []).filter(l => l.lock === lockAt(P.p.inv)).map(l => `a reply signed by ${signNm(l)} hasn't been looked through`),
+    (L => { const n = L.flatMap(r => r.items).filter(it => num(outNow(P).items[it.id]?.charge)).length; return n && `${n} charge${n === 1 ? ' is in a room' : `s are in ${L.length === 1 ? 'a room' : 'rooms'}`} the tenant commented on at check-in (${andList(L.map(r => r.name))})`; })(lockRooms(P).filter(r => tcAll(P.p.inv).some(x => x.roomId === r.id) && r.items.some(it => num(outNow(P).items[it.id]?.charge))))].filter(Boolean);
 }
 const keysTxt = k => [String(k?.n ?? '').trim(), String(k?.what ?? '').trim()].filter(Boolean).join(': ');
 const outDed = P => Object.values(outNow(P).items).reduce((t, o) => t + num(o?.charge), 0);
@@ -3981,7 +3988,7 @@ function claimSheet(P, it, roomId, o = {}) {
       <p class="small muted">If it is being replaced, allow for its age: the tenant pays for the life it had left, not for a new one.</p>
       <div class="row3"><label>Cost new £<input name="cost" inputmode="decimal" value="${esc(c.cost ?? '')}"></label><label>Age (years)<input name="age" inputmode="decimal" value="${esc(c.age ?? '')}"></label><label>Expected life (years)<input name="life" inputmode="decimal" value="${esc(c.life ?? '')}" placeholder="e.g. 10"></label></div>
       <p class="hint" id="apport" role="status">${apportTxt(c)}</p>
-      <label>Claim £<input name="amt" inputmode="decimal" value="${esc(o.charge ?? '')}"></label><p class="hint warn" id="claimover" role="status"${overApport(o) ? '' : ' hidden'}>${overApport(o) ? overTxt(num(o.charge), apport(c)) : ''}</p>
+      ${tcIn(tcAll(P.p.inv).filter(x => !x.roomId || x.roomId === roomId))}<label>Claim £<input name="amt" inputmode="decimal" value="${esc(o.charge ?? '')}"></label><p class="hint warn" id="claimover" role="status"${overApport(o) ? '' : ' hidden'}>${overApport(o) ? overTxt(num(o.charge), apport(c)) : ''}</p>
       <div class="btnrow"><button type="button" class="btn small" id="claimph">${ic('camera', 's')} Photo of the quote or invoice</button><small id="claimphn">${c.photoId ? 'Photo added' : ''}</small></div>
       <button class="btn primary block">Save the claim</button></form>`);
     const f = m.querySelector('#claimf'); let photoId = c.photoId || '', out = null;
@@ -4071,11 +4078,17 @@ const SIGN_SAY = { agree: 'I agree to these deductions', seen: 'I have seen this
 const signsOf = o => (o?.signs || []).filter(x => x?.id && !x.off).sort((a, b) => String(a.at).localeCompare(String(b.at)));
 const signImg = x => typeof x?.img === 'string' && x.img.length <= SIGN_MAX * 2 && /^data:image\/png;base64,[\w+/=]+$/.test(x.img) ? `<img class="signimg" src="${x.img}" alt="Signature of ${esc(x.name)}">` : '';
 const signHow = x => x.via === 'link' ? `signed from a private link${x.seen ? `, on the record as it stood on ${dmyt(x.seen)}` : ''}` : 'signed on the phone';
+// v71: which name on the tenancy a typed name is, or ''. With one name, a corrected spelling is still them if a word is the same, in the name now or as it was locked (was)
+const tenOf = (t, name, was) => { const N = tenNames(t), k = signedBy(t, [{ name }]).keys().next().value, hit = N.find(n => nameKey(n) === k), W = nameKey(name).split(' '); return hit || (N.length === 1 && [N[0], ...(tenNames(was).length === 1 ? tenNames(was) : [])].some(n => nameKey(n).split(' ').some(w => w && W.includes(w))) ? N[0] : ''); };
 // the boxes on the PDFs: what was signed on the phone or from a link (v66), then an empty one for each still to sign by hand
-function signTable(signs, tenants, again = []) {
-  const row = x => { const re = again.filter(c => c.signId === x.id).pop(); return `<tr class="signed"><td>${SIGN_ROLE[x.role] || 'Signed'}<br><small>${esc(x.name)}</small></td><td>${signImg(x)}</td><td>Date</td><td>${dmyt(x.at)}<br><small>${signHow(x)}${re ? `, and again ${dmy(re.at)}: see the addendum` : ''}</small></td></tr>`; };
+// v71: a box each for the people on the tenancy, filled by name. A second one from the same person, and one from somebody else, go underneath. Nobody named: blanks, as before
+function signTable(signs, t, again = [], blanks = 1, was) {
+  const row = (x, l, n = '') => { const re = again.filter(c => c.signId === x.id).pop(); return `<tr class="signed"><td>${l || SIGN_ROLE[x.role] || 'Signed'}<br><small>${n && nameKey(n) !== nameKey(x.name) ? `${esc(n)}, signed as “${esc(x.name)}”` : esc(x.name)}</small></td><td>${signImg(x)}</td><td>Date</td><td>${dmyt(x.at)}<br><small>${signHow(x)}${re ? `, and again ${dmy(re.at)}: see the addendum` : ''}</small></td></tr>`; };
   const box = l => `<tr><td>${l}</td><td class="blank"></td><td>Date</td><td class="blank"></td></tr>`, T = signs.filter(x => x.role !== 'landlord'), W = signs.filter(x => x.role === 'landlord');
-  return `<table class="wt sign"><tbody>${T.map(row).join('')}${box('Tenant').repeat(Math.max(0, tenants - T.length))}${W.length ? W.map(row).join('') : box('For the landlord')}</tbody></table>`;
+  const N = tenNames(t), by = new Map(N.map(n => [n, []])), odd = []; for (const x of T) (by.get(tenOf(t, x.name, was)) || odd).push(x);
+  const mine = !N.length ? T.map(x => row(x)).join('') + box('Tenant').repeat(Math.max(0, blanks - T.length))
+    : [...by].map(([n, L]) => L.length ? row(L[0], 'Tenant', n) : box(`Tenant<br><small>${esc(n)}</small>`)).join('') + [...by].flatMap(([n, L]) => L.slice(1).map(x => row(x, 'Signed again', n))).join('') + odd.map(x => row(x, 'Also signed')).join('');
+  return `<table class="wt sign"><tbody>${mine}${W.length ? W.map(x => row(x)).join('') : box('For the landlord')}</tbody></table>`;
 }
 // The pad. Dark ink on white paper in either theme; kept as strokes, so it is drawn again at the size it is stored at. Resolves to { name, img, why }, or null
 function signPad({ role, name = '', what, again, choice, read }) {
@@ -4131,7 +4144,7 @@ function signPack(P, prefs, signer) {
     { h: 'Safety and documents given to you', rows: [...invDocs(T, R, () => false).map(([k, l]) => row(l, [given(k), dmy(R['c.' + REC_CERT[k]]) && `certificate dated ${dmy(R['c.' + REC_CERT[k]])}`].filter(Boolean).join('\n'))), row(T.start && docUn(docSealed(P, 'alarms')).date > T.start ? 'Smoke and CO alarms tested after the start' : REC_DOCS.alarms, given('alarms'))] },
     ...(al.length ? [{ h: 'Smoke, heat and CO alarms', rows: al.map(a => ({ k: [alarmType(a.type), a.place].filter(Boolean).join(', '), v: [a.expiry && `Expires ${dmy(a.expiry)}${alarmExpired(a, day0) ? ': expired at check-in' : ''}`, a.tested ? `Tested working on ${dmy(a.tested)}` : 'No test recorded'].filter(Boolean).join('\n') })) }] : [])];
   const rooms = L.rooms.map(x => { const d = dims(x); return { id: x.id, name: x.name || '', size: d.has ? sizeTxt(d) : '', items: (x.items || []).map(it => ({ name: it.name || '', c: it.c || '', cl: it.cl || '', n: it.n || '', ...(f => f.length ? { fix: f } : {})(C.filter(y => y.itemId === it.id && ['c', 'cl', 'n'].includes(y.f)).map(y => ({ f: y.f, at: y.at, to: y.to || '' }))) })) }; });
-  const corr = C.filter(x => !['tc', 'sign'].includes(x.f)).map(x => { const [what, from, to] = corrPlain(x, P); return { at: x.at, room: rooms.find(y => y.id === x.roomId)?.name || '', what, from, to, why: x.why || '' }; });
+  const corr = C.filter(x => !['tc', 'sign', 'link'].includes(x.f)).map(x => { const [what, from, to] = corrPlain(x, P); return { at: x.at, room: rooms.find(y => y.id === x.roomId)?.name || '', what, from, to, why: x.why || '' }; });
   const all = withoutMarkedOriginals(L.photos.filter(m => rooms.some(x => x.id === m.roomId)).map(m => ({ ...live.get(m.id), ...m }))), shots = all.filter(p => p.blob instanceof Blob).slice(0, SIGN_PHOTOS_MAX);
   const pack = { v: 1, address: S.address, postcode: S.postcode, by: S.prefs.company || '', who: S.prefs.preparer || '', contact: S.prefs.contact || '', signer, locked: L.at, words: { t: WW.t }, secs, corr, rooms };
   return { pack, shots, gone: all.length - shots.length, mark: alsoId('', JSON.stringify([pack.address, pack.postcode, secs, corr, rooms])) };
@@ -4140,14 +4153,15 @@ const signWaits = (p, L) => L.filter(l => l.property_id === p.id && l.signed_at 
 const signNm = l => l.signer || 'The tenant';
 // the check-in's links on the Inventory tab: one line for each tenant still to sign, and for each link there is
 function signLinksHtml(P, L, links, prefs) {
-  const mine = links.filter(l => l.lock === L.at), have = signedBy(P.p.tenancy || {}, signsOf(L).filter(x => x.role === 'tenant')), names = tenNames(P.p.tenancy || {}), left = (names.length ? names : have.size ? [] : ['']).filter(n => !have.has(nameKey(n)) && !mine.some(l => nameKey(l.signer) === nameKey(n)));
+  const mine = links.filter(l => l.lock === L.at), t = P.p.tenancy || {}, S = signsOf(L).filter(x => x.role === 'tenant'), have = signedBy(t, S), names = tenNames(t), who = n => tenOf(t, n, L.ten) || n,
+    by = n => S.find(x => names.length < 2 || nameKey(who(x.name)) === nameKey(who(n))), left = (names.length ? names : have.size ? [] : ['']).filter(n => !by(n) && !mine.some(l => nameKey(l.signer) === nameKey(n)));
   if (!left.length && !mine.length) return '';
   return `<div id="signlinks"><b>Or they sign on their own phone</b><p class="hint">A private link where they read the locked record, comment room by room and sign. It comes back here for you to look through.</p>
-    ${mine.map(l => { const dead = linkDead(l), saved = signSaved(P.p, l), old = !dead && !l.signed_at && signPack(P, prefs, l.signer).mark !== l.mark, till = `It works until ${dmy(l.expires_at)}.`;
+    ${mine.map(l => { const dead = linkDead(l), saved = signSaved(P.p, l), done = !l.signed_at && by(l.signer), sig = saved && S.find(x => x.id === signId(l)), other = sig && names.length > 1 && l.signer && nameKey(who(sig.name)) !== nameKey(who(l.signer)), old = !dead && !done && !l.signed_at && signPack(P, prefs, l.signer).mark !== l.mark, till = `It works until ${dmy(l.expires_at)}.`;
       return `<div class="linkbox" data-slink="${esc(l.id)}">${l.signed_at && !saved ? `<div class="callout i"><b>${esc(signNm(l))} signed on ${dmyt(l.signed_at)}.</b> It isn't in the inventory until you have looked through it.<br><button type="button" class="btn primary block" data-sl="read">Look it through</button></div>` : ''}
-        <p class="hint" data-slst>${l.signed_at ? saved ? `${esc(signNm(l))}'s signature is saved above. ${dead ? 'The link has run out.' : `They can still read it on their link until ${dmy(l.expires_at)}.`}` : '' : dead ? `${esc(signNm(l))}'s link ran out on ${dmy(l.expires_at)}, not signed.` : `${l.signer ? `${esc(l.signer)}'s link` : 'Link'}: made ${dmy(l.created_at)}. ${l.opened_at ? `Opened ${dmyt(l.opened_at)}, not signed yet.` : 'Not opened yet.'} ${till}`}</p>
+        <p class="hint" data-slst>${done ? `${esc(signNm(l))} has signed${done.via === 'link' ? '' : ' here'}, so the link isn't needed.` : other ? `<b>${esc(who(sig.name))} signed on the link made for ${esc(l.signer)}.</b>${by(l.signer) ? '' : ` ${esc(l.signer)} has not signed: turn this link off to send them a new one.`}` : l.signed_at ? saved ? `${esc(signNm(l))}'s signature is saved above. ${dead ? 'The link has run out.' : `They can still read it on their link until ${dmy(l.expires_at)}.`}` : '' : dead ? `${esc(signNm(l))}'s link ran out on ${dmy(l.expires_at)}, not signed.` : `${l.signer ? `${esc(l.signer)}'s link` : 'Link'}: made ${dmy(l.created_at)}. ${l.opened_at ? `Opened ${dmyt(l.opened_at)}, not signed yet.` : 'Not opened yet.'} ${till}`}</p>
         ${old ? '<p class="bad small" data-slold><b>The record has corrections or changes since.</b> They still see the earlier one until you update it.</p>' : ''}
-        <div class="btnrow">${dead || l.signed_at ? '' : `<button type="button" class="btn small" data-sl="share">${ic('share', 's')} Share link</button>`}${l.signed_at ? '' : `<button type="button" class="btn small${old ? ' primary' : ''}" data-sl="update">${dead ? 'Open it again' : 'Update it'}</button>`}<button type="button" class="btn small danger" data-sl="off">Turn off</button></div></div>`; }).join('')}
+        <div class="btnrow">${dead || done || l.signed_at ? '' : `<button type="button" class="btn small" data-sl="share">${ic('share', 's')} Share link</button>`}${done || l.signed_at ? '' : `<button type="button" class="btn small${old ? ' primary' : ''}" data-sl="update">${dead ? 'Open it again' : 'Update it'}</button>`}<button type="button" class="btn small danger" data-sl="off">${done ? 'Turn it off' : 'Turn off'}</button></div></div>`; }).join('')}
     ${left.length ? `<div class="btnrow grow">${left.map(n => `<button type="button" class="btn" data-slnew="${esc(n)}">${ic('share', 's')} ${n ? `Send ${esc(n)} a link` : 'Send a signing link'}</button>`).join('')}</div>` : ''}</div>`;
 }
 const shareSign = (P, l) => shareBox({ title: `Link for ${esc(l.signer || 'the tenant')}`, url: linkUrl(l, 'sign.html'), text: `Please read and sign the check-in inventory for ${P.p.address}. You can do it on your phone:`,
@@ -4185,10 +4199,11 @@ function takeSign(rooms, r) {
 }
 async function readSign(P, l) {
   const r = await signLinks.reply(l.id), at = Date.parse(r.signed_at) ? new Date(r.signed_at).toISOString() : '', seen = Date.parse(r.pack_at) ? new Date(r.pack_at).toISOString() : '', spot0 = lockSpot(P.p, l.lock), X = takeSign(spot0?.lock?.rooms || [], r.reply), ok = !!(at && X.name && X.img);
-  const T = spot0?.past || P.p.tenancy || {}, names = tenNames(T), odd = X.name && names.length && !names.some(n => nameKey(n) === nameKey(X.name));
+  const T = spot0?.past || P.p.tenancy || {}, names = tenNames(T), is = tenOf(T, X.name, spot0?.lock?.ten), meant = tenOf(T, l.signer, spot0?.lock?.ten), other = is && meant && is !== meant, odd = X.name && names.length && !other && !names.some(n => nameKey(n) === nameKey(X.name));
   const m = modal(`<h3>${esc(X.name || signNm(l))} has signed</h3>${spot0?.past ? `<p class="hint">For a past tenancy: ${esc(T.tenants || 'tenant')}${T.endedAt ? `, ended ${dmy(T.endedAt)}` : ''}.</p>` : ''}
     <div class="kv" id="slkv"><div><span>Name typed</span>${esc(X.name || 'none')}</div><div><span>Signed</span>${at ? dmyt(at) : 'no time'}</div><div><span>Record they saw</span>${seen ? `as it stood on ${dmyt(seen)}` : ''}</div></div>
     ${X.img ? `<div class="signrow">${signImg({ img: X.img, name: X.name })}</div>` : ''}${ok ? '' : '<p class="bad small">The signature can\'t be read, so it can\'t be saved. Turn the link off and send a new one.</p>'}
+    ${other ? `<div class="callout a" id="slother">This link was made for ${esc(meant)}. It was signed as ${esc(is)}, who is also on the tenancy. Saving it counts as ${esc(is)}'s signature.</div>` : ''}
     ${odd ? `<p class="bad small" id="slodd">The link was for ${esc(l.signer || 'the tenant')}, and “${esc(X.name)}” isn't a name on this tenancy exactly as typed. Check it was them.</p>` : ''}
     <h4>${X.comments.length ? `${X.comments.length} comment${X.comments.length === 1 ? '' : 's'}` : 'No comments'}</h4>${X.comments.map(c => `<div class="srow"><span class="srb"><b>${esc(c.room || 'General')}</b><small class="pre">${esc(c.t)}</small></span></div>`).join('')}
     <p class="hint">Saving puts the signature in the inventory${X.comments.length ? ', and the comments in its addendum' : ''}, with the time they signed. The locked entries don't change. If it wasn't them, close this and turn the link off.</p>
@@ -4204,13 +4219,19 @@ async function readSign(P, l) {
     await saveProp(F, past ? ['pastTen'] : ['inv', 'tenancy']); m.close(); toast(`${X.name}'s signature saved`); render();
   };
 }
+// v71: a signed reply that nobody saved, and its link turned off: the addendum says so, with both dates. The same id on every phone, so it is there once
+async function offLine(P, l, nm) {
+  const F = await loadProp(P.p.id), spot = F && lockSpot(F.p, l.lock); if (!spot || signSaved(F.p, l)) return; const { inv, past, lock } = spot, id = 'x' + l.id, t = past || F.p.tenancy || {}, a = tenOf(t, nm, lock?.ten), b = tenOf(t, l.signer, lock?.ten);
+  if (inv.corr?.some(x => x.id === id)) return; inv.corr = [...(inv.corr || []), { id, at: nowIso(), f: 'link', item: `A reply signed by ${nm}${l.signer && (a || b ? a !== b : nameKey(nm) !== nameKey(l.signer)) ? ` on the link made for ${l.signer}` : ''} on ${dmy(l.signed_at)} was not saved and its link was turned off on ${dmy(today())}.`, from: '', to: '' }];
+  await saveProp(F, past ? ['pastTen'] : ['inv']);
+}
 // the buttons of signLinksHtml, and of the notice for a tenancy that has ended
 function bindSigns(P, el, links) {
   el.querySelectorAll('[data-slnew]').forEach(b => b.onclick = () => sendSign(P, b.dataset.slnew));
   el.querySelectorAll('[data-sl]').forEach(b => b.onclick = async () => {
     const l = links.find(x => x.id === b.closest('[data-slink]').dataset.slink), k = b.dataset.sl; if (!l) return; if (k === 'share') return shareSign(P, l); if (k === 'update') return sendSign(P, l.signer, l);
-    const wait = l.signed_at && !signSaved(P.p, l); if (k === 'off' && !await sure({ title: `Turn off the link for ${l.signer || 'the tenant'}?`, body: wait ? "It stops working at once. Their signature and comments, which you haven't saved, go too." : 'It stops working at once. What is already in the inventory stays.', ok: 'Turn it off' })) return;
-    b.disabled = true; try { if (k === 'read') await readSign(P, l); else { await signLinks.close(l.id); render(); toast('Link turned off'); } }
+    const wait = l.signed_at && !signSaved(P.p, l); if (k === 'off' && !await sure({ title: `Turn off the link for ${l.signer || 'the tenant'}?`, body: wait ? "It stops working at once. Their signature and comments, which you haven't saved, go too. A dated line in the addendum will say so." : 'It stops working at once. What is already in the inventory stays.', ok: 'Turn it off' })) return;
+    b.disabled = true; try { if (k === 'read') await readSign(P, l); else { const nm = wait && lockSpot(P.p, l.lock) ? takeSign([], (await signLinks.reply(l.id)).reply).name || signNm(l) : ''; await signLinks.close(l.id); if (nm) await offLine(P, l, nm); render(); toast('Link turned off'); } }
     catch (e) { toast(/Failed to fetch|Load failed|NetworkError|timed out/i.test(e.message) ? 'No signal. Try again when you have some.' : e.message || String(e), undefined, undefined, 5000); if (/turned off/.test(e.message)) render(); } finally { b.disabled = false; }
   });
 }
@@ -4234,7 +4255,7 @@ const invDocs = (T, R, since) => { const old = !!T.start && T.start < RRA_START;
 async function renderInventory(P, prefs) {
   const comp = P.p.compliance || {}, inv = P.p.inv || {}, tn = P.p.tenancy || {}, docs = tn.docs || {}, L = lockOf(P), at = lockAt(inv), T = L?.ten || tn, drift = L ? tenDrift(P) : [], R = L?.rec || recNow(P), rdrift = L ? recDrift(P) : [], S = sealed(P, prefs, L), again = sealNote(P, prefs, L, 'locked'), alts = (inv.lockAlt || []).filter(x => x?.at); prefs = S.prefs;
   const rooms = L ? L.rooms : P.rooms.map(r => ({ ...r, items: inv.rooms?.[r.id] || invEls(r).map(n => ({ name: n })) })), roomName = id => (rooms.find(r => r.id === id) || P.rooms.find(r => r.id === id))?.name || '';
-  const live = new Map(P.photos.map(p => [p.id, p])), shots = L ? L.photos.map(m => ({ ...live.get(m.id), ...m })) : tenPhotos(P, 'after').filter(p => rooms.some(r => r.id === p.roomId)), late = L ? lateOf(P, L) : [], C = L ? corrOf(inv) : [], CX = C.filter(x => x.f !== 'tc'), TC = C.filter(x => x.f === 'tc');
+  const live = new Map(P.photos.map(p => [p.id, p])), shots = L ? L.photos.map(m => ({ ...live.get(m.id), ...m })) : tenPhotos(P, 'after').filter(p => rooms.some(r => r.id === p.roomId)), late = L ? lateOf(P, L) : [], C = L ? corrOf(inv) : [], CX = C.filter(x => !['tc', 'link'].includes(x.f)), TC = C.filter(x => x.f === 'tc');
   const invDate = (L || inv).date, dateTxt = invDate ? dmy(invDate) : P.past ? 'date not recorded' : dmy(today());
   const recSince = k => C.filter(x => x.f === 'rec' && x.k === k).map(x => `<br><small>Changed ${dmy(x.at)}: ${esc(k[0] === 'd' && x.to && (x.doc ?? docKey(docAt(tn, k.slice(2)))) ? `given ${docWords(x.doc ?? docKey(docAt(tn, k.slice(2))), k.slice(2)).replace(', by', ' by')}` : recVal(P, k, x.to) || 'blank')}</small>`).join('');
   const WW = walesWords(P.p), tcBy = r => corrOf(inv).filter(x => x.f === 'tc' && x.roomId === r.id).map(x => x.at).sort().pop(); // v57: Wales words; a room's tenant comments
@@ -4274,10 +4295,11 @@ async function renderInventory(P, prefs) {
     <tr><td>Other</td><td></td><td></td><td></td>${tcBy(r) ? `<td class="tcsee">See addendum, ${dmy(tcBy(r))}</td>` : '<td class="blank"></td>'}</tr></tbody></table>
     ${use.length ? `<div class="pgrid">${(L ? use : use.slice(0, 12)).map(photoFig).join('')}</div>` : `<p class="small">${P.past && !P.past.snap && !L?.photos.length ? 'Photographs not kept.' : 'No photographs for this area.'}</p>`}</section>`; }).join('')}
   <section class="pb"><h2>Agreement</h2><p class="small">We agree that this inventory is a fair record of the property and its contents at the start of the ${WW.t}, subject to any comments noted above.</p>
-  ${L && inBlank(L) ? `<p class="small" id="invblank"><b>${inBlank(L)}.</b></p>` : ''}${signTable(signsOf(L), 2, C.filter(x => x.f === 'sign'))}</section>
+  ${L && inBlank(L) ? `<p class="small" id="invblank"><b>${inBlank(L)}.</b></p>` : ''}${signTable(signsOf(L), tn, C.filter(x => x.f === 'sign'), 2, L?.ten)}</section>
   ${C.length || late.length || drift.length || rdrift.length || ddrift.length || again || alts.length ? `<section class="pb" id="invadd"><h2>Addendum: added after the record was locked</h2><p class="small">The record above is as it was locked on ${dmyt(at)}. What follows was added afterwards and was not part of it.</p>
   ${CX.length ? `<h3>Corrections</h3><table class="wt" id="invcorr"><thead><tr><th>Made on</th><th>Area</th><th>What</th><th>Was</th><th>Now</th>${CX.some(x => x.why) ? '<th>Why</th>' : ''}</tr></thead><tbody>${CX.map(x => `<tr><td>${dmyt(x.at)}</td><td>${esc(roomName(x.roomId))}</td>${corrCells(x, P)}${CX.some(y => y.why) ? `<td>${esc(x.why || '')}</td>` : ''}</tr>`).join('')}</tbody></table>` : ''}
   ${TC.length ? `<h3>The tenant's comments</h3><table class="wt" id="invtc"><thead><tr><th>Made on</th><th>Area</th><th>Comment</th></tr></thead><tbody>${TC.map(x => `<tr><td>${dmyt(x.at)}</td><td>${esc(roomName(x.roomId))}</td><td>${esc(x.to || '')}</td></tr>`).join('')}</tbody></table>` : ''}
+  ${C.filter(x => x.f === 'link').map(x => `<p class="small" data-offlink>${esc(x.item)}</p>`).join('')}
   ${L?.tenAt ? `<p class="small">The record was locked by an earlier version of the app, which did not keep a copy of the tenancy details. They are shown as they stood on ${dmy(L.tenAt)}, before the first change listed here.</p>` : ''}
   ${L?.recAt ? `<p class="small">Nor did it keep a copy of the meter readings and the documents given. They are shown as they stood on ${dmy(L.recAt)}, before the first change to them listed here.</p>` : ''}
   ${rdrift.map(k => `<p class="small" data-drift="${esc(k)}">${esc(recLabel(k))} now reads ${esc(recVal(P, k, recNow(P)[k]) || 'blank')}. The date of that change was not recorded.</p>`).join('')}
@@ -4286,7 +4308,7 @@ async function renderInventory(P, prefs) {
   ${again}${alts.map(x => altHtml(P, L, x)).join('')}
   ${late.length ? `<h3>Photographs added after check-in</h3><div class="pgrid" id="invlate">${withoutMarkedOriginals(late).map(p => photoFig({ ...p, late: p.created > at || p.lateIn ? `added after check-in, ${dmy(p.lateIn ? photoDay(p) : p.created)}` : 'not in the record when it was locked', caption: [roomName(p.roomId), p.caption || p.prompt].filter(Boolean).join(': ') })).join('')}</div>` : ''}</section>` : ''}
   ${codeHtml('inventory', code)}`;
-  $app.innerHTML = `<div class="noprint printbar">${invBack(P)}<button class="btn primary small" id="doprint">${ic('download', 's')} Save PDF</button></div>${sealBar(P, code)}
+  $app.innerHTML = `<div class="noprint printbar">${invBack(P)}<button class="btn primary small" id="doprint">${ic('download', 's')} Save PDF</button></div>${await waitNote(P)}${sealBar(P, code)}
   <article class="print">
     <header class="phead">${brandHtml(prefs)}<h1>Inventory and schedule of condition</h1><p class="addr">${esc(S.address)}${S.postcode ? ', ' + esc(S.postcode) : ''}</p><p>Check-in ${dateTxt}</p></header>
     ${body}
@@ -4399,21 +4421,22 @@ async function renderRepair(P, prefs, id) {
 }
 // The last page of the check-out report: one row a claim, with the reason and the workings, and what is left of the deposit
 function claimPage(P, now) {
+  const said = r => tcShown(P.p.inv).filter(x => x.roomId === r.id).map(x => `<br><small class="tcin">${tcLine(x)}</small>`).join('');
   const rows = lockRooms(P).flatMap(r => r.items.filter(it => num(now.items[it.id]?.charge) > 0).map(it => [r, it, now.items[it.id]])), tot = rows.reduce((t, [, , o]) => t + num(o.charge), 0), dep = num(P.p.tenancy?.deposit);
   if (!rows.length) return '';
-  return `<section class="pb" id="claimsum"><h2>Deposit claim summary</h2><table class="wt"><thead><tr><th>Area</th><th>Item</th><th>For</th><th>Why, and how it was worked out</th><th class="n">Claim</th></tr></thead><tbody>${rows.map(([r, it, o]) => `<tr data-claimrow="${it.id}"><td>${esc(r.name)}</td><td>${esc(it.name)}</td><td>${esc(o.claim?.cat || '')}</td><td>${String(o.claim?.why || '').trim() ? esc(o.claim.why) : '<i>No reason given</i>'}${apportTxt(o.claim) ? `<br><small class="apport">${apportTxt(o.claim)}</small>` : ''}${o.claim?.photoId ? (x => x?.blob ? `<figure class="claimph"><img ${hi(x)} alt="Quote or invoice for ${esc(it.name)}"><figcaption>Quote or invoice${x.created ? ' · ' + dmy(photoDay(x)) : ''}</figcaption></figure>` : '<br><small>Quote or invoice photo: not on this phone</small>')(P.photos.find(p => p.id === o.claim.photoId)) : ''}</td><td class="n">${gbpp(num(o.charge))}</td></tr>`).join('')}
+  return `<section class="pb" id="claimsum"><h2>Deposit claim summary</h2><table class="wt"><thead><tr><th>Area</th><th>Item</th><th>For</th><th>Why, and how it was worked out</th><th class="n">Claim</th></tr></thead><tbody>${rows.map(([r, it, o]) => `<tr data-claimrow="${it.id}"><td>${esc(r.name)}</td><td>${esc(it.name)}</td><td>${esc(o.claim?.cat || '')}</td><td>${String(o.claim?.why || '').trim() ? esc(o.claim.why) : '<i>No reason given</i>'}${apportTxt(o.claim) ? `<br><small class="apport">${apportTxt(o.claim)}</small>` : ''}${said(r)}${o.claim?.photoId ? (x => x?.blob ? `<figure class="claimph"><img ${hi(x)} alt="Quote or invoice for ${esc(it.name)}"><figcaption>Quote or invoice${x.created ? ' · ' + dmy(photoDay(x)) : ''}</figcaption></figure>` : '<br><small>Quote or invoice photo: not on this phone</small>')(P.photos.find(p => p.id === o.claim.photoId)) : ''}</td><td class="n">${gbpp(num(o.charge))}</td></tr>`).join('')}
     <tr class="tot"><td colspan="4"><b>Total proposed</b></td><td class="n"><b>${gbpp(tot)}</b></td></tr>${dep ? `<tr><td colspan="4">Deposit held</td><td class="n">${gbpp(dep)}</td></tr><tr><td colspan="4">${tot > dep ? '<b>More than the deposit</b>: the scheme can pay out no more than the deposit' : 'To go back to the tenant if this is agreed'}</td><td class="n">${gbpp(Math.max(0, dep - tot))}</td></tr>` : ''}</tbody></table>
     <p class="small">Where an item is replaced, the claim allows for its age: the cost new, times the years of life it had left over its expected life. A proposal for agreement with the tenant, or for the deposit scheme if not agreed.</p></section>`;
 }
 async function renderCheckout(P, prefs) {
   const inv = P.p.inv || { rooms: {} }, out = inv.out || { items: {} }, tn = P.p.tenancy || {}, code = await recCode('checkout', inv);
   const meters = UTILITY_TYPES.filter(t => t.meter);
-  const rd = (u, l) => tenReadings(P, u).filter(x => x.label === l).pop(), L = lockOf(P), at = lockAt(inv), inDate = nowDate(inv, L), rec = signsOf(out).length ? out.rec : null, live = new Map(P.photos.map(p => [p.id, p])), outPh = rec ? rec.photos.filter(m => m.stage !== 'quote').map(m => ({ ...live.get(m.id), ...m })) : tenPhotos(P, 'checkout'), hadPh = new Set(outPh.map(p => p.id)), latePh = tenPhotos(P, 'checkout').filter(p => !hadPh.has(p.id)), fixes = corrOf(inv).length, now = outNow(P), later = outLater(P), S = sealed(P, prefs, now.rec), again = sealNote(P, prefs, now.rec, 'signed'), alts = rec ? (out.recAlt || []).filter(x => x?.at) : []; prefs = S.prefs;
+  const rd = (u, l) => tenReadings(P, u).filter(x => x.label === l).pop(), L = lockOf(P), at = lockAt(inv), inDate = nowDate(inv, L), rec = signsOf(out).length ? out.rec : null, live = new Map(P.photos.map(p => [p.id, p])), outPh = rec ? rec.photos.filter(m => m.stage !== 'quote').map(m => ({ ...live.get(m.id), ...m })) : tenPhotos(P, 'checkout'), hadPh = new Set(outPh.map(p => p.id)), latePh = tenPhotos(P, 'checkout').filter(p => !hadPh.has(p.id)), fixes = corrOf(inv).filter(x => x.f !== 'link').length, now = outNow(P), later = outLater(P), S = sealed(P, prefs, now.rec), again = sealNote(P, prefs, now.rec, 'signed'), alts = rec ? (out.recAlt || []).filter(x => x?.at) : []; prefs = S.prefs;
   const met = (t, u, i) => { const [r, d] = (rec ? rec.met?.[t.key]?.[i] || '' : readKey(rd(u, ['Check-in', 'Check-out'][i]))).split('\n'); return r ? `${esc(r)} <small>${dmy(d)}</small>` : ''; };
   const mchg = t => recCorr(inv, 'm.' + t.key).map(x => `<br><small>changed ${dmy(x.at)}${rec && x.at > rec.at ? ` to ${esc(recVal(P, x.k, x.to) || 'blank')}, after this was signed` : `, was ${esc(recVal(P, x.k, x.from) || 'blank')}`}</small>`).join('');
   const outDate = now.date ? dmy(now.date) : P.past ? 'date not recorded' : dmy(today()), dfix = corrOf(inv).filter(x => x.f === 'date').pop();
   const chg = k => { const c = tenCorr(inv, k); return c.length ? `<br><small>${TEN_LOCK[k].toLowerCase()} changed ${dmy(c[c.length - 1].at)}, was ${esc(tenVal(k, c[0].from) || 'blank')} at check-in</small>` : ''; };
-  let total = 0; const oldRule = outOld(P);
+  let total = 0; const oldRule = outOld(P), tcs = tcShown(inv), tcNot = tcAll(inv).filter(x => !tcs.includes(x)), rmName = id => lockRooms(P).find(r => r.id === id)?.name || '';
   // v55: an item that is worse, or charged for, prints its check-in and check-out photos side by side above the room's table. Photos with no item print by room as before
   const inPhs = (L?.photos || []).map(m => ({ ...live.get(m.id), ...m })), lastOf = (l, id) => l.filter(p => p.itemId === id).sort((a, b) => photoDay(a).localeCompare(photoDay(b))).pop(), paired = new Set();
   const pairOf = it => { const a = lastOf(inPhs, it.id), b = lastOf(outPh, it.id); if (!a && !b) return ''; if (b) paired.add(b.id);
@@ -4423,7 +4446,7 @@ async function renderCheckout(P, prefs) {
     const items = r.items, pairs = items.filter(it => outChanged(it, now.items[it.id], oldRule) || num(now.items[it.id]?.charge)).map(pairOf).join(''), ph = outPh.filter(p => p.roomId === r.id && !paired.has(p.id));
     const rows = items.map(it => { const o = now.items[it.id], worse = outChanged(it, o, oldRule); total += num(o?.charge);
       return `<tr class="${worse ? 'worse' : ''}"><td>${esc(it.name)}</td><td>${esc(oldRule ? [it.c, it.cl].filter(Boolean).join(', ') : inSays(it, o))}${it.n ? `<br><small>${esc(it.n)}</small>` : ''}${it.fixed ? `<br><small>corrected ${dmy(it.fixed)}</small>` : ''}</td><td>${outDone(o) ? esc([o.c, o.cl].filter(Boolean).join(', ')) : 'Not checked'}${o?.n ? `<br><small>${esc(o.n)}</small>` : ''}</td><td class="n">${num(o?.charge) ? gbpp(num(o.charge)) : ''}</td></tr>`; }).join('');
-    return `<section class="pb inv-room"><h2>${esc(r.name)}</h2>${pairs}${items.length ? `<table class="wt inv"><thead><tr><th>Item</th><th>At check-in ${dmy(inDate)}</th><th>At check-out</th><th class="n">Charge</th></tr></thead><tbody>${rows}</tbody></table>` : '<p class="small">No check-in record for this area.</p>'}
+    return `<section class="pb inv-room"><h2>${esc(r.name)}</h2>${pairs}${items.length ? `<table class="wt inv"><thead><tr><th>Item</th><th>At check-in ${dmy(inDate)}</th><th>At check-out</th><th class="n">Charge</th></tr></thead><tbody>${rows}</tbody></table>` : '<p class="small">No check-in record for this area.</p>'}${tcIn(tcs.filter(x => x.roomId === r.id))}
     ${ph.length ? `<div class="pgrid">${withoutMarkedOriginals(ph).slice(0, 12).map(photoFig).join('')}</div>` : ''}</section>`;
   }).join('');
   const body = `
@@ -4433,14 +4456,14 @@ async function renderCheckout(P, prefs) {
   <p class="small">This report compares the property at check-out with the check-in inventory${at ? `, locked on ${dmy(at)}` : ''}${fixes ? ' and corrected since where marked (the inventory lists each correction)' : ''}${oldRule ? '. Rows highlighted are worse than at check-in beyond fair wear and tear' : '. Rows highlighted are in a lower condition than at check-in, or have a charge'}. Charges are proposals for agreement with the tenant, or for the deposit scheme's dispute service if not agreed.</p>
   <h2>Meter readings</h2><table class="wt"><thead><tr><th>Meter</th><th>Check-in</th><th>Check-out</th></tr></thead><tbody>
   ${meters.map(t => { const u = P.utils.find(x => x.type === t.key) || {}, b = met(t, u, 1); return `<tr data-met="${t.key}"><td>${t.label}</td><td>${met(t, u, 0)}${mchg(t)}</td><td class="${b ? '' : 'blank'}">${b}</td></tr>`; }).join('')}</tbody></table>
-  ${rooms}
+  ${tcIn(tcs.filter(x => !rmName(x.roomId)))}${rooms}
   <section class="pb"><h2>Proposed deductions: ${gbpp(total)}</h2>
-  ${outBlank(P) ? `<p class="small" id="outblank"><b>${outBlank(P)}.</b></p>` : ''}${signTable(signsOf(out), 1)}${signsOf(out).map(x => `<p class="small">${esc(x.name)} signed when the proposed deductions were ${gbpp(num(x.ded))}${SIGN_SAY[x.say] ? `, and chose: <b class="signsay">“${SIGN_SAY[x.say]}”</b>` : ''}${alts.some(a => a.at === x.rec) ? ', on a second phone that held a different copy: see below' : ''}.${Array.isArray(x.gaps) && x.gaps.length ? ` <b class="signgaps">Signed with: ${esc(x.gaps.join('; '))}.</b>` : ''}</p>`).join('')}${oldSigns(out)}${(d => d.s ? `<p class="small" id="depout"><b>Deposit at the end:</b> ${d.s === 'agreed' ? 'agreed' : 'disputed'}${d.on ? ` on ${dmy(d.on)}` : ''}${d.ref ? `, scheme reference ${esc(d.ref)}` : ''}.${d.note && d.s === 'agreed' ? ` The tenant signed that they didn't agree; changed since: ${esc(d.note)}.` : ''} <small>As it stands now, not part of what was signed.</small></p>` : '')(depEndOf(tn))}</section>
+  ${outBlank(P) ? `<p class="small" id="outblank"><b>${outBlank(P)}.</b></p>` : ''}${signTable(signsOf(out), tn, [], 1, L?.ten)}${signsOf(out).map(x => `<p class="small">${esc(x.name)} signed when the proposed deductions were ${gbpp(num(x.ded))}${SIGN_SAY[x.say] ? `, and chose: <b class="signsay">“${SIGN_SAY[x.say]}”</b>` : ''}${alts.some(a => a.at === x.rec) ? ', on a second phone that held a different copy: see below' : ''}.${Array.isArray(x.gaps) && x.gaps.length ? ` <b class="signgaps">Signed with: ${esc(x.gaps.join('; '))}.</b>` : ''}</p>`).join('')}${tcNot.length ? `<div id="tcnot">${tcNot.map(x => `<p class="small">${dmy(x.at)}: “${esc(x.to)}” The tenant's ${rmName(x.roomId) ? `check-in comment on ${esc(rmName(x.roomId))}` : 'general check-in comment'} was not shown when this was signed.</p>`).join('')}</div>` : ''}${oldSigns(out)}${(d => d.s ? `<p class="small" id="depout"><b>Deposit at the end:</b> ${d.s === 'agreed' ? 'agreed' : 'disputed'}${d.on ? ` on ${dmy(d.on)}` : ''}${d.ref ? `, scheme reference ${esc(d.ref)}` : ''}.${d.note && d.s === 'agreed' ? ` The tenant signed that they didn't agree; changed since: ${esc(d.note)}.` : ''} <small>As it stands now, not part of what was signed.</small></p>` : '')(depEndOf(tn))}</section>
   ${claimPage(P, now)}
   ${later.length || again || alts.length ? `<section class="pb" id="outadd"><h2>Changed after signing</h2><p class="small">The report above is as it was signed. What follows is not part of what was signed.</p>${later.length ? diffTable(later, 'When signed', 'Entered on the app now', 'outlater') : ''}${again}${alts.map(x => { const d = outDiff(P, rec, x); return `<p class="small" data-alt="${esc(x.at)}">A copy signed on another phone on ${dmyt(x.at)}, before the two had synced, ${d.length ? 'differs here:' : 'holds the same entries.'}</p>${d.length ? diffTable(d, 'This report', 'The other copy') : ''}`; }).join('')}</section>` : ''}
   ${rec && latePh.length ? `<section class="pb" id="outlate"><h2>Photographs added after signing</h2><p class="small">These were not in the check-out when it was signed.</p><div class="pgrid">${withoutMarkedOriginals(latePh).map(photoFig).join('')}</div></section>` : ''}
   ${codeHtml('checkout', code)}`;
-  $app.innerHTML = `<div class="noprint printbar">${P.past ? invBack(P) : `<a class="btn small" href="#/p/${P.p.id}/inventory">${ic('chevron-left', 's')} Back</a>`}<button class="btn primary small" id="doprint">${ic('download', 's')} Save PDF</button></div>${sealBar(P, code)}
+  $app.innerHTML = `<div class="noprint printbar">${P.past ? invBack(P) : `<a class="btn small" href="#/p/${P.p.id}/inventory">${ic('chevron-left', 's')} Back</a>`}<button class="btn primary small" id="doprint">${ic('download', 's')} Save PDF</button></div>${await waitNote(P)}${sealBar(P, code)}
   <article class="print">
     <header class="phead">${brandHtml(prefs)}<h1>Check-out report</h1><p class="addr">${esc(S.address)}${S.postcode ? ', ' + esc(S.postcode) : ''}</p><p>Check-out ${outDate}</p></header>
     ${body}
@@ -5308,7 +5331,7 @@ const lockRooms = P => { const inv = P.p.inv || {}, L = lockOf(P), l = L?.rooms 
 const CORR_F = { c: 'Condition', cl: 'Cleanliness', n: 'Notes', item: 'Item added', date: 'Check-in date', sign: 'Signed again' };
 const tenSay = x => `${TEN_LOCK[x.k] || 'Tenancy detail'} changed from ${esc(tenVal(x.k, x.from) || 'blank')} to ${esc(tenVal(x.k, x.to) || 'blank')} on ${dmy(x.at)}`;
 const recSay = (x, P) => `${esc(recLabel(x.k))} changed from ${esc(recVal(P, x.k, x.from) || 'blank')}${x.k[0] === 'd' && !x.to && x.doc ? ` (${esc(docWords(x.doc, x.k.slice(2)))})` : ''} to ${esc(recVal(P, x.k, x.to) || 'blank')}${x.k[0] === 'd' && x.to && x.doc ? ` (${esc(docWords(x.doc, x.k.slice(2)))})` : ''} on ${dmy(x.at)}`;
-const corrCells = (x, P) => { if (x.f === 'tc') return `<td colspan="3" class="tcrow"><small>Tenant's comment</small><br>${esc(x.to || '')}</td>`; if (x.f === 'doc') { const k = String(x.k).slice(2); return `<td>${esc(REC_DOCS[k] || 'Document')}<br><small>given</small></td><td>${esc(x.from ? docWords(x.from, k) : 'blank')}</td><td>${esc(x.to ? docWords(x.to, k) : 'blank')}</td>`; } if (x.f === 'ten' || x.f === 'rec') return `<td colspan="3">${x.f === 'ten' ? tenSay(x) : recSay(x, P)}</td>`; const v = t => x.f === 'date' && t ? dmy(t) : esc(t || (x.f === 'item' ? '' : 'blank')); return `<td>${x.item ? esc(x.item) + '<br>' : ''}<small>${CORR_F[x.f] || ''}</small></td><td>${v(x.from)}</td><td>${v(x.to)}${x.f === 'sign' ? '<br>' + signImg({ ...x, name: x.to }) : ''}</td>`; };
+const corrCells = (x, P) => { if (x.f === 'link') return `<td colspan="3">${esc(x.item)}</td>`; if (x.f === 'tc') return `<td colspan="3" class="tcrow"><small>Tenant's comment</small><br>${esc(x.to || '')}</td>`; if (x.f === 'doc') { const k = String(x.k).slice(2); return `<td>${esc(REC_DOCS[k] || 'Document')}<br><small>given</small></td><td>${esc(x.from ? docWords(x.from, k) : 'blank')}</td><td>${esc(x.to ? docWords(x.to, k) : 'blank')}</td>`; } if (x.f === 'ten' || x.f === 'rec') return `<td colspan="3">${x.f === 'ten' ? tenSay(x) : recSay(x, P)}</td>`; const v = t => x.f === 'date' && t ? dmy(t) : esc(t || (x.f === 'item' ? '' : 'blank')); return `<td>${x.item ? esc(x.item) + '<br>' : ''}<small>${CORR_F[x.f] || ''}</small></td><td>${v(x.from)}</td><td>${v(x.to)}${x.f === 'sign' ? '<br>' + signImg({ ...x, name: x.to }) : ''}</td>`; };
 async function tabInventory(P, el) {
   const { links, prefs: prefs0 } = P.signing, inv = invOf(P), L = lockOf(P), locked = !!L, late = L ? lateOf(P, L) : [];
   const mode = locked && routeState.invMode === 'out' ? 'out' : 'in', fix = locked && mode === 'in' && routeState.invFix === P.p.id, ro = locked && !fix;
@@ -5348,12 +5371,14 @@ async function tabInventory(P, el) {
     : `<div class="row2"><label>Check-out date<input type="date" data-oh="date" value="${esc(seen.date)}" ${oro ? 'disabled' : ''}></label><label>Proposed deductions<input value="${gbpp(charges)}" disabled></label></div>
     <div class="row2"><label>Keys returned<input data-ok="n" inputmode="numeric" value="${esc(seen.keys.n ?? '')}" placeholder="e.g. 4" ${oro ? 'disabled' : ''}></label><label>Which keys<input data-ok="what" value="${esc(seen.keys.what ?? '')}" placeholder="e.g. 2 front, 1 back, 1 window" ${oro ? 'disabled' : ''}></label></div>
     <p class="hint">Note what's worse than at check-in, allowing for fair wear and tear, then tap Same as check-in for the rest of the room. Put a figure against anything you'll claim from the deposit.</p>`}</div>
-  ${signWaits(P.p, links).filter(l => l.lock !== L?.at).map(l => `<div class="callout i linkbox" data-slink="${esc(l.id)}"><b>${esc(signNm(l))} signed ${lockSpot(P.p, l.lock).past ? "a past tenancy's check-in" : 'the check-in locked on another phone'} on ${dmyt(l.signed_at)}.</b> It isn't saved yet.<div class="btnrow"><button type="button" class="btn small primary" data-sl="read">Look it through</button><button type="button" class="btn small danger" data-sl="off">Turn off</button></div></div>`).join('')}
+  ${links.filter(l => l.signed_at && !lockSpot(P.p, l.lock)).map(l => `<div class="callout a linkbox" data-slink="${esc(l.id)}" data-orphan><b>A signed reply is waiting for a check-in this phone no longer has.</b> ${esc(signNm(l))} signed it on ${dmyt(l.signed_at)}. If that check-in comes back, from a newer backup or another phone, you can look it through here. The reply is kept until ${dmy(addDays(l.expires_at.slice(0, 10), 30))}, or until you turn it off.<div class="btnrow"><button type="button" class="btn small danger" data-sl="off">Turn off</button></div></div>`).join('')}
+  ${signWaits(P.p, links).filter(l => mode === 'out' || l.lock !== L?.at).map(l => `<div class="callout i linkbox" data-slink="${esc(l.id)}"><b>${esc(signNm(l))} signed ${lockSpot(P.p, l.lock).past ? "a past tenancy's check-in" : l.lock === L?.at ? 'the check-in' : 'the check-in locked on another phone'} on ${dmyt(l.signed_at)}.</b> It isn't saved yet.<div class="btnrow"><button type="button" class="btn small primary" data-sl="read">Look it through</button><button type="button" class="btn small danger" data-sl="off">Turn off</button></div></div>`).join('')}
   ${stray.length ? `<div class="callout a" id="invstray"><b>${stray.length} item${stray.length === 1 ? ' was' : 's were'} changed on another phone after the lock:</b> ${esc(stray.map(x => x.name + (invRecorded(x) ? ` (${[x.c, x.cl, x.n].filter(Boolean).join(', ')})` : '')).join('; '))}. ${stray.length === 1 ? "It isn't" : "They aren't"} in the locked record. If ${stray.length === 1 ? "it's" : "they're"} right, add ${stray.length === 1 ? 'it' : 'them'} as corrections.</div>` : ''}
   ${mode === 'in' && (inv.lockAlt || []).length ? `<div class="callout a" id="invalt"><span><b>This check-in was locked on two phones before they synced.</b> The ${signsOf(L).length ? 'signed' : 'earlier'} one, locked ${dmyt(L.at)}, stands. The other is kept, and the inventory PDF lists what differs.</span></div>` : ''}
   ${later.length ? `<div class="callout a" id="outstray"><span><b>${later.length} thing${later.length === 1 ? ' was' : 's were'} changed after this was signed:</b> ${esc(later.map(x => `${x[1]} (${x[3] || 'blank'})`).join('; '))}. What was signed is shown here and in the report, with the change${later.length === 1 ? '' : 's'} listed after it. To take ${later.length === 1 ? 'it' : 'them'} in, tap Change the check-out, then have it signed again.</span></div>` : ''}
   ${locked && mode === 'in' ? signsHtml() : ''}
   <div id="corrs">${mode === 'in' ? corrHtml() : ''}</div>
+  ${mode === 'out' ? tcIn(tcAll(inv).filter(x => !rooms.some(r => r.id === x.roomId))) : ''}
   ${rooms.map(r => { const items = r.items, done = items.filter(mode === 'in' ? invRecorded : it => outDone(seen.items[it.id])).length, nph = (mode === 'in' ? inPh : outPh).filter(p => p.roomId === r.id).length, nl = mode === 'in' ? late.filter(p => p.roomId === r.id).length : 0;
     return `<details class="card invroom" data-rid="${r.id}" ${routeState.openInv === r.id ? 'open' : ''}><summary><b>${esc(r.name)}</b><small class="muted">${r.since ? 'not in the locked check-in' : `${done}/${items.length} ${mode === 'in' ? 'recorded' : 'checked'}`} · ${nph} ${mode === 'in' ? 'After' : 'check-out'} photo${nph === 1 ? '' : 's'}${nl ? `, ${nl} added since` : ''}</small></summary>
       ${mode === 'in' && !locked ? `<button type="button" class="btn small" data-iall="${r.id}">${ic('check', 's')} Fill blanks as Good and Clean</button>` : ''}
@@ -5363,7 +5388,7 @@ async function tabInventory(P, el) {
         ${mode === 'in' ? `<div class="row2">${sel('c', it.id, COND, it.c, ro)}${sel('cl', it.id, CLEAN, it.cl, ro)}</div><input data-n="${it.id}" value="${esc(it.n || '')}" placeholder="Notes: marks, make, colour" aria-label="Notes" ${ro ? 'disabled' : ''}>`
           : `<small class="muted">In: ${esc([it.c, it.cl, it.n].filter(Boolean).join(', ') || 'not recorded')}${it.fixed ? ` (corrected ${dmy(it.fixed)})` : ''}</small><div class="row2">${sel('oc', it.id, COND, o.c, oro)}${sel('ocl', it.id, CLEAN, o.cl, oro)}</div><div class="row2"><input data-on="${it.id}" value="${esc(o.n || '')}" placeholder="What's changed" aria-label="Check-out notes" ${oro ? 'disabled' : ''}><input data-och="${it.id}" inputmode="decimal" value="${esc(o.charge || '')}" placeholder="Charge £" aria-label="Deduction £" ${oro ? 'disabled' : ''}></div>`}
         ${itemBtns(it, r, o)}</div>`; }).join('')}</div>
-      ${mode === 'in' && locked ? tcHtml(r) : ''}
+      ${mode === 'in' && locked ? tcHtml(r) : ''}${mode === 'out' ? tcIn(tcAll(inv).filter(x => x.roomId === r.id)) : ''}
       ${mode === 'in' && !ro ? `<form class="inline invadd" data-radd="${r.id}"><input name="name" placeholder="e.g. Curtain pole" aria-label="Add an item to ${esc(r.name)}" required><button class="btn small">${ic('plus', 's')} Add</button></form>` : ''}
       ${!oro && P.rooms.some(x => x.id === r.id) ? `<button type="button" class="btn small block" data-iph="${r.id}">${ic('camera', 's')} Add ${mode === 'in' ? locked ? 'photos (dated after check-in)' : 'After photos' : 'check-out photos'}</button>` : ''}</details>`; }).join('')}
   ${mode === 'out' ? signsHtml() : ''}
@@ -5461,7 +5486,7 @@ async function tabInventory(P, el) {
     if (isOut && !alike(outNow(F).items, outNow(P).items)) { render(); return void modal('<h3>Not saved</h3><p>The check-out was changed on another phone while you were signing. Look at it again, then sign.</p>'); }
     if (!i.lock) i.lock = lockOf(F); // one locked before v44 gets its own copy first
     const x = { id: uid(), at: nowIso() }, o = i.out ||= { date: '', items: {} };
-    if (isOut && !(outSigned(F) && o.rec)) o.rec = outRec(F, prefs); // what they are signing for: these entries, photos and readings
+    if (isOut && !(outSigned(F) && o.rec)) { o.rec = outRec(F, prefs); const tc = tcAll(P.p.inv).map(y => y.id); if (tc.length) o.rec.tc = tc; } // what they are signing for: these entries, photos and readings
     if (!isOut && !i.lock.rec) Object.assign(i.lock, { rec: recNow(F), recAt: x.at });
     if (old) i.corr = [...(i.corr || []), { ...x, f: 'sign', signId: old.id, item: SIGN_ROLE[old.role] || '', from: `${old.name}, ${dmyt(old.at)}`, to: s.name, img: s.img, ...(s.why ? { why: s.why } : {}) }];
     else { const to = isOut ? o : i.lock; to.signs = [...(to.signs || []), { ...x, role, name: s.name, img: s.img, ...(isOut ? { rec: o.rec.at, ded: Object.values((o.rec.items || o.items || {})).reduce((t, y) => t + num(y?.charge), 0), ...(outG.length ? { gaps: outG } : {}), ...(s.say ? { say: s.say } : {}) } : {}) }]; }
@@ -9797,15 +9822,21 @@ function houseFacts(P, H) {
   if (!simple && num(d.gdv)) add('Deal', 'deal', `End value used: ${gbp(num(d.gdv))}. Comparable sales recorded: ${(p.comps || []).length}.`);
   if (c.hasRent) add('Deal', 'deal', `Rent used: ${gbp(num(d.rent))} a month.`);
   if (!c.noWorks) add('Deal', 'deal', `Works figure used in the deal: ${gbp(c.works)} (${worksIs(c)}).${c.gap ? ` It includes ${gbp(c.gap)} the builder hasn't priced.` : ''}`);
+  // v71: what the money is made up of, so a point about the bridge or the stamp duty has its own figure to be checked against
+  if (price && a && !isLetAt(p)) { add('Deal', 'deal', `Stamp duty (${isWales(d) ? 'LTT' : 'SDLT'}): ${gbp(a.sdlt)}${d.sdltOverride !== '' && d.sdltOverride != null ? ', typed by the owner' : ''}.`);
+    if (!simple && !noBridge(d) && a.bridgeLoan) add('Deal', 'deal', `Bridge loan: ${gbp(a.bridgeLoan)}.`);
+    if (!simple && rag) add('Deal', 'deal', `Cash needed before the refinance: ${gbp(a.peak)}.`); }
   if (rag) { add('Deal', 'deal', simple ? `Cash needed: ${gbp(a.leftIn)}. Return on that cash: ${pcR(a.roi)}, against a target of ${pcR(num(d.minRoi) / 100)}.` : `All-in cost: ${gbp(a.allIn)}. ${a.leftIn < 0 ? `Cash out after the refinance: ${gbp(-a.leftIn)}` : `Money left in after the refinance: ${gbp(a.leftIn)}`}, against a target of ${gbp(num(d.target))} or less.`);
     add('Deal', 'deal', `Profit: ${m(a.net)} a month, against a target of ${gbp(num(d.minNet))} or more.`);
     if (!isOwned(p) && !p.owned && c.maxOffer && c.meets) add('Deal', 'deal', c.over ? 'The price used is under the highest price that meets the targets.' : `Highest price that meets the targets: ${gbp(c.maxOffer)}.`);
     if (!c.plan && !isLetAt(p)) for (const w of whatIfs(d, price, c.works, c.held)) add('What if', 'deal', `What if: ${w.l}: ${VERDICT[w.rag]}, ${w.a.leftIn < 0 ? `${gbp(-w.a.leftIn)} cash out` : `${gbp(w.a.leftIn)} ${simple ? 'put in' : 'left in'}`}, ${m(w.a.net)} a month.`); }
   // the works
   const L = P.works.map(w => ({ w, v: lineCost(w, rb[w.roomId]) })).sort((x, y) => y.v - x.v), top = L.slice(0, 16), rest = L.slice(16);
-  if (L.length) add('Works', 'works', `Works list: ${L.length} line${L.length === 1 ? '' : 's'}, ${gbp(t.sub)} plus ${num(prefs.contingency)}% contingency, ${gbp(t.total)} in all.${t.done ? ` Done so far: ${gbp(t.done)}.` : ''}${num(p.budget) ? ` Works budget: ${gbp(num(p.budget))}.` : ''}`);
+  // v71: one works figure, the one the screens show and in their words. Said again only where the deal uses another
+  const wb = worksBig(t, M, prefs.contingency); if (wb >= 1 && (c.noWorks || Math.round(wb) !== Math.round(c.works))) add('Works', 'works', `Works in all: ${gbp(wb)} (${worksWhat(t, M, prefs.contingency, `with ${num(prefs.contingency)}% contingency`)}).`);
+  if (L.length) add('Works', 'works', `Works list: ${L.length} line${L.length === 1 ? '' : 's'}, ${M.live ? "at the app's own estimate, not the builder's price, " : ''}${gbp(t.sub)} plus ${num(prefs.contingency)}% contingency, ${gbp(t.total)} in all.${t.done ? ` Done so far: ${gbp(t.done)}.` : ''}${num(p.budget) ? ` Works budget: ${gbp(num(p.budget))}.` : ''}`);
   else add('Works', 'works', `No works are listed.${num(p.budget) ? ` Works budget: ${gbp(num(p.budget))}.` : ''}`);
-  if (spentW) add('Costs', 'costs', `Spent on the works so far: ${gbp(spentW)}.${M.chosen ? ` Forecast for the whole job: ${gbp(M.whole)}.` : ''}`);
+  if (spentW) add('Costs', 'costs', `Spent on the works so far: ${gbp(spentW)}.`);
   for (const { w, v } of top) add('Works', 'works', `Works line: ${printDesc(w)}, ${rb[w.roomId]?.name || 'whole house'}: ${needsSize(w, workQty(w, rb[w.roomId])) ? 'no size yet' : v ? gbp(v) : 'no price'}${w.status && w.status !== 'planned' ? `, ${w.status}` : ''}.`);
   if (rest.length) add('Works', 'works', `The other ${rest.length} works lines come to ${gbp(rest.reduce((s, x) => s + x.v, 0))}: ${[...new Set(rest.map(x => printDesc(x.w)))].join('; ')}`);
   (p.builders || []).forEach((b, i) => { const v = builderTotal(P, b); if (v > 0) add('Quotes', 'builders', `Builder ${i + 1} quoted ${gbp(v)}${b.id === p.contractor ? ' and is the chosen builder' : ''}.${b.notes ? ` Note on the quote: ${b.notes}` : ''}`); });
@@ -9835,14 +9866,19 @@ const factsMark = F => { let h = 5381; for (const ch of F.map(x => x.text).join(
 const figuresIn = s => [...String(s).matchAll(/(£?)\s?(\d[\d,]*(?:\.\d+)?)\s?(%?)/g)].map(([, l, n, r]) => ({ l, n: String(parseFloat(n.replace(/,/g, ''))), r }));
 // What an amount is said to be, in a point and in a fact: "the purchase price was £9,000" needs a fact about the price with £9,000 in it, not a builder's quote
 const MEANS = [[/\b(?:(?:purchase|asking|offer|agreed) price|price (?:used|paid|agreed|offered))\b/gi, /\bprice (?:used|paid)|\basking price|\bhighest price/i], [/\b(?:end value|gdv|valuation)\b/gi, /\b(?:end value|valuation)\b/i], [/\brent(?: used)?\b(?! comes)/gi, /\brent\b/i], [/\bprofit\b/gi, /\bprofit\b|\ba month\b/i],
-  [/\bbudget\b/gi, /\bbudget\b/i], [/\ball-in cost\b/gi, /\ball-in\b/i], [/\bquot(?:e|es|ed)\b/gi, /\bquot(?:e|es|ed)\b/i]];
+  [/\bbudget\b/gi, /\bbudget\b/i], [/\ball-in cost\b/gi, /\ball-in\b/i], [/\bquot(?:e|es|ed)\b/gi, /\bquot(?:e|es|ed)\b/i],
+  // v71: these have to be in the very sentence of the fact that holds the figure (true)
+  [/\b(?:stamp duty|sdlt|ltt|land transaction tax)\b/gi, /\bstamp duty\b/i, true], [/\bbridg(?:e|ing)\b/gi, /\bbridge loan\b/i, true], [/\b(?:loan|mortgage)\b/gi, /\b(?:loan|mortgage)\b/i, true], [/\bworks\b(?! out)/gi, /\bworks\b|\bpriced at\b|\bquoted\b/i, true],
+  [/\bleft in\b/gi, /\bleft in\b/i, true], [/\bcash (?:needed|required)\b/gi, /\bcash needed\b/i, true]];
+// v71: comfort nobody can give from these facts. A warning ("not guaranteed", "check it is safe") and the Gas Safe register stay
+const SOOTHES = s => /\b(?:safe|safely|bargain|guaranteed|risk[- ]free|go ahead)\b|\bno risks?\b(?! assess)/i.test(s.replace(/’/g, "'").replace(/\bgas safe\b/gi, '').replace(/(?:\b(?:not|never|cannot|whether|until|check|before|make sure)|n't)\b(?:\s+[\w']+){0,4}?\s+(?:safe|safely|guaranteed|go ahead|bargain)\b/gi, ''));
 function meansIt(text, facts) {
   const has = (f, x) => figuresIn(f.text).some(y => y.l && y.n === x);
   for (const m of text.matchAll(/£\s?(\d[\d,]*(?:\.\d+)?)/g)) {
-    const n = figuresIn(m[0])[0].n, before = text.slice(0, m.index).split(/[.;£](?:\s|\d|$)/).pop(), after = text.slice(m.index + m[0].length); let at = -1, need = null;
-    for (const [said, fact] of MEANS) { for (const s of before.matchAll(said)) if (s.index > at) { at = s.index; need = fact; } const s = after.matchAll(said).next().value; if (s && /^\s*$/.test(after.slice(0, s.index))) { at = Infinity; need = fact; } }
+    const n = figuresIn(m[0])[0].n, before = text.slice(0, m.index).split(/[.;£](?:\s|\d|$)/).pop(), after = text.slice(m.index + m[0].length); let at = -1, need = null, close = false; const near = f => close ? f.text.split(/(?<=\.)\s/).filter(x => has({ text: x }, n)).join(' ') : f.text;
+    for (const [said, fact, own] of MEANS) { for (const s of before.matchAll(said)) if (s.index > at) { at = s.index; need = fact; close = !!own; } const s = after.matchAll(said).next().value; if (s && /^\s*$/.test(after.slice(0, s.index))) { at = Infinity; need = fact; close = !!own; } }
     const who = before.match(/\bBuilder \d+\b/g)?.pop(), whoIs = who && new RegExp(`\\b${who}\\b`);
-    if ((need || whoIs) && !facts.some(f => has(f, n) && (!need || need.test(f.text)) && (!whoIs || whoIs.test(f.text)))) return false;
+    if ((need || whoIs) && !facts.some(f => has(f, n) && (!need || need.test(near(f))) && (!whoIs || whoIs.test(f.text)))) return false;
   }
   return true;
 }
@@ -9858,7 +9894,7 @@ function takeBrief(res, F, S) {
   const by = new Map(F.map(x => [x.id, x])), out = {}; let dropped = 0;
   for (const [k, from, max] of BRIEF) out[k] = (Array.isArray(res?.[from]) ? res[from] : []).flatMap(x => {
     const text = plainTxt(x?.text), facts = [...new Set(Array.isArray(x?.refs) ? x.refs : [])].map(id => by.get(id)).filter(Boolean);
-    if (!text || !facts.length || !backedUp(text, facts)) { dropped++; return []; }
+    if (!text || !facts.length || !backedUp(text, facts) || SOOTHES(text)) { dropped++; return []; }
     const refs = []; for (const f of facts) if (!refs.some(r => r.l === f.l && r.to === f.to && r.ph === f.ph)) refs.push({ l: f.l, to: f.to, ...(f.ph ? { ph: f.ph } : {}) });
     return [{ text: S.back(text), refs: refs.slice(0, 3) }];
   }).slice(0, max);
@@ -9916,7 +9952,10 @@ async function writeBrief(P) {
 const PSDictate = () => window.Capacitor?.isNativePlatform?.() ? window.Capacitor.Plugins?.PSDictate || null : null;
 const TALK_MAX = 18000; // about 40 minutes of talk. The server takes 20,000
 const talksOf = p => (Array.isArray(p.talks) ? p.talks : []).filter(t => t && typeof t === 'object' && t.id && typeof t.text === 'string');
-const openTalk = p => talksOf(p).filter(t => !t.used).at(-1) || null;
+// v71: each phone has a random id of its own, and writes only to its own open talk (by), so two people can talk through one house. It is never sent anywhere by itself
+let phoneMem = '';
+const phoneId = () => { try { let v = localStorage.getItem('ps-phone'); if (!v) localStorage.setItem('ps-phone', v = phoneMem || uid()); return phoneMem = v; } catch { return phoneMem ||= uid(); } };
+const openTalk = p => talksOf(p).filter(t => !t.used && t.by === phoneId()).at(-1) || null;
 const HOUSE_SAID = 'The house';
 const headsOf = P => [...P.rooms.map(r => oneLine(r.name)).filter(Boolean), HOUSE_SAID].sort((a, b) => b.length - a.length);
 const oneLine = s => String(s || '').replace(/[\s:]+/g, ' ').trim();
@@ -9925,7 +9964,15 @@ const roomSaid = (P, rid) => oneLine(P.rooms.find(r => r.id === rid)?.name) || H
 // what was said, without the room names the app put in
 const spoken = (text, heads) => String(text || '').split('\n').map(l => { const h = headIn(l.trim(), heads); return h ? l.trim().slice(h.length + 1).trim() : l.trim(); }).filter(Boolean).join(' ');
 const nWords = s => (String(s).match(/[\p{L}\p{N}]+/gu) || []).length;
-const talkWords = P => { const t = openTalk(P.p); return t ? nWords(spoken(t.text, headsOf(P))) : 0; };
+// what is still to draft in one talk. upto: how much of it was drafted, so words another phone added while the list was open aren't lost. '' = nothing
+function talkRest(t, heads) {
+  if (!t.used) return nWords(spoken(t.text, heads)) ? t.text : ''; let i = num(t.upto); if (!i || i >= t.text.length) return '';
+  while (i > 0 && /[\p{L}\p{N}]/u.test(t.text[i]) && /[\p{L}\p{N}]/u.test(t.text[i - 1])) i--;
+  const line = t.text.slice(t.text.lastIndexOf('\n', i - 1) + 1, i), h = headIn(line.trim(), heads), rest = t.text.slice(i).replace(/^[ .,;:]+/, ''); return nWords(spoken(rest, heads)) ? (h && !rest.startsWith('\n') ? `${h}: ` : '') + rest.trim() : '';
+}
+// every talk with something still to draft, on whichever phone it was said, oldest first
+const openTalks = (p, heads) => talksOf(p).map(t => ({ t, text: talkRest(t, heads) })).filter(x => x.text).sort((a, b) => String(a.t.at).localeCompare(String(b.t.at)));
+const talkWords = P => { const heads = headsOf(P); return openTalks(P.p, heads).reduce((n, x) => n + nWords(spoken(x.text, heads)), 0); };
 // Start (or carry on) a room's line. A room name with nothing said after it is taken back out
 function inRoom(text, name, heads) {
   const L = String(text || '').trimEnd().split('\n'); while (L.length) { const l = L.at(-1).trim(), h = headIn(l, heads); if (l && !(h && !l.slice(h.length + 1).trim())) break; L.pop(); }
@@ -9935,34 +9982,41 @@ function inRoom(text, name, heads) {
 // The phone sends its best guess at what it is hearing over and over, and settles it at a pause. After a pause some iOS versions start again from nothing and others carry on from the
 // same words, and now and then the settled words never come: so what is kept is worked out here. take() is given each guess; text() is everything so far
 function hearing() {
-  let done = '', live = '', last = []; // last: the words already kept that the next guess may start with
+  let done = '', live = '', last = [], hid = [], mid = false; // last: the words already kept that the next guess may start with. hid: the ones it has repeated so far. mid: the room changed in the middle of a sentence
   const W = s => String(s || '').trim().split(/\s+/).filter(Boolean), n = w => w.toLowerCase().replace(/[^\p{L}\p{N}]/gu, '');
   const alike = (a, b, k) => { let same = 0; for (let i = 0; i < k; i++) if (n(a[i]) === n(b[i])) same++; return k ? same / k : 0; };
   const keep = (s, stop) => { s = s.trim(); if (!s) return; if (stop && !/[.?!,:]$/.test(s)) s += '.'; done += (done && !/\s$/.test(done) ? ' ' : '') + s; };
   return {
     take({ text = '', end = false, final = false }) {
       let w = W(text); const all = w;
-      if (last.length && w.length) { if (w.length >= last.length && alike(w, last, last.length) >= .75) w = w.slice(last.length); else if (w.length < last.length && alike(w, last, w.length) >= .75) w = []; else last = []; }
+      // v71: only the same words again are left out, every one of them. "The kitchen is damp" after "the kitchen is fine" is news. One that settles short of the last was said again
+      const was = hid; if (w.length) hid = [];
+      if (last.length && w.length) { if (w.length >= last.length && alike(w, last, last.length) === 1) w = w.slice(last.length); else if (w.length < last.length && alike(w, last, w.length) === 1) { if (mid || !(end || final)) { hid = w; w = []; } } else last = []; }
+      if (!live && !last.length) live = was.join(' '); // it wasn't a repeat after all
       const lw = W(live), k = Math.min(3, w.length, lw.length);
       if (lw.length >= 3 && w.length && w.length < lw.length * .6 && alike(w, lw, k) < .5) { keep(live, true); live = ''; } // it started again without settling the last words
       if (w.length) live = w.join(' ');
-      if (end || final) { keep(live, true); live = ''; last = final ? [] : all; }
+      if (end || final) { if (!live && !mid) live = hid.join(' '); hid = []; keep(live, true); live = ''; last = final || all.length < 2 ? [] : all; mid = false; } // one word is too little to tell a repeat by
     },
     // the room changes here: what has been heard so far stays on this side of it
-    cut() { if (live) { last = [...last, ...W(live)]; keep(live, true); live = ''; } },
+    cut() { if (hid.length) { live = hid.join(' '); last = []; hid = []; } if (live) { last = [...last, ...W(live)]; keep(live, true); live = ''; mid = true; } },
     text: () => done + (live ? (done ? ' ' : '') + live : ''), clear() { done = ''; },
   };
 }
 const talk = { on: false, busy: false, pid: null, tid: null, rid: undefined, base: '', ear: null, timer: 0, savedAt: 0, saved: '' };
 const talkText = () => { const h = talk.ear?.text() || ''; return talk.base + (h && talk.base && !/\s$/.test(talk.base) ? ' ' : '') + h; };
-async function saveTalk(pid, tid, text) {
+// was: what this phone last wrote. If the house holds something else, a phone on an older version wrote in this talk: its words are kept beside it. This phone's own talk goes
+// before the other open ones, because an older version writes in the last
+async function saveTalk(pid, tid, text, was, heads = []) {
   text = text.slice(0, TALK_MAX + 2000);
-  return db.update('properties', pid, cur => { if (!cur) return; const L = Array.isArray(cur.talks) ? cur.talks : [], i = L.findIndex(t => t?.id === tid); if (i >= 0 && L[i].text === text) return;
-    return { ...cur, talks: i >= 0 ? L.map((t, j) => j === i ? { ...t, text } : t) : [...L, { id: tid, at: new Date().toISOString(), text }] }; });
+  return db.update('properties', pid, cur => { if (!cur) return; const L = Array.isArray(cur.talks) ? cur.talks : [], i = L.findIndex(t => t?.id === tid), o = L[i], at = new Date().toISOString(); if (o?.text === text) return;
+    if (!o) { const j = L.findIndex(t => t?.id && !t.used), n = { id: tid, at, text, by: phoneId() }; return { ...cur, talks: j < 0 ? [...L, n] : [...L.slice(0, j), n, ...L.slice(j)] }; }
+    const old = String(o.text || ''), extra = typeof was !== 'string' || old === was ? '' : was && old.startsWith(was) ? talkRest({ text: old, used: 1, upto: was.length }, heads) : nWords(spoken(old, heads)) && !text.includes(old.trim()) ? old : '';
+    const mine = { ...o, text, ...(o.used && !o.upto ? { upto: old.length } : {}) }; return { ...cur, talks: L.flatMap((t, j) => j !== i ? [t] : extra ? [mine, { id: uid(), at, text: extra }] : [mine]) }; });
 }
 const talkNow = () => { const el = document.getElementById('vheard'); if (el && talk.on) { const s = talkText().split('\n').at(-1); el.textContent = s.length > 90 ? '…' + s.slice(-88) : s; el.scrollTop = el.scrollHeight; }
   const box = document.getElementById('tsaid'); if (box && talk.on && box.dataset.pid === talk.pid) { box.value = talkText(); box.scrollTop = box.scrollHeight; } };
-async function talkKeep(force) { const t = talkText(); if (t === talk.saved || !force && Date.now() - talk.savedAt < 3000) return; talk.savedAt = Date.now(); await saveTalk(talk.pid, talk.tid, t); talk.saved = t; }
+async function talkKeep(force) { const t = talkText(); if (t === talk.saved || !force && Date.now() - talk.savedAt < 3000) return; talk.savedAt = Date.now(); await saveTalk(talk.pid, talk.tid, t, talk.saved, talk.heads); talk.saved = t; }
 const talkTake = r => { for (const x of Array.isArray(r?.results) ? r.results : []) if (x && typeof x === 'object') talk.ear.take({ text: String(x.text || ''), end: !!x.end, final: !!x.final }); };
 async function talkStart(P, rid, room = () => rid) { // room: the one picked by the time it has started
   const D = PSDictate(); if (!D || talk.on || talk.busy) return false; talk.busy = true; let open = false;
@@ -9974,7 +10028,7 @@ async function talkStart(P, rid, room = () => rid) { // room: the one picked by 
     // it can take a while to start (the first time, the phone asks): they may have left, or be in another room by now
     const [, a, b, c, d] = location.hash.split('/'); if (!p || a !== 'p' || b !== P.p.id || !['view', 'talk'].includes(c)) { await off(); return false; }
     rid = c === 'view' && d ? P.rooms.some(r => r.id === d) ? d : null : room();
-    Object.assign(talk, { on: true, pid: P.p.id, tid: t?.id || uid(), rid, base: inRoom(t?.text || '', roomSaid(P, rid), headsOf(P)), ear: hearing(), savedAt: Date.now(), saved: t?.text || '' });
+    Object.assign(talk, { on: true, pid: P.p.id, tid: t?.id || uid(), rid, base: inRoom(t?.text || '', roomSaid(P, rid), headsOf(P)), ear: hearing(), savedAt: Date.now(), saved: t?.text || '', heads: headsOf(P) });
     haptic(); talkPoll(talk.tid); return true;
   } catch (e) { if (open) await off(); modal(`<h3>Couldn't start listening</h3><p>${esc(e?.message || 'The microphone could not be used.')}</p><p class="hint">You can still type it, or tap the microphone on the keyboard.</p><a class="btn primary block" id="talktype" href="#/p/${P.p.id}/talk${rid ? '/' + rid : ''}">Type it instead</a>`).querySelector('#talktype').addEventListener('click', e2 => e2.target.closest('dialog').close()); return false;
   } finally { talk.busy = false; }
@@ -10004,7 +10058,7 @@ function talkStop(why = '') {
   return talkEnding = (async () => {
     try { talkTake(await PSDictate()?.stop()); } catch { /* it had stopped already */ }
     talk.ear.cut(); const text = talkText().trimEnd(); talk.rid = undefined;
-    try { await saveTalk(pid, tid, text); } catch (e) { saveErr(e); }
+    try { await saveTalk(pid, tid, text, talk.saved, talk.heads); talk.saved = text; } catch (e) { saveErr(e); }
     haptic(); if (why) toast(`${why.replace(/\.?$/, '.')} What you said is kept`, undefined, undefined, 6000);
     const [, a, b, c] = location.hash.split('/'); if (a === 'p' && b === pid && ['view', 'talk'].includes(c)) render();
   })().finally(() => { talkEnding = null; });
@@ -10014,11 +10068,12 @@ async function renderTalk(P, rid) {
   await talkEnding; const id = P.p.id, heads = headsOf(P), D = PSDictate(), here = talk.on && talk.pid === id;
   if (talkEnding === null) { const f = await db.get('properties', id); if (f) P.p.talks = f.talks; }
   let t = openTalk(P.p), tid = here ? talk.tid : t?.id || uid(), now = here ? talk.rid : P.rooms.some(r => r.id === rid) ? rid : undefined;
-  const start = here ? talkText() : t?.text || '', old = talksOf(P.p).filter(x => x.used).reverse();
+  const start = here ? talkText() : t?.text || '', old = talksOf(P.p).filter(x => x.used).reverse(), others = openTalks(P.p, heads).filter(x => x.t.id !== tid), theirs = others.reduce((n, x) => n + nWords(spoken(x.text, heads)), 0);
   $app.innerHTML = topbar('Talk it through', `#/p/${id}`, syncBadge(), P.p.address) + `<main class="pad" id="talk">
     <p class="hint">Go round the house and say what you see. Tap the room you're in, then talk. The app then drafts the problems, works and notes for you to check. Nothing is added until you tick it.</p>
     <div class="chips" id="trooms" role="group" aria-label="Which room">${[...P.rooms.map(r => [r.id, r.name]), ['', HOUSE_SAID]].map(([k, n]) => `<button type="button" data-tr="${esc(k)}" aria-pressed="false">${esc(n)}</button>`).join('')}</div>
     ${D ? `<button type="button" class="btn vbig${here ? ' on' : ' primary'}" id="tmic" aria-pressed="${here}">${here ? '<i class="recdot"></i>' : ic('mic')}<span>${here ? 'Listening' : start ? 'Carry on talking' : 'Start talking'}<small>${here ? 'Tap to stop' : 'The phone turns it into text itself'}</small></span></button>` : ''}
+    ${others.length ? `<div id="tothers">${others.map(x => `<div class="card tother"><b>${x.t.by && x.t.by !== phoneId() ? 'Said on another phone' : 'Said earlier'}</b> <small class="muted">${dmyt(x.t.at)}</small><p>${esc(x.text).replace(/\n/g, '<br>')}</p></div>`).join('')}<p class="hint">Drafted together with your words below.</p></div>` : ''}
     <label class="form">What you said<textarea id="tsaid" data-pid="${esc(id)}" rows="9" maxlength="${TALK_MAX}" ${here ? 'readonly' : ''} placeholder="${D ? 'It appears here as you talk. You can correct it.' : 'Tap the microphone on your keyboard and talk. For example: Kitchen: damp under the window, two sockets loose, units are sound.'}">${esc(start)}</textarea></label>
     <button type="button" class="btn primary block" id="tgo">${ic('sparkles')} Draft the problems and works</button>
     <p class="hint" id="thint">Needs signal and cloud sync. Until then your words are kept with the house. Drafting sends the words above, the room names and what is already logged to the AI, which costs a few pence. The names, address, phone numbers and emails the app knows are left out, but a name you say could still go. No sound is kept or sent.</p>
@@ -10026,85 +10081,99 @@ async function renderTalk(P, rid) {
     ${old.length ? `<details class="card" id="told"><summary><b>Drafted before</b> <span class="muted">${old.length}</span></summary>${old.map(x => `<div class="tused"><small class="muted">${dmyt(x.at)}</small><p>${esc(x.text).replace(/\n/g, '<br>')}</p><button type="button" class="btn small" data-tdel="${esc(x.id)}">Delete these words</button></div>`).join('')}</details>` : ''}</main>`;
   pageTitle = `Talk it through · ${P.p.address || 'Property'}`;
   const box = document.getElementById('tsaid'), go = document.getElementById('tgo');
-  const mark = () => { document.querySelectorAll('[data-tr]').forEach(b => { const on = now !== undefined && b.dataset.tr === (now || ''); b.classList.toggle('on', on); b.setAttribute('aria-pressed', on); }); go.disabled = talk.on || nWords(spoken(box.value, heads)) < 2; };
+  const mark = () => { document.querySelectorAll('[data-tr]').forEach(b => { const on = now !== undefined && b.dataset.tr === (now || ''); b.classList.toggle('on', on); b.setAttribute('aria-pressed', on); }); go.disabled = talk.on || nWords(spoken(box.value, heads)) + theirs < 2; };
   let timer = 0, saving = Promise.resolve(), kept = start;
-  const save = () => { clearTimeout(timer); const v = box.value; if (talk.on || v === kept || !kept && !spoken(v, heads)) return saving; kept = v; return saving = saving.then(() => saveTalk(id, tid, v)).catch(e => { kept = null; saveErr(e); }); };
+  const save = () => { clearTimeout(timer); const v = box.value, was = kept; if (talk.on || v === kept || !kept && !spoken(v, heads)) return saving; kept = v; return saving = saving.then(() => saveTalk(id, tid, v, was ?? undefined, heads)).catch(e => { kept = null; saveErr(e); }); };
   box.oninput = () => { mark(); clearTimeout(timer); timer = setTimeout(save, 700); }; box.onchange = save; mark();
   if (now !== undefined && !here) box.value = inRoom(box.value, roomSaid(P, now), heads);
   document.getElementById('trooms').onclick = e => { const b = e.target.closest('[data-tr]'); if (!b) return; now = b.dataset.tr || null;
     if (talk.on) talkRoom(P, now); else { box.value = inRoom(box.value, roomSaid(P, now), heads); if (!D) box.focus(); box.setSelectionRange(box.value.length, box.value.length); } mark(); };
   document.getElementById('tmic')?.addEventListener('click', async e => { if (talk.on) return void talkStop(); e.currentTarget.disabled = true; await save(); await talkStart(P, now ?? null, () => now ?? null); render(); });
-  document.getElementById('tclear')?.addEventListener('click', async () => { const was = box.value; clearTimeout(timer); await saving; await saveTalk(id, tid, ''); render(); toast('Cleared', { label: 'Undo', fn: async () => { await saveTalk(id, tid, was); render(); } }); });
+  document.getElementById('tclear')?.addEventListener('click', async () => { const was = box.value; clearTimeout(timer); await saving; await saveTalk(id, tid, '', kept ?? undefined, heads); render(); toast('Cleared', { label: 'Undo', fn: async () => { await saveTalk(id, tid, was, '', heads); render(); } }); });
   document.querySelectorAll('[data-tdel]').forEach(b => b.onclick = async () => { if (!await sure({ title: 'Delete these words?', body: 'What was made from them stays.', ok: 'Delete' })) return; await db.update('properties', id, cur => cur && { ...cur, talks: (cur.talks || []).filter(x => x?.id !== b.dataset.tdel) }); render(); });
-  go.onclick = async () => { go.disabled = true; try { await save(); const F = await loadProp(id); if (F) await talkDraft(F, tid); } finally { if (go.isConnected) mark(); } };
+  go.onclick = async () => { go.disabled = true; try { await save(); const F = await loadProp(id); if (F) await talkDraft(F); } finally { if (go.isConnected) mark(); } };
 }
 // ---- the draft
 let talkGot = null; // the last answer, kept until the words change: closing the list by accident doesn't mean paying for it again
-async function talkDraft(P, tid) {
-  const t = talksOf(P.p).find(x => x.id === tid); if (!t) return;
-  const S = scrubber(P), said = t.text.split('\n').map(S.out).filter(Boolean).join('\n'), rooms = P.rooms.slice(0, 60).map((r, i) => ({ id: `R${i + 1}`, name: S.out(oneLine(r.name)), type: ROOM_TYPES[r.type]?.label || 'Other' })), rid = new Map(rooms.map((r, i) => [r.id, P.rooms[i].id])), code = new Map([...rid].map(([a, b]) => [b, a]));
+const SAID_MAX = 19500; // what goes in one draft: the server takes 20,000
+async function talkDraft(P) {
+  const heads = headsOf(P), all = openTalks(P.p, heads); if (!all.length) return;
+  const S = scrubber(P), clean = x => x.split('\n').map(S.out).filter(Boolean).join('\n'), took = []; let said = '';
+  // the talks go in one after another. Words with no room at their start don't belong to the last talk's room. What doesn't fit stays open for the next draft
+  for (const x of all) { const one = (took.length && !headIn(x.text.trim(), heads) ? HOUSE_SAID + ': ' : '') + clean(x.text); if (took.length && said.length + one.length + 1 > SAID_MAX) break; said += (said ? '\n' : '') + one; took.push({ id: x.t.id, upto: x.t.text.length }); }
+  const rooms = P.rooms.slice(0, 60).map((r, i) => ({ id: `R${i + 1}`, name: S.out(oneLine(r.name)), type: ROOM_TYPES[r.type]?.label || 'Other' })), rid = new Map(rooms.map((r, i) => [r.id, P.rooms[i].id])), code = new Map([...rid].map(([a, b]) => [b, a]));
   const have = [...openDefects(P).map(d => `${code.get(d.roomId) || 'house'}: problem: ${d.element}: ${d.desc || ''}`), ...P.works.filter(w => w.status !== 'done').map(w => `${code.get(w.roomId) || 'house'}: works: ${w.desc || ''}`)].slice(0, 160).map(x => S.out(x).slice(0, 160));
-  const ask = { said, rooms, parts: ELEMENTS, have, catalogue: WORK_ITEMS.filter(w => w.key !== 'custom').map(w => ({ key: w.key, desc: w.desc, unit: w.unit })) }, key = JSON.stringify([tid, said, rooms]);
-  const out = talkGot?.key === key ? talkGot.out : await aiRun('Drafting from what you said…', `${nWords(spoken(t.text, headsOf(P)))} words.`, 'talk', [], ask); if (!out) return;
-  talkGot = { key, out }; await reviewTalk(P, tid, takeTalk(out, said, P, rid, S));
+  const ask = { said, rooms, parts: ELEMENTS, have, catalogue: WORK_ITEMS.filter(w => w.key !== 'custom').map(w => ({ key: w.key, desc: w.desc, unit: w.unit })) }, key = JSON.stringify([took, said, rooms]);
+  const out = talkGot?.key === key ? talkGot.out : await aiRun('Drafting from what you said…', `${nWords(spoken(said, heads))} words.`, 'talk', [], ask); if (!out) return;
+  talkGot = { key, out }; await reviewTalk(P, took, { ...takeTalk(out, said, P, rid, S), more: all.length - took.length });
 }
 const NUM_WORDS = ['zero', 'one', 'two', 'three', 'four', 'five', 'six', 'seven', 'eight', 'nine', 'ten', 'eleven', 'twelve', 'thirteen', 'fourteen', 'fifteen', 'sixteen', 'seventeen', 'eighteen', 'nineteen', 'twenty'];
 // The AI's answer, checked against what was said: each point has to quote it, and a number that wasn't said isn't kept
 function takeTalk(res, said, P, rid, S) {
   const flat = s => ` ${String(s || '').toLowerCase().replace(/['’]/g, '').replace(/[^\p{L}\p{N}.]+/gu, ' ').replace(/\.(?!\d)/g, ' ').replace(/\s+/g, ' ').trim()} `, all = flat(said), nums = new Set(all.match(/\d+(?:\.\d+)?/g) || []); NUM_WORDS.forEach((w, i) => { if (all.includes(` ${w} `)) nums.add(String(i)); }); if (/ (?:a couple|a pair|both) /.test(all)) nums.add('2');
+  // v71: the same words, each with its place in what was said, so the words round a quote can be shown and a "no" just before it is noticed
+  const words = t => [...String(t || '').matchAll(/[\p{L}\p{N}'’]+(?:\.(?=\d)[\p{L}\p{N}'’]+)*/gu)].map(m => ({ w: m[0].toLowerCase().replace(/['’]/g, ''), a: m.index, b: m.index + m[0].length })).filter(x => x.w), W = words(said), gap = i => i > 0 && i < W.length ? said.slice(W[i - 1].b, W[i].a) : '\n';
+  const NOT = /^(?:no|not|never|without|nor|(?:is|was|are|were|does|did|do|has|have)nt)$/;
+  // doubt: every time it was said, a "no" came within the three words before it, in the same sentence (or right before it: the phone puts a stop at each pause)
+  const around = quote => { const q = words(quote).map(x => x.w), hits = []; for (let i = 0; q.length && i + q.length <= W.length; i++) if (q.every((w, j) => W[i + j].w === w)) hits.push(i); if (!hits.length) return { quote: S.back(plainTxt(quote, 300)) };
+    const no = i => { let stop = false; for (let k = i - 1; k >= 0 && k >= i - 3; k--) { const g = gap(k + 1); stop ||= /[.?!;]/.test(g); if (/[\n:]/.test(g) || stop && k < i - 1) return -1; if (NOT.test(W[k].w)) return k; } return -1; };
+    const ok = hits.find(i => no(i) < 0), i = ok ?? hits[0]; let a = i, b = i + q.length - 1; if (ok === undefined) a = no(i); else { while (a > 0 && i - a < 4 && !/[.?!;:\n]/.test(gap(a))) a--; const e = b; while (b < W.length - 1 && b - e < 4 && !/[.?!;:\n]/.test(gap(b + 1))) b++; }
+    return { quote: S.back(said.slice(W[a].a, W[b].b)), doubt: ok === undefined }; };
   let left = 0; const L = k => Array.isArray(res?.[k]) ? res[k].filter(x => x && typeof x === 'object') : [], quoted = x => { const q = plainTxt(x.quote, 300), f = flat(q); if (nWords(q) >= 2 && all.includes(f)) return S.back(q); left++; return ''; };
   const real = s => (s.match(/\d+(?:\.\d+)?/g) || []).every(n => nums.has(n)), qty = (k, q) => typeof q === 'number' && q > 0 && q <= 500 && nums.has(String(q)) && (ITEM[k].unit === 'each' ? q > 1 && q <= 20 && Number.isInteger(q) : typedSize(k)) ? q : 0, where = x => rid.get(x.room) || null;
-  const seen = new Set(), ext = P.rooms.find(r => r.type === 'external')?.id || null, job = (key, room, q, more) => { const t = ITEM[key]; if (!t || key === 'custom' || t.scope === 'room' && !room) return null; const at = t.scope === 'room' ? room : t.scope === 'ext' ? ext : null, k = `${key}|${at}`; if (seen.has(k)) return null; seen.add(k); return { key, qty: qty(key, q), ...more }; };
+  const seen = new Map(), ext = P.rooms.find(r => r.type === 'external')?.id || null, job = (key, room, q, more) => { const t = ITEM[key]; if (!t || key === 'custom' || t.scope === 'room' && !room) return null; const at = t.scope === 'room' ? room : t.scope === 'ext' ? ext : null, k = `${key}|${at}`; const was = seen.get(k); if (was) { if (more.quote && !was.quote) { const { room: _, ...m } = more; Object.assign(was, m, { said: true, qty: was.qty || qty(key, q) }); } return null; } const j = { key, room, qty: qty(key, q), ...more }; seen.set(k, j); return j; };
   const problems = L('problems').slice(0, 60).flatMap(x => { const quote = quoted(x); if (!quote) return []; const what = S.back(plainTxt(x.what, 160)), room = where(x), el = ELEMENTS.includes(x.part) ? x.part : 'Other', sev = { urgent: 3, repair: 2, monitor: 1 }[x.severity] || 2;
-    return [{ room, el, sev, quote, desc: what && real(what) ? what : cap1(quote), dup: openDefects(P).find(d => (d.roomId || null) === room && d.element === el) || null,
-      works: el === 'Damp' ? [] : (Array.isArray(x.works) ? x.works : []).slice(0, 3).map(w => w && job(w.key, room, w.qty, { said: w.said === true })).filter(Boolean) }]; });
-  const works = L('works').slice(0, 60).flatMap(x => { const quote = quoted(x), room = where(x), w = quote && job(x.key, room, x.qty, { room, quote, priority: PRIORITIES.some(p => p[0] === x.priority) ? x.priority : 'recommended' }); return w ? [w] : []; });
-  const notes = L('notes').slice(0, 15).flatMap(x => { const quote = quoted(x), text = S.back(plainTxt(x.text, 200)); return quote ? [{ room: where(x), quote, text: text && real(text) ? text : cap1(quote) }] : []; });
+    const near = around(quote); return [{ room, el, sev, quote: near.quote, doubt: near.doubt, desc: what && real(what) ? what : cap1(quote), dup: openDefects(P).find(d => (d.roomId || null) === room && d.element === el) || null,
+      works: (Array.isArray(x.works) ? x.works : []).slice(0, 3).map(w => w && (el !== 'Damp' || w.said === true) && job(w.key, room, w.qty, w.said === true ? { said: true, near } : {})).filter(Boolean) }]; });
+  const works = L('works').slice(0, 60).flatMap(x => { const quote = quoted(x), room = where(x), w = quote && job(x.key, room, x.qty, { ...around(quote), said: true, priority: PRIORITIES.some(p => p[0] === x.priority) ? x.priority : 'recommended' }); return w ? [w] : []; });
+  const notes = L('notes').slice(0, 15).flatMap(x => { const quote = quoted(x), text = S.back(plainTxt(x.text, 200)); return quote ? [{ room: where(x), ...around(quote), text: text && real(text) ? text : cap1(quote) }] : []; });
   return { problems, works, notes, left };
 }
 // where a job goes: the room, the outside, or the whole house
 const jobRoom = (P, key, room) => ITEM[key].scope === 'room' ? room : ITEM[key].scope === 'ext' ? P.rooms.find(r => r.type === 'external')?.id || null : null;
-async function reviewTalk(P, tid, got) {
-  const { problems: A, works: B, notes: N, left } = got, rates = await getRates(), name = id => P.rooms.find(r => r.id === id)?.name || 'The house', has = (key, room) => P.works.find(w => w.key === key && (w.roomId || null) === jobRoom(P, key, room) && w.status !== 'done');
-  const missed = left ? `<p class="hint" id="tleft">${left} point${left === 1 ? ' was' : 's were'} left out because ${left === 1 ? "it didn't" : "they didn't"} match your words.</p>` : '';
+async function reviewTalk(P, took, got) {
+  const { problems: A, notes: N, left, more } = got, rates = await getRates(), name = id => P.rooms.find(r => r.id === id)?.name || 'The house', has = (key, room) => P.works.find(w => w.key === key && (w.roomId || null) === jobRoom(P, key, room) && w.status !== 'done');
+  // v71: a job that was asked for is listed as that, whatever the problem's severity, and stays tied to its problem. One in the works already is linked there, as before
+  const B = [...got.works]; A.forEach((x, i) => { x.rest = x.works.filter(w => { const doubt = w.quote ? w.doubt : w.near?.doubt; if (!w.said || doubt || has(w.key, x.room)) return true; B.push({ ...w, quote: w.quote || w.near?.quote, doubt: false, of: i }); return false; }); });
+  const missed = (more ? '<p class="hint" id="tmore">That was a lot for one go. The rest stays with the house for the next draft.</p>' : '') + (left ? `<p class="hint" id="tleft">${left} point${left === 1 ? ' was' : 's were'} left out because ${left === 1 ? "it didn't" : "they didn't"} match your words.</p>` : '');
   if (!A.length && !B.length && !N.length) { modal(`<h3>Nothing to add</h3><p>No problems, works or notes stood out in what you said. Your words are still there to correct.</p>${missed}`); return; }
-  const said = q => `<small class="tq">You said: “${esc(q)}”</small>`, price = w => { const t = ITEM[w.key]; return `${gbp(rates[w.key])}/${esc(t.unit)}${w.qty ? ` × ${w.qty}` : ''}`; };
+  const said = (q, doubt) => doubt ? `<div class="aiwarn">${ic('triangle-alert')}Check this: you said “${esc(q)}”</div>` : `<small class="tq">You said: “${esc(q)}”</small>`, price = w => { const t = ITEM[w.key]; return `${gbp(rates[w.key])}/${esc(t.unit)}${w.qty ? ` × ${w.qty}` : ''}`; };
   const roomSel = (v, l) => `<select data-f="room" aria-label="${l}"><option value="">The house</option>${P.rooms.map(r => `<option value="${esc(r.id)}" ${r.id === v ? 'selected' : ''}>${esc(r.name)}</option>`).join('')}</select>`;
   const m = modal(`<h3>Check the draft</h3><p class="hint">Made from what you said. Untick or change anything that's wrong. Nothing is added until you tap Add. Prices are your guide rates.</p>${missed}
-    ${A.length ? `<h4>Problems</h4><div class="airows">${A.map((x, i) => `<div class="airow" data-tp="${i}"><label class="aichk"><input type="checkbox" data-f="on" ${x.dup ? '' : 'checked'} aria-label="Add this problem"></label><div class="aibody">
+    ${A.length ? `<h4>Problems</h4><div class="airows">${A.map((x, i) => `<div class="airow" data-tp="${i}"><label class="aichk"><input type="checkbox" data-f="on" ${x.dup || x.doubt ? '' : 'checked'} aria-label="Add this problem"></label><div class="aibody">
       <textarea data-f="desc" rows="2" maxlength="300" aria-label="What is wrong">${esc(x.desc)}</textarea><div class="row2">${roomSel(x.room, 'Room')}<select data-f="el" aria-label="Part">${ELEMENTS.map(e => `<option ${e === x.el ? 'selected' : ''}>${esc(e)}</option>`).join('')}</select></div>
-      <select data-f="sev" aria-label="How bad">${[3, 2, 1].map(k => `<option value="${k}" ${k === x.sev ? 'selected' : ''}>${SEV[k][0]}</option>`).join('')}</select>${said(x.quote)}
+      <select data-f="sev" aria-label="How bad">${[3, 2, 1].map(k => `<option value="${k}" ${k === x.sev ? 'selected' : ''}>${SEV[k][0]}</option>`).join('')}</select>${said(x.quote, x.doubt)}
       ${x.dup ? `<div class="aiwarn">${ic('triangle-alert')}Already logged here: ${esc(String(x.dup.desc || x.dup.element).slice(0, 80))}</div>` : ''}
-      ${x.works.length ? `<div class="aisug">${x.works.map((w, j) => { const h = has(w.key, x.room), big = BIG_WORKS.has(w.key) && !w.said; return `<label><input type="checkbox" data-pw="${j}" ${x.sev > 1 && !big || h ? 'checked' : ''}><span>${esc(ITEM[w.key].desc)}<small>${h ? 'Already in the works: linked, not added twice' : price(w)}${big && !h ? ". A big job, so it isn't ticked for you" : ''}</small></span></label>`; }).join('')}</div>` : x.el === 'Damp' ? '<small class="muted">Its works come once you choose the cause, on Problems.</small>' : '<small class="muted">No usual works for this. Price it later, on Problems.</small>'}</div></div>`).join('')}</div>` : ''}
-    ${B.length ? `<h4>Works you asked for</h4><div class="aisug">${B.map((w, i) => { const h = has(w.key, w.room); return `<label><input type="checkbox" data-tw="${i}" ${h ? 'disabled' : 'checked'}><span><b>${esc(ITEM[w.key].desc)}</b><small>${esc(name(jobRoom(P, w.key, w.room)))} · ${h ? '<b>already in the works</b>' : price(w)}</small>${said(w.quote)}</span></label>`; }).join('')}</div>` : ''}
-    ${N.length ? `<h4>Notes</h4><div class="aisug">${N.map((x, i) => `<label><input type="checkbox" data-tn="${i}" checked><span>${esc(x.text)}<small>${esc(name(x.room))}</small>${said(x.quote)}</span></label>`).join('')}</div>` : ''}
+      ${x.rest.length ? `<div class="aisug">${x.rest.map((w, j) => { const h = has(w.key, x.room), big = BIG_WORKS.has(w.key) && !w.said; return `<label><input type="checkbox" data-pw="${j}" ${(x.sev > 1 && !big || h) && !(w.said && !h) ? 'checked' : ''}><span>${esc(ITEM[w.key].desc)}<small>${h ? 'Already in the works: linked, not added twice' : price(w)}${big && !h ? ". A big job, so it isn't ticked for you" : ''}</small></span></label>`; }).join('')}</div>` : x.works.length ? '<small class="muted">The works you asked for are listed below.</small>' : x.el === 'Damp' ? '<small class="muted">Its works come once you choose the cause, on Problems.</small>' : '<small class="muted">No usual works for this. Price it later, on Problems.</small>'}</div></div>`).join('')}</div>` : ''}
+    ${B.length ? `<h4>Works you asked for</h4><div class="aisug" id="tasked">${B.map((w, i) => { const h = has(w.key, w.room); return `<label><input type="checkbox" data-tw="${i}" ${h ? 'disabled' : w.doubt ? '' : 'checked'}><span><b>${esc(ITEM[w.key].desc)}</b><small>${esc(name(jobRoom(P, w.key, w.room)))} · ${h ? '<b>already in the works</b>' : price(w)}</small>${said(w.quote, w.doubt)}</span></label>`; }).join('')}</div>` : ''}
+    ${N.length ? `<h4>Notes</h4><div class="aisug">${N.map((x, i) => `<label><input type="checkbox" data-tn="${i}" ${x.doubt ? '' : 'checked'}><span>${esc(x.text)}<small>${esc(name(x.room))}</small>${said(x.quote, x.doubt)}</span></label>`).join('')}</div>` : ''}
     <div class="btnrow grow aifoot"><button type="button" class="btn" id="aicancel">Not now</button><button type="button" class="btn primary" id="aiapply">${ic('check')} Add</button></div>`, true);
   m.id = 'treview'; m.querySelector('#aicancel').onclick = () => m.close();
   m.querySelector('#aiapply').onclick = async e => {
-    const btn = e.currentTarget, ps = [...m.querySelectorAll('[data-tp]')].filter(r => r.querySelector('[data-f=on]').checked).map(r => { const x = A[+r.dataset.tp], v = f => r.querySelector(`[data-f=${f}]`).value; return { el: v('el'), sev: +v('sev') || 2, room: v('room') || null, desc: v('desc').trim() || x.desc, works: v('el') === 'Damp' ? [] : [...r.querySelectorAll('[data-pw]:checked')].map(b => x.works[+b.dataset.pw]) }; });
-    const ws = [...m.querySelectorAll('[data-tw]:checked:not(:disabled)')].map(b => B[+b.dataset.tw]), ns = [...m.querySelectorAll('[data-tn]:checked')].map(b => N[+b.dataset.tn]);
+    const btn = e.currentTarget, ps = [...m.querySelectorAll('[data-tp]')].filter(r => r.querySelector('[data-f=on]').checked).map(r => { const x = A[+r.dataset.tp], v = f => r.querySelector(`[data-f=${f}]`).value; return { i: +r.dataset.tp, el: v('el'), sev: +v('sev') || 2, room: v('room') || null, desc: v('desc').trim() || x.desc, works: v('el') === 'Damp' ? [] : [...r.querySelectorAll('[data-pw]:checked')].map(b => x.rest[+b.dataset.pw]) }; });
+    const ws = [...m.querySelectorAll('[data-tw]:checked:not(:disabled)')].map(b => B[+b.dataset.tw]).filter(w => { const p = ps.find(x => x.i === w.of && x.el !== 'Damp'); if (p) p.works.push(w); return !p; }), ns = [...m.querySelectorAll('[data-tn]:checked')].map(b => N[+b.dataset.tn]);
     if (!ps.length && !ws.length && !ns.length) { toast('Tick something to add, or tap Not now'); return; }
-    btn.disabled = true; const r = await addTalk(P.p.id, tid, ps, ws, ns, rates); if (!r) { btn.disabled = false; return; }
+    btn.disabled = true; const r = await addTalk(P.p.id, took, ps, ws, ns, rates); if (!r) { btn.disabled = false; return; }
     m.close(); talkGot = null; scheduleSync(9000); const many = (n, w) => n && `${n} ${w}${n === 1 ? '' : 's'}`;
     location.hash = `#/p/${P.p.id}/${ps.length ? 'defects' : ws.length ? 'works' : 'overview'}`; if (location.hash.endsWith('/talk')) render();
     toast(`Added ${andList([many(ps.length, 'problem'), many(r.ids.length, 'works item'), many(ns.length, 'note')].filter(Boolean))}`, { label: 'Undo', fn: r.undo, ms: 12000, within: P.p.id });
   };
 }
 // Everything ticked goes in, or none of it. The house is read again first, as it may have changed while the list was open
-async function addTalk(pid, tid, ps, ws, ns, rates) {
+async function addTalk(pid, took, ps, ws, ns, rates) {
   const F = await loadProp(pid); if (!F) return null; const was = structuredClone(F.p), ids = [], rooms = [], at = new Date().toISOString();
   const back = async () => { for (const id of ids) await db.del('works', id); for (const [a, b] of rooms) await db.update('rooms', a.id, cur => cur && mergeInto(cur, b, a)); };
   const add = async (w, room, extra) => { const at = jobRoom(F, w.key, room); if (ITEM[w.key].scope === 'room' && !at) return null; const h = F.works.find(x => x.key === w.key && (x.roomId || null) === at && x.status !== 'done'); if (h) return h.id;
     const id = await addWork(F, w.key, at, rates, { ...extra, ...(w.qty ? { qty: w.qty } : {}) }); ids.push(id); F.works.push(await db.get('works', id)); return id; };
   try {
     const D = [];
-    for (const p of ps) { const d = { id: uid(), element: p.el, roomId: F.rooms.some(r => r.id === p.room) ? p.room : null, desc: p.desc, sev: p.sev, created: at }, l = []; for (const w of p.works) { const id = await add(w, d.roomId, { defectId: d.id }); if (id) l.push(id); } if (l.length) d.workIds = [...new Set(l)]; D.push(d); }
-    for (const w of ws) await add(w, w.room, { priority: w.priority });
+    for (const p of ps) { const d = { id: uid(), element: p.el, roomId: F.rooms.some(r => r.id === p.room) ? p.room : null, desc: p.desc, sev: p.sev, created: at }, l = []; for (const w of p.works) { const x = { defectId: d.id, ...(w.priority ? { priority: w.priority } : {}) }, id = await add(w, d.roomId, x) || w.said && await add(w, w.room, x); if (id) l.push(id); } if (l.length) d.workIds = [...new Set(l)]; D.push(d); }
+    for (const w of ws) await add(w, w.room, { priority: w.priority || 'recommended' });
     const by = new Map(); for (const n of ns) { const k = F.rooms.some(r => r.id === n.room) ? n.room : ''; by.set(k, [...(by.get(k) || []), n.text]); }
     const line = L => `${dmy(today())}: ${L.join('. ')}`;
     for (const [k, L] of by) if (k) { let a; const b = await db.update('rooms', k, cur => { if (!cur) return; a = structuredClone(cur); return { ...cur, notes: [cur.notes, line(L)].filter(Boolean).join('\n') }; }); if (b) rooms.push([a, b]); }
     if (D.length) F.p.defects = [...(F.p.defects || []), ...D]; if (by.has('')) F.p.quickNotes = [F.p.quickNotes, line(by.get(''))].filter(Boolean).join('\n');
-    F.p.talks = (F.p.talks || []).map(t => t?.id === tid ? { ...t, used: at } : t); await saveProp(F, ['defects', 'quickNotes', 'talks']);
+    F.p.talks = (F.p.talks || []).map(t => { const x = t && took.find(y => y.id === t.id); return x ? { ...t, used: at, upto: x.upto } : t; }); await saveProp(F, ['defects', 'quickNotes', 'talks']);
   } catch (e) { console.error(e); await back().catch(() => {}); toast("Couldn't save that. Check the phone has free space, then try again.", undefined, undefined, FAIL_MS); return null; }
   const now = structuredClone(F.p);
   return { ids, undo: async () => { await back(); await undoProp(was, now); } };
