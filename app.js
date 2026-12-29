@@ -1051,7 +1051,7 @@ async function renderHome() {
   const view = props.length > 1 && localStorage.getItem('ps-homeview') === 'numbers' ? 'numbers' : 'cards';
   const pf = view === 'numbers' ? await portfolioHtml(props) : '';
   // v69: each house's one next step. Rooms, works and snags are small records; no photo is read for it
-  const nx = new Map(); if (view === 'cards' && props.length) { const prefs = await getPrefs(), PL = await priceLinks.get().catch(() => []), SL = await signLinks.get().catch(() => []), [R, W, S, U] = await Promise.all(['rooms', 'works', 'snags', 'utilities'].map(async s => byPid(await db.all(s).catch(() => []))));
+  const prefs = await getPrefs(), nx = new Map(); if (view === 'cards' && props.length) { const PL = await priceLinks.get().catch(() => []), SL = await signLinks.get().catch(() => []), [R, W, S, U] = await Promise.all(['rooms', 'works', 'snags', 'utilities'].map(async s => byPid(await db.all(s).catch(() => []))));
     for (const p of props) { const n = tryProp(p, () => nextStep({ p, rooms: (R.get(p.id) || []).sort((a, b) => (a.order ?? 0) - (b.order ?? 0)), works: W.get(p.id) || [], utils: U.get(p.id) || [], photos: [] }, prefs, { snags: S.get(p.id) || [], from: (p.builders || []).filter(b => linkNew(b, PL.find(l => l.property_id === p.id && l.builder_id === b.id))).map(b => b.name || 'a builder'), signed: signWaits(p, SL) }), null); if (n) nx.set(p.id, n); } }
   const hour = new Date().getHours();
   const inG = (p, k) => PF_GROUPS.find(g => g[0] === k)?.[2]?.includes(p.status), nG = k => props.filter(p => inG(p, k)).length, tile = () => view === 'numbers' ? routeState.pfSt : homeSt; if (homeSt && !nG(homeSt)) homeSt = '';
@@ -1059,9 +1059,12 @@ async function renderHome() {
   <main class="pad">
     <div class="hello"><h2>Good ${hour < 12 ? 'morning' : hour < 18 ? 'afternoon' : 'evening'}</h2><p>${props.length ? `${props.length} propert${props.length === 1 ? 'y' : 'ies'} on this phone` : 'Viewings, refurbs and reports in one place'}</p></div>
     ${props.length > 1 ? `<div class="summary" role="group" aria-label="Show only">${groups.map(([l, , k]) => `<button type="button" data-hf="${k}" aria-pressed="${tile() === k}" ${nG(k) ? '' : 'disabled'}><b>${nG(k)}</b>${l}</button>`).join('')}</div>` : ''}
-    ${(() => { const all = props.flatMap(p => tryProp(p, () => dueOf(p, alarmsBy.get(p.id) || []).map(d => ({ ...d, p })), [])), reg = all.filter(d => d.what === 'Landlord register' && d.due === '9996');
+    ${(() => { const all = props.flatMap(p => tryProp(p, () => dueOf(p, alarmsBy.get(p.id) || [], prefs).map(d => ({ ...d, p })), [])), reg = all.filter(d => d.what === 'Landlord register' && d.due === '9996');
       // let houses not on the landlord register, with no date to register by: one line between them, not one each (v54)
-      const due = (reg.length > 1 ? [...all.filter(d => !reg.includes(d)), { p: reg[0].p, to: 'checks/certs', what: 'Landlord register', n: reg.length, due: '9996', sub: `${reg.length} let houses not registered yet: ${andList(reg.slice(0, 3).map(d => d.p.address || 'a property'))}${reg.length > 3 ? ' and more' : ''}. Add each number once registered` }] : all).sort((a, b) => String(a.due).localeCompare(String(b.due))), now = due.filter(d => d.over), later = due.filter(d => !d.over), keep = later.length > 4 ? 3 : 4;
+      const due = (reg.length > 1 ? [...all.filter(d => !reg.includes(d)), { p: reg[0].p, to: 'checks/certs', what: 'Landlord register', n: reg.length, due: '9996', sub: `${reg.length} let houses not registered yet: ${andList(reg.slice(0, 3).map(d => d.p.address || 'a property'))}${reg.length > 3 ? ' and more' : ''}. Add each number once registered` }] : all)
+        // v71: and so are move-in papers missing, or urgent repairs open, at more than two houses: the houses themselves stay near the top
+        .flatMap((d, i, L) => { const G = d.over && ['papers', 'repair'].includes(d.k) ? L.filter(x => x.over && x.k === d.k) : []; if (G.length < 3) return [d]; if (G[0] !== d) return []; const pap = d.k === 'papers';
+          return [{ ...d, what: pap ? 'Move-in papers not given' : 'Urgent repairs open', n: G.length, sub: `${G.slice(0, 3).map(x => x.p.address || 'a property').join('; ')}${G.length > 3 ? '; and more' : ''}. ${pap ? 'Not ticked on the move-in list' : 'Open each house to see them'}` }]; }).sort((a, b) => String(a.due).localeCompare(String(b.due))), now = due.filter(d => d.over), later = due.filter(d => !d.over), keep = later.length > 4 ? 3 : 4;
       const row = ({ p, over, to, what, sub, n }) => `<a class="todo-row ${over ? 'bad' : ''}" href="#/p/${p.id}/${to}"><b>${ic(over ? 'triangle-alert' : 'calendar-plus')}</b><span>${esc(what)} · ${n ? `${n} let houses` : esc(p.address)}<br><small>${esc(sub)}</small></span>${ic('chevron-right')}</a>`;
       setTimeout(() => { const b = document.getElementById('duemore'); if (b) b.onclick = () => { b.insertAdjacentHTML('beforebegin', later.slice(keep).map(row).join('')); b.previousElementSibling.focus(); b.remove(); }; });
       return due.length ? `<h3>Certificates and deposits due</h3><div class="todo-list" id="due">${[...now, ...later.slice(0, keep)].map(row).join('')}${later.length > keep ? `<button class="todo-row more" id="duemore"><span>Show ${later.length - keep} more, not due yet</span>${ic('chevron-down')}</button>` : ''}</div>` : ''; })()}
@@ -1582,10 +1585,13 @@ const letQuiet = P => P.p.status === 'let' && !(P.works.some(w => w.status !== '
 // One thing to do next for each house, from the first viewing to the let: at the top of Overview, and on its card on Home. Worked out from what is recorded, on the phone.
 // It never waits for perfection: rooms and checks stop being "next" at the same point the verdict stops holding for them (coverage); what is left stays under Still to do.
 // { to: the screen that does it, text, sub, tone: 'go' to do, 'bad' overdue, 'wait' nothing to do until then, icon, same: the to-do row that says the same thing, pass: offer to pass on it }
-const dealUnrun = (P, prefs) => !dealPrice(P.p) || !(isSimple(dealOf(P, prefs)) ? dealFacts(P, prefs).rent : P.p.deal?.gdv);
+const dealUnrun = (P, prefs) => !dealPrice(P.p) || !num(dealFacts(P, prefs).rent) || !isSimple(dealOf(P, prefs)) && !P.p.deal?.gdv;
+// v71: what the verdict is waiting for, in the Deal's own words
+const dealLacks = (p, c) => c.rag ? '' : andList([!dealPrice(p) && 'the price', !c.hasGdv && 'the end value', !c.hasRent && 'the rent', c.noWorks && 'a works cost'].filter(Boolean));
 const daysTo = d => Math.round((Date.parse(d) - Date.parse(today())) / 864e5), inDays = d => { const n = daysTo(d); return n === 0 ? 'today' : n === 1 ? 'tomorrow' : `in ${n} days`; }, agoDays = d => { const n = -daysTo(d); return n <= 0 ? 'today' : n === 1 ? 'yesterday' : `${n} days ago`; };
 function nextStep(P, prefs, { snags = [], from = [], signed = [] } = {}) {
-  const p = P.p, st = p.status || 'viewing', now = today(), step = (to, text, sub, icon, o = {}) => ({ to, text, sub, icon, tone: 'go', ...o }), s = n => n === 1 ? '' : 's';
+  // v71: a house still down as Viewing with an offer already on it is at the offer, whatever its status says
+  const p = P.p, O = Array.isArray(p.offers) ? p.offers : [], st = (p.status || 'viewing') === 'viewing' && O.length ? 'offer' : p.status || 'viewing', now = today(), step = (to, text, sub, icon, o = {}) => ({ to, text, sub, icon, tone: 'go', ...o }), s = n => n === 1 ? '' : 's';
   if (st === 'passed') return null;
   if (st === 'viewing') {
     const cov = coverage(P), left = cov.of - cov.n, ahead = isDay(p.viewDate) && p.viewDate > now, noDeal = !p.owned && dealUnrun(P, prefs);
@@ -1598,13 +1604,13 @@ function nextStep(P, prefs, { snags = [], from = [], signed = [] } = {}) {
     if (probs) return step('defects', `Price the ${probs === 1 ? 'problem' : `${probs} problems`} you found`, 'Not in the works yet, so not in the figures', 'triangle-alert', { same: /problems? not in the works yet/ });
     if (iss) return step('checks', `Price the ${iss === 1 ? 'issue' : `${iss} issues`} you flagged`, 'Not in the works yet, so not in the figures', 'triangle-alert', { same: /flagged issues? not in the works yet/ });
     if (!P.works.length && !p.owned) return step('works', 'List the works it needs', 'So the deal is judged on a real cost', 'hammer', { same: /Build the schedule/ });
-    if (noDeal) return step('deal', 'Run the numbers', 'Price, rent and end value give you a go or no-go', 'pound-sterling', { same: /Run the deal numbers/ });
     if (p.owned) return null;
-    const v = VERDICT[dealCalc(P, prefs).rag];
-    return step('deal/offers', 'Make an offer, or pass', v ? `The deal says ${v}` : 'You have what you need to decide', 'handshake', { pass: true });
+    const c = dealCalc(P, prefs), v = VERDICT[c.rag];
+    if (!v) return step('deal', 'Run the numbers', `Add ${dealLacks(p, c)} to get a verdict`, 'pound-sterling', { same: /Run the deal numbers/ });
+    return step('deal/offers', 'Make an offer, or pass', `The deal says ${v}`, 'handshake', { pass: true });
   }
   if (st === 'offer') {
-    const O = p.offers || [], made = madeOf(p), last = O.at(-1);
+    const last = [...O].sort((a, b) => String(a.date || '').localeCompare(String(b.date || ''))).at(-1), made = last?.status === 'made' ? last : null; // v71: the newest by date, not an older one never answered
     if (acceptedOf(p)) return step('edit', 'Mark it as Offer accepted', 'That opens the steps to completion', 'handshake');
     if (made) return step('deal/offers', 'Chase the agent for an answer', `${gbp(num(made.amount))} offered${isDay(made.date) ? ` ${agoDays(made.date)}` : ''}`, 'phone');
     return last ? step('deal/offers', 'Offer again, or pass', `Your ${gbp(num(last.amount))} was ${last.status === 'withdrawn' ? 'withdrawn' : 'turned down'}`, 'handshake', { pass: true }) : step('deal/offers', 'Record the offer you made', 'So you can see how long it has been waiting', 'handshake');
@@ -1615,6 +1621,7 @@ function nextStep(P, prefs, { snags = [], from = [], signed = [] } = {}) {
     return step('buy', MS[nx[0]] || nx[1], isDay(d) ? (d < now ? `Was due ${dmy(d)}` : `By ${dmy(d)}, ${inDays(d)}`) : 'No date set for it yet', 'handshake', { tone: isDay(d) && d < now ? 'bad' : 'go', same: /Next step: / });
   }
   if (st === 'bought' || st === 'works') {
+    const late = bridgeDue(p, prefs); if (late?.over) return step(late.to, late.what, late.sub, 'triangle-alert', { tone: 'bad' }); // v71: before the works: each month past the term costs money
     const B = p.builders || [], open = P.works.filter(w => w.status !== 'done').length, done = P.works.length - open, snag = snags.filter(x => x.status === 'open').length;
     if (!P.works.length) return step('works', 'List the works', 'Then builders can price them', 'hammer', { same: /Build the schedule/ });
     if (open) {
@@ -1630,12 +1637,15 @@ function nextStep(P, prefs, { snags = [], from = [], signed = [] } = {}) {
     return none.length ? step('checks/certs', 'Get the certificates for letting', cap1(andList(none)), 'file-text') : step('let', 'Find a tenant', 'Fill in Tenancy, then mark the house as Let', 'door-open');
   }
   // let: what is overdue, then the tenancy itself, then the refinance, then what is due soonest
-  const D = dueOf(p, alarmList(P)).sort((a, b) => String(a.due).localeCompare(String(b.due))), late = D.find(x => x.over), t = p.tenancy || {}, T = x => step(x.to, x.what, x.sub, x.over ? 'triangle-alert' : 'calendar-plus', { tone: x.over ? 'bad' : 'go', same: x.to !== 'checks/certs' || !x.over ? null : /^No /.test(x.what) ? /<span>No .* record</ : /^EPC rated/.test(x.what) ? /EPC rated/ : /certificate overdue/ });
+  const D = dueOf(p, alarmList(P), prefs).sort((a, b) => String(a.due).localeCompare(String(b.due))), late = D.find(x => x.over), t = p.tenancy || {}, T = x => step(x.to, x.what, x.sub, x.over ? 'triangle-alert' : 'calendar-plus', { tone: x.over ? 'bad' : 'go', same: x.same ? x.same : x.to !== 'checks/certs' || !x.over ? null : /^No /.test(x.what) ? /<span>No .* record</ : /^EPC rated/.test(x.what) ? /EPC rated/ : /certificate overdue/ });
   if (late) return T(late);
   if (signed.length) return step('inventory', 'Save the signed inventory', `${andList(signed.map(signNm))} signed it. Look it through first`, 'pencil', { same: /signed the check-in inventory/ });
   if (!t.tenants && !t.start) return step('let', 'Fill in the tenancy', 'Tenant, rent, start date and deposit', 'door-open');
   if (!lockAt(p.inv) && isDay(t.start) && Math.abs(daysTo(t.start)) <= 14) return step('inventory', 'Do the check-in inventory', `The tenancy ${t.start < now ? 'started' : 'starts'} ${t.start < now ? agoDays(t.start) : inDays(t.start)}`, 'clipboard-check');
   if (D.length) return T(D[0]);
+  // v71: "Nothing to do now" is only said with the due list empty, the move-in list finished and a start date to work from
+  { const G = t.start && t.start <= now ? moveGaps(p) : []; if (G.length) return step('let', 'Finish the move-in list', `${G.length} not ticked: ${G.map(k => gapName(p, k)).join(', ')}`, 'list-checks', { same: /on the move-in list not ticked/ }); }
+  if (!isDay(t.start)) return step('let', 'Add the tenancy start date', 'Then the app can tell what needs doing, and when', 'calendar-plus');
   { const d = dealOf(P, prefs); if (!p.owned && !isSimple(d) && dealPrice(p) && num(p.deal?.gdv) && !(num(p.refi?.loan) > 0)) return step('deal', 'Refinance it', 'To take your money back out for the next one', 'banknote'); }
   const e = calEvents(P, prefs).find(x => x.date >= now); return e ? step('let', 'Nothing to do now', `Next: ${e.title.split(' · ')[0]}, ${dmy(e.date)}`, 'circle-check', { tone: 'wait' }) : null;
 }
@@ -1720,7 +1730,7 @@ async function tabOverview(P, el) {
     <p class="haddr">${esc(P.p.address)}</p>
     <p>${[esc(P.p.postcode || ''), P.p.price ? gbp(P.p.price) : '', `${P.rooms.length} rooms`, `${P.photos.length} photos`].filter(Boolean).join(' · ')}</p></div></div>
   ${nextCard(P, ns)}
-  ${briefCard(P)}
+  ${await briefCard(P)}
   <h3 class="first">Still to do</h3>
   ${next.length ? `<div class="todo-list" id="todo">${next.slice(0, shown).join('')}${next.length > shown ? `<button class="todo-row more" id="todoall"><span>Show all ${next.length}</span>${ic('chevron-down')}</button>` : ''}</div>` : `<div class="allgood">${ic('circle-check')}All the basics are captured.</div>`}
   ${shortcuts.length ? `<div class="tiles ${shortcuts.length === 2 ? 'two' : 'one'}">${shortcuts.map(([k, l, sub, i, g]) => `<a class="tile t-${g}" href="#/p/${P.p.id}/${k}"><span class="tile-ic" aria-hidden="true">${ic(i)}</span><b>${l}</b><small>${sub}</small></a>`).join('')}</div>` : ''}
@@ -3574,8 +3584,24 @@ function noCerts(p) {
 // An EPC below E on a house that is let, or about to be: it has a tenant's name or a start date on Tenancy. Not one marked N/A
 const epcLow = p => { const v = p.compliance?.epc, t = p.tenancy || {}; return v?.rating > 'E' && v.s !== 'na' && (p.status === 'let' || p.status !== 'passed' && !!(t.tenants || t.start)) ? v.rating : ''; };
 const EPC_LOW = 'below E. Check GOV.UK before you let it.'; // v58: a prompt only, as the rule and its exemptions haven't been read at the source
-// What a property has due, for the one list on Home: { to: the tab that fixes it, over, due, what, sub }
-function dueOf(p, alarms = []) {
+// v71: the end of the bridge: completion plus the months to refinance, until a refinance loan is recorded. A house owned before the app has one only if a bridge was chosen for it
+function bridgeEnd(p, prefs) {
+  const d = dealOf({ p }, prefs), m = Math.floor(num(d.months));
+  return ['accepted', 'bought', 'works', 'let'].includes(p.status) && isDay(p.completion) && !isSimple(d) && !noBridge(d) && m > 0 && dealPrice(p) && !(num(p.refi?.loan) > 0) && (!p.owned || p.deal?.fund === 'bridge') ? addMonths(p.completion, m) : '';
+}
+function bridgeDue(p, prefs) {
+  const end = bridgeEnd(p, prefs), n = end && daysTo(end), m = Math.floor(num(dealOf({ p }, prefs).months)); if (!end || n > 60) return null;
+  return { k: 'bridge', to: 'deal', over: n < 0, due: end, ...(n < 0 ? { what: `Bridge term ended ${dmy(end)}`, sub: `${cap1(agoDays(end))}. The Deal still counts ${m} month${m === 1 ? '' : 's'}` } : { what: `Bridge ends ${dmy(end)}`, sub: `${cap1(inDays(end))}. Get the refinance moving` }) };
+}
+// how long a bridge past its term has run: { txt, count: the months it takes to cover it, was }
+function bridgeOver(p, prefs) {
+  const end = bridgeEnd(p, prefs), now = today(); if (!end || end >= now) return null;
+  let m = 0; while (addMonths(p.completion, m + 1) <= now) m++; const n = -daysTo(addMonths(p.completion, m)), w = (n, l) => `${n} ${l}${n === 1 ? '' : 's'}`;
+  return { txt: `${w(m, 'month')}${n ? ` and ${w(n, 'day')}` : ''}`, count: m + (n ? 1 : 0), was: num(dealOf({ p }, prefs).months) };
+}
+// What a property has due: { to: the tab that fixes it, over, due, what, sub, same: the to-do line that says it too }. v71: the one list. Home, Next step and Overview read it, so
+// anything with a day that can pass, or a duty still open, goes in here, not only in the calendar
+function dueOf(p, alarms = [], prefs) {
   const comp = p.compliance || {}, dep = depositCheck(p.tenancy || {}, inWales(p)), none = noCerts(p), out = [];
   if (dep) out.push({ to: 'let', over: dep.tone === 'bad', due: dep.due, what: dep.what, sub: dep.sub });
   for (const c of COMPLIANCE) { const v = comp[c.key], dd = certDue(c, v);
@@ -3592,8 +3618,23 @@ function dueOf(p, alarms = []) {
   { const t = p.tenancy || {}, by = rentNoticeBy(t); if (by && !t.endedAt && today() >= addDays(by, -14) && today() <= t.rentReview) out.push({ to: 'let', over: by < today(), due: by, what: 'Rent increase notice', sub: rentNoticeTxt(p, t) }); }
   { const sn = p.inv?.sent; if (lockAt(p.inv) && sn?.date && !p.tenancy?.endedAt) { const by = addDays(sn.date, 7); if (by >= today()) out.push({ to: 'inventory', over: false, due: by, what: "Tenant's comments on the inventory", sub: `Sent ${dmy(sn.date)}: comments by ${dmy(by)}` }); } }
   if (prsDue(p)) { const by = comp.prs?.by; out.push({ to: 'checks/certs', over: !!by && by < today(), due: /^\d{4}-\d{2}-\d{2}$/.test(by || '') ? by : '9996', what: 'Landlord register', sub: inWales(p) ? 'Rent Smart Wales: no registration number recorded yet. Add it, or mark it done (check GOV.WALES)' : by ? `Not registered yet: register by ${dmy(by)}` : 'Not registered yet: add the number once registered, or choose its region for the date to register by (check GOV.UK)' }); }
+  { const b = bridgeDue(p, prefs); if (b) out.push(b); }
+  // v71: a let house with a tenancy under way or about to start: the papers, the next inspection, the register renewal and the repairs still open
+  const t = p.tenancy || {}, W = inWales(p); if (p.status !== 'let' || !isDay(t.start) || t.endedAt) return out;
+  out.push(...papersDue(p)); { const x = inspDue(p); if (x) out.push(x); } { const x = regDue(p); if (x) out.push(x); }
+  for (const [sev, l] of [[3, 'Urgent repair'], [2, 'Repair']]) { const L = (Array.isArray(p.defects) ? p.defects : []).filter(d => d && !d.done && num(d.sev) === sev).sort((a, b) => String(a.created || '').localeCompare(String(b.created || ''))); if (!L.length) continue;
+    const at = String(L[0].created || '').slice(0, 10), one = L.length === 1; out.push({ k: 'repair', to: 'defects', over: sev === 3, due: isDay(at) ? at : today(), what: `${one ? l : `${L.length} ${l.toLowerCase()}s`}: ${L[0].desc || L[0].element || 'no description'}${one ? '' : ` and ${L.length - 1} more`}`, sub: `${isDay(at) ? `${one ? 'Logged' : 'The first logged'} ${dmy(at)}, still open` : 'Still open'}`, same: sev === 3 ? /urgent problems? logged/ : null }); }
   return out;
 }
+// the papers a tenant has before the start and that aren't ticked as given: one row, red from the start date. The written statement in Wales has its own row, and a gas or electrical
+// record dated after the start has its own too. The electrical report in Wales has 14 days, so until they are up it is a row apart
+function papersDue(p) {
+  const t = p.tenancy || {}, W = inWales(p), now = today(), L = moveGaps(p).filter(k => DOC_BEFORE.has(k) && !(k === 'statement' && (W || t.start < RRA_START)) && !(ONGOING[k] && certNew(p, k))).map(k => { const by = W && k === 'eicr' ? walesEicrBy(t, '') : t.start; return { k, by, over: W && k === 'eicr' ? by < now : by <= now }; });
+  return [true, false].map(o => L.filter(x => x.over === o)).filter(x => x.length).map(x => { const one = x.length === 1, N = x.map(y => gapName(p, y.k)); return { k: 'papers', keys: x.map(y => y.k), to: 'let', over: x[0].over, due: x.map(y => y.by).sort()[0], what: one ? `${cap1(N[0])} not given to the tenant` : `${x.length} move-in papers not given: ${andList(N)}`,
+    sub: `Not ticked on the move-in list. Give ${one ? 'it, then tick it' : 'them, then tick each'} with its date (check ${W ? 'GOV.WALES' : 'GOV.UK'})`, same: one ? /not given to the tenant/ : /move-in papers not given/ }; });
+}
+function inspDue(p) { const d = inspOf(p.tenancy)[0]?.next, now = today(); return !isDay(d) || d > addDays(now, 14) ? null : { k: 'insp', to: 'let', over: d < now, due: d, what: 'Property inspection', sub: d < now ? `Was due ${dmy(d)}` : `Due ${dmy(d)}: give the tenant written notice first`, same: /Property inspection/ }; }
+function regDue(p) { const d = p.compliance?.prs?.renew, now = today(); return !isDay(d) || d > addDays(now, 30) ? null : { k: 'reg', to: 'checks/certs', over: d < now, due: d, what: d < now ? `Landlord register: renewal was due ${dmy(d)}` : `Landlord register: renewal due ${dmy(d)}`, sub: `Renew it, then type the new date (check ${inWales(p) ? 'GOV.WALES' : 'GOV.UK'})`, same: /Landlord register: renewal/ }; }
 // v57: a rent review needs the notice served about two months before it (England: Form 4A). The wording points to GOV.UK / GOV.WALES and doesn't state the law
 const rentNoticeBy = t => /^\d{4}-\d{2}-\d{2}$/.test(t?.rentReview || '') ? addMonths(t.rentReview, -2) : '';
 const rentNoticeTxt = (p, t) => inWales(p) ? `Rent review ${dmy(t.rentReview)}: serve the notice of a rent increase by ${dmy(rentNoticeBy(t))} (check GOV.WALES for the form and notice period)` : `Serve the rent increase notice (Form 4A) by ${dmy(rentNoticeBy(t))}, for the rent review on ${dmy(t.rentReview)} (check GOV.UK)`;
@@ -3608,6 +3649,7 @@ function calEvents(P, prefs) {
   const p = P.p, ev = [], add = (key, date, title, alarm = 1, note = '') => { if (date && /^\d{4}-\d{2}-\d{2}$/.test(date)) ev.push({ key, date, title, alarm, note }); };
   add('view', p.viewDate, 'Viewing', 0);
   add('comp', p.completion, 'Completion: take meter readings and photos of the empty house', 1);
+  add('bridge', bridgeEnd(p, prefs), 'Bridge ends: have the refinance ready, or ask the lender for more time', 60); // v71
   if (p.refi?.productEnd) add('prodend', addMonths(p.refi.productEnd, -4), `Mortgage fixed rate ends ${dmy(p.refi.productEnd)}: ask your broker about the next deal`, 7);
   for (const [k, l] of MILESTONES) if (k !== 'accepted' && k !== 'completion' && !msDone(p, k)) add('ms-' + k, msDate(p, k), `Purchase: ${l}`, 1);
   if (p.completion && ['bought', 'works'].includes(p.status)) add('classm', addMonths(p.completion, 11), 'Council tax: the house has been empty for nearly a year. Check with the council whether an empty-homes premium starts', 7);
@@ -3769,6 +3811,7 @@ async function renderDealSum(P, prefs) {
   const cover = num(d.stressCover) || 125, need = a.stress, fund = cash ? 'Cash. No loan.' : simple && real ? 'Buy-to-let mortgage, already in place.' : simple ? `Buy-to-let mortgage, ${price ? pc1(1 - a.refiLoan / price) : `${num(d.deposit)}%`} deposit.` : noBridge(d) ? 'Bought with cash, then a buy-to-let mortgage.' : `Bridge of ${gbp(a.bridgeLoan)} (${num(d.bridgeLtv)}% of the price${a.worksLoan ? `, plus ${gbp(a.worksLoan)} towards the works` : ''}) at ${num(d.bridgeRate)}% a month for ${num(d.months)} months${a.intMonths > num(d.months) ? `, interest for ${a.intMonths} months (minimum)` : ''}, then a buy-to-let mortgage.`;
   const gaps = [!price && !P.p.owned && 'the price', !c.hasGdv && 'the end value', !c.hasRent && 'the rent', (c.noWorks || c.worksBlank) && !P.p.owned && 'a works figure', c.wx.ask && `what you still owe ${esc(c.wx.ask)} (on Builders)`, !comps.length && 'comparable sales', !(prefs.company || prefs.preparer) && 'your name or company in Settings', !prefs.contact && 'your contact details in Settings'].filter(Boolean);
   const row = (l, v) => v ? `<tr><td>${l}</td><td>${v}</td></tr>` : '', cost = costRows(P, c), wLine = cost.L.find(x => x[0] === 'Works'), monthly = monthRows(c), back = a.leftIn < 0 ? `${gbp(-a.leftIn)} comes back` : gbp(a.leftIn);
+  for (const x of cost.L) x[0] = x[0].replace('(typed by you)', '(figure typed by the applicant)'); // v71: a lender reads this one
   if (wLine) wLine[2] = `(${[c.gap && `includes ${gbp(c.gap)} your builder hasn't priced`, c.contractLow && `the builder's contract is ${gbp(c.contractLow)}`, `${gbp(spentW)} spent so far`].filter(Boolean).join('; ')})`; // the refinance pack shows what is spent: said here too, so the two can sit side by side
   const what = r.ready && c.hasRent && !real ? whatIfs(d, price, c.works) : [];
   // v57 (CTO v56 item 2): a buy-to-let lender lends on the price (or a recorded valuation), so the LTV is on that; the end value's LTV is only "after works"
@@ -5448,6 +5491,10 @@ const tenDocs = (t, wales) => { const L = TEN_DOCS.filter(([k]) => !['statement'
   if (wales) return [['statement', 'Written statement of the occupation contract given'], ['rhw2', `${RHW2} given`], ...(t?.start && t.start < LEGAL.wales2026.from ? [['w26', `${W26} given (contract running on 1 June 2026)`]] : []), ...rest, ...after.filter(([k]) => k !== 'info')];
   return t?.start && t.start < RRA_START ? [['statement', 'Written statement of tenancy terms given'], ...rest, ['h2r', 'How to Rent guide given at the start'], ['info', 'Information Sheet given (tenancy agreed before 1 May 2026)'], ...after]
     : [['statement', 'Written information given before the tenancy was agreed'], ...rest, ...after]; };
+// v71: what isn't ticked on the move-in list, by key. A certificate the house doesn't need (marked N/A) isn't a gap. gapName: each in a few words
+const moveGaps = p => { const t = p.tenancy || {}; return !t.start || t.endedAt ? [] : tenDocs(t, inWales(p)).map(([k]) => k).filter(k => !t.docs?.[k] && k !== 'h2r' && !(CERT_FOR[k] && p.compliance?.[k]?.s === 'na')); };
+const GAP_L = { gsc: 'gas safety certificate', eicr: 'EICR', epc: 'EPC', info: 'Information Sheet', rhw2: "landlord's address notice (RHW2)", w26: 'statement of the June 2026 changes', pi: 'deposit prescribed information', inv: 'inventory signed', alarms: 'alarms tested', meters: 'meter readings taken', keys: 'keys handed over' };
+const gapName = (p, k) => k === 'statement' ? inWales(p) ? 'written statement' : p.tenancy?.start < RRA_START ? 'written terms of the tenancy' : 'written information' : GAP_L[k] || k;
 // a tick on the list: when and how it was given. Kept beside the ticks (docs stays true/false, so older copies read it as before)
 const DOC_HOW = [['email', 'email'], ['hand', 'hand'], ['post', 'post']];
 // v57: only papers are "given" by email, hand or post. Alarms, readings, keys and the signed inventory are things done, on a day
@@ -5635,7 +5682,9 @@ function tenancyChecks0(P) {
   if (cap && !inWales(P.p) && Math.round(num(t.deposit) * 100) > Math.round(cap * 100)) out.push(['bad', `Deposit ${rateTxt(t.deposit)} is over the ${n}-week cap of ${rateTxt(cap)} for this rent in England.`]);
   const dep = depositCheck(t, inWales(P.p)); if (dep) out.push([dep.tone, dep.m, dep.tone === 'bad']);
   { const wd = walesDue(P.p), late = walesLate(P.p); if (wd) out.push([wd < today() || late ? 'bad' : 'warn', late ? `Written statement of the occupation contract: ${walesSay(P.p).replace(/^G/, 'g')}.${walesConv(t) ? ` That is the date ${CONV_SAY}.` : ' It is due within 14 days counting the occupation date.'} A late statement can mean compensation to the contract holder: check GOV.WALES.` : `Written statement of the occupation contract ${wd < today() ? 'was due' : 'due'} by ${dmy(wd)}${walesConv(t) ? ', ' : ': '}${walesRule(P.p)}. Check the deadline on GOV.WALES.`, wd < today() || !!late]); }
-  if (t.start && t.start <= today()) { const miss = tenDocs(t, inWales(P.p)).filter(([k]) => !t.docs?.[k] && k !== 'h2r'); if (miss.length) out.push(['warn', `${miss.length} item${miss.length > 1 ? 's' : ''} on the move-in list not ticked.`]); }
+  // v71: what is overdue is said as Home and Next step say it, from the same place; the rest of the list is counted
+  const pap = papersDue(P.p); for (const x of [...pap, inspDue(P.p), regDue(P.p)]) if (x && P.p.status === 'let' && isDay(t.start) && !t.endedAt) out.push([x.over ? 'bad' : 'warn', `${x.what}. ${x.sub}.`, x.over]);
+  if (t.start && t.start <= today()) { const said = P.p.status === 'let' ? pap.flatMap(x => x.keys) : [], miss = moveGaps(P.p).filter(k => !said.includes(k)); if (miss.length) out.push(['warn', `${miss.length} item${miss.length > 1 ? 's' : ''} on the move-in list not ticked.`]); }
   return out;
 }
 // ---------- mid-term inspections: { id, date, who, notes, rooms: [{ id, name, text }] } ----------
@@ -5751,7 +5800,7 @@ async function tabLet(P, el) {
     ${rentNoticeBy(t) ? `<p class="hint" id="rentnotice">${esc(rentNoticeTxt(P.p, t))}. It is on Home and in the calendar file from 14 days before.</p>` : ''}${rentRevEarly(t) ? `<p class="hint warn" id="rentearly">The review is less than a year after ${t.rentLastUp && t.rentLastUp === rentRevEarly(t) ? 'the last increase' : 'the tenancy started'} (${dmy(rentRevEarly(t))}). An increase usually can't take effect that soon: check ${W ? 'GOV.WALES' : 'GOV.UK'}.</p>` : ''}
     ${rentSaid?.at === location.hash && num(t.rent) === rentSaid.month ? `<p class="hint rentsaid" role="status">${esc(rentSaid.txt)}</p>` : ''}${num(t.rent) && !W ? `<p class="hint" id="depcap">${(({ n, cap }) => `${n}-week deposit cap at this rent in England: ${rateTxt(cap)}${n > 5 ? " (6 weeks' rent, as the rent is £50,000 a year or more)" : ''}`)(depCap(num(t.rent)))}. Holding deposit cap: ${rateTxt(rentWeeks(num(t.rent), 1))}.</p>` : ''}${W ? '<p class="hint" id="depwales">The deposit still goes into an approved scheme. Check GOV.WALES for any limits that apply.</p>' : ''}</div>
     <h3>Licence</h3><div class="formcard">${W ? `<div class="row2" id="rsw">${inp('rswReg', 'Rent Smart Wales registration number')}${inp('rswLic', 'Rent Smart Wales licence number')}</div>${inp('licenceNo', 'Council licence number (if in a licensing area)')}` : glWrap(inp('licenceNo', 'Selective licence number (if in a licensing area)'), 'licence')}</div>
-    <h3>Move-in paperwork</h3><div class="formcard tenchk">${tenDocs(t, W).map(([k, l]) => glWrap(`<label class="tick"><input type="checkbox" data-doc="${k}" ${t.docs?.[k] ? 'checked' : ''}> ${l}</label>${t.docs?.[k] ? (x => `<div class="row2 docat" data-docrow="${k}"><label>${k === 'pi' ? 'Served on' : DOC_PAPER.has(k) ? 'Given on' : 'Done on'}<input type="date" data-docat="${k}" data-f="date" value="${esc(x.date || '')}"></label>${DOC_PAPER.has(k) ? `<label>How<select data-docat="${k}" data-f="how">${DOC_HOW.map(([v, l]) => `<option value="${v}" ${(x.how || '') === v ? 'selected' : ''}>By ${l}</option>`).join('')}</select></label>` : ''}</div>`)(docAt(t, k) || {}) : ''}${k === 'pi' && piGuess(t) ? `<div class="hint warn" id="piask">This date was filled in by the app. Is it the day you served it?<div class="btnrow"><button type="button" class="btn small" data-pi="yes">Yes, ${dmy(docAt(t, 'pi').date)}</button><button type="button" class="btn small" data-pi="no">Change</button></div></div>` : ''}${k === 'inv' && !t.docs?.inv ? signedSay(P) : ''}${k === 'info' ? `<p class="hint" id="infopdf">${INFO_PDF}</p>` : ''}${ONGOING[k] ? regiveHtml(P.p, k) : ''}`, glFind(l)[0])).join('')}
+    <h3>Move-in paperwork</h3><div class="formcard tenchk">${tenDocs(t, W).map(([k, l]) => glWrap(`<label class="tick"><input type="checkbox" data-doc="${k}" ${t.docs?.[k] ? 'checked' : ''}> ${l}</label>${t.docs?.[k] ? (x => `<div class="row2 docat" data-docrow="${k}"><label>${k === 'pi' ? 'Served on' : DOC_PAPER.has(k) ? 'Given on' : 'Done on'}<input type="date" data-docat="${k}" data-f="date" value="${esc(x.date || '')}"></label>${DOC_PAPER.has(k) ? `<label>How<select data-docat="${k}" data-f="how">${DOC_HOW.map(([v, l]) => `<option value="${v}" ${(x.how || '') === v ? 'selected' : ''}>By ${l}</option>`).join('')}</select></label>` : ''}</div>`)(docAt(t, k) || {}) : ''}${k === 'pi' && piGuess(t) ? `<div class="hint warn" id="piask">This date was filled in by the app. Is it the day you served it?<div class="btnrow"><button type="button" class="btn small" data-pi="yes">Yes, ${dmy(docAt(t, 'pi').date)}</button><button type="button" class="btn small" data-pi="no">Change</button></div></div>` : ''}${k === 'inv' && !t.docs?.inv ? signedSay(P) : ''}${k === 'info' ? `<p class="hint" id="infopdf">${INFO_PDF}</p>` : ''}${k === 'pi' && !W ? '<p class="hint" id="pipayer">If somebody else paid the deposit for the tenant, such as a parent, they must be given it too (check GOV.UK).</p>' : ''}${ONGOING[k] ? regiveHtml(P.p, k) : ''}`, glFind(l)[0])).join('')}
       ${W ? '<p class="hint" id="docsrule">In Wales: the written statement of the occupation contract, the safety certificates and the EPC, and the deposit information. Check GOV.WALES for the current list and deadlines.</p>' : `<p class="hint" id="docsrule">This list follows the tenancy start date: ${t.start && t.start < RRA_START ? 'a tenancy that started before' : 'tenancies from'} 1 May 2026${t.start && t.start < RRA_START ? ' keeps How to Rent and needs the Information Sheet' : ' get written information before the tenancy is agreed, with no How to Rent guide'}. Check the current list on GOV.UK.</p>`}</div>
     ${inp('notes', 'Notes')}
   </form>
@@ -7120,6 +7169,11 @@ function dealCalc(P, prefs, spentW = 0, actuals = null) {
 // receipts that aren't works costs, added up by group: the Deal tab and the portfolio both use it, so they agree
 const actualsOf = R => Object.fromEntries(['purchase', 'holding', 'finance'].map(k => [k, sumAmt(R.filter(x => x.cat === k && !isDue(x)))]));
 // the three things that usually go wrong, one line each
+// v71: the bridge has run past the months counted here. Said, with one tap to count them; nothing moves until then
+const monthsOver = b => b ? `<p class="hint warn" id="bmonths">It is ${b.txt} since completion. These figures count ${b.was}. <button type="button" class="btn small" data-bmonths="${b.count}">Count ${b.count} months</button></p>` : '';
+// v71: a stamp duty typed by hand that isn't what the rates give at this price is said to be typed, wherever it is shown
+const taxTyped = (d, a) => d.sdltOverride !== '' && d.sdltOverride != null && Math.round(a.sdlt) !== Math.round(taxAuto(d, a.sdltBase));
+const taxSay = (d, a) => !taxTyped(d, a) || !(a.sdltBase > 0) ? '' : `<p class="hint warn" id="sdltsay">You typed ${gbp(a.sdlt)}. The rates give ${gbp(taxAuto(d, a.sdltBase))} on ${gbp(a.sdltBase)}. <button type="button" class="btn small" data-taxauto>Use ${gbp(taxAuto(d, a.sdltBase))}</button></p>`;
 const monthsWarn = d => num(d.months) > 0 && num(d.months) < 6 ? '<p class="hint warn">Under 6 months: many lenders want six months of ownership before they lend on the new value. Some now go sooner, so check with your broker.</p>' : '';
 // a higher rate goes through the lender's rent-cover test too: a typed stress rate rises with it, so the loan the rent supports falls
 const rateUp = d => ({ ...d, refiRate: num(d.refiRate) + 1, ...(num(d.stressRate) ? { stressRate: num(d.stressRate) + 1 } : {}) });
@@ -7143,7 +7197,7 @@ const cap1 = k => k[0].toUpperCase() + k.slice(1);
 function costRows(P, { works, gap, a, d, simple }) {
   const price = dealPrice(P.p), rec = k => [`${cap1(k)} costs: using what you've recorded`, a.act[k], `(estimate ${gbp(a.est[k])})`];
   const L = [simple && a.refiLoan ? ['Deposit', price - a.refiLoan, `(price less the ${gbp(a.refiLoan)} mortgage)`, 1] : [onAsking(P.p) ? 'Asking price' : 'Price', price, '', 1],
-    ...(a.useAct('purchase') ? [rec('purchase')] : [[`Stamp duty, ${isWales(d) ? 'LTT' : 'SDLT'} (higher rates on ${gbp(a.sdltBase)})`, a.sdlt, '', 1], ['Reservation fee', num(d.reservation)], ['Pack / other fees', num(d.pack)], ['Legal and searches', num(d.legal)], ['Survey', num(d.survey)]]),
+    ...(a.useAct('purchase') ? [rec('purchase')] : [[`Stamp duty, ${isWales(d) ? 'LTT' : 'SDLT'} (${taxTyped(d, a) ? 'typed by you' : `higher rates on ${gbp(a.sdltBase)}`})`, a.sdlt, '', 1], ['Reservation fee', num(d.reservation)], ['Pack / other fees', num(d.pack)], ['Legal and searches', num(d.legal)], ['Survey', num(d.survey)]]),
     ['Works', works, gap ? `(includes ${gbp(gap)} your builder hasn't priced)` : '', 1],
     ...(a.useAct('holding') ? [rec('holding')] : simple ? [[`Bills while it's empty (${monthsTxt(a)})`, a.holdBills], ...(a.holdInt ? [[`Mortgage interest while it's empty (${monthsTxt(a)})`, a.holdInt]] : [])] : [['Holding', a.holding]]),
     ...(a.useAct('finance') ? [rec('finance')] : noBridge(d) ? [] : simple ? [['Mortgage product fee', a.est.finance]] : [['Bridge fee', a.bridgeFee], [`Bridge interest${a.intMonths > num(d.months) ? ` (minimum ${a.intMonths} months)` : ''}`, a.bridgeInterest, a.worksLoan ? `(includes interest on ${gbp(a.worksLoan)} lent for the works)` : ''], ['Bridge exit fee', a.exitFee], ['Bridge valuation, legal, admin', num(d.bridgeCosts)]]),
@@ -7298,7 +7352,7 @@ async function tabDeal(P, el) {
   <form id="dealf" class="form">
     ${own0() ? '<details id="ownmore"><summary>What you paid, works and targets (optional)</summary>' : ''}<h3>Purchase</h3><div class="formcard">
     <label>${P.p.owned ? 'Price you paid £' : simple ? 'Price you would pay £' : 'Price £'}<input data-d="price" inputmode="decimal" value="${price ? price.toLocaleString('en-GB') : ''}"></label>
-    ${inp('sdltOverride', `Stamp duty, <span id="taxname">${isWales(d) ? 'LTT' : 'SDLT'}</span> £ (blank = auto <span id="sdltauto">${gbp(taxAuto(d, a.sdltBase))}</span>)`, '', 'sdlt')}
+    ${inp('sdltOverride', `Stamp duty, <span id="taxname">${isWales(d) ? 'LTT' : 'SDLT'}</span> £ (blank = auto <span id="sdltauto">${gbp(taxAuto(d, a.sdltBase))}</span>)`, '', 'sdlt')}<div id="taxsaid">${taxSay(d, a)}</div>
     <label class="tick"><input type="checkbox" data-d="wales" ${isWales(d) ? 'checked' : ''}> In Wales: Land Transaction Tax, not SDLT</label>
     <div class="row2">${std('legal')}${std('survey')}</div>
     ${simple ? `<details ${num(d.reservation) || num(d.pack) ? 'open' : ''}><summary>Buying at auction, or other fees</summary><div class="row2">${feeBits}</div></details>` : `<div class="row2">${feeBits}</div>`}</div>
@@ -7307,7 +7361,7 @@ async function tabDeal(P, el) {
     ${own ? inp('worksManual', 'Works £', 'placeholder="e.g. 12000"') : ''}
     <div id="wnote">${worksNote(P, c)}</div>
     ${simple ? c.a.big ? `<div class="row2" id="bigworks">${inp('months', 'Months empty while the works are done', '', 'refi')}${std('holdMonth')}</div>${inp('gdv', 'Value after works £', '', 'gdv')}` : '' : `<div class="row2">${std('months')}${std('holdMonth')}</div>
-    <div id="mwarn">${monthsWarn(d)}</div>`}</div>
+    <div id="mwarn">${monthsWarn(d)}${monthsOver(bridgeOver(P.p, prefs))}</div>`}</div>
     ${own0() ? targets + '</details>' : ''}
     ${simple ? `${d.fund === 'btl' ? `<h3>Mortgage</h3><div class="formcard">
     <div class="row2">${std('deposit')}${std('refiRate')}</div>
@@ -7416,11 +7470,15 @@ async function tabDeal(P, el) {
     card.innerHTML = outHtml(n); bindFolds(P, card); stick.innerHTML = stickHtml(n); { const vc = card.querySelector('.verdict'); if (el._io && vc) { el._io.disconnect(); el._io.observe(vc); } }
     document.getElementById('dealwork').innerHTML = workHtml(n);
     document.getElementById('wnote').innerHTML = worksNote(P, n);
-    { const mw = document.getElementById('mwarn'); if (mw) mw.innerHTML = monthsWarn(n.d); }
+    { const mw = document.getElementById('mwarn'); if (mw) mw.innerHTML = monthsWarn(n.d) + monthsOver(bridgeOver(P.p, prefs)); }
     if (useDefault) e.target.value = n.d[k]; // show the default it went back to
     const sa = document.getElementById('sdltauto'); if (sa) sa.textContent = gbp(taxAuto(n.d, n.a.sdltBase));
     const tn = document.getElementById('taxname'); if (tn) tn.textContent = isWales(n.d) ? 'LTT' : 'SDLT';
+    const ts = document.getElementById('taxsaid'); if (ts) ts.innerHTML = taxSay(n.d, n.a);
   };
+  // v71: the two offers to put a figure right, each one tap: the months a bridge has really run, and the stamp duty the rates give
+  document.getElementById('dealf').addEventListener('click', e => { const b = e.target.closest('[data-bmonths], [data-taxauto]'); if (!b || b.disabled) return; b.disabled = true;
+    queue = queue.then(async () => { const nd = { ...(P.p.deal || {}) }; if (b.dataset.bmonths) nd.months = num(b.dataset.bmonths); else delete nd.sdltOverride; P.p.deal = nd; await saveProp(P, ['deal']); toast(b.dataset.bmonths ? `Counting ${b.dataset.bmonths} months` : 'Using the stamp duty the rates give'); render(); }).catch(err => { b.disabled = false; saveErr(err); }); });
 }
 
 // ---------- purchase tracker: offer accepted to completion ----------
@@ -7442,7 +7500,9 @@ async function tickCompletion(P) {
 }
 // v57.1 (investor NEW 4): a house that is bought has no next step: the steps before completion that were never dated aren't still to come
 const boughtDone = p => isOwned(p) || msDone(p, 'completion');
-const nextMilestone = p => boughtDone(p) ? undefined : MILESTONES.find(([k]) => !msDone(p, k));
+// v71: completion first once it is within 14 days or past, then the step longest past its date, then the first still to do. With Exchange ticked, nothing before it is asked for: at auction the hammer is the exchange
+const nextMilestone = p => { if (boughtDone(p)) return undefined; const L = MILESTONES.filter(([k]) => !msDone(p, k) && (k === 'completion' || !msDone(p, 'exchange'))), on = ([k]) => { const d = msDate(p, k); return isDay(d) ? d : ''; }, c = L.find(x => x[0] === 'completion');
+  return c && on(c) && daysTo(on(c)) <= 14 ? c : L.filter(x => on(x) && on(x) < today()).sort((a, b) => on(a).localeCompare(on(b)))[0] || L[0]; };
 function daysSinceAccepted(p) { const d = buyOf(p).ms.accepted?.date; return d && okDate(new Date(d)) ? Math.max(0, Math.round((Date.parse(today()) - Date.parse(d)) / 864e5)) : null; }
 // flagged checks and urgent defects that aren't on the before-exchange list yet
 function beforeSuggest(P) {
@@ -7517,7 +7577,9 @@ function bindOffers(P) {
   const f = document.getElementById('offf'); if (!f) return; const drop = keepDraft(f, `offer:${P.p.id}`);
   f.onsubmit = async e => { e.preventDefault(); const fd = Object.fromEntries(new FormData(f)); let amt = num(fd.amount); if (amt > 0 && amt < 1000 && confirm(`${gbp(amt)} looks low. Did you mean ${gbp(amt * 1000)}?`)) amt *= 1000;
     P.p.offers = [...(P.p.offers || []), { id: uid(), amount: amt, date: fd.date, note: fd.note.trim(), status: 'made' }]; // an offer you've made is only an offer: the price stays as it is until one is accepted
-    await saveProp(P, ['offers']); drop(); render(); };
+    // v71: an offer made is what "Offer made" means, so the status follows it. Undo puts back the status alone: the offer was still made
+    const was = (P.p.status || 'viewing') === 'viewing' ? { ...structuredClone(P.p), status: 'viewing' } : null; if (was) P.p.status = 'offer';
+    await saveProp(P, was ? ['offers', 'status'] : ['offers']); drop(); const now = structuredClone(P.p); render(); if (was) toast('Marked as Offer made', { label: 'Undo', fn: () => undoProp(was, now) }); };
   const box = document.getElementById('offers');
   box.onchange = async e => { const k = e.target.dataset.of; if (!k) return; const id = e.target.closest('[data-id]').dataset.id, v = e.target.value;
     const old = (P.p.offers || []).find(o => o.id === id); P.p.offers = (P.p.offers || []).map(o => o.id === id ? { ...o, [k]: v } : o); const keys = ['offers'];
@@ -9642,15 +9704,32 @@ const LOOK_FOR = [
   { k: 'heating', re: /\b(?:no (?:central )?heating|no boiler|back boiler|boiler (?:is )?(?:old|broken|dead|condemned|not working)|(?:old|broken|condemned) boiler)\b/i, say: 'Missing or failing heating', none: 'boiler or heating work', works: ['boiler', 'ch'], desc: /boiler|heating/i, own: true },
   { k: 'window', re: /\b(?:single[- ]glaz\w*|blown (?:windows?|units?|glazing|panes?)|broken windows?)\b/i, say: 'Single-glazed or failed windows', none: 'new window', works: ['window', 'baywin'], desc: /window|glaz/i, room: true },
   { k: 'lead', re: /\blead (?:water )?(?:pipe\w*|main)\b/i, say: 'Lead pipework', none: 'pipe replacement', works: [], desc: /\blead\b.*\b(?:pipe|main)|pipework/i },
+  // v71: a leak that isn't the roof's (that is above), water coming through, and a ceiling that has come down
+  { k: 'leak', re: /\b(?:(?<!\broof (?:is )?)leak(?:s|ing|ed|y)?\b(?! (?:in |from |through )?(?:the )?roof)|water (?:is |was )?(?:coming|came|getting|dripping|running|pouring) (?:in|through|down)\b)/i, say: 'A leak', none: 'repair for it', works: ['damp', 'gutters', 'roof', 'reroof', 'flatroof'], desc: /leak|plumb|pipe|damp|gutter|\btaps?\b|\broof/i, room: true },
+  { k: 'ceiling', re: /\bceilings? (?:has |have |had |is |are |was )?(?:partly |part |half |all )?(?:come|came|coming|fallen|falling|fell|collapsed|collapsing|sagging|down)\b|\b(?:fallen|collapsed|sagging) ceilings?\b/i, say: 'A fallen or sagging ceiling', none: 'ceiling work', works: ['ceilpb'], desc: /ceiling/i, room: true },
   { k: 'knotweed', re: /\bknotweed\b/i, say: 'Japanese knotweed', none: 'knotweed survey or treatment', works: [], desc: /knotweed/i },
 ];
 const NOT_SO = /\b(?:no|not|never|without|free of|free from|nor)\b/i;
-// is it said here, and not said to be absent? "No damp", "no damp, mould or cracks" and "damp free" are not a problem; "no radiators, damp on the back wall" is.
-// Every mention is judged, so "no damp in the kitchen, damp on the back wall" and "no damp upstairs but damp in the cellar" are one too
+// is it said here, and not said to be absent, or put right since? "No damp", "no damp, mould or cracks" and "damp free" are not a problem; "no radiators, damp on the back wall" is.
+// Every mention is judged, so "no damp in the kitchen, damp on the back wall" and "no damp upstairs but damp in the cellar" are one too.
+// v71: a "no" only cancels what it is next to. What is dictated has little punctuation, so a clause also ends at "and", "so", "there is" and "with": "no extractor and mould on the ceiling" is mould.
+// "No damp and mould" is still neither (NO_PAIR). "Not sure about damp" is damp. Put right (DONE_SO): "old boiler replaced", "damp was fixed", but not "needs replacing", "not fixed", or
+// a new thing the problem is only beside ("damp by the new window")
+const CLAUSE = /[.;\n]+|\b(?:but|however|although|though|and|so(?! far\b)|there(?:['’]s| is| are)|with)\b/i, UNSURE = /\bnot (?:too |really |quite |entirely )?(?:sure|certain)\b/gi;
+const LACK = "damp|mould|condensation|cracks?|rot|woodworm|leaks?|movement", NO_PAIR = new RegExp(`\\b(no|without|free (?:of|from)) ((?:sign of |signs of |any )?(?:${LACK})) and (?=(?:${LACK})\\b)`, 'gi');
+const DONE_W = 'replaced|removed|fixed|renewed|rewired', STILL_TO = /\b(?:needs?|needing|to be|not|never|should|must|wants?|requires?|could|if|until|before|when|where|since|after|by)\b/i, WANTED = /\b(?:needed|needs?|required|wanted|will)\b/i, BESIDE = /\b(?:by|beside|near|next|around|round|under|below|above|behind|in|on|at|to|from|over)\b/i;
+function doneSo(before, after) { // within four words, on either side. After a comma only if it comes straight away: "back boiler, removed" but not "damp, boiler replaced"
+  const near = after.trim().split(/\s+/).slice(0, 4).join(' ').split(','), rest = near.slice(1).join(' ').trim(), a = near[0], m = a.match(new RegExp(`\\b(?:${DONE_W})\\b`, 'i')), n = a.match(/\bnew\b/i);
+  if (m && !STILL_TO.test(a.slice(0, m.index)) || n && !WANTED.test(a) && !STILL_TO.test(a.slice(0, n.index)) && !BESIDE.test(a.slice(0, n.index))) return true;
+  if (new RegExp(`^(?:(?:now|all|since|already|was|been|has) )*(?:${DONE_W}|new)\\b`, 'i').test(rest) && !WANTED.test(rest)) return true;
+  const b = before.split(',').pop().trim(); return b.split(/\s+/).length <= 4 && new RegExp(`^(?:(?:i|we|they|have|has|had|all|just|already) )*(?:${DONE_W})\\b`, 'i').test(b); // "replaced the old boiler", not "radiator removed damp behind"
+}
 function saysSo(txt, t) {
-  for (const s of String(txt || '').split(/[.;\n]+|\b(?:but|however|although|though)\b/i)) for (const m of s.matchAll(new RegExp(t.re, 'gi'))) { if (t.own) return true;
-    const before = s.slice(0, m.index), list = /\b(?:or|nor)\b/i.test(s.slice(m.index - 4)) || /\b(?:or|nor)\b[^,]*$/i.test(before);
-    if (NOT_SO.test(list ? before : before.split(',').pop()) || /^[- ]?free\b/i.test(s.slice(m.index + m[0].length))) continue;
+  for (const s of String(txt || '').replace(UNSURE, ' ').replace(NO_PAIR, '$1 $2 or ').split(CLAUSE)) for (const m of s.matchAll(new RegExp(t.re, 'gi'))) {
+    const before = s.slice(0, m.index), after = s.slice(m.index + m[0].length); if (doneSo(before, after)) continue;
+    if (t.own && /^no\b/i.test(m[0])) return true; // "no gas no heating": its own "no" is the problem
+    const list = /\b(?:or|nor)\b/i.test(s.slice(m.index - 4)) || /\b(?:or|nor)\b[^,]*$/i.test(before);
+    if (NOT_SO.test(list ? before : before.split(',').pop()) || /^[- ]?free\b/i.test(after)) continue;
     return true; }
   return false;
 }
@@ -9793,13 +9872,17 @@ function readBrief(p) {
     return BRIEF.some(([k]) => o[k].length) ? o : null; } catch { return null; }
 }
 const lookN = n => `${n} likely gap${n === 1 ? '' : 's'} found`;
-function briefCard(P) {
-  const b = readBrief(P.p), n = lookSafe(P).length, first = b?.sum[0]?.text || '';
-  return `<a class="card rcard" id="briefcard" href="#/p/${P.p.id}/brief"><span class="rico">${ic('sparkles')}</span><div><b>House summary</b><div class="muted">${first ? esc(first.length > 110 ? first.slice(0, first.lastIndexOf(' ', 107)) + '…' : first) : 'The top risks, what is missing and what to do next'}</div>${n ? `<div class="bgaps">${ic('triangle-alert', 's')} ${lookN(n)}</div>` : ''}</div>${ic('chevron-right')}</a>`;
+async function briefCard(P) {
+  const b = readBrief(P.p), n = lookSafe(P).length;
+  // v71: a summary of a house that has changed since isn't today's: its first line, often a verdict, isn't shown. The same test as the summary's own page
+  let old = false; if (b) try { old = factsMark(houseFacts(P, await houseCalc(P)).F) !== b.mark; } catch (e) { console.error('House summary', e); old = true; }
+  const first = old ? '' : b?.sum[0]?.text || '';
+  return `<a class="card rcard" id="briefcard" href="#/p/${P.p.id}/brief"><span class="rico">${ic('sparkles')}</span><div><b>House summary</b><div class="muted">${old ? '<b>Out of date:</b> the house has changed since this was written. Open it to write a new one.' : first ? esc(first.length > 110 ? first.slice(0, first.lastIndexOf(' ', 107)) + '…' : first) : 'The top risks, what is missing and what to do next'}</div>${n ? `<div class="bgaps">${ic('triangle-alert', 's')} ${lookN(n)}</div>` : ''}</div>${ic('chevron-right')}</a>`;
 }
 async function renderBrief(P) {
   const H = await houseCalc(P), { c } = H, { F } = houseFacts(P, H), mark = factsMark(F), b = readBrief(P.p), look = lookSafe(P), id = P.p.id;
   const bare = !P.rooms.length && !P.works.length && !dealPrice(P.p) && !(P.p.quickNotes || P.p.notes), old = b && b.mark !== mark;
+  const nothing = bare && !openDefects(P).length && !Object.values(P.p.checks || {}).some(c => c?.s); // v71: no green tick for a house with nothing in it
   const ref = r => r.ph ? (x => x ? `<img class="bph" data-view="${esc(x.id)}" src="${photoUrl(x)}" alt="">` : '')(P.photos.find(x => x.id === r.ph))
     : r.to && (!r.to.startsWith('r/') || P.rooms.some(x => x.id === r.to.slice(2))) ? `<a class="bref" href="#/p/${id}/${esc(r.to)}">${esc(r.l || 'Open')}</a>` : '';
   const list = L => `<ul class="blist">${L.map(x => `<li><p>${esc(x.text)}</p><div class="brefs">${x.refs.map(ref).join('')}</div></li>`).join('')}</ul>`;
@@ -9810,7 +9893,7 @@ async function renderBrief(P) {
     ${bare ? '<p class="hint" id="bbare">Add a price, some rooms or a note first, so there is something to sum up.</p>' : `<button class="btn ${b && !old ? '' : 'primary'} block" id="bgo">${ic('sparkles')} ${b ? 'Write it again' : 'Write the summary'}</button>
     <p class="hint" id="bhint">${b ? `Written ${dmyt(b.at)}. ` : ''}Sends this house's figures and notes to the AI, which costs a few pence. The address, photos, and the names, phone numbers and emails the app knows are left out. A name typed in a note could still go.</p>`}
     <h3>Second opinion</h3>
-    ${look.length ? `<div class="todo-list" id="blook">${look.map(x => `<a class="todo-row" data-look="${x.k}" href="#/p/${id}/${x.to}"><b>${ic('triangle-alert')}</b><span>${esc(x.text)}</span>${ic('chevron-right')}</a>`).join('')}</div>` : `<div class="allgood" id="blook0">${ic('circle-check')}No likely gaps found in what is recorded.</div>`}
+    ${look.length ? `<div class="todo-list" id="blook">${look.map(x => `<a class="todo-row" data-look="${x.k}" href="#/p/${id}/${x.to}"><b>${ic('triangle-alert')}</b><span>${esc(x.text)}</span>${ic('chevron-right')}</a>`).join('')}</div>` : nothing ? '<p class="hint" id="blook0">Nothing recorded to check yet.</p>' : `<div class="allgood" id="blook0">${ic('circle-check')}No likely gaps found in what is recorded.</div>`}
     ${b?.gaps.length ? `<h3>The AI also noticed</h3><div id="bgaps">${list(b.gaps)}</div>` : ''}
     <p class="hint">The app works out the figures and the second opinion itself. The AI only puts what is recorded into words, and it can be wrong or miss something. It is no substitute for a survey.</p></main>`;
   pageTitle = `House summary · ${P.p.address || 'Property'}`;
