@@ -70,7 +70,7 @@ const ICONS = {
 const ic = (name, cls = '') => `<svg class="ic ${cls}" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${ICONS[name] || ''}</svg>`;
 
 const $app = document.getElementById('app');
-const RELEASE = 'ps-v70'; // the same as VERSION in sw.js, which checks it: a release whose files don't all match is not installed. Bump both
+const RELEASE = 'ps-v71'; // the same as VERSION in sw.js, which checks it: a release whose files don't all match is not installed. Bump both
 const APP_VERSION = RELEASE.slice(4); // the version shown comes from sw.js; this is for when there is none
 // Ask the running service worker for its VERSION ('ps-v19' -> '19'); falls back when there is none
 function swVersion() {
@@ -1051,7 +1051,7 @@ async function renderHome() {
   const view = props.length > 1 && localStorage.getItem('ps-homeview') === 'numbers' ? 'numbers' : 'cards';
   const pf = view === 'numbers' ? await portfolioHtml(props) : '';
   // v69: each house's one next step. Rooms, works and snags are small records; no photo is read for it
-  const nx = new Map(); if (view === 'cards' && props.length) { const prefs = await getPrefs(), PL = await priceLinks.get().catch(() => []), SL = await signLinks.get().catch(() => []), [R, W, S, U] = await Promise.all(['rooms', 'works', 'snags', 'utilities'].map(async s => byPid(await db.all(s).catch(() => []))));
+  const prefs = await getPrefs(), nx = new Map(); if (view === 'cards' && props.length) { const PL = await priceLinks.get().catch(() => []), SL = await signLinks.get().catch(() => []), [R, W, S, U] = await Promise.all(['rooms', 'works', 'snags', 'utilities'].map(async s => byPid(await db.all(s).catch(() => []))));
     for (const p of props) { const n = tryProp(p, () => nextStep({ p, rooms: (R.get(p.id) || []).sort((a, b) => (a.order ?? 0) - (b.order ?? 0)), works: W.get(p.id) || [], utils: U.get(p.id) || [], photos: [] }, prefs, { snags: S.get(p.id) || [], from: (p.builders || []).filter(b => linkNew(b, PL.find(l => l.property_id === p.id && l.builder_id === b.id))).map(b => b.name || 'a builder'), signed: signWaits(p, SL) }), null); if (n) nx.set(p.id, n); } }
   const hour = new Date().getHours();
   const inG = (p, k) => PF_GROUPS.find(g => g[0] === k)?.[2]?.includes(p.status), nG = k => props.filter(p => inG(p, k)).length, tile = () => view === 'numbers' ? routeState.pfSt : homeSt; if (homeSt && !nG(homeSt)) homeSt = '';
@@ -1059,9 +1059,12 @@ async function renderHome() {
   <main class="pad">
     <div class="hello"><h2>Good ${hour < 12 ? 'morning' : hour < 18 ? 'afternoon' : 'evening'}</h2><p>${props.length ? `${props.length} propert${props.length === 1 ? 'y' : 'ies'} on this phone` : 'Viewings, refurbs and reports in one place'}</p></div>
     ${props.length > 1 ? `<div class="summary" role="group" aria-label="Show only">${groups.map(([l, , k]) => `<button type="button" data-hf="${k}" aria-pressed="${tile() === k}" ${nG(k) ? '' : 'disabled'}><b>${nG(k)}</b>${l}</button>`).join('')}</div>` : ''}
-    ${(() => { const all = props.flatMap(p => tryProp(p, () => dueOf(p, alarmsBy.get(p.id) || []).map(d => ({ ...d, p })), [])), reg = all.filter(d => d.what === 'Landlord register' && d.due === '9996');
+    ${(() => { const all = props.flatMap(p => tryProp(p, () => dueOf(p, alarmsBy.get(p.id) || [], prefs).map(d => ({ ...d, p })), [])), reg = all.filter(d => d.what === 'Landlord register' && d.due === '9996');
       // let houses not on the landlord register, with no date to register by: one line between them, not one each (v54)
-      const due = (reg.length > 1 ? [...all.filter(d => !reg.includes(d)), { p: reg[0].p, to: 'checks/certs', what: 'Landlord register', n: reg.length, due: '9996', sub: `${reg.length} let houses not registered yet: ${andList(reg.slice(0, 3).map(d => d.p.address || 'a property'))}${reg.length > 3 ? ' and more' : ''}. Add each number once registered` }] : all).sort((a, b) => String(a.due).localeCompare(String(b.due))), now = due.filter(d => d.over), later = due.filter(d => !d.over), keep = later.length > 4 ? 3 : 4;
+      const due = (reg.length > 1 ? [...all.filter(d => !reg.includes(d)), { p: reg[0].p, to: 'checks/certs', what: 'Landlord register', n: reg.length, due: '9996', sub: `${reg.length} let houses not registered yet: ${andList(reg.slice(0, 3).map(d => d.p.address || 'a property'))}${reg.length > 3 ? ' and more' : ''}. Add each number once registered` }] : all)
+        // v71: and so are move-in papers missing, or urgent repairs open, at more than two houses: the houses themselves stay near the top
+        .flatMap((d, i, L) => { const G = d.over && ['papers', 'repair'].includes(d.k) ? L.filter(x => x.over && x.k === d.k) : []; if (G.length < 3) return [d]; if (G[0] !== d) return []; const pap = d.k === 'papers';
+          return [{ ...d, what: pap ? 'Move-in papers not given' : 'Urgent repairs open', n: G.length, sub: `${G.slice(0, 3).map(x => x.p.address || 'a property').join('; ')}${G.length > 3 ? '; and more' : ''}. ${pap ? 'Not ticked on the move-in list' : 'Open each house to see them'}` }]; }).sort((a, b) => String(a.due).localeCompare(String(b.due))), now = due.filter(d => d.over), later = due.filter(d => !d.over), keep = later.length > 4 ? 3 : 4;
       const row = ({ p, over, to, what, sub, n }) => `<a class="todo-row ${over ? 'bad' : ''}" href="#/p/${p.id}/${to}"><b>${ic(over ? 'triangle-alert' : 'calendar-plus')}</b><span>${esc(what)} · ${n ? `${n} let houses` : esc(p.address)}<br><small>${esc(sub)}</small></span>${ic('chevron-right')}</a>`;
       setTimeout(() => { const b = document.getElementById('duemore'); if (b) b.onclick = () => { b.insertAdjacentHTML('beforebegin', later.slice(keep).map(row).join('')); b.previousElementSibling.focus(); b.remove(); }; });
       return due.length ? `<h3>Certificates and deposits due</h3><div class="todo-list" id="due">${[...now, ...later.slice(0, keep)].map(row).join('')}${later.length > keep ? `<button class="todo-row more" id="duemore"><span>Show ${later.length - keep} more, not due yet</span>${ic('chevron-down')}</button>` : ''}</div>` : ''; })()}
@@ -1582,10 +1585,13 @@ const letQuiet = P => P.p.status === 'let' && !(P.works.some(w => w.status !== '
 // One thing to do next for each house, from the first viewing to the let: at the top of Overview, and on its card on Home. Worked out from what is recorded, on the phone.
 // It never waits for perfection: rooms and checks stop being "next" at the same point the verdict stops holding for them (coverage); what is left stays under Still to do.
 // { to: the screen that does it, text, sub, tone: 'go' to do, 'bad' overdue, 'wait' nothing to do until then, icon, same: the to-do row that says the same thing, pass: offer to pass on it }
-const dealUnrun = (P, prefs) => !dealPrice(P.p) || !(isSimple(dealOf(P, prefs)) ? dealFacts(P, prefs).rent : P.p.deal?.gdv);
+const dealUnrun = (P, prefs) => !dealPrice(P.p) || !num(dealFacts(P, prefs).rent) || !isSimple(dealOf(P, prefs)) && !P.p.deal?.gdv;
+// v71: what the verdict is waiting for, in the Deal's own words
+const dealLacks = (p, c) => c.rag ? '' : andList([!dealPrice(p) && 'the price', !c.hasGdv && 'the end value', !c.hasRent && 'the rent', c.noWorks && 'a works cost'].filter(Boolean));
 const daysTo = d => Math.round((Date.parse(d) - Date.parse(today())) / 864e5), inDays = d => { const n = daysTo(d); return n === 0 ? 'today' : n === 1 ? 'tomorrow' : `in ${n} days`; }, agoDays = d => { const n = -daysTo(d); return n <= 0 ? 'today' : n === 1 ? 'yesterday' : `${n} days ago`; };
 function nextStep(P, prefs, { snags = [], from = [], signed = [] } = {}) {
-  const p = P.p, st = p.status || 'viewing', now = today(), step = (to, text, sub, icon, o = {}) => ({ to, text, sub, icon, tone: 'go', ...o }), s = n => n === 1 ? '' : 's';
+  // v71: a house still down as Viewing with an offer already on it is at the offer, whatever its status says
+  const p = P.p, O = Array.isArray(p.offers) ? p.offers : [], st = (p.status || 'viewing') === 'viewing' && O.length ? 'offer' : p.status || 'viewing', now = today(), step = (to, text, sub, icon, o = {}) => ({ to, text, sub, icon, tone: 'go', ...o }), s = n => n === 1 ? '' : 's';
   if (st === 'passed') return null;
   if (st === 'viewing') {
     const cov = coverage(P), left = cov.of - cov.n, ahead = isDay(p.viewDate) && p.viewDate > now, noDeal = !p.owned && dealUnrun(P, prefs);
@@ -1598,13 +1604,13 @@ function nextStep(P, prefs, { snags = [], from = [], signed = [] } = {}) {
     if (probs) return step('defects', `Price the ${probs === 1 ? 'problem' : `${probs} problems`} you found`, 'Not in the works yet, so not in the figures', 'triangle-alert', { same: /problems? not in the works yet/ });
     if (iss) return step('checks', `Price the ${iss === 1 ? 'issue' : `${iss} issues`} you flagged`, 'Not in the works yet, so not in the figures', 'triangle-alert', { same: /flagged issues? not in the works yet/ });
     if (!P.works.length && !p.owned) return step('works', 'List the works it needs', 'So the deal is judged on a real cost', 'hammer', { same: /Build the schedule/ });
-    if (noDeal) return step('deal', 'Run the numbers', 'Price, rent and end value give you a go or no-go', 'pound-sterling', { same: /Run the deal numbers/ });
     if (p.owned) return null;
-    const v = VERDICT[dealCalc(P, prefs).rag];
-    return step('deal/offers', 'Make an offer, or pass', v ? `The deal says ${v}` : 'You have what you need to decide', 'handshake', { pass: true });
+    const c = dealCalc(P, prefs), v = VERDICT[c.rag];
+    if (!v) return step('deal', 'Run the numbers', `Add ${dealLacks(p, c)} to get a verdict`, 'pound-sterling', { same: /Run the deal numbers/ });
+    return step('deal/offers', 'Make an offer, or pass', `The deal says ${v}`, 'handshake', { pass: true });
   }
   if (st === 'offer') {
-    const O = p.offers || [], made = madeOf(p), last = O.at(-1);
+    const last = [...O].sort((a, b) => String(a.date || '').localeCompare(String(b.date || ''))).at(-1), made = last?.status === 'made' ? last : null; // v71: the newest by date, not an older one never answered
     if (acceptedOf(p)) return step('edit', 'Mark it as Offer accepted', 'That opens the steps to completion', 'handshake');
     if (made) return step('deal/offers', 'Chase the agent for an answer', `${gbp(num(made.amount))} offered${isDay(made.date) ? ` ${agoDays(made.date)}` : ''}`, 'phone');
     return last ? step('deal/offers', 'Offer again, or pass', `Your ${gbp(num(last.amount))} was ${last.status === 'withdrawn' ? 'withdrawn' : 'turned down'}`, 'handshake', { pass: true }) : step('deal/offers', 'Record the offer you made', 'So you can see how long it has been waiting', 'handshake');
@@ -1615,6 +1621,7 @@ function nextStep(P, prefs, { snags = [], from = [], signed = [] } = {}) {
     return step('buy', MS[nx[0]] || nx[1], isDay(d) ? (d < now ? `Was due ${dmy(d)}` : `By ${dmy(d)}, ${inDays(d)}`) : 'No date set for it yet', 'handshake', { tone: isDay(d) && d < now ? 'bad' : 'go', same: /Next step: / });
   }
   if (st === 'bought' || st === 'works') {
+    const late = bridgeDue(p, prefs); if (late?.over) return step(late.to, late.what, late.sub, 'triangle-alert', { tone: 'bad' }); // v71: before the works: each month past the term costs money
     const B = p.builders || [], open = P.works.filter(w => w.status !== 'done').length, done = P.works.length - open, snag = snags.filter(x => x.status === 'open').length;
     if (!P.works.length) return step('works', 'List the works', 'Then builders can price them', 'hammer', { same: /Build the schedule/ });
     if (open) {
@@ -1630,12 +1637,15 @@ function nextStep(P, prefs, { snags = [], from = [], signed = [] } = {}) {
     return none.length ? step('checks/certs', 'Get the certificates for letting', cap1(andList(none)), 'file-text') : step('let', 'Find a tenant', 'Fill in Tenancy, then mark the house as Let', 'door-open');
   }
   // let: what is overdue, then the tenancy itself, then the refinance, then what is due soonest
-  const D = dueOf(p, alarmList(P)).sort((a, b) => String(a.due).localeCompare(String(b.due))), late = D.find(x => x.over), t = p.tenancy || {}, T = x => step(x.to, x.what, x.sub, x.over ? 'triangle-alert' : 'calendar-plus', { tone: x.over ? 'bad' : 'go', same: x.to !== 'checks/certs' || !x.over ? null : /^No /.test(x.what) ? /<span>No .* record</ : /^EPC rated/.test(x.what) ? /EPC rated/ : /certificate overdue/ });
+  const D = dueOf(p, alarmList(P), prefs).sort((a, b) => String(a.due).localeCompare(String(b.due))), late = D.find(x => x.over), t = p.tenancy || {}, T = x => step(x.to, x.what, x.sub, x.over ? 'triangle-alert' : 'calendar-plus', { tone: x.over ? 'bad' : 'go', same: x.same ? x.same : x.to !== 'checks/certs' || !x.over ? null : /^No /.test(x.what) ? /<span>No .* record</ : /^EPC rated/.test(x.what) ? /EPC rated/ : /certificate overdue/ });
   if (late) return T(late);
   if (signed.length) return step('inventory', 'Save the signed inventory', `${andList(signed.map(signNm))} signed it. Look it through first`, 'pencil', { same: /signed the check-in inventory/ });
   if (!t.tenants && !t.start) return step('let', 'Fill in the tenancy', 'Tenant, rent, start date and deposit', 'door-open');
   if (!lockAt(p.inv) && isDay(t.start) && Math.abs(daysTo(t.start)) <= 14) return step('inventory', 'Do the check-in inventory', `The tenancy ${t.start < now ? 'started' : 'starts'} ${t.start < now ? agoDays(t.start) : inDays(t.start)}`, 'clipboard-check');
   if (D.length) return T(D[0]);
+  // v71: "Nothing to do now" is only said with the due list empty, the move-in list finished and a start date to work from
+  { const G = t.start && t.start <= now ? moveGaps(p) : []; if (G.length) return step('let', 'Finish the move-in list', `${G.length} not ticked: ${G.map(k => gapName(p, k)).join(', ')}`, 'list-checks', { same: /on the move-in list not ticked/ }); }
+  if (!isDay(t.start)) return step('let', 'Add the tenancy start date', 'Then the app can tell what needs doing, and when', 'calendar-plus');
   { const d = dealOf(P, prefs); if (!p.owned && !isSimple(d) && dealPrice(p) && num(p.deal?.gdv) && !(num(p.refi?.loan) > 0)) return step('deal', 'Refinance it', 'To take your money back out for the next one', 'banknote'); }
   const e = calEvents(P, prefs).find(x => x.date >= now); return e ? step('let', 'Nothing to do now', `Next: ${e.title.split(' · ')[0]}, ${dmy(e.date)}`, 'circle-check', { tone: 'wait' }) : null;
 }
@@ -1720,7 +1730,7 @@ async function tabOverview(P, el) {
     <p class="haddr">${esc(P.p.address)}</p>
     <p>${[esc(P.p.postcode || ''), P.p.price ? gbp(P.p.price) : '', `${P.rooms.length} rooms`, `${P.photos.length} photos`].filter(Boolean).join(' · ')}</p></div></div>
   ${nextCard(P, ns)}
-  ${briefCard(P)}
+  ${await briefCard(P)}
   <h3 class="first">Still to do</h3>
   ${next.length ? `<div class="todo-list" id="todo">${next.slice(0, shown).join('')}${next.length > shown ? `<button class="todo-row more" id="todoall"><span>Show all ${next.length}</span>${ic('chevron-down')}</button>` : ''}</div>` : `<div class="allgood">${ic('circle-check')}All the basics are captured.</div>`}
   ${shortcuts.length ? `<div class="tiles ${shortcuts.length === 2 ? 'two' : 'one'}">${shortcuts.map(([k, l, sub, i, g]) => `<a class="tile t-${g}" href="#/p/${P.p.id}/${k}"><span class="tile-ic" aria-hidden="true">${ic(i)}</span><b>${l}</b><small>${sub}</small></a>`).join('')}</div>` : ''}
@@ -3250,7 +3260,7 @@ function pickPriceSheet(P, bid) {
 }
 async function reviewPrices(P, bid, R) {
   const rates = await getRates(), B0 = (P.p.builders || []).find(b => b.id === bid); if (!B0) return;
-  const name = B0.name || 'Builder', extra = R.added.map(x => ({ ...x, w: newWork(P, 'custom', null, rates, { desc: x.desc, rate: x.p, trade: '' }) })), n = (k, s, p = s + 's') => `${k} ${k === 1 ? s : p}`;
+  const name = B0.name || 'Builder', extra = R.added.map((x, i) => ({ ...x, w: newWork(P, 'custom', null, rates, { desc: x.desc, rate: x.p, trade: '', ...(x.id ? { id: x.id, created: R.at + String(i).padStart(4, '0') } : {}) }) })), n = (k, s, p = s + 's') => `${k} ${k === 1 ? s : p}`;
   const from = R.from, also = R.also || {}, lump = num(also.lump); // v65: from a pricing link, which also says the VAT, how long, when, who, and any one price for the whole job
   if (!from && !R.found.length && !R.added.length) return void modal(`<h3>No prices in that sheet</h3><p>${R.lost.length ? 'The app could not match any row to your works. Check it is the sheet for this property.' : 'None of the lines has a rate or a price typed in.'}</p>${lostHtml(R.lost)}`);
   // the builder with the ticked prices in: the total here is worked out the same way as everywhere else
@@ -3258,32 +3268,47 @@ async function reviewPrices(P, bid, R) {
     return { found, add, clear: !!m.querySelector('#rclear')?.checked }; };
   const priced = (b, { found, add, clear }) => { const lines = { ...b.lines }; for (const x of found) lines[x.w.id] = { ...lines[x.w.id], p: x.p, s: x.s }; for (const x of add) lines[x.w.id] = { p: x.p || '', s: 'inc' };
     if (from) for (const l of R.none) delete lines[l.w.id]; // the link is their whole price: a line they left blank has none
-    return { ...b, lines, ...(clear || from ? { lump: '', trades: {} } : {}), ...(from ? { lump: lump || '', quote: {}, vat: also.vat, ...(also.weeks ? { weeks: also.weeks } : {}) } : {}) }; };
+    if (from) for (const l of R.unseen) if (lines[l.w.id]?.inPrice) { const { inPrice, ...x } = lines[l.w.id]; lines[l.w.id] = x; } // "in the price" was said of the price before this one
+    return { ...b, lines, ...(clear || from ? { lump: '', trades: {} } : {}), ...(from ? { lump: lump || '', quote: {}, vat: also.vat, ...(also.weeks ? { weeks: also.weeks } : {}), priced: { at: R.at, by: b.id, from, not: R.unseen.map(l => l.w.id) } } : {}) }; };
+  // v71: the house as it would be with these prices in, for what they do to extras agreed with the chosen builder. loose: extras with no line, which only you can say are in this price
+  const mine = from && B0.id === P.p.contractor && !mixedUp(P), V0 = mine ? P.p.contract?.variations || [] : [], agreed = V0.filter(v => v.status === 'agreed'), loose = agreed.filter(v => !P.works.some(w => w.id === v.workId));
+  const withRow = (V, on) => V.map(v => { if (!loose.some(x => x.id === v.id)) return v; const { inPrice, ...x } = v; return on.has(v.id) ? { ...x, inPrice: from } : x; }), inNow = () => new Set([...m.querySelectorAll('[data-rx]:checked')].map(x => x.dataset.rx));
+  const after = s => { const b = priced(B0, s); return { ...P, works: [...P.works, ...s.add.map(x => x.w)], p: { ...P.p, builders: P.p.builders.map(x => x.id === bid ? b : x), contract: { ...termsOf(P), priced: b.priced, variations: withRow(V0, inNow()) } } }; };
+  const names = L => esc(L.map(l => printDesc(l.w)).join('; ')), un = new Set((R.unseen || []).map(l => l.w.id)), cov = R.none.filter(l => !un.has(l.w.id)), one = (L, a, b) => L.length === 1 ? a : b, unCost = (R.unseen || []).reduce((t, l) => t + lineCost(l.w, l.room), 0), size = (l, q) => /^\d/.test(q) ? l.w.unit === 'item' ? q : `${+q} ${l.w.unit}` : 'not measured', grew = (R.resized || []).filter(x => R.none.some(l => l.w === x.w));
+  const oneHtml = () => `${R.unseen.length ? `<div class="callout a" id="runseen"><span><b>Not on the list they priced:</b> ${names(R.unseen)}. Their one price doesn't cover ${one(R.unseen, 'it. It counts', 'them. They count')} on top at your estimate (${gbp(unCost)}) until you ask them.${R.blind ? ' This was sent before the app could tell which lines they were shown, so check.' : ''}</span></div>` : R.blind ? '<p class="hint" id="rblind">This was sent before the app could tell which lines they were shown.</p>' : ''}
+    ${grew.length ? `<div class="callout a" id="rresized"><span><b>Changed since they priced:</b> ${grew.map(x => `${esc(printDesc(x.w))} was ${esc(size(x, x.was))}, is now ${esc(size(x, x.now))}. Their one price was for ${/^\d/.test(x.was) ? esc(size(x, x.was)) : 'work with no size'}.`).join(' ')} Check with them.</span></div>` : ''}
+    ${cov.length ? `<h4>In their price</h4><p class="small" id="rnone">${cov.map(l => `${l.no}. ${esc(printDesc(l.w))}`).join('; ')}</p><p class="hint">Their one price covers ${one(cov, 'this line', `these ${cov.length} lines`)}.</p>` : ''}`;
   const row = (k, i, on, title, amt, notes) => `<label class="srow"><input type="checkbox" data-${k}="${i}" ${on ? 'checked' : ''}><span class="srb"><b>${title}</b>${notes.length ? `<small>${notes.map(esc).join('. ')}</small>` : ''}</span><b class="wtot">${amt}</b></label>`;
   const m = modal(`<h3>Prices from ${esc(name)}</h3><div class="callout i"><span id="rsum" role="status"></span></div><p class="bad small" id="rtot"></p>
     ${from ? cameWith(also) : ''}
     ${!from && (num(B0.lump) || byTradeMode(B0)) ? `<label class="tick"><input type="checkbox" id="rclear"> Use these prices in place of ${num(B0.lump) ? `the ${gbp(num(B0.lump))} lump sum` : 'their prices by trade'}</label><p class="hint">Until you do, ${num(B0.lump) ? 'the lump sum stays' : 'the trade prices stay'} as their total.</p>` : ''}
     <h4>Lines priced</h4><div class="srows" id="rfound">${R.found.map((x, i) => row('rf', i, x.sure, `${x.no}. ${esc(printDesc(x.w))}<small class="muted">${esc(x.room?.name || 'Whole house')}</small>`, x.s === 'exc' ? 'Excluded' : `${rateTxt(x.p)}${x.s === 'ps' ? '<small>provisional</small>' : ''}`, x.notes)).join('') || '<p class="hint">None.</p>'}</div>
     ${extra.length ? `<h4>Rows they added</h4><p class="hint">Tick the ones you want. They go into your works list as whole-house items at this price. The rest go in this builder's notes.</p><div class="srows" id="radded">${extra.map((x, i) => row('ra', i, false, esc(x.desc), x.p ? rateTxt(x.p) : 'No price', [])).join('')}</div>` : ''}
-    ${lostHtml(R.lost)}${R.none.length ? `<h4>Not priced</h4><p class="small" id="rnone">${esc(R.none.map(l => `${l.no}. ${printDesc(l.w)}`).join('; '))}</p><p class="hint">${lump ? 'Their one price is for the whole job, so these count as in it. Check with them.' : from ? 'These have no price. The comparison adds them back at your estimate.' : 'Any price you had for these stays as it is.'}</p>` : ''}
+    ${mine ? `<div id="rtied"></div>${loose.length ? `<div class="srows" id="rloose"><p class="small">You also have ${n(loose.length, 'agreed extra')} not tied to a line: ${loose.map(v => `${esc(v.desc)}, ${gbp(num(v.amount))}`).join('; ')}. Tick ${one(loose, 'it', 'any')} if this price now includes it.</p>${loose.map(v => `<label class="srow"><input type="checkbox" data-rx="${esc(v.id)}" ${v.inPrice ? 'checked' : ''}><span class="srb"><b>${esc(v.desc)}</b></span><b class="wtot">${gbp(num(v.amount))}</b></label>`).join('')}</div>` : ''}` : ''}
+    ${lostHtml(R.lost)}${lump ? oneHtml() : R.none.length ? `<h4>Not priced</h4><p class="small" id="rnone">${esc(R.none.map(l => `${l.no}. ${printDesc(l.w)}`).join('; '))}</p><p class="hint">${from ? 'These have no price. The comparison adds them back at your estimate.' : 'Any price you had for these stays as it is.'}</p>` : ''}
     ${from && builderTotal(P, B0) ? `<p class="hint">These take the place of the prices you have for ${esc(name)} now.</p>` : ''}
     <button class="btn primary block" id="rapply"></button>${from ? '<button class="btn block" id="rskip">Don\'t use these</button>' : ''}<button class="btn block" id="rcancel">${from ? 'Decide later' : 'Cancel'}</button>`, true);
   const paint = () => { const s = picked(), P2 = { ...P, works: [...P.works, ...s.add.map(x => x.w)] }, cnt = s.found.length + s.add.length, sum = [...s.found, ...s.add].reduce((t, x) => t + num(x.p), 0), all = [...R.found, ...extra].reduce((t, x) => t + num(x.p), 0), tot = builderTotal(P2, priced(B0, s));
     m.querySelector('#rsum').innerHTML = `<b>${n(cnt, 'line')}, ${rateTxt(sum)}.</b> ${esc(name)}'s total would be <b>${gbp(tot)}</b>${builderTotal(P, B0) ? ` (now ${gbp(builderTotal(P, B0))})` : ''}.${B0.id === P.p.contractor ? ' They are your chosen builder, so the contract sum changes too.' : ''}`;
     if (lump) m.querySelector('#rsum').innerHTML = `<b>One price for the whole job.</b> ${esc(name)}'s total would be <b>${gbp(tot)}</b>${builderTotal(P, B0) ? ` (now ${gbp(builderTotal(P, B0))})` : ''}.${B0.id === P.p.contractor ? ' They are your chosen builder, so the contract sum changes too.' : ''}`;
+    if (mine) { const P3 = after(s), sum = contractSum(P3), on = extrasOn(P3), was = new Set(extrasOn(P)), now = P3.p.contract.variations, stop = agreed.filter(v => was.has(v) && !loose.includes(v) && !on.some(x => x.id === v.id));
+      m.querySelector('#rsum').innerHTML += ` Contract sum <b>${gbp(sum)}</b>${on.length ? `, which includes ${gbp(sumAmt(on))} of extras agreed earlier` : ''}.`;
+      m.querySelector('#rtied').innerHTML = stop.length ? `<div class="callout i"><span><b>Already agreed as ${one(stop, 'an extra', 'extras')}:</b> ${stop.map(v => `${esc(v.desc)}, ${gbp(num(v.amount))}`).join('; ')}. This price now covers ${one(stop, 'that line, so the extra stops', 'those lines, so the extras stop')} counting. Contract sum ${gbp(sum)}.</span></div>` : ''; }
     m.querySelector('#rtot').textContent = num(R.total) && Math.abs(num(R.total) - all) >= 1 ? `The total on their sheet is ${rateTxt(R.total)}, but the rows the app could read add up to ${rateTxt(all)}. Check with them.` : '';
     const b = m.querySelector('#rapply'); b.textContent = lump ? 'Use this price' : `Apply ${n(cnt, 'price')}`; b.disabled = !cnt && !lump; };
-  if (from) m.querySelector('#rskip').onclick = async () => { const b = (P.p.builders || []).find(x => x.id === bid); if (b) { b.link = from; await saveProp(P, ['builders']); } m.close(); render(); toast('Left out. Their link still works'); };
+  if (from) m.querySelector('#rskip').onclick = async () => { const b = (P.p.builders || []).find(x => x.id === bid); if (b) { b.link = { ...from, skip: true }; await saveProp(P, ['builders']); } m.close(); render(); toast('Left out. Their link still works'); };
   paint(); m.addEventListener('change', paint); m.querySelector('#rcancel').onclick = () => m.close();
   m.querySelector('#rapply').onclick = async e => {
     e.target.disabled = true; const s = picked(), left = extra.filter(x => !s.add.includes(x));
     const b = (P.p.builders || []).find(x => x.id === bid); if (!b) { m.close(); return toast('That builder has been removed'); }
     const was = structuredClone(P.p); Object.assign(b, priced(b, s)); // read again: a sync may have changed them since
+    if (mine && P.p.contractor === b.id && P.p.contract) { const on = inNow(); if (loose.length) P.p.contract.variations = withRow(P.p.contract.variations || [], on); stampPrice(P); }
     if (from) { b.link = from; if (also.name && (!b.name || /^Builder \d+$/.test(b.name))) b.name = also.name; if (also.contact && !b.contact) b.contact = also.contact; if (also.say) b.notes = [b.notes, also.say].filter(Boolean).join('\n'); }
     if (left.length) b.notes = [b.notes, `On their price ${from ? 'link' : 'sheet'}, not in the total: ${left.map(x => `${x.desc}${x.p ? ' ' + rateTxt(x.p) : ''}`).join('; ')}`].filter(Boolean).join('\n');
-    try { for (const x of s.add) await db.put('works', x.w); await saveProp(P, ['builders']); } catch (err) { for (const x of s.add) await db.del('works', x.w.id).catch(() => {}); for (const k of Object.keys(b)) delete b[k]; Object.assign(b, was.builders.find(x => x.id === bid)); m.close(); throw err; } // not saved: a later save here must not bring the prices in unseen
+    const made = []; // a line another phone made from the same row is left as it is
+    try { for (const x of s.add) if (!await db.get('works', x.w.id)) { await db.put('works', x.w); made.push(x); } await saveProp(P, mine ? ['builders', 'contract'] : ['builders']); } catch (err) { for (const x of made) await db.del('works', x.w.id).catch(() => {}); if (was.contract) P.p.contract = was.contract; else delete P.p.contract; for (const k of Object.keys(b)) delete b[k]; Object.assign(b, was.builders.find(x => x.id === bid)); m.close(); throw err; } // not saved: a later save here must not bring the prices in unseen
     const now = structuredClone(P.p), k = s.found.length + s.add.length; m.close(); routeState.openB = bid; scheduleSync(9000); render();
-    toast(lump ? 'Price added' : `${n(k, 'price')} added`, { label: 'Undo', ms: UNDO_MS, within: P.p.id, fn: async () => { for (const x of s.add) await db.del('works', x.w.id); await undoProp(was, now); } });
+    toast(lump ? 'Price added' : `${n(k, 'price')} added`, { label: 'Undo', ms: UNDO_MS, within: P.p.id, fn: async () => { for (const x of made) await db.del('works', x.w.id); await undoProp(was, now); } });
   };
 }
 // ---------- pricing links (v65) ----------
@@ -3355,10 +3380,16 @@ async function sendLink(P, b, l) {
   };
 }
 // What came back, in the shape the price sheet's review takes
-function readReply(P, r, at) {
+// link: when it was made. b: whose prices they are
+// v71: seen is every line that was on their page (id and size), so what one price can't cover is known: unseen (not on that list) and resized. A page from before v71 doesn't say (blind), so
+// the lines made since the link was are taken as not seen
+const ownRow = (link, desc) => 'lk' + alsoId(link, desc.toLowerCase()); // a row they wrote in themselves is the same line however often it is sent, and on every phone that takes it
+function readReply(P, r, at, link = {}, b = {}) {
   const o = r && typeof r === 'object' && !Array.isArray(r) ? r : {}, txt = (v, k = 300) => typeof v === 'string' ? v.replace(/[\u0000-\u0009\u000b-\u001f\u007f\u200b-\u200f\u202a-\u202e\u2066-\u2069]+/g, ' ').trim().slice(0, k) : '';
   const amt = v => typeof v === 'number' && v > 0 && v <= 1e7 ? Math.round(v * 100) / 100 : 0, list = v => Array.isArray(v) ? v.slice(0, 2000).filter(x => x && typeof x === 'object') : [];
   const lines = packLines(P), byId = new Map(lines.map(l => [l.w.id, l])), all = new Map(P.works.map(w => [w.id, w])), used = new Set(), out = { found: [], lost: [], added: [], none: [], total: '' }, said = [];
+  const seen = Array.isArray(o.seen) ? new Map(list(o.seen).map(x => [txt(x.id, 100), txt(x.q, 40)])) : null, since = Date.parse(link.created_at), when = w => Date.parse(String(w.created || '').slice(0, 24)); out.blind = !seen;
+  out.unseen = lines.filter(l => seen ? !seen.has(l.w.id) : when(l.w) > since); out.resized = seen ? lines.map(l => ({ ...l, was: seen.get(l.w.id), now: qtyTxt(l.w, workQty(l.w, l.room)) })).filter(x => x.was && x.was !== x.now) : [];
   const lump = o.mode === 'lump' ? amt(o.lump) : 0;
   for (const x of list(o.lines)) {
     const id = txt(x.id, 100), l = byId.get(id), p = lump ? 0 : amt(x.p), exc = x.s === 'exc', note = txt(x.n), what = txt(x.d, 200) || 'A line'; if (!p && !exc && !note || used.has(id)) continue;
@@ -3367,7 +3398,11 @@ function readReply(P, r, at) {
     const notes = [], q = qtyTxt(l.w, workQty(l.w, l.room)); if (txt(x.q, 40) && txt(x.q, 40) !== q) notes.push(`They priced a quantity of ${txt(x.q, 40)}, yours is now ${q}`); if (what !== 'A line' && what !== printDesc(l.w).slice(0, 200)) notes.push(`It said "${what}" when they priced it`); if (note) notes.push(`Their note: ${note}`);
     out.found.push({ ...l, p: exc ? '' : p, s: exc ? 'exc' : x.s === 'ps' ? 'ps' : 'inc', sure: true, notes });
   }
-  for (const x of list(o.extras).slice(0, 30)) { const desc = txt(x.d, 200); if (desc) out.added.push({ desc, room: '', p: amt(x.p) }); }
+  for (const x of list(o.extras).slice(0, 30)) { const desc = txt(x.d, 200); if (!desc) continue;
+    const id = ownRow(link.id, desc), p = amt(x.p), kin = byId.get(id) || lines.find(l => l.w.key === 'custom' && !l.w.roomId && !seen?.has(l.w.id) && num(b.lines?.[l.w.id]?.p) > 0 && printDesc(l.w).trim().toLowerCase() === desc.toLowerCase()); // kin: the line it became when it was taken before (before v71 it had any id)
+    if (kin && !used.has(kin.w.id) && p) { used.add(kin.w.id); out.found.push({ ...kin, p, s: 'inc', sure: true, notes: ['Their own line, taken from an earlier reply'] }); }
+    else if (kin || all.has(id)) out.lost.push({ what: desc, said: p ? rateTxt(p) : '', why: all.get(id)?.status === 'done' ? 'This work is marked done now' : kin && used.has(kin.w.id) ? `Line ${kin.no} is the same work, and has its answer already` : 'It has no price now' });
+    else if (!out.added.some(y => y.id === id)) out.added.push({ id, desc, room: '', p }); else out.lost.push({ what: desc, said: p ? rateTxt(p) : '', why: 'It is on their list twice: the first one is used' }); }
   out.found.sort((a, b) => a.no - b.no); out.none = lines.filter(l => !used.has(l.w.id));
   const start = /^\d{4}-\d{2}-\d{2}$/.test(o.start) && !Number.isNaN(Date.parse(o.start)) ? o.start : '', notes = txt(o.notes, 2000), weeks = typeof o.weeks === 'number' && o.weeks > 0 && o.weeks <= 200 ? Math.round(o.weeks * 10) / 10 : '';
   out.also = { lump, vat: ['5', '20'].includes(o.vat) ? o.vat : '', weeks, start, name: txt(o.name, 100), contact: txt(o.contact, 200), notes };
@@ -3377,7 +3412,7 @@ function readReply(P, r, at) {
 const cameWith = a => { const rows = [['From', [a.name, a.contact].filter(Boolean).join(', ')], ['VAT', a.vat ? `To be added at ${a.vat}%. The total here includes it` : 'In the prices, or not charged'], ['Weeks', a.weeks], ['Can start', a.start && dmy(a.start)], ['Notes', a.notes]].filter(x => x[1]);
   return `<div class="kv" id="ralso">${rows.map(([k, v]) => `<div><span>${k}</span>${esc(v)}</div>`).join('')}</div>`; };
 async function readLink(P, b, l) {
-  const r = await priceLinks.reply(l.id), R = readReply(P, r.reply, r.replied_at); R.from = { id: l.id, n: num(r.replies) };
+  const r = await priceLinks.reply(l.id), R = readReply(P, r.reply, r.replied_at, l, b); R.from = { id: l.id, n: num(r.replies) }; { const d = new Date(r.replied_at ?? NaN); R.at = Number.isNaN(+d) ? nowIso() : d.toISOString(); }
   await reviewPrices(P, b.id, R);
 }
 const lostHtml = lost => lost.length ? `<h4>Couldn't use</h4><div class="srows" id="rlost">${lost.map(x => `<div class="srow"><span class="srb"><b>${esc(x.what)}</b><small>${esc(x.why)}${x.said ? `. They wrote "${esc(x.said)}"` : ''}</small></span></div>`).join('')}</div>` : '';
@@ -3549,8 +3584,24 @@ function noCerts(p) {
 // An EPC below E on a house that is let, or about to be: it has a tenant's name or a start date on Tenancy. Not one marked N/A
 const epcLow = p => { const v = p.compliance?.epc, t = p.tenancy || {}; return v?.rating > 'E' && v.s !== 'na' && (p.status === 'let' || p.status !== 'passed' && !!(t.tenants || t.start)) ? v.rating : ''; };
 const EPC_LOW = 'below E. Check GOV.UK before you let it.'; // v58: a prompt only, as the rule and its exemptions haven't been read at the source
-// What a property has due, for the one list on Home: { to: the tab that fixes it, over, due, what, sub }
-function dueOf(p, alarms = []) {
+// v71: the end of the bridge: completion plus the months to refinance, until a refinance loan is recorded. A house owned before the app has one only if a bridge was chosen for it
+function bridgeEnd(p, prefs) {
+  const d = dealOf({ p }, prefs), m = Math.floor(num(d.months));
+  return ['accepted', 'bought', 'works', 'let'].includes(p.status) && isDay(p.completion) && !isSimple(d) && !noBridge(d) && m > 0 && dealPrice(p) && !(num(p.refi?.loan) > 0) && (!p.owned || p.deal?.fund === 'bridge') ? addMonths(p.completion, m) : '';
+}
+function bridgeDue(p, prefs) {
+  const end = bridgeEnd(p, prefs), n = end && daysTo(end), m = Math.floor(num(dealOf({ p }, prefs).months)); if (!end || n > 60) return null;
+  return { k: 'bridge', to: 'deal', over: n < 0, due: end, ...(n < 0 ? { what: `Bridge term ended ${dmy(end)}`, sub: `${cap1(agoDays(end))}. The Deal still counts ${m} month${m === 1 ? '' : 's'}` } : { what: `Bridge ends ${dmy(end)}`, sub: `${cap1(inDays(end))}. Get the refinance moving` }) };
+}
+// how long a bridge past its term has run: { txt, count: the months it takes to cover it, was }
+function bridgeOver(p, prefs) {
+  const end = bridgeEnd(p, prefs), now = today(); if (!end || end >= now) return null;
+  let m = 0; while (addMonths(p.completion, m + 1) <= now) m++; const n = -daysTo(addMonths(p.completion, m)), w = (n, l) => `${n} ${l}${n === 1 ? '' : 's'}`;
+  return { txt: `${w(m, 'month')}${n ? ` and ${w(n, 'day')}` : ''}`, count: m + (n ? 1 : 0), was: num(dealOf({ p }, prefs).months) };
+}
+// What a property has due: { to: the tab that fixes it, over, due, what, sub, same: the to-do line that says it too }. v71: the one list. Home, Next step and Overview read it, so
+// anything with a day that can pass, or a duty still open, goes in here, not only in the calendar
+function dueOf(p, alarms = [], prefs) {
   const comp = p.compliance || {}, dep = depositCheck(p.tenancy || {}, inWales(p)), none = noCerts(p), out = [];
   if (dep) out.push({ to: 'let', over: dep.tone === 'bad', due: dep.due, what: dep.what, sub: dep.sub });
   for (const c of COMPLIANCE) { const v = comp[c.key], dd = certDue(c, v);
@@ -3567,8 +3618,23 @@ function dueOf(p, alarms = []) {
   { const t = p.tenancy || {}, by = rentNoticeBy(t); if (by && !t.endedAt && today() >= addDays(by, -14) && today() <= t.rentReview) out.push({ to: 'let', over: by < today(), due: by, what: 'Rent increase notice', sub: rentNoticeTxt(p, t) }); }
   { const sn = p.inv?.sent; if (lockAt(p.inv) && sn?.date && !p.tenancy?.endedAt) { const by = addDays(sn.date, 7); if (by >= today()) out.push({ to: 'inventory', over: false, due: by, what: "Tenant's comments on the inventory", sub: `Sent ${dmy(sn.date)}: comments by ${dmy(by)}` }); } }
   if (prsDue(p)) { const by = comp.prs?.by; out.push({ to: 'checks/certs', over: !!by && by < today(), due: /^\d{4}-\d{2}-\d{2}$/.test(by || '') ? by : '9996', what: 'Landlord register', sub: inWales(p) ? 'Rent Smart Wales: no registration number recorded yet. Add it, or mark it done (check GOV.WALES)' : by ? `Not registered yet: register by ${dmy(by)}` : 'Not registered yet: add the number once registered, or choose its region for the date to register by (check GOV.UK)' }); }
+  { const b = bridgeDue(p, prefs); if (b) out.push(b); }
+  // v71: a let house with a tenancy under way or about to start: the papers, the next inspection, the register renewal and the repairs still open
+  const t = p.tenancy || {}, W = inWales(p); if (p.status !== 'let' || !isDay(t.start) || t.endedAt) return out;
+  out.push(...papersDue(p)); { const x = inspDue(p); if (x) out.push(x); } { const x = regDue(p); if (x) out.push(x); }
+  for (const [sev, l] of [[3, 'Urgent repair'], [2, 'Repair']]) { const L = (Array.isArray(p.defects) ? p.defects : []).filter(d => d && !d.done && num(d.sev) === sev).sort((a, b) => String(a.created || '').localeCompare(String(b.created || ''))); if (!L.length) continue;
+    const at = String(L[0].created || '').slice(0, 10), one = L.length === 1; out.push({ k: 'repair', to: 'defects', over: sev === 3, due: isDay(at) ? at : today(), what: `${one ? l : `${L.length} ${l.toLowerCase()}s`}: ${L[0].desc || L[0].element || 'no description'}${one ? '' : ` and ${L.length - 1} more`}`, sub: `${isDay(at) ? `${one ? 'Logged' : 'The first logged'} ${dmy(at)}, still open` : 'Still open'}`, same: sev === 3 ? /urgent problems? logged/ : null }); }
   return out;
 }
+// the papers a tenant has before the start and that aren't ticked as given: one row, red from the start date. The written statement in Wales has its own row, and a gas or electrical
+// record dated after the start has its own too. The electrical report in Wales has 14 days, so until they are up it is a row apart
+function papersDue(p) {
+  const t = p.tenancy || {}, W = inWales(p), now = today(), L = moveGaps(p).filter(k => DOC_BEFORE.has(k) && !(k === 'statement' && (W || t.start < RRA_START)) && !(ONGOING[k] && certNew(p, k))).map(k => { const by = W && k === 'eicr' ? walesEicrBy(t, '') : t.start; return { k, by, over: W && k === 'eicr' ? by < now : by <= now }; });
+  return [true, false].map(o => L.filter(x => x.over === o)).filter(x => x.length).map(x => { const one = x.length === 1, N = x.map(y => gapName(p, y.k)); return { k: 'papers', keys: x.map(y => y.k), to: 'let', over: x[0].over, due: x.map(y => y.by).sort()[0], what: one ? `${cap1(N[0])} not given to the tenant` : `${x.length} move-in papers not given: ${andList(N)}`,
+    sub: `Not ticked on the move-in list. Give ${one ? 'it, then tick it' : 'them, then tick each'} with its date (check ${W ? 'GOV.WALES' : 'GOV.UK'})`, same: one ? /not given to the tenant/ : /move-in papers not given/ }; });
+}
+function inspDue(p) { const d = inspOf(p.tenancy)[0]?.next, now = today(); return !isDay(d) || d > addDays(now, 14) ? null : { k: 'insp', to: 'let', over: d < now, due: d, what: 'Property inspection', sub: d < now ? `Was due ${dmy(d)}` : `Due ${dmy(d)}: give the tenant written notice first`, same: /Property inspection/ }; }
+function regDue(p) { const d = p.compliance?.prs?.renew, now = today(); return !isDay(d) || d > addDays(now, 30) ? null : { k: 'reg', to: 'checks/certs', over: d < now, due: d, what: d < now ? `Landlord register: renewal was due ${dmy(d)}` : `Landlord register: renewal due ${dmy(d)}`, sub: `Renew it, then type the new date (check ${inWales(p) ? 'GOV.WALES' : 'GOV.UK'})`, same: /Landlord register: renewal/ }; }
 // v57: a rent review needs the notice served about two months before it (England: Form 4A). The wording points to GOV.UK / GOV.WALES and doesn't state the law
 const rentNoticeBy = t => /^\d{4}-\d{2}-\d{2}$/.test(t?.rentReview || '') ? addMonths(t.rentReview, -2) : '';
 const rentNoticeTxt = (p, t) => inWales(p) ? `Rent review ${dmy(t.rentReview)}: serve the notice of a rent increase by ${dmy(rentNoticeBy(t))} (check GOV.WALES for the form and notice period)` : `Serve the rent increase notice (Form 4A) by ${dmy(rentNoticeBy(t))}, for the rent review on ${dmy(t.rentReview)} (check GOV.UK)`;
@@ -3583,6 +3649,7 @@ function calEvents(P, prefs) {
   const p = P.p, ev = [], add = (key, date, title, alarm = 1, note = '') => { if (date && /^\d{4}-\d{2}-\d{2}$/.test(date)) ev.push({ key, date, title, alarm, note }); };
   add('view', p.viewDate, 'Viewing', 0);
   add('comp', p.completion, 'Completion: take meter readings and photos of the empty house', 1);
+  add('bridge', bridgeEnd(p, prefs), 'Bridge ends: have the refinance ready, or ask the lender for more time', 60); // v71
   if (p.refi?.productEnd) add('prodend', addMonths(p.refi.productEnd, -4), `Mortgage fixed rate ends ${dmy(p.refi.productEnd)}: ask your broker about the next deal`, 7);
   for (const [k, l] of MILESTONES) if (k !== 'accepted' && k !== 'completion' && !msDone(p, k)) add('ms-' + k, msDate(p, k), `Purchase: ${l}`, 1);
   if (p.completion && ['bought', 'works'].includes(p.status)) add('classm', addMonths(p.completion, 11), 'Council tax: the house has been empty for nearly a year. Check with the council whether an empty-homes premium starts', 7);
@@ -3672,7 +3739,7 @@ async function renderRefi(P, prefs) {
   const done = P.works.filter(w => w.status === 'done'), toDo = P.works.filter(w => w.status !== 'done'), allDone = !!done.length && !toDo.length, past = !done.length && (P.p.status === 'let' || !!P.p.contract?.pcDate);
   const M = moneyOf(P, Rall), c = dealCalc(P, prefs, await worksSpent(P), actualsOf(Rall.filter(x => !isWorksCost(x)))), est = worksTotals(P, prefs), mrow = (l, v, id) => `<tr${id ? ` id="${id}"` : ''}><td>${l}</td><td class="n">${gbp(v)}</td></tr>`;
   const tradeTable = L => { const by = {}; for (const w of L) (by[w.trade || 'Other'] ||= []).push(printDesc(w)); return `<table class="wt"><thead><tr><th>Trade</th><th>Work</th></tr></thead><tbody>${Object.entries(by).map(([t, ws]) => `<tr><td class="nw">${esc(t)}</td><td>${esc([...new Set(ws)].join('; '))}</td></tr>`).join('')}</tbody></table>`; };
-  const vars = [...Object.values(P.p.oldContracts || {}), P.p.contract].flatMap(c => c?.variations || []).filter(v => v.status === 'agreed'); // every builder's: the work was done to this house
+  const vars = [...Object.values(P.p.oldContracts || {}), { variations: extrasOn(P) }].flatMap(c => c?.variations || []).filter(v => v.status === 'agreed'); // every builder's: the work was done to this house
   const comps = P.p.comps || [];
   const missingAfter = P.rooms.filter(r => !P.photos.some(p => p.roomId === r.id && p.stage === 'after'));
   const pairs = P.rooms.map(r => {
@@ -3744,6 +3811,7 @@ async function renderDealSum(P, prefs) {
   const cover = num(d.stressCover) || 125, need = a.stress, fund = cash ? 'Cash. No loan.' : simple && real ? 'Buy-to-let mortgage, already in place.' : simple ? `Buy-to-let mortgage, ${price ? pc1(1 - a.refiLoan / price) : `${num(d.deposit)}%`} deposit.` : noBridge(d) ? 'Bought with cash, then a buy-to-let mortgage.' : `Bridge of ${gbp(a.bridgeLoan)} (${num(d.bridgeLtv)}% of the price${a.worksLoan ? `, plus ${gbp(a.worksLoan)} towards the works` : ''}) at ${num(d.bridgeRate)}% a month for ${num(d.months)} months${a.intMonths > num(d.months) ? `, interest for ${a.intMonths} months (minimum)` : ''}, then a buy-to-let mortgage.`;
   const gaps = [!price && !P.p.owned && 'the price', !c.hasGdv && 'the end value', !c.hasRent && 'the rent', (c.noWorks || c.worksBlank) && !P.p.owned && 'a works figure', c.wx.ask && `what you still owe ${esc(c.wx.ask)} (on Builders)`, !comps.length && 'comparable sales', !(prefs.company || prefs.preparer) && 'your name or company in Settings', !prefs.contact && 'your contact details in Settings'].filter(Boolean);
   const row = (l, v) => v ? `<tr><td>${l}</td><td>${v}</td></tr>` : '', cost = costRows(P, c), wLine = cost.L.find(x => x[0] === 'Works'), monthly = monthRows(c), back = a.leftIn < 0 ? `${gbp(-a.leftIn)} comes back` : gbp(a.leftIn);
+  for (const x of cost.L) x[0] = x[0].replace('(typed by you)', '(figure typed by the applicant)'); // v71: a lender reads this one
   if (wLine) wLine[2] = `(${[c.gap && `includes ${gbp(c.gap)} your builder hasn't priced`, c.contractLow && `the builder's contract is ${gbp(c.contractLow)}`, `${gbp(spentW)} spent so far`].filter(Boolean).join('; ')})`; // the refinance pack shows what is spent: said here too, so the two can sit side by side
   const what = r.ready && c.hasRent && !real ? whatIfs(d, price, c.works) : [];
   // v57 (CTO v56 item 2): a buy-to-let lender lends on the price (or a recorded valuation), so the LTV is on that; the end value's LTV is only "after works"
@@ -3881,6 +3949,11 @@ const quotePhotos = (P, items) => { const ids = new Set(Object.values(items || {
 const outRec = (P, prefs) => ({ at: nowIso(), ...(prefs ? { both: true } : {}), date: P.p.inv?.out?.date || '', items: structuredClone(P.p.inv?.out?.items || {}), keys: structuredClone(P.p.inv?.out?.keys || {}), ...(prefs ? { address: P.p.address || '', postcode: P.p.postcode || '', who: whoOf(prefs) } : {}), photos: [...tenPhotos(P, 'checkout'), ...quotePhotos(P, P.p.inv?.out?.items)].map(photoMeta), met: Object.fromEntries(P.utils.map(u => [u.type, ['Check-in', 'Check-out'].map(l => readKey(tenReadings(P, u).filter(x => x.label === l).pop()))]).filter(([, v]) => v.some(Boolean))) });
 // the check-out as it counts: what was signed for while a signature stands, else as it is now. One signed before v52 kept no items, so it goes by today's
 const outNow = P => { const o = P.p.inv?.out || {}, R = outSigned(P) && o.rec?.items ? o.rec : null; return { items: (R || o).items || {}, date: (R || o).date || '', keys: (R ? R.keys : o.keys) || {}, rec: R }; };
+// v71: what the tenant said about the check-in, wherever a claim is made. A signed check-out keeps the ones it showed (rec.tc, made as it is signed) and nothing else is put into it
+const tcAll = inv => corrOf(inv).filter(x => x.f === 'tc' && x.to), tcLine = x => `<b>Tenant's ${x.roomId ? '' : 'general '}comment at check-in, ${dmy(x.at)}:</b> ${esc(x.to)}`, tcIn = L => L.map(x => `<p class="small tcin">${tcLine(x)}</p>`).join('');
+const tcShown = inv => { const L = tcAll(inv), o = inv?.out, had = o?.rec?.tc; return signsOf(o).length ? L.filter(x => Array.isArray(had) && had.includes(x.id)) : L; };
+// above both PDFs, on the screen only: somebody has signed and nobody has looked at it
+async function waitNote(P) { const at = lockAt(P.p.inv), w = at ? signWaits(P.p, await signLinks.get().catch(() => [])).filter(l => l.lock === at) : []; return w.length ? `<div class="noprint callout a" id="sigwait">${w.map(l => `<b>${esc(signNm(l))}'s signed reply is waiting.</b> Look it through before you send this.`).join('<br>')}<div class="btnrow"><a class="btn small" href="#/p/${P.p.id}/inventory">Open the Inventory tab</a></div></div>` : ''; }
 // What a check-out shouldn't be signed without (v54): photos in every room, a check-out reading on each meter, and the keys returned. Said, never refused
 function outGaps(P) {
   const ph = tenPhotos(P, 'checkout'), noPh = lockRooms(P).filter(r => P.rooms.some(x => x.id === r.id) && !ph.some(p => p.roomId === r.id)).map(r => r.name);
@@ -3889,7 +3962,9 @@ function outGaps(P) {
     !have.length ? 'no check-out meter readings' : noRd.length && `no check-out meter reading for ${andList(noRd.map(x => x.toLowerCase()))}`,
     !(String(k.n ?? '').trim() || String(k.what ?? '').trim()) && 'keys returned not recorded',
     (n => n.length && `${n.length} charge${n.length === 1 ? '' : 's'} with no reason given (${andList(n.slice(0, 4))}${n.length > 4 ? ' and more' : ''})`)(lockRooms(P).flatMap(r => r.items).filter(it => noWhy(outNow(P).items[it.id])).map(it => it.name)),
-    (n => n.length && `${n.length} claim${n.length === 1 ? ' is' : 's are'} more than the worked figure for the item's age (${andList(n.slice(0, 4))}${n.length > 4 ? ' and more' : ''})`)(lockRooms(P).flatMap(r => r.items).filter(it => overApport(outNow(P).items[it.id])).map(it => it.name))].filter(Boolean);
+    (n => n.length && `${n.length} claim${n.length === 1 ? ' is' : 's are'} more than the worked figure for the item's age (${andList(n.slice(0, 4))}${n.length > 4 ? ' and more' : ''})`)(lockRooms(P).flatMap(r => r.items).filter(it => overApport(outNow(P).items[it.id])).map(it => it.name)),
+    ...signWaits(P.p, P.signing?.links || []).filter(l => l.lock === lockAt(P.p.inv)).map(l => `a reply signed by ${signNm(l)} hasn't been looked through`),
+    (L => { const n = L.flatMap(r => r.items).filter(it => num(outNow(P).items[it.id]?.charge)).length; return n && `${n} charge${n === 1 ? ' is in a room' : `s are in ${L.length === 1 ? 'a room' : 'rooms'}`} the tenant commented on at check-in (${andList(L.map(r => r.name))})`; })(lockRooms(P).filter(r => tcAll(P.p.inv).some(x => x.roomId === r.id) && r.items.some(it => num(outNow(P).items[it.id]?.charge))))].filter(Boolean);
 }
 const keysTxt = k => [String(k?.n ?? '').trim(), String(k?.what ?? '').trim()].filter(Boolean).join(': ');
 const outDed = P => Object.values(outNow(P).items).reduce((t, o) => t + num(o?.charge), 0);
@@ -3913,7 +3988,7 @@ function claimSheet(P, it, roomId, o = {}) {
       <p class="small muted">If it is being replaced, allow for its age: the tenant pays for the life it had left, not for a new one.</p>
       <div class="row3"><label>Cost new £<input name="cost" inputmode="decimal" value="${esc(c.cost ?? '')}"></label><label>Age (years)<input name="age" inputmode="decimal" value="${esc(c.age ?? '')}"></label><label>Expected life (years)<input name="life" inputmode="decimal" value="${esc(c.life ?? '')}" placeholder="e.g. 10"></label></div>
       <p class="hint" id="apport" role="status">${apportTxt(c)}</p>
-      <label>Claim £<input name="amt" inputmode="decimal" value="${esc(o.charge ?? '')}"></label><p class="hint warn" id="claimover" role="status"${overApport(o) ? '' : ' hidden'}>${overApport(o) ? overTxt(num(o.charge), apport(c)) : ''}</p>
+      ${tcIn(tcAll(P.p.inv).filter(x => !x.roomId || x.roomId === roomId))}<label>Claim £<input name="amt" inputmode="decimal" value="${esc(o.charge ?? '')}"></label><p class="hint warn" id="claimover" role="status"${overApport(o) ? '' : ' hidden'}>${overApport(o) ? overTxt(num(o.charge), apport(c)) : ''}</p>
       <div class="btnrow"><button type="button" class="btn small" id="claimph">${ic('camera', 's')} Photo of the quote or invoice</button><small id="claimphn">${c.photoId ? 'Photo added' : ''}</small></div>
       <button class="btn primary block">Save the claim</button></form>`);
     const f = m.querySelector('#claimf'); let photoId = c.photoId || '', out = null;
@@ -4003,11 +4078,17 @@ const SIGN_SAY = { agree: 'I agree to these deductions', seen: 'I have seen this
 const signsOf = o => (o?.signs || []).filter(x => x?.id && !x.off).sort((a, b) => String(a.at).localeCompare(String(b.at)));
 const signImg = x => typeof x?.img === 'string' && x.img.length <= SIGN_MAX * 2 && /^data:image\/png;base64,[\w+/=]+$/.test(x.img) ? `<img class="signimg" src="${x.img}" alt="Signature of ${esc(x.name)}">` : '';
 const signHow = x => x.via === 'link' ? `signed from a private link${x.seen ? `, on the record as it stood on ${dmyt(x.seen)}` : ''}` : 'signed on the phone';
+// v71: which name on the tenancy a typed name is, or ''. With one name, a corrected spelling is still them if a word is the same, in the name now or as it was locked (was)
+const tenOf = (t, name, was) => { const N = tenNames(t), k = signedBy(t, [{ name }]).keys().next().value, hit = N.find(n => nameKey(n) === k), W = nameKey(name).split(' '); return hit || (N.length === 1 && [N[0], ...(tenNames(was).length === 1 ? tenNames(was) : [])].some(n => nameKey(n).split(' ').some(w => w && W.includes(w))) ? N[0] : ''); };
 // the boxes on the PDFs: what was signed on the phone or from a link (v66), then an empty one for each still to sign by hand
-function signTable(signs, tenants, again = []) {
-  const row = x => { const re = again.filter(c => c.signId === x.id).pop(); return `<tr class="signed"><td>${SIGN_ROLE[x.role] || 'Signed'}<br><small>${esc(x.name)}</small></td><td>${signImg(x)}</td><td>Date</td><td>${dmyt(x.at)}<br><small>${signHow(x)}${re ? `, and again ${dmy(re.at)}: see the addendum` : ''}</small></td></tr>`; };
+// v71: a box each for the people on the tenancy, filled by name. A second one from the same person, and one from somebody else, go underneath. Nobody named: blanks, as before
+function signTable(signs, t, again = [], blanks = 1, was) {
+  const row = (x, l, n = '') => { const re = again.filter(c => c.signId === x.id).pop(); return `<tr class="signed"><td>${l || SIGN_ROLE[x.role] || 'Signed'}<br><small>${n && nameKey(n) !== nameKey(x.name) ? `${esc(n)}, signed as “${esc(x.name)}”` : esc(x.name)}</small></td><td>${signImg(x)}</td><td>Date</td><td>${dmyt(x.at)}<br><small>${signHow(x)}${re ? `, and again ${dmy(re.at)}: see the addendum` : ''}</small></td></tr>`; };
   const box = l => `<tr><td>${l}</td><td class="blank"></td><td>Date</td><td class="blank"></td></tr>`, T = signs.filter(x => x.role !== 'landlord'), W = signs.filter(x => x.role === 'landlord');
-  return `<table class="wt sign"><tbody>${T.map(row).join('')}${box('Tenant').repeat(Math.max(0, tenants - T.length))}${W.length ? W.map(row).join('') : box('For the landlord')}</tbody></table>`;
+  const N = tenNames(t), by = new Map(N.map(n => [n, []])), odd = []; for (const x of T) (by.get(tenOf(t, x.name, was)) || odd).push(x);
+  const mine = !N.length ? T.map(x => row(x)).join('') + box('Tenant').repeat(Math.max(0, blanks - T.length))
+    : [...by].map(([n, L]) => L.length ? row(L[0], 'Tenant', n) : box(`Tenant<br><small>${esc(n)}</small>`)).join('') + [...by].flatMap(([n, L]) => L.slice(1).map(x => row(x, 'Signed again', n))).join('') + odd.map(x => row(x, 'Also signed')).join('');
+  return `<table class="wt sign"><tbody>${mine}${W.length ? W.map(x => row(x)).join('') : box('For the landlord')}</tbody></table>`;
 }
 // The pad. Dark ink on white paper in either theme; kept as strokes, so it is drawn again at the size it is stored at. Resolves to { name, img, why }, or null
 function signPad({ role, name = '', what, again, choice, read }) {
@@ -4063,7 +4144,7 @@ function signPack(P, prefs, signer) {
     { h: 'Safety and documents given to you', rows: [...invDocs(T, R, () => false).map(([k, l]) => row(l, [given(k), dmy(R['c.' + REC_CERT[k]]) && `certificate dated ${dmy(R['c.' + REC_CERT[k]])}`].filter(Boolean).join('\n'))), row(T.start && docUn(docSealed(P, 'alarms')).date > T.start ? 'Smoke and CO alarms tested after the start' : REC_DOCS.alarms, given('alarms'))] },
     ...(al.length ? [{ h: 'Smoke, heat and CO alarms', rows: al.map(a => ({ k: [alarmType(a.type), a.place].filter(Boolean).join(', '), v: [a.expiry && `Expires ${dmy(a.expiry)}${alarmExpired(a, day0) ? ': expired at check-in' : ''}`, a.tested ? `Tested working on ${dmy(a.tested)}` : 'No test recorded'].filter(Boolean).join('\n') })) }] : [])];
   const rooms = L.rooms.map(x => { const d = dims(x); return { id: x.id, name: x.name || '', size: d.has ? sizeTxt(d) : '', items: (x.items || []).map(it => ({ name: it.name || '', c: it.c || '', cl: it.cl || '', n: it.n || '', ...(f => f.length ? { fix: f } : {})(C.filter(y => y.itemId === it.id && ['c', 'cl', 'n'].includes(y.f)).map(y => ({ f: y.f, at: y.at, to: y.to || '' }))) })) }; });
-  const corr = C.filter(x => !['tc', 'sign'].includes(x.f)).map(x => { const [what, from, to] = corrPlain(x, P); return { at: x.at, room: rooms.find(y => y.id === x.roomId)?.name || '', what, from, to, why: x.why || '' }; });
+  const corr = C.filter(x => !['tc', 'sign', 'link'].includes(x.f)).map(x => { const [what, from, to] = corrPlain(x, P); return { at: x.at, room: rooms.find(y => y.id === x.roomId)?.name || '', what, from, to, why: x.why || '' }; });
   const all = withoutMarkedOriginals(L.photos.filter(m => rooms.some(x => x.id === m.roomId)).map(m => ({ ...live.get(m.id), ...m }))), shots = all.filter(p => p.blob instanceof Blob).slice(0, SIGN_PHOTOS_MAX);
   const pack = { v: 1, address: S.address, postcode: S.postcode, by: S.prefs.company || '', who: S.prefs.preparer || '', contact: S.prefs.contact || '', signer, locked: L.at, words: { t: WW.t }, secs, corr, rooms };
   return { pack, shots, gone: all.length - shots.length, mark: alsoId('', JSON.stringify([pack.address, pack.postcode, secs, corr, rooms])) };
@@ -4072,14 +4153,15 @@ const signWaits = (p, L) => L.filter(l => l.property_id === p.id && l.signed_at 
 const signNm = l => l.signer || 'The tenant';
 // the check-in's links on the Inventory tab: one line for each tenant still to sign, and for each link there is
 function signLinksHtml(P, L, links, prefs) {
-  const mine = links.filter(l => l.lock === L.at), have = signedBy(P.p.tenancy || {}, signsOf(L).filter(x => x.role === 'tenant')), names = tenNames(P.p.tenancy || {}), left = (names.length ? names : have.size ? [] : ['']).filter(n => !have.has(nameKey(n)) && !mine.some(l => nameKey(l.signer) === nameKey(n)));
+  const mine = links.filter(l => l.lock === L.at), t = P.p.tenancy || {}, S = signsOf(L).filter(x => x.role === 'tenant'), have = signedBy(t, S), names = tenNames(t), who = n => tenOf(t, n, L.ten) || n,
+    by = n => S.find(x => names.length < 2 || nameKey(who(x.name)) === nameKey(who(n))), left = (names.length ? names : have.size ? [] : ['']).filter(n => !by(n) && !mine.some(l => nameKey(l.signer) === nameKey(n)));
   if (!left.length && !mine.length) return '';
   return `<div id="signlinks"><b>Or they sign on their own phone</b><p class="hint">A private link where they read the locked record, comment room by room and sign. It comes back here for you to look through.</p>
-    ${mine.map(l => { const dead = linkDead(l), saved = signSaved(P.p, l), old = !dead && !l.signed_at && signPack(P, prefs, l.signer).mark !== l.mark, till = `It works until ${dmy(l.expires_at)}.`;
+    ${mine.map(l => { const dead = linkDead(l), saved = signSaved(P.p, l), done = !l.signed_at && by(l.signer), sig = saved && S.find(x => x.id === signId(l)), other = sig && names.length > 1 && l.signer && nameKey(who(sig.name)) !== nameKey(who(l.signer)), old = !dead && !done && !l.signed_at && signPack(P, prefs, l.signer).mark !== l.mark, till = `It works until ${dmy(l.expires_at)}.`;
       return `<div class="linkbox" data-slink="${esc(l.id)}">${l.signed_at && !saved ? `<div class="callout i"><b>${esc(signNm(l))} signed on ${dmyt(l.signed_at)}.</b> It isn't in the inventory until you have looked through it.<br><button type="button" class="btn primary block" data-sl="read">Look it through</button></div>` : ''}
-        <p class="hint" data-slst>${l.signed_at ? saved ? `${esc(signNm(l))}'s signature is saved above. ${dead ? 'The link has run out.' : `They can still read it on their link until ${dmy(l.expires_at)}.`}` : '' : dead ? `${esc(signNm(l))}'s link ran out on ${dmy(l.expires_at)}, not signed.` : `${l.signer ? `${esc(l.signer)}'s link` : 'Link'}: made ${dmy(l.created_at)}. ${l.opened_at ? `Opened ${dmyt(l.opened_at)}, not signed yet.` : 'Not opened yet.'} ${till}`}</p>
+        <p class="hint" data-slst>${done ? `${esc(signNm(l))} has signed${done.via === 'link' ? '' : ' here'}, so the link isn't needed.` : other ? `<b>${esc(who(sig.name))} signed on the link made for ${esc(l.signer)}.</b>${by(l.signer) ? '' : ` ${esc(l.signer)} has not signed: turn this link off to send them a new one.`}` : l.signed_at ? saved ? `${esc(signNm(l))}'s signature is saved above. ${dead ? 'The link has run out.' : `They can still read it on their link until ${dmy(l.expires_at)}.`}` : '' : dead ? `${esc(signNm(l))}'s link ran out on ${dmy(l.expires_at)}, not signed.` : `${l.signer ? `${esc(l.signer)}'s link` : 'Link'}: made ${dmy(l.created_at)}. ${l.opened_at ? `Opened ${dmyt(l.opened_at)}, not signed yet.` : 'Not opened yet.'} ${till}`}</p>
         ${old ? '<p class="bad small" data-slold><b>The record has corrections or changes since.</b> They still see the earlier one until you update it.</p>' : ''}
-        <div class="btnrow">${dead || l.signed_at ? '' : `<button type="button" class="btn small" data-sl="share">${ic('share', 's')} Share link</button>`}${l.signed_at ? '' : `<button type="button" class="btn small${old ? ' primary' : ''}" data-sl="update">${dead ? 'Open it again' : 'Update it'}</button>`}<button type="button" class="btn small danger" data-sl="off">Turn off</button></div></div>`; }).join('')}
+        <div class="btnrow">${dead || done || l.signed_at ? '' : `<button type="button" class="btn small" data-sl="share">${ic('share', 's')} Share link</button>`}${done || l.signed_at ? '' : `<button type="button" class="btn small${old ? ' primary' : ''}" data-sl="update">${dead ? 'Open it again' : 'Update it'}</button>`}<button type="button" class="btn small danger" data-sl="off">${done ? 'Turn it off' : 'Turn off'}</button></div></div>`; }).join('')}
     ${left.length ? `<div class="btnrow grow">${left.map(n => `<button type="button" class="btn" data-slnew="${esc(n)}">${ic('share', 's')} ${n ? `Send ${esc(n)} a link` : 'Send a signing link'}</button>`).join('')}</div>` : ''}</div>`;
 }
 const shareSign = (P, l) => shareBox({ title: `Link for ${esc(l.signer || 'the tenant')}`, url: linkUrl(l, 'sign.html'), text: `Please read and sign the check-in inventory for ${P.p.address}. You can do it on your phone:`,
@@ -4117,10 +4199,11 @@ function takeSign(rooms, r) {
 }
 async function readSign(P, l) {
   const r = await signLinks.reply(l.id), at = Date.parse(r.signed_at) ? new Date(r.signed_at).toISOString() : '', seen = Date.parse(r.pack_at) ? new Date(r.pack_at).toISOString() : '', spot0 = lockSpot(P.p, l.lock), X = takeSign(spot0?.lock?.rooms || [], r.reply), ok = !!(at && X.name && X.img);
-  const T = spot0?.past || P.p.tenancy || {}, names = tenNames(T), odd = X.name && names.length && !names.some(n => nameKey(n) === nameKey(X.name));
+  const T = spot0?.past || P.p.tenancy || {}, names = tenNames(T), is = tenOf(T, X.name, spot0?.lock?.ten), meant = tenOf(T, l.signer, spot0?.lock?.ten), other = is && meant && is !== meant, odd = X.name && names.length && !other && !names.some(n => nameKey(n) === nameKey(X.name));
   const m = modal(`<h3>${esc(X.name || signNm(l))} has signed</h3>${spot0?.past ? `<p class="hint">For a past tenancy: ${esc(T.tenants || 'tenant')}${T.endedAt ? `, ended ${dmy(T.endedAt)}` : ''}.</p>` : ''}
     <div class="kv" id="slkv"><div><span>Name typed</span>${esc(X.name || 'none')}</div><div><span>Signed</span>${at ? dmyt(at) : 'no time'}</div><div><span>Record they saw</span>${seen ? `as it stood on ${dmyt(seen)}` : ''}</div></div>
     ${X.img ? `<div class="signrow">${signImg({ img: X.img, name: X.name })}</div>` : ''}${ok ? '' : '<p class="bad small">The signature can\'t be read, so it can\'t be saved. Turn the link off and send a new one.</p>'}
+    ${other ? `<div class="callout a" id="slother">This link was made for ${esc(meant)}. It was signed as ${esc(is)}, who is also on the tenancy. Saving it counts as ${esc(is)}'s signature.</div>` : ''}
     ${odd ? `<p class="bad small" id="slodd">The link was for ${esc(l.signer || 'the tenant')}, and “${esc(X.name)}” isn't a name on this tenancy exactly as typed. Check it was them.</p>` : ''}
     <h4>${X.comments.length ? `${X.comments.length} comment${X.comments.length === 1 ? '' : 's'}` : 'No comments'}</h4>${X.comments.map(c => `<div class="srow"><span class="srb"><b>${esc(c.room || 'General')}</b><small class="pre">${esc(c.t)}</small></span></div>`).join('')}
     <p class="hint">Saving puts the signature in the inventory${X.comments.length ? ', and the comments in its addendum' : ''}, with the time they signed. The locked entries don't change. If it wasn't them, close this and turn the link off.</p>
@@ -4136,13 +4219,19 @@ async function readSign(P, l) {
     await saveProp(F, past ? ['pastTen'] : ['inv', 'tenancy']); m.close(); toast(`${X.name}'s signature saved`); render();
   };
 }
+// v71: a signed reply that nobody saved, and its link turned off: the addendum says so, with both dates. The same id on every phone, so it is there once
+async function offLine(P, l, nm) {
+  const F = await loadProp(P.p.id), spot = F && lockSpot(F.p, l.lock); if (!spot || signSaved(F.p, l)) return; const { inv, past, lock } = spot, id = 'x' + l.id, t = past || F.p.tenancy || {}, a = tenOf(t, nm, lock?.ten), b = tenOf(t, l.signer, lock?.ten);
+  if (inv.corr?.some(x => x.id === id)) return; inv.corr = [...(inv.corr || []), { id, at: nowIso(), f: 'link', item: `A reply signed by ${nm}${l.signer && (a || b ? a !== b : nameKey(nm) !== nameKey(l.signer)) ? ` on the link made for ${l.signer}` : ''} on ${dmy(l.signed_at)} was not saved and its link was turned off on ${dmy(today())}.`, from: '', to: '' }];
+  await saveProp(F, past ? ['pastTen'] : ['inv']);
+}
 // the buttons of signLinksHtml, and of the notice for a tenancy that has ended
 function bindSigns(P, el, links) {
   el.querySelectorAll('[data-slnew]').forEach(b => b.onclick = () => sendSign(P, b.dataset.slnew));
   el.querySelectorAll('[data-sl]').forEach(b => b.onclick = async () => {
     const l = links.find(x => x.id === b.closest('[data-slink]').dataset.slink), k = b.dataset.sl; if (!l) return; if (k === 'share') return shareSign(P, l); if (k === 'update') return sendSign(P, l.signer, l);
-    const wait = l.signed_at && !signSaved(P.p, l); if (k === 'off' && !await sure({ title: `Turn off the link for ${l.signer || 'the tenant'}?`, body: wait ? "It stops working at once. Their signature and comments, which you haven't saved, go too." : 'It stops working at once. What is already in the inventory stays.', ok: 'Turn it off' })) return;
-    b.disabled = true; try { if (k === 'read') await readSign(P, l); else { await signLinks.close(l.id); render(); toast('Link turned off'); } }
+    const wait = l.signed_at && !signSaved(P.p, l); if (k === 'off' && !await sure({ title: `Turn off the link for ${l.signer || 'the tenant'}?`, body: wait ? "It stops working at once. Their signature and comments, which you haven't saved, go too. A dated line in the addendum will say so." : 'It stops working at once. What is already in the inventory stays.', ok: 'Turn it off' })) return;
+    b.disabled = true; try { if (k === 'read') await readSign(P, l); else { const nm = wait && lockSpot(P.p, l.lock) ? takeSign([], (await signLinks.reply(l.id)).reply).name || signNm(l) : ''; await signLinks.close(l.id); if (nm) await offLine(P, l, nm); render(); toast('Link turned off'); } }
     catch (e) { toast(/Failed to fetch|Load failed|NetworkError|timed out/i.test(e.message) ? 'No signal. Try again when you have some.' : e.message || String(e), undefined, undefined, 5000); if (/turned off/.test(e.message)) render(); } finally { b.disabled = false; }
   });
 }
@@ -4166,7 +4255,7 @@ const invDocs = (T, R, since) => { const old = !!T.start && T.start < RRA_START;
 async function renderInventory(P, prefs) {
   const comp = P.p.compliance || {}, inv = P.p.inv || {}, tn = P.p.tenancy || {}, docs = tn.docs || {}, L = lockOf(P), at = lockAt(inv), T = L?.ten || tn, drift = L ? tenDrift(P) : [], R = L?.rec || recNow(P), rdrift = L ? recDrift(P) : [], S = sealed(P, prefs, L), again = sealNote(P, prefs, L, 'locked'), alts = (inv.lockAlt || []).filter(x => x?.at); prefs = S.prefs;
   const rooms = L ? L.rooms : P.rooms.map(r => ({ ...r, items: inv.rooms?.[r.id] || invEls(r).map(n => ({ name: n })) })), roomName = id => (rooms.find(r => r.id === id) || P.rooms.find(r => r.id === id))?.name || '';
-  const live = new Map(P.photos.map(p => [p.id, p])), shots = L ? L.photos.map(m => ({ ...live.get(m.id), ...m })) : tenPhotos(P, 'after').filter(p => rooms.some(r => r.id === p.roomId)), late = L ? lateOf(P, L) : [], C = L ? corrOf(inv) : [], CX = C.filter(x => x.f !== 'tc'), TC = C.filter(x => x.f === 'tc');
+  const live = new Map(P.photos.map(p => [p.id, p])), shots = L ? L.photos.map(m => ({ ...live.get(m.id), ...m })) : tenPhotos(P, 'after').filter(p => rooms.some(r => r.id === p.roomId)), late = L ? lateOf(P, L) : [], C = L ? corrOf(inv) : [], CX = C.filter(x => !['tc', 'link'].includes(x.f)), TC = C.filter(x => x.f === 'tc');
   const invDate = (L || inv).date, dateTxt = invDate ? dmy(invDate) : P.past ? 'date not recorded' : dmy(today());
   const recSince = k => C.filter(x => x.f === 'rec' && x.k === k).map(x => `<br><small>Changed ${dmy(x.at)}: ${esc(k[0] === 'd' && x.to && (x.doc ?? docKey(docAt(tn, k.slice(2)))) ? `given ${docWords(x.doc ?? docKey(docAt(tn, k.slice(2))), k.slice(2)).replace(', by', ' by')}` : recVal(P, k, x.to) || 'blank')}</small>`).join('');
   const WW = walesWords(P.p), tcBy = r => corrOf(inv).filter(x => x.f === 'tc' && x.roomId === r.id).map(x => x.at).sort().pop(); // v57: Wales words; a room's tenant comments
@@ -4206,10 +4295,11 @@ async function renderInventory(P, prefs) {
     <tr><td>Other</td><td></td><td></td><td></td>${tcBy(r) ? `<td class="tcsee">See addendum, ${dmy(tcBy(r))}</td>` : '<td class="blank"></td>'}</tr></tbody></table>
     ${use.length ? `<div class="pgrid">${(L ? use : use.slice(0, 12)).map(photoFig).join('')}</div>` : `<p class="small">${P.past && !P.past.snap && !L?.photos.length ? 'Photographs not kept.' : 'No photographs for this area.'}</p>`}</section>`; }).join('')}
   <section class="pb"><h2>Agreement</h2><p class="small">We agree that this inventory is a fair record of the property and its contents at the start of the ${WW.t}, subject to any comments noted above.</p>
-  ${L && inBlank(L) ? `<p class="small" id="invblank"><b>${inBlank(L)}.</b></p>` : ''}${signTable(signsOf(L), 2, C.filter(x => x.f === 'sign'))}</section>
+  ${L && inBlank(L) ? `<p class="small" id="invblank"><b>${inBlank(L)}.</b></p>` : ''}${signTable(signsOf(L), tn, C.filter(x => x.f === 'sign'), 2, L?.ten)}</section>
   ${C.length || late.length || drift.length || rdrift.length || ddrift.length || again || alts.length ? `<section class="pb" id="invadd"><h2>Addendum: added after the record was locked</h2><p class="small">The record above is as it was locked on ${dmyt(at)}. What follows was added afterwards and was not part of it.</p>
   ${CX.length ? `<h3>Corrections</h3><table class="wt" id="invcorr"><thead><tr><th>Made on</th><th>Area</th><th>What</th><th>Was</th><th>Now</th>${CX.some(x => x.why) ? '<th>Why</th>' : ''}</tr></thead><tbody>${CX.map(x => `<tr><td>${dmyt(x.at)}</td><td>${esc(roomName(x.roomId))}</td>${corrCells(x, P)}${CX.some(y => y.why) ? `<td>${esc(x.why || '')}</td>` : ''}</tr>`).join('')}</tbody></table>` : ''}
   ${TC.length ? `<h3>The tenant's comments</h3><table class="wt" id="invtc"><thead><tr><th>Made on</th><th>Area</th><th>Comment</th></tr></thead><tbody>${TC.map(x => `<tr><td>${dmyt(x.at)}</td><td>${esc(roomName(x.roomId))}</td><td>${esc(x.to || '')}</td></tr>`).join('')}</tbody></table>` : ''}
+  ${C.filter(x => x.f === 'link').map(x => `<p class="small" data-offlink>${esc(x.item)}</p>`).join('')}
   ${L?.tenAt ? `<p class="small">The record was locked by an earlier version of the app, which did not keep a copy of the tenancy details. They are shown as they stood on ${dmy(L.tenAt)}, before the first change listed here.</p>` : ''}
   ${L?.recAt ? `<p class="small">Nor did it keep a copy of the meter readings and the documents given. They are shown as they stood on ${dmy(L.recAt)}, before the first change to them listed here.</p>` : ''}
   ${rdrift.map(k => `<p class="small" data-drift="${esc(k)}">${esc(recLabel(k))} now reads ${esc(recVal(P, k, recNow(P)[k]) || 'blank')}. The date of that change was not recorded.</p>`).join('')}
@@ -4218,7 +4308,7 @@ async function renderInventory(P, prefs) {
   ${again}${alts.map(x => altHtml(P, L, x)).join('')}
   ${late.length ? `<h3>Photographs added after check-in</h3><div class="pgrid" id="invlate">${withoutMarkedOriginals(late).map(p => photoFig({ ...p, late: p.created > at || p.lateIn ? `added after check-in, ${dmy(p.lateIn ? photoDay(p) : p.created)}` : 'not in the record when it was locked', caption: [roomName(p.roomId), p.caption || p.prompt].filter(Boolean).join(': ') })).join('')}</div>` : ''}</section>` : ''}
   ${codeHtml('inventory', code)}`;
-  $app.innerHTML = `<div class="noprint printbar">${invBack(P)}<button class="btn primary small" id="doprint">${ic('download', 's')} Save PDF</button></div>${sealBar(P, code)}
+  $app.innerHTML = `<div class="noprint printbar">${invBack(P)}<button class="btn primary small" id="doprint">${ic('download', 's')} Save PDF</button></div>${await waitNote(P)}${sealBar(P, code)}
   <article class="print">
     <header class="phead">${brandHtml(prefs)}<h1>Inventory and schedule of condition</h1><p class="addr">${esc(S.address)}${S.postcode ? ', ' + esc(S.postcode) : ''}</p><p>Check-in ${dateTxt}</p></header>
     ${body}
@@ -4331,21 +4421,22 @@ async function renderRepair(P, prefs, id) {
 }
 // The last page of the check-out report: one row a claim, with the reason and the workings, and what is left of the deposit
 function claimPage(P, now) {
+  const said = r => tcShown(P.p.inv).filter(x => x.roomId === r.id).map(x => `<br><small class="tcin">${tcLine(x)}</small>`).join('');
   const rows = lockRooms(P).flatMap(r => r.items.filter(it => num(now.items[it.id]?.charge) > 0).map(it => [r, it, now.items[it.id]])), tot = rows.reduce((t, [, , o]) => t + num(o.charge), 0), dep = num(P.p.tenancy?.deposit);
   if (!rows.length) return '';
-  return `<section class="pb" id="claimsum"><h2>Deposit claim summary</h2><table class="wt"><thead><tr><th>Area</th><th>Item</th><th>For</th><th>Why, and how it was worked out</th><th class="n">Claim</th></tr></thead><tbody>${rows.map(([r, it, o]) => `<tr data-claimrow="${it.id}"><td>${esc(r.name)}</td><td>${esc(it.name)}</td><td>${esc(o.claim?.cat || '')}</td><td>${String(o.claim?.why || '').trim() ? esc(o.claim.why) : '<i>No reason given</i>'}${apportTxt(o.claim) ? `<br><small class="apport">${apportTxt(o.claim)}</small>` : ''}${o.claim?.photoId ? (x => x?.blob ? `<figure class="claimph"><img ${hi(x)} alt="Quote or invoice for ${esc(it.name)}"><figcaption>Quote or invoice${x.created ? ' · ' + dmy(photoDay(x)) : ''}</figcaption></figure>` : '<br><small>Quote or invoice photo: not on this phone</small>')(P.photos.find(p => p.id === o.claim.photoId)) : ''}</td><td class="n">${gbpp(num(o.charge))}</td></tr>`).join('')}
+  return `<section class="pb" id="claimsum"><h2>Deposit claim summary</h2><table class="wt"><thead><tr><th>Area</th><th>Item</th><th>For</th><th>Why, and how it was worked out</th><th class="n">Claim</th></tr></thead><tbody>${rows.map(([r, it, o]) => `<tr data-claimrow="${it.id}"><td>${esc(r.name)}</td><td>${esc(it.name)}</td><td>${esc(o.claim?.cat || '')}</td><td>${String(o.claim?.why || '').trim() ? esc(o.claim.why) : '<i>No reason given</i>'}${apportTxt(o.claim) ? `<br><small class="apport">${apportTxt(o.claim)}</small>` : ''}${said(r)}${o.claim?.photoId ? (x => x?.blob ? `<figure class="claimph"><img ${hi(x)} alt="Quote or invoice for ${esc(it.name)}"><figcaption>Quote or invoice${x.created ? ' · ' + dmy(photoDay(x)) : ''}</figcaption></figure>` : '<br><small>Quote or invoice photo: not on this phone</small>')(P.photos.find(p => p.id === o.claim.photoId)) : ''}</td><td class="n">${gbpp(num(o.charge))}</td></tr>`).join('')}
     <tr class="tot"><td colspan="4"><b>Total proposed</b></td><td class="n"><b>${gbpp(tot)}</b></td></tr>${dep ? `<tr><td colspan="4">Deposit held</td><td class="n">${gbpp(dep)}</td></tr><tr><td colspan="4">${tot > dep ? '<b>More than the deposit</b>: the scheme can pay out no more than the deposit' : 'To go back to the tenant if this is agreed'}</td><td class="n">${gbpp(Math.max(0, dep - tot))}</td></tr>` : ''}</tbody></table>
     <p class="small">Where an item is replaced, the claim allows for its age: the cost new, times the years of life it had left over its expected life. A proposal for agreement with the tenant, or for the deposit scheme if not agreed.</p></section>`;
 }
 async function renderCheckout(P, prefs) {
   const inv = P.p.inv || { rooms: {} }, out = inv.out || { items: {} }, tn = P.p.tenancy || {}, code = await recCode('checkout', inv);
   const meters = UTILITY_TYPES.filter(t => t.meter);
-  const rd = (u, l) => tenReadings(P, u).filter(x => x.label === l).pop(), L = lockOf(P), at = lockAt(inv), inDate = nowDate(inv, L), rec = signsOf(out).length ? out.rec : null, live = new Map(P.photos.map(p => [p.id, p])), outPh = rec ? rec.photos.filter(m => m.stage !== 'quote').map(m => ({ ...live.get(m.id), ...m })) : tenPhotos(P, 'checkout'), hadPh = new Set(outPh.map(p => p.id)), latePh = tenPhotos(P, 'checkout').filter(p => !hadPh.has(p.id)), fixes = corrOf(inv).length, now = outNow(P), later = outLater(P), S = sealed(P, prefs, now.rec), again = sealNote(P, prefs, now.rec, 'signed'), alts = rec ? (out.recAlt || []).filter(x => x?.at) : []; prefs = S.prefs;
+  const rd = (u, l) => tenReadings(P, u).filter(x => x.label === l).pop(), L = lockOf(P), at = lockAt(inv), inDate = nowDate(inv, L), rec = signsOf(out).length ? out.rec : null, live = new Map(P.photos.map(p => [p.id, p])), outPh = rec ? rec.photos.filter(m => m.stage !== 'quote').map(m => ({ ...live.get(m.id), ...m })) : tenPhotos(P, 'checkout'), hadPh = new Set(outPh.map(p => p.id)), latePh = tenPhotos(P, 'checkout').filter(p => !hadPh.has(p.id)), fixes = corrOf(inv).filter(x => x.f !== 'link').length, now = outNow(P), later = outLater(P), S = sealed(P, prefs, now.rec), again = sealNote(P, prefs, now.rec, 'signed'), alts = rec ? (out.recAlt || []).filter(x => x?.at) : []; prefs = S.prefs;
   const met = (t, u, i) => { const [r, d] = (rec ? rec.met?.[t.key]?.[i] || '' : readKey(rd(u, ['Check-in', 'Check-out'][i]))).split('\n'); return r ? `${esc(r)} <small>${dmy(d)}</small>` : ''; };
   const mchg = t => recCorr(inv, 'm.' + t.key).map(x => `<br><small>changed ${dmy(x.at)}${rec && x.at > rec.at ? ` to ${esc(recVal(P, x.k, x.to) || 'blank')}, after this was signed` : `, was ${esc(recVal(P, x.k, x.from) || 'blank')}`}</small>`).join('');
   const outDate = now.date ? dmy(now.date) : P.past ? 'date not recorded' : dmy(today()), dfix = corrOf(inv).filter(x => x.f === 'date').pop();
   const chg = k => { const c = tenCorr(inv, k); return c.length ? `<br><small>${TEN_LOCK[k].toLowerCase()} changed ${dmy(c[c.length - 1].at)}, was ${esc(tenVal(k, c[0].from) || 'blank')} at check-in</small>` : ''; };
-  let total = 0; const oldRule = outOld(P);
+  let total = 0; const oldRule = outOld(P), tcs = tcShown(inv), tcNot = tcAll(inv).filter(x => !tcs.includes(x)), rmName = id => lockRooms(P).find(r => r.id === id)?.name || '';
   // v55: an item that is worse, or charged for, prints its check-in and check-out photos side by side above the room's table. Photos with no item print by room as before
   const inPhs = (L?.photos || []).map(m => ({ ...live.get(m.id), ...m })), lastOf = (l, id) => l.filter(p => p.itemId === id).sort((a, b) => photoDay(a).localeCompare(photoDay(b))).pop(), paired = new Set();
   const pairOf = it => { const a = lastOf(inPhs, it.id), b = lastOf(outPh, it.id); if (!a && !b) return ''; if (b) paired.add(b.id);
@@ -4355,7 +4446,7 @@ async function renderCheckout(P, prefs) {
     const items = r.items, pairs = items.filter(it => outChanged(it, now.items[it.id], oldRule) || num(now.items[it.id]?.charge)).map(pairOf).join(''), ph = outPh.filter(p => p.roomId === r.id && !paired.has(p.id));
     const rows = items.map(it => { const o = now.items[it.id], worse = outChanged(it, o, oldRule); total += num(o?.charge);
       return `<tr class="${worse ? 'worse' : ''}"><td>${esc(it.name)}</td><td>${esc(oldRule ? [it.c, it.cl].filter(Boolean).join(', ') : inSays(it, o))}${it.n ? `<br><small>${esc(it.n)}</small>` : ''}${it.fixed ? `<br><small>corrected ${dmy(it.fixed)}</small>` : ''}</td><td>${outDone(o) ? esc([o.c, o.cl].filter(Boolean).join(', ')) : 'Not checked'}${o?.n ? `<br><small>${esc(o.n)}</small>` : ''}</td><td class="n">${num(o?.charge) ? gbpp(num(o.charge)) : ''}</td></tr>`; }).join('');
-    return `<section class="pb inv-room"><h2>${esc(r.name)}</h2>${pairs}${items.length ? `<table class="wt inv"><thead><tr><th>Item</th><th>At check-in ${dmy(inDate)}</th><th>At check-out</th><th class="n">Charge</th></tr></thead><tbody>${rows}</tbody></table>` : '<p class="small">No check-in record for this area.</p>'}
+    return `<section class="pb inv-room"><h2>${esc(r.name)}</h2>${pairs}${items.length ? `<table class="wt inv"><thead><tr><th>Item</th><th>At check-in ${dmy(inDate)}</th><th>At check-out</th><th class="n">Charge</th></tr></thead><tbody>${rows}</tbody></table>` : '<p class="small">No check-in record for this area.</p>'}${tcIn(tcs.filter(x => x.roomId === r.id))}
     ${ph.length ? `<div class="pgrid">${withoutMarkedOriginals(ph).slice(0, 12).map(photoFig).join('')}</div>` : ''}</section>`;
   }).join('');
   const body = `
@@ -4365,14 +4456,14 @@ async function renderCheckout(P, prefs) {
   <p class="small">This report compares the property at check-out with the check-in inventory${at ? `, locked on ${dmy(at)}` : ''}${fixes ? ' and corrected since where marked (the inventory lists each correction)' : ''}${oldRule ? '. Rows highlighted are worse than at check-in beyond fair wear and tear' : '. Rows highlighted are in a lower condition than at check-in, or have a charge'}. Charges are proposals for agreement with the tenant, or for the deposit scheme's dispute service if not agreed.</p>
   <h2>Meter readings</h2><table class="wt"><thead><tr><th>Meter</th><th>Check-in</th><th>Check-out</th></tr></thead><tbody>
   ${meters.map(t => { const u = P.utils.find(x => x.type === t.key) || {}, b = met(t, u, 1); return `<tr data-met="${t.key}"><td>${t.label}</td><td>${met(t, u, 0)}${mchg(t)}</td><td class="${b ? '' : 'blank'}">${b}</td></tr>`; }).join('')}</tbody></table>
-  ${rooms}
+  ${tcIn(tcs.filter(x => !rmName(x.roomId)))}${rooms}
   <section class="pb"><h2>Proposed deductions: ${gbpp(total)}</h2>
-  ${outBlank(P) ? `<p class="small" id="outblank"><b>${outBlank(P)}.</b></p>` : ''}${signTable(signsOf(out), 1)}${signsOf(out).map(x => `<p class="small">${esc(x.name)} signed when the proposed deductions were ${gbpp(num(x.ded))}${SIGN_SAY[x.say] ? `, and chose: <b class="signsay">“${SIGN_SAY[x.say]}”</b>` : ''}${alts.some(a => a.at === x.rec) ? ', on a second phone that held a different copy: see below' : ''}.${Array.isArray(x.gaps) && x.gaps.length ? ` <b class="signgaps">Signed with: ${esc(x.gaps.join('; '))}.</b>` : ''}</p>`).join('')}${oldSigns(out)}${(d => d.s ? `<p class="small" id="depout"><b>Deposit at the end:</b> ${d.s === 'agreed' ? 'agreed' : 'disputed'}${d.on ? ` on ${dmy(d.on)}` : ''}${d.ref ? `, scheme reference ${esc(d.ref)}` : ''}.${d.note && d.s === 'agreed' ? ` The tenant signed that they didn't agree; changed since: ${esc(d.note)}.` : ''} <small>As it stands now, not part of what was signed.</small></p>` : '')(depEndOf(tn))}</section>
+  ${outBlank(P) ? `<p class="small" id="outblank"><b>${outBlank(P)}.</b></p>` : ''}${signTable(signsOf(out), tn, [], 1, L?.ten)}${signsOf(out).map(x => `<p class="small">${esc(x.name)} signed when the proposed deductions were ${gbpp(num(x.ded))}${SIGN_SAY[x.say] ? `, and chose: <b class="signsay">“${SIGN_SAY[x.say]}”</b>` : ''}${alts.some(a => a.at === x.rec) ? ', on a second phone that held a different copy: see below' : ''}.${Array.isArray(x.gaps) && x.gaps.length ? ` <b class="signgaps">Signed with: ${esc(x.gaps.join('; '))}.</b>` : ''}</p>`).join('')}${tcNot.length ? `<div id="tcnot">${tcNot.map(x => `<p class="small">${dmy(x.at)}: “${esc(x.to)}” The tenant's ${rmName(x.roomId) ? `check-in comment on ${esc(rmName(x.roomId))}` : 'general check-in comment'} was not shown when this was signed.</p>`).join('')}</div>` : ''}${oldSigns(out)}${(d => d.s ? `<p class="small" id="depout"><b>Deposit at the end:</b> ${d.s === 'agreed' ? 'agreed' : 'disputed'}${d.on ? ` on ${dmy(d.on)}` : ''}${d.ref ? `, scheme reference ${esc(d.ref)}` : ''}.${d.note && d.s === 'agreed' ? ` The tenant signed that they didn't agree; changed since: ${esc(d.note)}.` : ''} <small>As it stands now, not part of what was signed.</small></p>` : '')(depEndOf(tn))}</section>
   ${claimPage(P, now)}
   ${later.length || again || alts.length ? `<section class="pb" id="outadd"><h2>Changed after signing</h2><p class="small">The report above is as it was signed. What follows is not part of what was signed.</p>${later.length ? diffTable(later, 'When signed', 'Entered on the app now', 'outlater') : ''}${again}${alts.map(x => { const d = outDiff(P, rec, x); return `<p class="small" data-alt="${esc(x.at)}">A copy signed on another phone on ${dmyt(x.at)}, before the two had synced, ${d.length ? 'differs here:' : 'holds the same entries.'}</p>${d.length ? diffTable(d, 'This report', 'The other copy') : ''}`; }).join('')}</section>` : ''}
   ${rec && latePh.length ? `<section class="pb" id="outlate"><h2>Photographs added after signing</h2><p class="small">These were not in the check-out when it was signed.</p><div class="pgrid">${withoutMarkedOriginals(latePh).map(photoFig).join('')}</div></section>` : ''}
   ${codeHtml('checkout', code)}`;
-  $app.innerHTML = `<div class="noprint printbar">${P.past ? invBack(P) : `<a class="btn small" href="#/p/${P.p.id}/inventory">${ic('chevron-left', 's')} Back</a>`}<button class="btn primary small" id="doprint">${ic('download', 's')} Save PDF</button></div>${sealBar(P, code)}
+  $app.innerHTML = `<div class="noprint printbar">${P.past ? invBack(P) : `<a class="btn small" href="#/p/${P.p.id}/inventory">${ic('chevron-left', 's')} Back</a>`}<button class="btn primary small" id="doprint">${ic('download', 's')} Save PDF</button></div>${await waitNote(P)}${sealBar(P, code)}
   <article class="print">
     <header class="phead">${brandHtml(prefs)}<h1>Check-out report</h1><p class="addr">${esc(S.address)}${S.postcode ? ', ' + esc(S.postcode) : ''}</p><p>Check-out ${outDate}</p></header>
     ${body}
@@ -5240,7 +5331,7 @@ const lockRooms = P => { const inv = P.p.inv || {}, L = lockOf(P), l = L?.rooms 
 const CORR_F = { c: 'Condition', cl: 'Cleanliness', n: 'Notes', item: 'Item added', date: 'Check-in date', sign: 'Signed again' };
 const tenSay = x => `${TEN_LOCK[x.k] || 'Tenancy detail'} changed from ${esc(tenVal(x.k, x.from) || 'blank')} to ${esc(tenVal(x.k, x.to) || 'blank')} on ${dmy(x.at)}`;
 const recSay = (x, P) => `${esc(recLabel(x.k))} changed from ${esc(recVal(P, x.k, x.from) || 'blank')}${x.k[0] === 'd' && !x.to && x.doc ? ` (${esc(docWords(x.doc, x.k.slice(2)))})` : ''} to ${esc(recVal(P, x.k, x.to) || 'blank')}${x.k[0] === 'd' && x.to && x.doc ? ` (${esc(docWords(x.doc, x.k.slice(2)))})` : ''} on ${dmy(x.at)}`;
-const corrCells = (x, P) => { if (x.f === 'tc') return `<td colspan="3" class="tcrow"><small>Tenant's comment</small><br>${esc(x.to || '')}</td>`; if (x.f === 'doc') { const k = String(x.k).slice(2); return `<td>${esc(REC_DOCS[k] || 'Document')}<br><small>given</small></td><td>${esc(x.from ? docWords(x.from, k) : 'blank')}</td><td>${esc(x.to ? docWords(x.to, k) : 'blank')}</td>`; } if (x.f === 'ten' || x.f === 'rec') return `<td colspan="3">${x.f === 'ten' ? tenSay(x) : recSay(x, P)}</td>`; const v = t => x.f === 'date' && t ? dmy(t) : esc(t || (x.f === 'item' ? '' : 'blank')); return `<td>${x.item ? esc(x.item) + '<br>' : ''}<small>${CORR_F[x.f] || ''}</small></td><td>${v(x.from)}</td><td>${v(x.to)}${x.f === 'sign' ? '<br>' + signImg({ ...x, name: x.to }) : ''}</td>`; };
+const corrCells = (x, P) => { if (x.f === 'link') return `<td colspan="3">${esc(x.item)}</td>`; if (x.f === 'tc') return `<td colspan="3" class="tcrow"><small>Tenant's comment</small><br>${esc(x.to || '')}</td>`; if (x.f === 'doc') { const k = String(x.k).slice(2); return `<td>${esc(REC_DOCS[k] || 'Document')}<br><small>given</small></td><td>${esc(x.from ? docWords(x.from, k) : 'blank')}</td><td>${esc(x.to ? docWords(x.to, k) : 'blank')}</td>`; } if (x.f === 'ten' || x.f === 'rec') return `<td colspan="3">${x.f === 'ten' ? tenSay(x) : recSay(x, P)}</td>`; const v = t => x.f === 'date' && t ? dmy(t) : esc(t || (x.f === 'item' ? '' : 'blank')); return `<td>${x.item ? esc(x.item) + '<br>' : ''}<small>${CORR_F[x.f] || ''}</small></td><td>${v(x.from)}</td><td>${v(x.to)}${x.f === 'sign' ? '<br>' + signImg({ ...x, name: x.to }) : ''}</td>`; };
 async function tabInventory(P, el) {
   const { links, prefs: prefs0 } = P.signing, inv = invOf(P), L = lockOf(P), locked = !!L, late = L ? lateOf(P, L) : [];
   const mode = locked && routeState.invMode === 'out' ? 'out' : 'in', fix = locked && mode === 'in' && routeState.invFix === P.p.id, ro = locked && !fix;
@@ -5280,12 +5371,14 @@ async function tabInventory(P, el) {
     : `<div class="row2"><label>Check-out date<input type="date" data-oh="date" value="${esc(seen.date)}" ${oro ? 'disabled' : ''}></label><label>Proposed deductions<input value="${gbpp(charges)}" disabled></label></div>
     <div class="row2"><label>Keys returned<input data-ok="n" inputmode="numeric" value="${esc(seen.keys.n ?? '')}" placeholder="e.g. 4" ${oro ? 'disabled' : ''}></label><label>Which keys<input data-ok="what" value="${esc(seen.keys.what ?? '')}" placeholder="e.g. 2 front, 1 back, 1 window" ${oro ? 'disabled' : ''}></label></div>
     <p class="hint">Note what's worse than at check-in, allowing for fair wear and tear, then tap Same as check-in for the rest of the room. Put a figure against anything you'll claim from the deposit.</p>`}</div>
-  ${signWaits(P.p, links).filter(l => l.lock !== L?.at).map(l => `<div class="callout i linkbox" data-slink="${esc(l.id)}"><b>${esc(signNm(l))} signed ${lockSpot(P.p, l.lock).past ? "a past tenancy's check-in" : 'the check-in locked on another phone'} on ${dmyt(l.signed_at)}.</b> It isn't saved yet.<div class="btnrow"><button type="button" class="btn small primary" data-sl="read">Look it through</button><button type="button" class="btn small danger" data-sl="off">Turn off</button></div></div>`).join('')}
+  ${links.filter(l => l.signed_at && !lockSpot(P.p, l.lock)).map(l => `<div class="callout a linkbox" data-slink="${esc(l.id)}" data-orphan><b>A signed reply is waiting for a check-in this phone no longer has.</b> ${esc(signNm(l))} signed it on ${dmyt(l.signed_at)}. If that check-in comes back, from a newer backup or another phone, you can look it through here. The reply is kept until ${dmy(addDays(l.expires_at.slice(0, 10), 30))}, or until you turn it off.<div class="btnrow"><button type="button" class="btn small danger" data-sl="off">Turn off</button></div></div>`).join('')}
+  ${signWaits(P.p, links).filter(l => mode === 'out' || l.lock !== L?.at).map(l => `<div class="callout i linkbox" data-slink="${esc(l.id)}"><b>${esc(signNm(l))} signed ${lockSpot(P.p, l.lock).past ? "a past tenancy's check-in" : l.lock === L?.at ? 'the check-in' : 'the check-in locked on another phone'} on ${dmyt(l.signed_at)}.</b> It isn't saved yet.<div class="btnrow"><button type="button" class="btn small primary" data-sl="read">Look it through</button><button type="button" class="btn small danger" data-sl="off">Turn off</button></div></div>`).join('')}
   ${stray.length ? `<div class="callout a" id="invstray"><b>${stray.length} item${stray.length === 1 ? ' was' : 's were'} changed on another phone after the lock:</b> ${esc(stray.map(x => x.name + (invRecorded(x) ? ` (${[x.c, x.cl, x.n].filter(Boolean).join(', ')})` : '')).join('; '))}. ${stray.length === 1 ? "It isn't" : "They aren't"} in the locked record. If ${stray.length === 1 ? "it's" : "they're"} right, add ${stray.length === 1 ? 'it' : 'them'} as corrections.</div>` : ''}
   ${mode === 'in' && (inv.lockAlt || []).length ? `<div class="callout a" id="invalt"><span><b>This check-in was locked on two phones before they synced.</b> The ${signsOf(L).length ? 'signed' : 'earlier'} one, locked ${dmyt(L.at)}, stands. The other is kept, and the inventory PDF lists what differs.</span></div>` : ''}
   ${later.length ? `<div class="callout a" id="outstray"><span><b>${later.length} thing${later.length === 1 ? ' was' : 's were'} changed after this was signed:</b> ${esc(later.map(x => `${x[1]} (${x[3] || 'blank'})`).join('; '))}. What was signed is shown here and in the report, with the change${later.length === 1 ? '' : 's'} listed after it. To take ${later.length === 1 ? 'it' : 'them'} in, tap Change the check-out, then have it signed again.</span></div>` : ''}
   ${locked && mode === 'in' ? signsHtml() : ''}
   <div id="corrs">${mode === 'in' ? corrHtml() : ''}</div>
+  ${mode === 'out' ? tcIn(tcAll(inv).filter(x => !rooms.some(r => r.id === x.roomId))) : ''}
   ${rooms.map(r => { const items = r.items, done = items.filter(mode === 'in' ? invRecorded : it => outDone(seen.items[it.id])).length, nph = (mode === 'in' ? inPh : outPh).filter(p => p.roomId === r.id).length, nl = mode === 'in' ? late.filter(p => p.roomId === r.id).length : 0;
     return `<details class="card invroom" data-rid="${r.id}" ${routeState.openInv === r.id ? 'open' : ''}><summary><b>${esc(r.name)}</b><small class="muted">${r.since ? 'not in the locked check-in' : `${done}/${items.length} ${mode === 'in' ? 'recorded' : 'checked'}`} · ${nph} ${mode === 'in' ? 'After' : 'check-out'} photo${nph === 1 ? '' : 's'}${nl ? `, ${nl} added since` : ''}</small></summary>
       ${mode === 'in' && !locked ? `<button type="button" class="btn small" data-iall="${r.id}">${ic('check', 's')} Fill blanks as Good and Clean</button>` : ''}
@@ -5295,7 +5388,7 @@ async function tabInventory(P, el) {
         ${mode === 'in' ? `<div class="row2">${sel('c', it.id, COND, it.c, ro)}${sel('cl', it.id, CLEAN, it.cl, ro)}</div><input data-n="${it.id}" value="${esc(it.n || '')}" placeholder="Notes: marks, make, colour" aria-label="Notes" ${ro ? 'disabled' : ''}>`
           : `<small class="muted">In: ${esc([it.c, it.cl, it.n].filter(Boolean).join(', ') || 'not recorded')}${it.fixed ? ` (corrected ${dmy(it.fixed)})` : ''}</small><div class="row2">${sel('oc', it.id, COND, o.c, oro)}${sel('ocl', it.id, CLEAN, o.cl, oro)}</div><div class="row2"><input data-on="${it.id}" value="${esc(o.n || '')}" placeholder="What's changed" aria-label="Check-out notes" ${oro ? 'disabled' : ''}><input data-och="${it.id}" inputmode="decimal" value="${esc(o.charge || '')}" placeholder="Charge £" aria-label="Deduction £" ${oro ? 'disabled' : ''}></div>`}
         ${itemBtns(it, r, o)}</div>`; }).join('')}</div>
-      ${mode === 'in' && locked ? tcHtml(r) : ''}
+      ${mode === 'in' && locked ? tcHtml(r) : ''}${mode === 'out' ? tcIn(tcAll(inv).filter(x => x.roomId === r.id)) : ''}
       ${mode === 'in' && !ro ? `<form class="inline invadd" data-radd="${r.id}"><input name="name" placeholder="e.g. Curtain pole" aria-label="Add an item to ${esc(r.name)}" required><button class="btn small">${ic('plus', 's')} Add</button></form>` : ''}
       ${!oro && P.rooms.some(x => x.id === r.id) ? `<button type="button" class="btn small block" data-iph="${r.id}">${ic('camera', 's')} Add ${mode === 'in' ? locked ? 'photos (dated after check-in)' : 'After photos' : 'check-out photos'}</button>` : ''}</details>`; }).join('')}
   ${mode === 'out' ? signsHtml() : ''}
@@ -5393,7 +5486,7 @@ async function tabInventory(P, el) {
     if (isOut && !alike(outNow(F).items, outNow(P).items)) { render(); return void modal('<h3>Not saved</h3><p>The check-out was changed on another phone while you were signing. Look at it again, then sign.</p>'); }
     if (!i.lock) i.lock = lockOf(F); // one locked before v44 gets its own copy first
     const x = { id: uid(), at: nowIso() }, o = i.out ||= { date: '', items: {} };
-    if (isOut && !(outSigned(F) && o.rec)) o.rec = outRec(F, prefs); // what they are signing for: these entries, photos and readings
+    if (isOut && !(outSigned(F) && o.rec)) { o.rec = outRec(F, prefs); const tc = tcAll(P.p.inv).map(y => y.id); if (tc.length) o.rec.tc = tc; } // what they are signing for: these entries, photos and readings
     if (!isOut && !i.lock.rec) Object.assign(i.lock, { rec: recNow(F), recAt: x.at });
     if (old) i.corr = [...(i.corr || []), { ...x, f: 'sign', signId: old.id, item: SIGN_ROLE[old.role] || '', from: `${old.name}, ${dmyt(old.at)}`, to: s.name, img: s.img, ...(s.why ? { why: s.why } : {}) }];
     else { const to = isOut ? o : i.lock; to.signs = [...(to.signs || []), { ...x, role, name: s.name, img: s.img, ...(isOut ? { rec: o.rec.at, ded: Object.values((o.rec.items || o.items || {})).reduce((t, y) => t + num(y?.charge), 0), ...(outG.length ? { gaps: outG } : {}), ...(s.say ? { say: s.say } : {}) } : {}) }]; }
@@ -5423,6 +5516,10 @@ const tenDocs = (t, wales) => { const L = TEN_DOCS.filter(([k]) => !['statement'
   if (wales) return [['statement', 'Written statement of the occupation contract given'], ['rhw2', `${RHW2} given`], ...(t?.start && t.start < LEGAL.wales2026.from ? [['w26', `${W26} given (contract running on 1 June 2026)`]] : []), ...rest, ...after.filter(([k]) => k !== 'info')];
   return t?.start && t.start < RRA_START ? [['statement', 'Written statement of tenancy terms given'], ...rest, ['h2r', 'How to Rent guide given at the start'], ['info', 'Information Sheet given (tenancy agreed before 1 May 2026)'], ...after]
     : [['statement', 'Written information given before the tenancy was agreed'], ...rest, ...after]; };
+// v71: what isn't ticked on the move-in list, by key. A certificate the house doesn't need (marked N/A) isn't a gap. gapName: each in a few words
+const moveGaps = p => { const t = p.tenancy || {}; return !t.start || t.endedAt ? [] : tenDocs(t, inWales(p)).map(([k]) => k).filter(k => !t.docs?.[k] && k !== 'h2r' && !(CERT_FOR[k] && p.compliance?.[k]?.s === 'na')); };
+const GAP_L = { gsc: 'gas safety certificate', eicr: 'EICR', epc: 'EPC', info: 'Information Sheet', rhw2: "landlord's address notice (RHW2)", w26: 'statement of the June 2026 changes', pi: 'deposit prescribed information', inv: 'inventory signed', alarms: 'alarms tested', meters: 'meter readings taken', keys: 'keys handed over' };
+const gapName = (p, k) => k === 'statement' ? inWales(p) ? 'written statement' : p.tenancy?.start < RRA_START ? 'written terms of the tenancy' : 'written information' : GAP_L[k] || k;
 // a tick on the list: when and how it was given. Kept beside the ticks (docs stays true/false, so older copies read it as before)
 const DOC_HOW = [['email', 'email'], ['hand', 'hand'], ['post', 'post']];
 // v57: only papers are "given" by email, hand or post. Alarms, readings, keys and the signed inventory are things done, on a day
@@ -5610,7 +5707,9 @@ function tenancyChecks0(P) {
   if (cap && !inWales(P.p) && Math.round(num(t.deposit) * 100) > Math.round(cap * 100)) out.push(['bad', `Deposit ${rateTxt(t.deposit)} is over the ${n}-week cap of ${rateTxt(cap)} for this rent in England.`]);
   const dep = depositCheck(t, inWales(P.p)); if (dep) out.push([dep.tone, dep.m, dep.tone === 'bad']);
   { const wd = walesDue(P.p), late = walesLate(P.p); if (wd) out.push([wd < today() || late ? 'bad' : 'warn', late ? `Written statement of the occupation contract: ${walesSay(P.p).replace(/^G/, 'g')}.${walesConv(t) ? ` That is the date ${CONV_SAY}.` : ' It is due within 14 days counting the occupation date.'} A late statement can mean compensation to the contract holder: check GOV.WALES.` : `Written statement of the occupation contract ${wd < today() ? 'was due' : 'due'} by ${dmy(wd)}${walesConv(t) ? ', ' : ': '}${walesRule(P.p)}. Check the deadline on GOV.WALES.`, wd < today() || !!late]); }
-  if (t.start && t.start <= today()) { const miss = tenDocs(t, inWales(P.p)).filter(([k]) => !t.docs?.[k] && k !== 'h2r'); if (miss.length) out.push(['warn', `${miss.length} item${miss.length > 1 ? 's' : ''} on the move-in list not ticked.`]); }
+  // v71: what is overdue is said as Home and Next step say it, from the same place; the rest of the list is counted
+  const pap = papersDue(P.p); for (const x of [...pap, inspDue(P.p), regDue(P.p)]) if (x && P.p.status === 'let' && isDay(t.start) && !t.endedAt) out.push([x.over ? 'bad' : 'warn', `${x.what}. ${x.sub}.`, x.over]);
+  if (t.start && t.start <= today()) { const said = P.p.status === 'let' ? pap.flatMap(x => x.keys) : [], miss = moveGaps(P.p).filter(k => !said.includes(k)); if (miss.length) out.push(['warn', `${miss.length} item${miss.length > 1 ? 's' : ''} on the move-in list not ticked.`]); }
   return out;
 }
 // ---------- mid-term inspections: { id, date, who, notes, rooms: [{ id, name, text }] } ----------
@@ -5726,7 +5825,7 @@ async function tabLet(P, el) {
     ${rentNoticeBy(t) ? `<p class="hint" id="rentnotice">${esc(rentNoticeTxt(P.p, t))}. It is on Home and in the calendar file from 14 days before.</p>` : ''}${rentRevEarly(t) ? `<p class="hint warn" id="rentearly">The review is less than a year after ${t.rentLastUp && t.rentLastUp === rentRevEarly(t) ? 'the last increase' : 'the tenancy started'} (${dmy(rentRevEarly(t))}). An increase usually can't take effect that soon: check ${W ? 'GOV.WALES' : 'GOV.UK'}.</p>` : ''}
     ${rentSaid?.at === location.hash && num(t.rent) === rentSaid.month ? `<p class="hint rentsaid" role="status">${esc(rentSaid.txt)}</p>` : ''}${num(t.rent) && !W ? `<p class="hint" id="depcap">${(({ n, cap }) => `${n}-week deposit cap at this rent in England: ${rateTxt(cap)}${n > 5 ? " (6 weeks' rent, as the rent is £50,000 a year or more)" : ''}`)(depCap(num(t.rent)))}. Holding deposit cap: ${rateTxt(rentWeeks(num(t.rent), 1))}.</p>` : ''}${W ? '<p class="hint" id="depwales">The deposit still goes into an approved scheme. Check GOV.WALES for any limits that apply.</p>' : ''}</div>
     <h3>Licence</h3><div class="formcard">${W ? `<div class="row2" id="rsw">${inp('rswReg', 'Rent Smart Wales registration number')}${inp('rswLic', 'Rent Smart Wales licence number')}</div>${inp('licenceNo', 'Council licence number (if in a licensing area)')}` : glWrap(inp('licenceNo', 'Selective licence number (if in a licensing area)'), 'licence')}</div>
-    <h3>Move-in paperwork</h3><div class="formcard tenchk">${tenDocs(t, W).map(([k, l]) => glWrap(`<label class="tick"><input type="checkbox" data-doc="${k}" ${t.docs?.[k] ? 'checked' : ''}> ${l}</label>${t.docs?.[k] ? (x => `<div class="row2 docat" data-docrow="${k}"><label>${k === 'pi' ? 'Served on' : DOC_PAPER.has(k) ? 'Given on' : 'Done on'}<input type="date" data-docat="${k}" data-f="date" value="${esc(x.date || '')}"></label>${DOC_PAPER.has(k) ? `<label>How<select data-docat="${k}" data-f="how">${DOC_HOW.map(([v, l]) => `<option value="${v}" ${(x.how || '') === v ? 'selected' : ''}>By ${l}</option>`).join('')}</select></label>` : ''}</div>`)(docAt(t, k) || {}) : ''}${k === 'pi' && piGuess(t) ? `<div class="hint warn" id="piask">This date was filled in by the app. Is it the day you served it?<div class="btnrow"><button type="button" class="btn small" data-pi="yes">Yes, ${dmy(docAt(t, 'pi').date)}</button><button type="button" class="btn small" data-pi="no">Change</button></div></div>` : ''}${k === 'inv' && !t.docs?.inv ? signedSay(P) : ''}${k === 'info' ? `<p class="hint" id="infopdf">${INFO_PDF}</p>` : ''}${ONGOING[k] ? regiveHtml(P.p, k) : ''}`, glFind(l)[0])).join('')}
+    <h3>Move-in paperwork</h3><div class="formcard tenchk">${tenDocs(t, W).map(([k, l]) => glWrap(`<label class="tick"><input type="checkbox" data-doc="${k}" ${t.docs?.[k] ? 'checked' : ''}> ${l}</label>${t.docs?.[k] ? (x => `<div class="row2 docat" data-docrow="${k}"><label>${k === 'pi' ? 'Served on' : DOC_PAPER.has(k) ? 'Given on' : 'Done on'}<input type="date" data-docat="${k}" data-f="date" value="${esc(x.date || '')}"></label>${DOC_PAPER.has(k) ? `<label>How<select data-docat="${k}" data-f="how">${DOC_HOW.map(([v, l]) => `<option value="${v}" ${(x.how || '') === v ? 'selected' : ''}>By ${l}</option>`).join('')}</select></label>` : ''}</div>`)(docAt(t, k) || {}) : ''}${k === 'pi' && piGuess(t) ? `<div class="hint warn" id="piask">This date was filled in by the app. Is it the day you served it?<div class="btnrow"><button type="button" class="btn small" data-pi="yes">Yes, ${dmy(docAt(t, 'pi').date)}</button><button type="button" class="btn small" data-pi="no">Change</button></div></div>` : ''}${k === 'inv' && !t.docs?.inv ? signedSay(P) : ''}${k === 'info' ? `<p class="hint" id="infopdf">${INFO_PDF}</p>` : ''}${k === 'pi' && !W ? '<p class="hint" id="pipayer">If somebody else paid the deposit for the tenant, such as a parent, they must be given it too (check GOV.UK).</p>' : ''}${ONGOING[k] ? regiveHtml(P.p, k) : ''}`, glFind(l)[0])).join('')}
       ${W ? '<p class="hint" id="docsrule">In Wales: the written statement of the occupation contract, the safety certificates and the EPC, and the deposit information. Check GOV.WALES for the current list and deadlines.</p>' : `<p class="hint" id="docsrule">This list follows the tenancy start date: ${t.start && t.start < RRA_START ? 'a tenancy that started before' : 'tenancies from'} 1 May 2026${t.start && t.start < RRA_START ? ' keeps How to Rent and needs the Information Sheet' : ' get written information before the tenancy is agreed, with no How to Rent guide'}. Check the current list on GOV.UK.</p>`}</div>
     ${inp('notes', 'Notes')}
   </form>
@@ -6068,7 +6167,7 @@ async function tabBuilders(P, el) {
   const qTotal = b => builderTotal(P, b);
   // complete = lump sum, or a price for every section with estimated work
   const secVal = (b, sid) => builderSection(P, b, sid);
-  const gaps = Object.fromEntries(B.map(b => [b.id, builderGaps(P, b)]));
+  const gaps = Object.fromEntries(B.map(b => [b.id, quoteGaps(P, b)]));
   const tEst = tradeEst(P, asked), trades = Object.keys(tEst).sort((a, b) => tEst[b] - tEst[a]);
   const complete = b => !!num(b.lump) || (byTradeMode(b) ? gaps[b.id].gap < 1 : sections.every(s => !estPack[s.id] || secVal(b, s.id)) && !gaps[b.id].nGap);
   const chosen = B.find(b => b.id === P.p.contractor);
@@ -6082,7 +6181,7 @@ async function tabBuilders(P, el) {
   const lows = {}; for (const s of sections) { const v = B.map(b => secVal(b, s.id)).filter(Boolean); lows[s.id] = v.length ? Math.min(...v) : 0; }
   const quoted = B.filter(b => qTotal(b));
   const full = quoted.filter(complete);
-  const lowTot = full.length ? Math.min(...full.map(b => qTotal(b) + gaps[b.id].exc)) : 0; // like for like: excluded lines added back
+  const lowTot = full.length ? Math.min(...full.map(b => qTotal(b) + gaps[b.id].exc + (num(b.lump) ? gaps[b.id].gap : 0))) : 0; // like for like: excluded lines added back
   const anyLines = B.some(b => lineSecs(P, b).size || byTradeMode(b) || (qTotal(b) && gaps[b.id].nGap)); // a quote that leaves work out, or could, gets the like-for-like rows
   const nos = new Map(packLines(P).map(l => [l.w.id, l.no])), sizeOfLine = w => { const q = workQty(w, roomById[w.roomId]); return needsSize(w, q) ? 'no size yet' : `${qtyTxt(w, q)} ${w.unit}${w.unit === 'item' && q !== 1 ? 's' : ''}`; };
   const lineRows = b => { const ls = lineSecs(P, b); return sections.map(s => { const ws = P.works.filter(w => secOfWork(w) === s.id); if (!ws.length) return ''; return `<div class="lsec"><b>${esc(s.name)}</b>${ws.map(w => { const l = b.lines?.[w.id] || {}, e = line({ ...w }); return `<div class="lrow ${l.s === 'exc' ? 'exc' : ''}" data-wid="${w.id}"><span>${esc(w.desc)}<small class="muted"><b class="lqty">${esc(sizeOfLine(w))}</b> · est. ${gbp(e)}${nos.has(w.id) ? ` · pack no. ${nos.get(w.id)}` : w.status === 'done' ? ' · already done, not in the pack' : ' · for a specialist, not in the pack'}</small></span><input data-lp="${w.id}" inputmode="decimal" placeholder="£" aria-label="Price for ${esc(w.desc)}" value="${esc(l.p || '')}" ${l.s === 'exc' ? 'disabled' : ''}><select data-ls="${w.id}" aria-label="Included or not">${LINE_ST.map(([k, t]) => `<option value="${k}" ${(l.s || 'inc') === k ? 'selected' : ''}>${t}</option>`).join('')}</select></div>`; }).join('')}${ls.has(s.id) ? '' : '<small class="muted">Not priced line by line: the room price above is used.</small>'}</div>`; }).join(''); };
@@ -6093,6 +6192,7 @@ async function tabBuilders(P, el) {
     <div class="form"><div class="row2"><label>Name<input data-bf="name" value="${esc(b.name)}"></label><label>Phone / email<input data-bf="contact" value="${esc(b.contact || '')}"></label></div>
     <div class="row2"><label>Lump sum £ (optional)<input data-bf="lump" inputmode="decimal" value="${esc(b.lump || '')}"></label><label>Duration (weeks)<input data-bf="weeks" inputmode="decimal" value="${esc(b.weeks || '')}"></label></div>
     ${linkHtml(P, b, lnk.get(b.id), prefs)}
+    ${b.link && !b.link.skip && num(b.lump) && !(b.priced?.from?.id === b.link.id && num(b.priced.from.n) >= num(b.link.n)) ? `<p class="hint" data-oldlink>${b.priced?.from ? 'A phone on an older version changed this builder at the same time' : 'Priced by link before version 71'}: check the lines added around then are in the price.</p>` : ''}
     ${P.works.length ? `<button type="button" class="btn small" data-sheet="${b.id}">${ic('clipboard-check', 's')} Read prices from a sheet</button>` : ''}
     <p class="hint warn" data-lumpnote>${lumpNote(P, b)}</p>
     ${(() => { const ls = lineSecs(P, b); return sections.map(s => ls.has(s.id) ? `<label class="rate"><span>${esc(s.name)} <small class="muted">est. ${gbp(est[s.id])} · from lines</small></span><input data-sec="${s.id}" value="${secVal(b, s.id) ? Math.round(secVal(b, s.id)) : ''}" disabled></label>` : `<label class="rate"><span>${esc(s.name)} <small class="muted">est. ${gbp(est[s.id])}</small></span><input data-bq="${s.id}" inputmode="decimal" value="${esc(b.quote?.[s.id] || '')}"></label>`).join(''); })()}
@@ -6144,7 +6244,7 @@ async function tabBuilders(P, el) {
         if (l.s === 'exc') l.p = '';
         b.lines[wid] = l; routeState.openB = b.id; routeState.linesDirty = true; await save();
         const row = t.closest('.lrow'); row.classList.toggle('exc', l.s === 'exc'); const pin = row.querySelector('[data-lp]'); pin.disabled = l.s === 'exc'; if (l.s === 'exc') pin.value = '';
-        const g = builderGaps(P, b); d.querySelector('[data-lsum]').textContent = `${g.nLines} priced, ${g.nExc} excluded${g.nGap ? `, ${g.nGap} not priced` : ''}`;
+        const g = quoteGaps(P, b); d.querySelector('[data-lsum]').textContent = `${g.nLines} priced, ${g.nExc} excluded${g.nGap ? `, ${g.nGap} not priced` : ''}`;
         const tot = builderTotal(P, b); d.querySelector('summary > .muted').textContent = tot ? gbp(tot) : 'no price yet'; d.querySelector('[data-lumpnote]').innerHTML = lumpNote(P, b);
         return;
       }
@@ -6166,8 +6266,8 @@ async function tabBuilders(P, el) {
         if (!first) toast(`${b.name || 'Builder'} chosen${back ? ', with their contract as it was' : ''}${kept ? `. ${kept}'s contract is kept` : ''}${ask && num(owe) > 0 ? `. ${gbp(owe)} still owed to ${bName(P, from)}` : ''}`, { label: 'Undo', fn: () => undoProp(was, now) });
         return;
       }
-      ownContract(P); const name = b.name || 'Builder', own = P.p.contractor === b.id, was = structuredClone(P.p), theirs = pays.filter(x => x.builderId === b.id || own && !x.builderId), sum = theirs.reduce((t, x) => t + num(x.amount), 0);
-      if (theirs.length && !await sure({ title: `Remove ${name}?`, body: `Their prices go. The ${gbp(sum)} you paid them stays in Payments and Costs under their name.`, ok: 'Remove builder' })) return;
+      ownContract(P); const name = b.name || 'Builder', own = P.p.contractor === b.id, was = structuredClone(P.p), theirs = pays.filter(x => x.builderId === b.id || own && !x.builderId), sum = theirs.reduce((t, x) => t + num(x.amount), 0), wait = linkNew(b, lnk.get(b.id)); // v71: prices they have just sent go with them, as "Turn off" says
+      if ((theirs.length || wait) && !await sure({ title: `Remove ${name}?`, body: [wait ? "The prices they sent, which you haven't looked through, go too, and their link stops working." : 'Their prices go.', theirs.length && `The ${gbp(sum)} you paid them stays in Payments and Costs under their name.`].filter(Boolean).join(' '), ok: 'Remove builder' })) return;
       for (const x of theirs) { x.builderId = b.id; x.builderName = name; }
       const theirC = P.p.contract?.builderId === b.id ? P.p.contract : P.p.oldContracts?.[b.id]; if (theirC && dealt(P, b.id, theirC)) theirC.builderName = name; // what they did stays under their name
       P.p.builders = B.filter(x => x !== b); if (own) P.p.contractor = null;
@@ -6236,7 +6336,14 @@ function contractOf(P) { return P.p.contract || (P.p.contract = newContract()); 
 // v58 (surveyor M2, design M1): what every paper prints before a contract is saved: the terms a new one starts with. One saved before v54 with no period keeps its 3 months
 const termsOf = P => P.p.contract || newContract();
 const plOf = c => num(c.plM) > 0 ? num(c.plM) : 2; // a contract made before v57 keeps the £2m it was written with
-function extrasAgreed(P) { return (P.p.contract?.variations || []).filter(v => v.status === 'agreed').reduce((t, v) => t + num(v.amount), 0); }
+// v71: an extra whose line the builder's own price covers now (or that you ticked as in it) stays on the list and stops counting: that work is paid for once. Worked out each time, so it counts again if
+// the price stops covering the line
+function inPriceNow(P, v) {
+  if (v.status !== 'agreed') return false; if (v.inPrice) return true; const b = (P.p.builders || []).find(x => x.id === P.p.contractor), w = b && v.workId && (P.works || []).find(x => x.id === v.workId);
+  return !!w && ['line', 'one'].includes(coverOf(P, b, w));
+}
+const extrasOn = P => (P.p.contract?.variations || []).filter(v => v.status === 'agreed' && !inPriceNow(P, v));
+function extrasAgreed(P) { return extrasOn(P).reduce((t, v) => t + num(v.amount), 0); }
 // contract sum = chosen builder's price, less any lines done before they took over, plus agreed extras
 function contractSum(P) { const b = (P.p.builders || []).find(x => x.id === P.p.contractor); return b ? contractBase(P, b) + extrasAgreed(P) : 0; }
 // ---------- v59 (round 2): changing builder part-way ----------
@@ -6448,9 +6555,24 @@ function stagePlan(P, chosen) {
 // after that, which one price for the house, room or trade would have swallowed, is asked about: in the price, or an extra? In the price is kept as inPrice on their line; an extra is an
 // extra with the line's id. An older version ignores both and goes on counting the line in the price
 const oneCovers = (P, b, w, ls = lineSecs(P, b), trade = byTradeMode(b)) => !!(num(b.lump) || (trade ? num(b.trades[tradeOfW(w)]) > 0 : !ls.has(secOfWork(w)) && num(b.quote?.[secOfWork(w)]) > 0));
-const addedSince = (P, b, w) => { const t = b.id === P.p.contractor && P.p.contract?.priced, l = b.lines?.[w.id] || {}; return !!t && t.by === b.id && String(w.created || '') > String(t.at) && !l.inPrice && l.s !== 'exc' && (!(num(l.p) > 0) || byTradeMode(b)) && !forSpecialist(w) && !goneBefore(P, b, w); };
+// v71: a price that came by link is for the list they were shown: priced = { at: when they sent it, by, from: { id, n } (the link and which reply), not: [the lines that weren't on that list] }. Each reply applied
+// moves the date on. The builder's own copy is the one that is right (an older phone can put the earlier date back on the contract's)
+const priceDate = (P, b) => b.id !== P.p.contractor ? null : b.priced?.from && b.priced.by === b.id ? b.priced : P.p.contract?.priced;
+const addedSince = (P, b, w) => { const t = priceDate(P, b), l = b.lines?.[w.id] || {}; return !!t && t.by === b.id && (String(w.created || '') > String(t.at) || Array.isArray(t.not) && t.not.includes(w.id)) && !l.inPrice && l.s !== 'exc' && (!(num(l.p) > 0) || byTradeMode(b)) && !forSpecialist(w) && !goneBefore(P, b, w); };
 const extraFor = (P, w) => (P.p.contract?.variations || []).find(v => v.workId === w.id && v.status !== 'rejected');
+// v71: the one rule for what a line of work is paid by, so it is paid for once. Everything that counts, lists or asks reads it.
+// 'exc' they left it out, 'done' it was done before them, 'line' their own price for it, 'one' one price for a list that had it on, 'extra' an agreed extra tied to it, 'ask' one price that was given
+// before it was there (counted at our estimate until you say), 'none' nobody has priced it (also at our estimate). An extra agreed for a line they left out is what pays for it
+function coverOf(P, b, w, ls = lineSecs(P, b), trade = byTradeMode(b)) {
+  const l = b.lines?.[w.id] || {}, extra = b.id === P.p.contractor && (P.p.contract?.variations || []).some(v => v.workId === w.id && v.status === 'agreed' && !v.inPrice);
+  if (l.s === 'exc') return extra ? 'extra' : 'exc'; if (goneBefore(P, b, w)) return 'done'; if (num(l.p) > 0 && !trade) return 'line'; if (forSpecialist(w)) return extra ? 'extra' : 'none'; // the pack tells them not to price it
+  const one = oneCovers(P, b, w, ls, trade), since = one && addedSince(P, b, w); return one && !since ? 'one' : extra ? 'extra' : one ? 'ask' : 'none';
+}
 const sinceLines = (P, b, all = false) => { const ls = lineSecs(P, b), trade = byTradeMode(b); return P.works.filter(w => addedSince(P, b, w) && oneCovers(P, b, w, ls, trade) && (all || !extraFor(P, w))); }; // all: the ones answered as an extra too
+// v71: with a builder who prices line by line, the lines made after their price that have none: work nobody has agreed a price for
+const notPriced = (P, b) => { const ls = lineSecs(P, b), trade = byTradeMode(b); return num(b.lump) || trade || !ls.size ? [] : P.works.filter(w => addedSince(P, b, w) && coverOf(P, b, w, ls, trade) === 'none' && !extraFor(P, w)); };
+const sameWords = (a, b) => (f => f(a) === f(b) && !!f(a))(v => String(v ?? '').replace(/\s+/g, ' ').trim().toLowerCase());
+const looseExtra = (P, w) => (P.p.contract?.variations || []).find(v => v.status !== 'rejected' && !v.inPrice && !P.works.some(x => x.id === v.workId) && (sameWords(v.desc, w.desc) || sameWords(v.desc, printDesc(w)))); // an extra with this line's words and no line of its own
 // Each builder's price is dated when it is first typed (builder.priced), and that date goes into the contract when they are chosen, so work added in between is asked about too.
 // A price with no schedule yet has no date. The schedule is what it was for, so it is dated the end of the day the first line is made (day: true): that day's lines are in it, later ones are asked about.
 // next: the line about to be made
@@ -6458,7 +6580,7 @@ function stampPrice(P, next = null) {
   const any = (P.works || []).some(w => !forSpecialist(w)), d = new Date(); let did = false; if (!any && (!next || forSpecialist(next))) return false;
   if (!any) d.setHours(23, 59, 59, 999);
   for (const b of P.p.builders || []) if (b.priced?.by !== b.id && builderTotal(P, b) > 0) { b.priced = P.p.contract?.priced?.by === b.id ? { ...P.p.contract.priced } : { at: d.toISOString(), by: b.id, ...(any ? {} : { day: true }) }; did = true; }
-  const b = (P.p.builders || []).find(x => x.id === P.p.contractor); if (!b || !(builderTotal(P, b) > 0) || P.p.contract?.priced?.by === b.id || mixedUp(P)) return did;
+  const b = (P.p.builders || []).find(x => x.id === P.p.contractor); if (!b || !(builderTotal(P, b) > 0) || P.p.contract?.priced?.by === b.id && (!b.priced?.from || alike(b.priced, P.p.contract.priced)) || mixedUp(P)) return did; // v71: the date from a link moves with each reply
   contractOf(P).priced = { ...b.priced }; return true;
 }
 // a builder who isn't chosen, seen as if they were: what their price was for
@@ -6467,9 +6589,7 @@ const asChosen = (P, b) => b.id === P.p.contractor ? P : { ...P, p: { ...P.p, co
 // before the contract (done, never marked through a valuation) isn't theirs, as the agreement says
 function contractLines(P, b) {
   const ls = lineSecs(P, b), trade = byTradeMode(b);
-  return P.works.filter(w => { const l = b.lines?.[w.id] || {}; if (l.s === 'exc' || goneBefore(P, b, w)) return false; if (num(l.p) > 0 && !trade) return true;
-    if (forSpecialist(w) || (w.status === 'done' && w.prog == null) || addedSince(P, b, w)) return false;
-    return oneCovers(P, b, w, ls, trade); });
+  return P.works.filter(w => { const k = coverOf(P, b, w, ls, trade); return k === 'line' || k === 'one' && !(w.status === 'done' && w.prog == null); });
 }
 // What each of those lines is worth in this contract, in whole pounds: the builder's own price where given, otherwise our estimate scaled so the
 // lines add up to their price (the odd pound goes on the biggest line). Extras aren't lines: they are valued when agreed and paid through the stages
@@ -6603,7 +6723,7 @@ function contractHtml(P, chosen) {
   ${(L => L.length ? `<div class="callout a" id="whoseq"><span><b>Both phones changed builder. Check which lines were whose.</b> Done now, and all counted as ${esc(chosen.name || 'this builder')}'s: ${esc(lineNames(P, L))}. If another builder did any of it, agree the price without it and type it in ${esc(chosen.name || 'this builder')}'s quote above.</span><div class="btnrow"><button type="button" class="btn" id="whoseok">Checked</button></div></div>` : '')((c.whoseDone || []).map(id => P.works.find(w => w.id === id)).filter(w => w && progOf(w) > 0))}
   ${nb ? `<p class="hint" id="donebefore">${nb} line${nb === 1 ? ' was' : 's were'} already done when ${esc(chosen.name || 'this builder')} took over${before.n ? `, so ${before.n === nb ? nb === 1 ? 'it is' : 'they are' : `${before.n} ${before.n === 1 ? 'is' : 'are'}`} not in this price` : ''}.${before.in ? ` Their price covers more than ${before.in === 1 ? 'that line' : 'those lines'} in one figure, so agree what it is without ${before.in === 1 ? 'it' : 'them'} and type it in their quote above.` : ''} To have ${nb === 1 ? 'it' : 'one'} done again, set it back to To do on the Works tab.</p>` : ''}
   ${before.part.length + before.partIn.length ? `<p class="hint" id="partaway">${partSay(P, chosen, before)}</p>` : ''}
-  ${(S => S.length ? `<div class="callout a" id="sinceq"><span><b>Added since the price: in it, or an extra?</b> ${S.length === 1 ? 'This was' : 'These were'} added after ${esc(chosen.name || 'the builder')}'s price. Until you say, ${S.length === 1 ? 'it counts' : 'they count'} in the works at our estimate, on top of the contract.</span>${S.length > 1 ? `<div class="btnrow grow"><button type="button" class="btn primary" id="allinprice">All of these are in the price</button></div>` : ''}${S.map(w => `<div data-since="${esc(w.id)}"><p class="small">${esc(lineNames(P, [w]))}, ${gbp(lineCost(w, P.rooms.find(r => r.id === w.roomId)))}</p><div class="btnrow grow"><button type="button" class="btn" data-inprice="${esc(w.id)}">In the price</button><button type="button" class="btn" data-asextra="${esc(w.id)}">An extra</button></div></div>`).join('')}</div>` : '')(sinceLines(P, chosen))}
+  ${((S, N) => S.length || N.length ? `<div class="callout a" id="sinceq">${S.length ? `<span><b>Added since the price: in it, or an extra?</b> ${S.length === 1 ? 'This was' : 'These were'} added after ${esc(chosen.name || 'the builder')}'s price. Until you say, ${S.length === 1 ? 'it counts' : 'they count'} in the works at our estimate, on top of the contract.</span>` : ''}${S.length > 1 ? `<div class="btnrow grow"><button type="button" class="btn primary" id="allinprice">All of these are in the price</button></div>` : ''}${S.map(w => `<div data-since="${esc(w.id)}"><p class="small">${esc(lineNames(P, [w]))}, ${gbp(lineCost(w, P.rooms.find(r => r.id === w.roomId)))}</p><div class="btnrow grow"><button type="button" class="btn" data-inprice="${esc(w.id)}">In the price</button>${extraBtn(P, w, 'An extra')}</div></div>`).join('')}${N.map((w, i) => `<div data-notin="${esc(w.id)}"><p class="small">${i ? '' : `<b>Not in ${esc(chosen.name || 'the builder')}'s prices:</b> `}${esc(lineNames(P, [w]))}, ${gbp(lineCost(w, P.rooms.find(r => r.id === w.roomId)))} at your estimate.</p><div class="btnrow grow">${extraBtn(P, w, 'Agreed as an extra')}</div></div>`).join('')}</div>` : '')(sinceLines(P, chosen), notPriced(P, chosen))}
   ${c.priced?.day && c.priced.by === chosen.id ? `<p class="hint" id="pricedday">This price was agreed before there was a schedule, so everything added to the schedule on ${dmy(ymd(new Date(c.priced.at)))}, the day it was started, counts as in the price. If any of that was extra work, add it under Extras and variations.</p>` : ''}
   <div class="card form" id="ctr">
     <b>Stage payments</b>
@@ -6631,7 +6751,7 @@ function contractHtml(P, chosen) {
   ${fold(P, 'vars', vars.some(v => (v.status || 'proposed') === 'proposed'), `<b>Extras and variations</b><span class="muted">${vars.length ? `${vars.length} · ${gbp(extrasAgreed(P))} agreed${vars.filter(v => (v.status || 'proposed') === 'proposed').length ? `, ${vars.filter(v => (v.status || 'proposed') === 'proposed').length} to agree` : ''}` : 'none yet'}</span>`, `
   <div class="card form" id="vars">
     <p class="hint">Agree a price before the work is done. Agreed extras add to the contract sum and the forecast.${num(chosen.vat) ? ` <b id="varvat">Type the full price, VAT included:</b> ${esc(chosen.name || 'this builder')}'s quote is plus ${num(chosen.vat)}% VAT, but nothing is added to an extra.` : ''}</p>
-    ${vars.length ? `<div class="tablewrap"><table class="wt"><thead><tr><th>Extra</th><th class="n">£</th><th>Status</th><th></th></tr></thead><tbody>${vars.map(v => `<tr data-v="${v.id}"><td>${esc(v.desc)}<br><small class="muted">${esc(room(v.roomId))} · ${dmy(v.date)}</small></td><td class="n">${gbp(num(v.amount))}</td><td><select data-vf="status" aria-label="Status">${[['proposed', 'Proposed'], ['agreed', 'Agreed'], ['rejected', 'Rejected']].map(([k, l]) => `<option value="${k}" ${v.status === k ? 'selected' : ''}>${l}</option>`).join('')}</select>${v.status === 'agreed' ? `<label class="tick sub"><input type="checkbox" data-vf="done" ${v.done ? 'checked' : ''}> Done</label>` : ''}</td><td><button type="button" class="icon-btn" data-vdel="${v.id}" aria-label="Delete extra">${ic('trash-2', 's')}</button></td></tr>`).join('')}</tbody></table></div>` : ''}
+    ${vars.length ? `<div class="tablewrap"><table class="wt"><thead><tr><th>Extra</th><th class="n">£</th><th>Status</th><th></th></tr></thead><tbody>${vars.map(v => { const off = inPriceNow(P, v); return `<tr data-v="${v.id}" class="${off ? 'voff' : ''}"><td>${esc(v.desc)}<br><small class="muted">${esc(room(v.roomId))} · ${dmy(v.date)}</small>${off ? `<br><small data-inp>Now in ${esc(chosen.name || 'the builder')}'s price: not counted</small>${v.inPrice ? ` <button type="button" class="linkb" data-vcount="${v.id}">Count it again</button>` : ''}` : ''}</td><td class="n">${gbp(num(v.amount))}</td><td><select data-vf="status" aria-label="Status">${[['proposed', 'Proposed'], ['agreed', 'Agreed'], ['rejected', 'Rejected']].map(([k, l]) => `<option value="${k}" ${v.status === k ? 'selected' : ''}>${l}</option>`).join('')}</select>${v.status === 'agreed' ? `<label class="tick sub"><input type="checkbox" data-vf="done" ${v.done ? 'checked' : ''}> Done</label>` : ''}</td><td><button type="button" class="icon-btn" data-vdel="${v.id}" aria-label="Delete extra">${ic('trash-2', 's')}</button></td></tr>`; }).join('')}</tbody></table></div>` : ''}
     <form id="varf"><input type="hidden" name="workId"><input name="desc" placeholder="e.g. replace joist ends" aria-label="What the extra is" required>
     <div class="row2"><input name="amount" inputmode="decimal" placeholder="Price £" aria-label="Price of the extra" required><select name="roomId" aria-label="Room"><option value="">Whole house</option>${P.rooms.map(r => `<option value="${r.id}">${esc(r.name)}</option>`).join('')}</select></div>
     <button class="btn small">${ic('plus', 's')} Add extra</button></form>
@@ -6650,6 +6770,8 @@ function contractHtml(P, chosen) {
     <a class="btn block" href="#/p/${P.p.id}/print/final">${ic('file-text')} Final account${c.pcDate && c.pcDate <= today() ? '' : ', draft'} (PDF)</a>
   </div>`)}`;
 }
+// the button that makes a line an extra, or ties the extra that already has its words
+const extraBtn = (P, w, say) => (v => v ? `<button type="button" class="btn" data-tie="${esc(w.id)}" data-tv="${esc(v.id)}">It is the extra already here: ${gbp(num(v.amount))}</button>` : `<button type="button" class="btn" data-asextra="${esc(w.id)}">${say}</button>`)(looseExtra(P, w));
 // v61 (surveyor H4): both phones tapped Mark paid before they had synced, so one stage (or the retention) has two payments and both count. Said on the stage and in Payments, with a delete beside it
 function paidTwice(P) {
   const by = {}, out = new Map(); for (const x of P.p.payments || []) { const k = x.stageId ? 's' + x.stageId : x.desc === 'Retention released' ? 'r' : ''; if (k) (by[`${x.builderId || ''}|${k}`] ||= []).push(x); }
@@ -6715,9 +6837,14 @@ function bindContract(P, chosen, save) {
   if (ap) ap.onclick = async () => { const was = structuredClone(P.p), L = [...document.querySelectorAll('[data-inprice]')].map(b => b.dataset.inprice); for (const id of L) (chosen.lines ||= {})[id] = { ...(chosen.lines[id] || {}), inPrice: true }; await save(); const now = structuredClone(P.p); render(); toast(`${L.length} lines counted in ${chosen.name || 'the builder'}'s price`, { label: 'Undo', fn: () => undoProp(was, now) }); };
   document.querySelectorAll('[data-asextra]').forEach(b => b.onclick = () => { const w = P.works.find(x => x.id === b.dataset.asextra), f = document.getElementById('varf'); if (!w) return; const d = f.closest('details'); if (d) d.open = true;
     f.workId.value = w.id; f.desc.value = w.desc || ''; f.roomId.value = w.roomId || ''; f.amount.focus(); f.scrollIntoView({ block: 'center' }); toast('Type the price they gave you, then Add extra'); });
+  document.querySelectorAll('[data-tie]').forEach(b => b.onclick = async () => { const v = (c.variations || []).find(x => x.id === b.dataset.tv), w = P.works.find(x => x.id === b.dataset.tie); if (!v || !w) return render(); const was = structuredClone(P.p); v.workId = w.id; await save(); const now = structuredClone(P.p); render(); toast(`${v.desc}: counted once, as the extra`, { label: 'Undo', fn: () => undoProp(was, now) }); });
+  document.querySelectorAll('[data-vcount]').forEach(b => b.onclick = async () => { const v = (c.variations || []).find(x => x.id === b.dataset.vcount); if (!v) return render(); const was = structuredClone(P.p); delete v.inPrice; await save(); const now = structuredClone(P.p); render(); toast('Counted as an extra again', { label: 'Undo', fn: () => undoProp(was, now) }); });
   document.getElementById('varf').onsubmit = async e => {
-    e.preventDefault(); const fd = Object.fromEntries(new FormData(e.target));
-    (c.variations ||= []).push({ id: uid(), date: today(), desc: fd.desc, amount: num(fd.amount), roomId: fd.roomId || null, status: 'proposed', ...(fd.workId ? { workId: fd.workId } : {}) }); await save(); render();
+    e.preventDefault(); const fd = Object.fromEntries(new FormData(e.target)); let tied = '';
+    if (!fd.workId) { // v71: typed by hand with the words of one line nobody has priced: it is that line. In the room picked, if one was
+      const L = P.works.filter(w => ['ask', 'none', 'exc'].includes(coverOf(P, chosen, w)) && !forSpecialist(w) && !extraFor(P, w) && (sameWords(fd.desc, w.desc) || sameWords(fd.desc, printDesc(w))) && (!fd.roomId || w.roomId === fd.roomId));
+      if (L.length === 1) { fd.workId = L[0].id; fd.roomId ||= L[0].roomId; const no = packLines(P).find(l => l.w === L[0])?.no; tied = no ? `Tied to line ${no}` : 'Tied to that line in the works'; } }
+    (c.variations ||= []).push({ id: uid(), date: today(), desc: fd.desc, amount: num(fd.amount), roomId: fd.roomId || null, status: 'proposed', ...(fd.workId ? { workId: fd.workId } : {}) }); await save(); render(); if (tied) toast(tied);
   };
   vars.onchange = async e => { const row = e.target.closest('[data-v]'); if (!row || !e.target.dataset.vf) return; c.variations.find(v => v.id === row.dataset.v)[e.target.dataset.vf] = e.target.type === 'checkbox' ? e.target.checked : e.target.value; await save(); render(); };
   vars.querySelectorAll('[data-vdel]').forEach(b => b.onclick = async () => { if (!await sure({ title: 'Delete this extra?', body: (c.variations.find(v => v.id === b.dataset.vdel) || {}).desc || '', ok: 'Delete extra' })) return; c.variations = c.variations.filter(v => v.id !== b.dataset.vdel); await save(); render(); });
@@ -6763,14 +6890,13 @@ function builderTotal(P, b) { if (num(b.lump)) return num(b.lump) * vatF(b); if 
 // What the chosen builder's price covers, line by line, for the agreement: priced (ps: the ones that are a provisional sum), left out by them, already done, for a specialist, or never priced
 function scopeOf(P, b) {
   const g = { priced: [], ps: [], exc: [], done: [], other: [], none: [], since: [], extra: [] }, ls = lineSecs(P, b), trade = byTradeMode(b);
-  for (const w of P.works) { const l = b.lines?.[w.id] || {}, own = num(l.p) > 0 && !trade;
-    if (l.s === 'exc') g.exc.push(w);
-    else if (goneBefore(P, b, w)) g.done.push(w);
-    else if (own) { g.priced.push(w); if (l.s === 'ps') g.ps.push(w); } // done or not: they priced it
-    else if (addedSince(P, b, w) && oneCovers(P, b, w, ls, trade)) (extraFor(P, w)?.status === 'agreed' ? g.extra : g.since).push(w); // v61
+  for (const w of P.works) { const k = coverOf(P, b, w, ls, trade);
+    if (k === 'line') { g.priced.push(w); if (b.lines[w.id].s === 'ps') g.ps.push(w); } // done or not: they priced it
+    else if (k === 'exc' || k === 'done' || k === 'extra') g[k].push(w);
+    else if (k === 'ask') g.since.push(w); // v61
     else if (w.status === 'done') g.done.push(w);
     else if (forSpecialist(w)) g.other.push(w);
-    else (oneCovers(P, b, w, ls, trade) ? g.priced : g.none).push(w); }
+    else (k === 'one' ? g.priced : g.none).push(w); }
   return g;
 }
 // what a line-priced quote leaves out, valued at our own estimate, so cheap quotes can be compared like for like
@@ -6778,7 +6904,7 @@ function scopeOf(P, b) {
 function builderGaps(P, b, count = w => !packOut(w) || num(b.lines?.[w.id]?.p) > 0, since = null) { // count: which works to look at. What the pack said not to price is no gap in a quote
   const g = { exc: 0, nExc: 0, gap: 0, nGap: 0, ps: 0, nLines: 0 };
   const lump = !!num(b.lump), ls = lineSecs(P, b), roomById = Object.fromEntries(P.rooms.map(r => [r.id, r]));
-  if (since?.length) { const S = new Set(since), was = count; count = w => !S.has(w) && was(w); for (const w of since) if (was(w) && extraFor(P, w)?.status !== 'agreed') { g.gap += lineCost(w, roomById[w.roomId]); g.nGap++; } } // an agreed extra is in the contract already
+  if (since?.length) { const S = new Set(since), was = count; count = w => !S.has(w) && was(w); for (const w of since) if (was(w)) { g.gap += lineCost(w, roomById[w.roomId]); g.nGap++; } }
   if (byTradeMode(b)) { // a trade they didn't price is left out, at our estimate
     for (const w of P.works) if (!count(w)) continue; else if (b.lines?.[w.id]?.s === 'exc') { g.exc += lineCost(w, roomById[w.roomId]); g.nExc++; } else if (!(num(b.trades[tradeOfW(w)]) > 0)) { g.gap += lineCost(w, roomById[w.roomId]); g.nGap++; }
     return g;
@@ -6798,6 +6924,8 @@ function builderGaps(P, b, count = w => !packOut(w) || num(b.lines?.[w.id]?.p) >
   }
   return g;
 }
+// v71: a quote for the comparison: the lines a price by link wasn't for, as they weren't on that list, are left out of it
+const quoteGaps = (P, b) => { const not = Array.isArray(b.priced?.not) ? new Set(b.priced.not) : null, Q = not?.size && asChosen(P, b); return builderGaps(P, b, undefined, Q ? P.works.filter(w => not.has(w.id) && addedSince(Q, b, w) && oneCovers(Q, b, w)) : null); };
 // work the chosen builder's price doesn't cover, at our estimate. It costs money whoever does it, so it's all here; asked: only what the pack asked them to price. open: only what's still to be done, for a figure that already has the money spent in it
 // v58 (surveyor N6): what the client arranges (CLIENT_KEYS, the asbestos survey) and the chosen builder hasn't priced. It costs money, so Deal counts it,
 // but at its own fee, with no contingency on it; the Works headline shows it on its own line. open: only what is still to be done
@@ -6809,7 +6937,8 @@ const contractWithCont = (P, prefs, gap = contractGap(P)) => { const cg = Math.m
 function contractGap(P, open = false, asked = false) {
   const b = (P.p.builders || []).find(x => x.id === P.p.contractor); if (!b || !contractSum(P) || (open && (P.p.status === 'let' || P.p.contract?.pcDate))) return 0;
   // a line done before this builder took over is in what the one before was paid
-  const g = builderGaps(P, b, w => (!open || w.status !== 'done') && !goneBefore(P, b, w) && !(asked && packOut(w)), sinceLines(P, b, true)); return g.exc + g.gap;
+  const ls = lineSecs(P, b), trade = byTradeMode(b), by = new Map(P.works.map(w => [w, coverOf(P, b, w, ls, trade)])); // v71: a line paid for as an agreed extra is in the contract already
+  const g = builderGaps(P, b, w => (!open || w.status !== 'done') && !['done', 'extra'].includes(by.get(w)) && !(asked && packOut(w)), P.works.filter(w => by.get(w) === 'ask')); return g.exc + g.gap;
 }
 // ---------- deal appraisal ----------
 // lending terms and targets that are the same for every deal: set once in Settings, overridden per property on the Deal tab
@@ -7065,6 +7194,11 @@ function dealCalc(P, prefs, spentW = 0, actuals = null) {
 // receipts that aren't works costs, added up by group: the Deal tab and the portfolio both use it, so they agree
 const actualsOf = R => Object.fromEntries(['purchase', 'holding', 'finance'].map(k => [k, sumAmt(R.filter(x => x.cat === k && !isDue(x)))]));
 // the three things that usually go wrong, one line each
+// v71: the bridge has run past the months counted here. Said, with one tap to count them; nothing moves until then
+const monthsOver = b => b ? `<p class="hint warn" id="bmonths">It is ${b.txt} since completion. These figures count ${b.was}. <button type="button" class="btn small" data-bmonths="${b.count}">Count ${b.count} months</button></p>` : '';
+// v71: a stamp duty typed by hand that isn't what the rates give at this price is said to be typed, wherever it is shown
+const taxTyped = (d, a) => d.sdltOverride !== '' && d.sdltOverride != null && Math.round(a.sdlt) !== Math.round(taxAuto(d, a.sdltBase));
+const taxSay = (d, a) => !taxTyped(d, a) || !(a.sdltBase > 0) ? '' : `<p class="hint warn" id="sdltsay">You typed ${gbp(a.sdlt)}. The rates give ${gbp(taxAuto(d, a.sdltBase))} on ${gbp(a.sdltBase)}. <button type="button" class="btn small" data-taxauto>Use ${gbp(taxAuto(d, a.sdltBase))}</button></p>`;
 const monthsWarn = d => num(d.months) > 0 && num(d.months) < 6 ? '<p class="hint warn">Under 6 months: many lenders want six months of ownership before they lend on the new value. Some now go sooner, so check with your broker.</p>' : '';
 // a higher rate goes through the lender's rent-cover test too: a typed stress rate rises with it, so the loan the rent supports falls
 const rateUp = d => ({ ...d, refiRate: num(d.refiRate) + 1, ...(num(d.stressRate) ? { stressRate: num(d.stressRate) + 1 } : {}) });
@@ -7088,7 +7222,7 @@ const cap1 = k => k[0].toUpperCase() + k.slice(1);
 function costRows(P, { works, gap, a, d, simple }) {
   const price = dealPrice(P.p), rec = k => [`${cap1(k)} costs: using what you've recorded`, a.act[k], `(estimate ${gbp(a.est[k])})`];
   const L = [simple && a.refiLoan ? ['Deposit', price - a.refiLoan, `(price less the ${gbp(a.refiLoan)} mortgage)`, 1] : [onAsking(P.p) ? 'Asking price' : 'Price', price, '', 1],
-    ...(a.useAct('purchase') ? [rec('purchase')] : [[`Stamp duty, ${isWales(d) ? 'LTT' : 'SDLT'} (higher rates on ${gbp(a.sdltBase)})`, a.sdlt, '', 1], ['Reservation fee', num(d.reservation)], ['Pack / other fees', num(d.pack)], ['Legal and searches', num(d.legal)], ['Survey', num(d.survey)]]),
+    ...(a.useAct('purchase') ? [rec('purchase')] : [[`Stamp duty, ${isWales(d) ? 'LTT' : 'SDLT'} (${taxTyped(d, a) ? 'typed by you' : `higher rates on ${gbp(a.sdltBase)}`})`, a.sdlt, '', 1], ['Reservation fee', num(d.reservation)], ['Pack / other fees', num(d.pack)], ['Legal and searches', num(d.legal)], ['Survey', num(d.survey)]]),
     ['Works', works, gap ? `(includes ${gbp(gap)} your builder hasn't priced)` : '', 1],
     ...(a.useAct('holding') ? [rec('holding')] : simple ? [[`Bills while it's empty (${monthsTxt(a)})`, a.holdBills], ...(a.holdInt ? [[`Mortgage interest while it's empty (${monthsTxt(a)})`, a.holdInt]] : [])] : [['Holding', a.holding]]),
     ...(a.useAct('finance') ? [rec('finance')] : noBridge(d) ? [] : simple ? [['Mortgage product fee', a.est.finance]] : [['Bridge fee', a.bridgeFee], [`Bridge interest${a.intMonths > num(d.months) ? ` (minimum ${a.intMonths} months)` : ''}`, a.bridgeInterest, a.worksLoan ? `(includes interest on ${gbp(a.worksLoan)} lent for the works)` : ''], ['Bridge exit fee', a.exitFee], ['Bridge valuation, legal, admin', num(d.bridgeCosts)]]),
@@ -7243,7 +7377,7 @@ async function tabDeal(P, el) {
   <form id="dealf" class="form">
     ${own0() ? '<details id="ownmore"><summary>What you paid, works and targets (optional)</summary>' : ''}<h3>Purchase</h3><div class="formcard">
     <label>${P.p.owned ? 'Price you paid £' : simple ? 'Price you would pay £' : 'Price £'}<input data-d="price" inputmode="decimal" value="${price ? price.toLocaleString('en-GB') : ''}"></label>
-    ${inp('sdltOverride', `Stamp duty, <span id="taxname">${isWales(d) ? 'LTT' : 'SDLT'}</span> £ (blank = auto <span id="sdltauto">${gbp(taxAuto(d, a.sdltBase))}</span>)`, '', 'sdlt')}
+    ${inp('sdltOverride', `Stamp duty, <span id="taxname">${isWales(d) ? 'LTT' : 'SDLT'}</span> £ (blank = auto <span id="sdltauto">${gbp(taxAuto(d, a.sdltBase))}</span>)`, '', 'sdlt')}<div id="taxsaid">${taxSay(d, a)}</div>
     <label class="tick"><input type="checkbox" data-d="wales" ${isWales(d) ? 'checked' : ''}> In Wales: Land Transaction Tax, not SDLT</label>
     <div class="row2">${std('legal')}${std('survey')}</div>
     ${simple ? `<details ${num(d.reservation) || num(d.pack) ? 'open' : ''}><summary>Buying at auction, or other fees</summary><div class="row2">${feeBits}</div></details>` : `<div class="row2">${feeBits}</div>`}</div>
@@ -7252,7 +7386,7 @@ async function tabDeal(P, el) {
     ${own ? inp('worksManual', 'Works £', 'placeholder="e.g. 12000"') : ''}
     <div id="wnote">${worksNote(P, c)}</div>
     ${simple ? c.a.big ? `<div class="row2" id="bigworks">${inp('months', 'Months empty while the works are done', '', 'refi')}${std('holdMonth')}</div>${inp('gdv', 'Value after works £', '', 'gdv')}` : '' : `<div class="row2">${std('months')}${std('holdMonth')}</div>
-    <div id="mwarn">${monthsWarn(d)}</div>`}</div>
+    <div id="mwarn">${monthsWarn(d)}${monthsOver(bridgeOver(P.p, prefs))}</div>`}</div>
     ${own0() ? targets + '</details>' : ''}
     ${simple ? `${d.fund === 'btl' ? `<h3>Mortgage</h3><div class="formcard">
     <div class="row2">${std('deposit')}${std('refiRate')}</div>
@@ -7361,11 +7495,15 @@ async function tabDeal(P, el) {
     card.innerHTML = outHtml(n); bindFolds(P, card); stick.innerHTML = stickHtml(n); { const vc = card.querySelector('.verdict'); if (el._io && vc) { el._io.disconnect(); el._io.observe(vc); } }
     document.getElementById('dealwork').innerHTML = workHtml(n);
     document.getElementById('wnote').innerHTML = worksNote(P, n);
-    { const mw = document.getElementById('mwarn'); if (mw) mw.innerHTML = monthsWarn(n.d); }
+    { const mw = document.getElementById('mwarn'); if (mw) mw.innerHTML = monthsWarn(n.d) + monthsOver(bridgeOver(P.p, prefs)); }
     if (useDefault) e.target.value = n.d[k]; // show the default it went back to
     const sa = document.getElementById('sdltauto'); if (sa) sa.textContent = gbp(taxAuto(n.d, n.a.sdltBase));
     const tn = document.getElementById('taxname'); if (tn) tn.textContent = isWales(n.d) ? 'LTT' : 'SDLT';
+    const ts = document.getElementById('taxsaid'); if (ts) ts.innerHTML = taxSay(n.d, n.a);
   };
+  // v71: the two offers to put a figure right, each one tap: the months a bridge has really run, and the stamp duty the rates give
+  document.getElementById('dealf').addEventListener('click', e => { const b = e.target.closest('[data-bmonths], [data-taxauto]'); if (!b || b.disabled) return; b.disabled = true;
+    queue = queue.then(async () => { const nd = { ...(P.p.deal || {}) }; if (b.dataset.bmonths) nd.months = num(b.dataset.bmonths); else delete nd.sdltOverride; P.p.deal = nd; await saveProp(P, ['deal']); toast(b.dataset.bmonths ? `Counting ${b.dataset.bmonths} months` : 'Using the stamp duty the rates give'); render(); }).catch(err => { b.disabled = false; saveErr(err); }); });
 }
 
 // ---------- purchase tracker: offer accepted to completion ----------
@@ -7387,7 +7525,9 @@ async function tickCompletion(P) {
 }
 // v57.1 (investor NEW 4): a house that is bought has no next step: the steps before completion that were never dated aren't still to come
 const boughtDone = p => isOwned(p) || msDone(p, 'completion');
-const nextMilestone = p => boughtDone(p) ? undefined : MILESTONES.find(([k]) => !msDone(p, k));
+// v71: completion first once it is within 14 days or past, then the step longest past its date, then the first still to do. With Exchange ticked, nothing before it is asked for: at auction the hammer is the exchange
+const nextMilestone = p => { if (boughtDone(p)) return undefined; const L = MILESTONES.filter(([k]) => !msDone(p, k) && (k === 'completion' || !msDone(p, 'exchange'))), on = ([k]) => { const d = msDate(p, k); return isDay(d) ? d : ''; }, c = L.find(x => x[0] === 'completion');
+  return c && on(c) && daysTo(on(c)) <= 14 ? c : L.filter(x => on(x) && on(x) < today()).sort((a, b) => on(a).localeCompare(on(b)))[0] || L[0]; };
 function daysSinceAccepted(p) { const d = buyOf(p).ms.accepted?.date; return d && okDate(new Date(d)) ? Math.max(0, Math.round((Date.parse(today()) - Date.parse(d)) / 864e5)) : null; }
 // flagged checks and urgent defects that aren't on the before-exchange list yet
 function beforeSuggest(P) {
@@ -7462,7 +7602,9 @@ function bindOffers(P) {
   const f = document.getElementById('offf'); if (!f) return; const drop = keepDraft(f, `offer:${P.p.id}`);
   f.onsubmit = async e => { e.preventDefault(); const fd = Object.fromEntries(new FormData(f)); let amt = num(fd.amount); if (amt > 0 && amt < 1000 && confirm(`${gbp(amt)} looks low. Did you mean ${gbp(amt * 1000)}?`)) amt *= 1000;
     P.p.offers = [...(P.p.offers || []), { id: uid(), amount: amt, date: fd.date, note: fd.note.trim(), status: 'made' }]; // an offer you've made is only an offer: the price stays as it is until one is accepted
-    await saveProp(P, ['offers']); drop(); render(); };
+    // v71: an offer made is what "Offer made" means, so the status follows it. Undo puts back the status alone: the offer was still made
+    const was = (P.p.status || 'viewing') === 'viewing' ? { ...structuredClone(P.p), status: 'viewing' } : null; if (was) P.p.status = 'offer';
+    await saveProp(P, was ? ['offers', 'status'] : ['offers']); drop(); const now = structuredClone(P.p); render(); if (was) toast('Marked as Offer made', { label: 'Undo', fn: () => undoProp(was, now) }); };
   const box = document.getElementById('offers');
   box.onchange = async e => { const k = e.target.dataset.of; if (!k) return; const id = e.target.closest('[data-id]').dataset.id, v = e.target.value;
     const old = (P.p.offers || []).find(o => o.id === id); P.p.offers = (P.p.offers || []).map(o => o.id === id ? { ...o, [k]: v } : o); const keys = ['offers'];
@@ -7617,7 +7759,7 @@ function renderContractPrint(P, prefs) {
   <p class="small">Each stage is paid within 7 days of the client seeing it finished. Stages are shares of the contract sum, so agreed extras are paid through the stages that follow.</p>` : '<p>Payment stages to be agreed.</p>'}
   <h2>3. Retention and defects</h2><p>${num(c.retentionPct)}% of the contract sum (${gbp(fullRet)}) is held back from the last stage. It is ${retWhen(c)}.${!retPaid && held < fullRet ? held ? ` ${gbp(held)} of it is left to pay: the rest is in the payments above.` : ' Nothing is left to pay: it is in the payments above.' : ''} The builder puts right defects reported in that period at no extra cost. At handover the builder provides: ${HANDOVER_DOCS.map(([, l]) => l.toLowerCase()).join('; ')}.</p>
   ${vars.length > 8 ? '' : '<section class="whole">'}<h2>4. Extras and variations</h2>
-  ${vars.length ? `<table class="wt"><thead><tr><th>Date</th><th>Extra</th><th>Room</th><th class="n">£</th><th>Status</th></tr></thead><tbody>${vars.map(v => `<tr><td class="nw">${dmy(v.date)}</td><td>${esc(v.desc)}</td><td>${esc(room(v.roomId))}</td><td class="n">${gbp(num(v.amount))}</td><td>${{ proposed: 'Proposed', agreed: 'Agreed', rejected: 'Rejected' }[v.status] || esc(v.status)}</td></tr>`).join('')}</tbody></table>` : '<p class="small">None so far.</p>'}
+  ${vars.length ? `<table class="wt"><thead><tr><th>Date</th><th>Extra</th><th>Room</th><th class="n">£</th><th>Status</th></tr></thead><tbody>${vars.map(v => `<tr><td class="nw">${dmy(v.date)}</td><td>${esc(v.desc)}</td><td>${esc(room(v.roomId))}</td><td class="n">${gbp(num(v.amount))}</td><td>${inPriceNow(P, v) ? 'In the price now, not counted' : { proposed: 'Proposed', agreed: 'Agreed', rejected: 'Rejected' }[v.status] || esc(v.status)}</td></tr>`).join('')}</tbody></table>` : '<p class="small">None so far.</p>'}
   ${num(b.vat) && vars.length ? '<p class="small" id="exvat">Prices of extras are the full amount to pay, VAT included.</p>' : ''}<p class="small">An extra is agreed only when both sides have confirmed the price in writing (text or email is fine) before the work starts.</p>
   ${termsOn(c) ? termsHtml(P, c, { sum, ret, rows, b }) : ''}
   ${vars.length > 8 ? '<section class="whole">' : ''}<h2>${termsOn(c) ? 6 : 5}. Signed</h2><div class="sigs">${line('Client')}${line('Builder')}</div><div class="sigs">${line('Date')}${line('Date')}</div></section>
@@ -7627,7 +7769,7 @@ function renderContractPrint(P, prefs) {
 // v56: a dated one-page interim valuation: each line's price and how far along it is, the value of the work done, less retention and what's been paid.
 // v57 (CTO v56 item 11): a record. Lines grouped by stage with subtotals, lines not started folded into one row, agreed extras that are done added,
 // and each printed valuation kept on the contract with a number, so the next one shows the previous figure
-const valDoneExtras = P => (P.p.contract?.variations || []).filter(v => v.status === 'agreed' && v.done);
+const valDoneExtras = P => extrasOn(P).filter(v => v.done);
 async function renderValuation(P, prefs) {
   const b = (P.p.builders || []).find(x => x.id === P.p.contractor);
   const back = `<div class="noprint printbar"><a class="btn small" href="#/p/${P.p.id}/builders">${ic('chevron-left', 's')} Back</a>${b ? `<button class="btn primary small" id="doprint">${ic('download', 's')} Save PDF</button>` : ''}</div>`;
@@ -7637,7 +7779,7 @@ async function renderValuation(P, prefs) {
   const extras = extrasAgreed(P), gross = A.doneLines + exDone, retPct = num(c.retentionPct);
   // v58 (surveyor M1): retention as the agreement holds it: out of the last stage, not a share of every valuation. So nothing is held until the work done passes the contract less retention
   // An extra agreed but not done yet is left out of that contract: counted in, it made room for the retention to be paid with it still to do. Work taken off counts at once
-  const toDo = (P.p.contract?.variations || []).filter(v => v.status === 'agreed' && !v.done).reduce((t, v) => t + Math.max(0, Math.round(num(v.amount))), 0), sumNow = A.sum - toDo;
+  const toDo = extrasOn(P).filter(v => !v.done).reduce((t, v) => t + Math.max(0, Math.round(num(v.amount))), 0), sumNow = A.sum - toDo;
   const retAll = Math.round(sumNow * retPct / 100), net = Math.min(gross, Math.max(0, sumNow - retAll)), ret = gross - net, due = net - A.paid;
   const started = A.rows.filter(r => r.pct > 0), notYet = A.rows.filter(r => !(r.pct > 0));
   const groups = PHASES.map(ph => ({ ph, rows: started.filter(r => phaseOf(r.w) === ph.k) })).filter(g => g.rows.length);
@@ -7668,7 +7810,7 @@ async function renderFinal(P, prefs) {
   const b = (P.p.builders || []).find(x => x.id === P.p.contractor);
   const back = `<div class="noprint printbar"><a class="btn small" href="#/p/${P.p.id}/builders">${ic('chevron-left', 's')} Back</a>${b ? `<button class="btn primary small" id="doprint">${ic('download', 's')} Save PDF</button>` : ''}</div>`;
   if (!b) { $app.innerHTML = back + `<main class="pad"><div class="empty">${ic('hard-hat')}<b>No builder chosen</b><p>Choose a builder on the Builders tab first.</p></div></main>`; return; }
-  const c = termsOf(P), base = contractBase(P, b), sum = contractSum(P), V = c.variations || [], agreed = V.filter(v => v.status === 'agreed'), open = V.filter(v => (v.status || 'proposed') === 'proposed'), room = id => P.rooms.find(r => r.id === id)?.name;
+  const c = termsOf(P), base = contractBase(P, b), sum = contractSum(P), V = c.variations || [], agreed = extrasOn(P), inIt = V.filter(v => inPriceNow(P, v)), open = V.filter(v => (v.status || 'proposed') === 'proposed'), room = id => P.rooms.find(r => r.id === id)?.name;
   const pays = paidPays(P.p).filter(x => !x.builderId || x.builderId === b.id).sort((x, y) => String(x.date || '').localeCompare(String(y.date || ''))), paid = sumAmt(pays), raw = Math.round((sum - paid) * 100) / 100, settled = Math.abs(raw) < 1, bal = settled ? 0 : raw, retPaid = pays.some(x => x.id === c.retPayId); // stages are whole pounds: pence left over aren't a debt
   // v59 (round 2): until the works are finished this is a draft: no signing lines, and nothing is called due
   const draft = !(c.pcDate && c.pcDate <= today()), hold = Math.round(sum * num(c.retentionPct)) / 100;
@@ -7677,7 +7819,7 @@ async function renderFinal(P, prefs) {
   <div class="kv"><div><span>Client</span>${[prefs.company, prefs.preparer].filter(Boolean).map(esc).join(', ')}</div><div><span>Builder</span>${esc(b.name || 'Builder')}</div><div><span>Practical completion</span>${c.pcDate ? dmy(c.pcDate) : 'not recorded yet'}</div></div>
   ${draft ? `<p class="callout a" id="findraft"><b>Draft, not for signing.</b> ${c.pcDate ? `Practical completion is recorded for ${dmy(c.pcDate)}, which hasn't come yet` : "Practical completion isn't recorded"}, so the works aren't finished and these figures can still change. Record the date on Builders, under Practical completion, to get the copy to sign.</p>` : ''}
   <h2>1. Contract and extras</h2><table class="wt"><tbody>${row(`Contract price${num(b.vat) ? ` (builder's price plus ${num(b.vat)}% VAT)` : ''}`, base)}${agreed.map(v => row(`${esc(v.desc)}${v.roomId && room(v.roomId) ? ` <small>${esc(room(v.roomId))}</small>` : ''}${v.date ? ` <small>${dmy(v.date)}</small>` : ''}`, num(v.amount))).join('')}${tot('Final contract sum', sum)}</tbody></table>
-  ${num(b.vat) && agreed.length ? '<p class="small" id="exvat">Prices of extras are the full amount, VAT included.</p>' : ''}${open.length ? `<p class="small">Not agreed, so not counted: ${open.map(v => `${esc(v.desc)} (${gbpp(num(v.amount))})`).join(', ')}. Agree or reject ${open.length === 1 ? 'it' : 'them'} before you sign.</p>` : ''}
+  ${num(b.vat) && agreed.length ? '<p class="small" id="exvat">Prices of extras are the full amount, VAT included.</p>' : ''}${inIt.length ? `<p class="small" id="fininprice">In the contract price now, so not counted again: ${inIt.map(v => esc(v.desc)).join(', ')}.</p>` : ''}${open.length ? `<p class="small">Not agreed, so not counted: ${open.map(v => `${esc(v.desc)} (${gbpp(num(v.amount))})`).join(', ')}. Agree or reject ${open.length === 1 ? 'it' : 'them'} before you sign.</p>` : ''}
   <h2>2. Payments made</h2>${pays.length ? `<table class="wt" id="finpay"><thead><tr><th>Date</th><th>For</th><th class="n">Amount</th></tr></thead><tbody>${pays.map(x => `<tr><td class="nw">${dmy(x.date)}</td><td>${esc(x.desc || '')}</td><td class="n">${gbpp(num(x.amount))}</td></tr>`).join('')}</tbody></table>` : '<p class="small" id="finpay">No payments recorded.</p>'}
   ${later.length ? `<p class="small">Not counted as paid: ${gbpp(sumAmt(later))} marked for a later date.</p>` : ''}
   <h2>3. Balance</h2><table class="wt keep" id="finsum"><tbody>${row('Final contract sum', sum)}${row('Paid', paid)}${bal < 0 ? tot(draft ? 'Paid more than the contract so far' : 'Overpaid: for the builder to return', -bal) : settled ? tot('Balance: settled', 0) : tot(draft ? 'Left on the contract, to pay later' : 'Balance', bal)}${held ? row(`Of that, ${num(c.retentionPct)}% retention, ${retWhen(c)}`, held) + (draft ? '' : tot('Balance to pay now', bal - held)) : ''}</tbody></table>
@@ -9587,15 +9729,32 @@ const LOOK_FOR = [
   { k: 'heating', re: /\b(?:no (?:central )?heating|no boiler|back boiler|boiler (?:is )?(?:old|broken|dead|condemned|not working)|(?:old|broken|condemned) boiler)\b/i, say: 'Missing or failing heating', none: 'boiler or heating work', works: ['boiler', 'ch'], desc: /boiler|heating/i, own: true },
   { k: 'window', re: /\b(?:single[- ]glaz\w*|blown (?:windows?|units?|glazing|panes?)|broken windows?)\b/i, say: 'Single-glazed or failed windows', none: 'new window', works: ['window', 'baywin'], desc: /window|glaz/i, room: true },
   { k: 'lead', re: /\blead (?:water )?(?:pipe\w*|main)\b/i, say: 'Lead pipework', none: 'pipe replacement', works: [], desc: /\blead\b.*\b(?:pipe|main)|pipework/i },
+  // v71: a leak that isn't the roof's (that is above), water coming through, and a ceiling that has come down
+  { k: 'leak', re: /\b(?:(?<!\broof (?:is )?)leak(?:s|ing|ed|y)?\b(?! (?:in |from |through )?(?:the )?roof)|water (?:is |was )?(?:coming|came|getting|dripping|running|pouring) (?:in|through|down)\b)/i, say: 'A leak', none: 'repair for it', works: ['damp', 'gutters', 'roof', 'reroof', 'flatroof'], desc: /leak|plumb|pipe|damp|gutter|\btaps?\b|\broof/i, room: true },
+  { k: 'ceiling', re: /\bceilings? (?:has |have |had |is |are |was )?(?:partly |part |half |all )?(?:come|came|coming|fallen|falling|fell|collapsed|collapsing|sagging|down)\b|\b(?:fallen|collapsed|sagging) ceilings?\b/i, say: 'A fallen or sagging ceiling', none: 'ceiling work', works: ['ceilpb'], desc: /ceiling/i, room: true },
   { k: 'knotweed', re: /\bknotweed\b/i, say: 'Japanese knotweed', none: 'knotweed survey or treatment', works: [], desc: /knotweed/i },
 ];
 const NOT_SO = /\b(?:no|not|never|without|free of|free from|nor)\b/i;
-// is it said here, and not said to be absent? "No damp", "no damp, mould or cracks" and "damp free" are not a problem; "no radiators, damp on the back wall" is.
-// Every mention is judged, so "no damp in the kitchen, damp on the back wall" and "no damp upstairs but damp in the cellar" are one too
+// is it said here, and not said to be absent, or put right since? "No damp", "no damp, mould or cracks" and "damp free" are not a problem; "no radiators, damp on the back wall" is.
+// Every mention is judged, so "no damp in the kitchen, damp on the back wall" and "no damp upstairs but damp in the cellar" are one too.
+// v71: a "no" only cancels what it is next to. What is dictated has little punctuation, so a clause also ends at "and", "so", "there is" and "with": "no extractor and mould on the ceiling" is mould.
+// "No damp and mould" is still neither (NO_PAIR). "Not sure about damp" is damp. Put right (DONE_SO): "old boiler replaced", "damp was fixed", but not "needs replacing", "not fixed", or
+// a new thing the problem is only beside ("damp by the new window")
+const CLAUSE = /[.;\n]+|\b(?:but|however|although|though|and|so(?! far\b)|there(?:['’]s| is| are)|with)\b/i, UNSURE = /\bnot (?:too |really |quite |entirely )?(?:sure|certain)\b/gi;
+const LACK = "damp|mould|condensation|cracks?|rot|woodworm|leaks?|movement", NO_PAIR = new RegExp(`\\b(no|without|free (?:of|from)) ((?:sign of |signs of |any )?(?:${LACK})) and (?=(?:${LACK})\\b)`, 'gi');
+const DONE_W = 'replaced|removed|fixed|renewed|rewired', STILL_TO = /\b(?:needs?|needing|to be|not|never|should|must|wants?|requires?|could|if|until|before|when|where|since|after|by)\b/i, WANTED = /\b(?:needed|needs?|required|wanted|will)\b/i, BESIDE = /\b(?:by|beside|near|next|around|round|under|below|above|behind|in|on|at|to|from|over)\b/i;
+function doneSo(before, after) { // within four words, on either side. After a comma only if it comes straight away: "back boiler, removed" but not "damp, boiler replaced"
+  const near = after.trim().split(/\s+/).slice(0, 4).join(' ').split(','), rest = near.slice(1).join(' ').trim(), a = near[0], m = a.match(new RegExp(`\\b(?:${DONE_W})\\b`, 'i')), n = a.match(/\bnew\b/i);
+  if (m && !STILL_TO.test(a.slice(0, m.index)) || n && !WANTED.test(a) && !STILL_TO.test(a.slice(0, n.index)) && !BESIDE.test(a.slice(0, n.index))) return true;
+  if (new RegExp(`^(?:(?:now|all|since|already|was|been|has) )*(?:${DONE_W}|new)\\b`, 'i').test(rest) && !WANTED.test(rest)) return true;
+  const b = before.split(',').pop().trim(); return b.split(/\s+/).length <= 4 && new RegExp(`^(?:(?:i|we|they|have|has|had|all|just|already) )*(?:${DONE_W})\\b`, 'i').test(b); // "replaced the old boiler", not "radiator removed damp behind"
+}
 function saysSo(txt, t) {
-  for (const s of String(txt || '').split(/[.;\n]+|\b(?:but|however|although|though)\b/i)) for (const m of s.matchAll(new RegExp(t.re, 'gi'))) { if (t.own) return true;
-    const before = s.slice(0, m.index), list = /\b(?:or|nor)\b/i.test(s.slice(m.index - 4)) || /\b(?:or|nor)\b[^,]*$/i.test(before);
-    if (NOT_SO.test(list ? before : before.split(',').pop()) || /^[- ]?free\b/i.test(s.slice(m.index + m[0].length))) continue;
+  for (const s of String(txt || '').replace(UNSURE, ' ').replace(NO_PAIR, '$1 $2 or ').split(CLAUSE)) for (const m of s.matchAll(new RegExp(t.re, 'gi'))) {
+    const before = s.slice(0, m.index), after = s.slice(m.index + m[0].length); if (doneSo(before, after)) continue;
+    if (t.own && /^no\b/i.test(m[0])) return true; // "no gas no heating": its own "no" is the problem
+    const list = /\b(?:or|nor)\b/i.test(s.slice(m.index - 4)) || /\b(?:or|nor)\b[^,]*$/i.test(before);
+    if (NOT_SO.test(list ? before : before.split(',').pop()) || /^[- ]?free\b/i.test(after)) continue;
     return true; }
   return false;
 }
@@ -9663,15 +9822,21 @@ function houseFacts(P, H) {
   if (!simple && num(d.gdv)) add('Deal', 'deal', `End value used: ${gbp(num(d.gdv))}. Comparable sales recorded: ${(p.comps || []).length}.`);
   if (c.hasRent) add('Deal', 'deal', `Rent used: ${gbp(num(d.rent))} a month.`);
   if (!c.noWorks) add('Deal', 'deal', `Works figure used in the deal: ${gbp(c.works)} (${worksIs(c)}).${c.gap ? ` It includes ${gbp(c.gap)} the builder hasn't priced.` : ''}`);
+  // v71: what the money is made up of, so a point about the bridge or the stamp duty has its own figure to be checked against
+  if (price && a && !isLetAt(p)) { add('Deal', 'deal', `Stamp duty (${isWales(d) ? 'LTT' : 'SDLT'}): ${gbp(a.sdlt)}${d.sdltOverride !== '' && d.sdltOverride != null ? ', typed by the owner' : ''}.`);
+    if (!simple && !noBridge(d) && a.bridgeLoan) add('Deal', 'deal', `Bridge loan: ${gbp(a.bridgeLoan)}.`);
+    if (!simple && rag) add('Deal', 'deal', `Cash needed before the refinance: ${gbp(a.peak)}.`); }
   if (rag) { add('Deal', 'deal', simple ? `Cash needed: ${gbp(a.leftIn)}. Return on that cash: ${pcR(a.roi)}, against a target of ${pcR(num(d.minRoi) / 100)}.` : `All-in cost: ${gbp(a.allIn)}. ${a.leftIn < 0 ? `Cash out after the refinance: ${gbp(-a.leftIn)}` : `Money left in after the refinance: ${gbp(a.leftIn)}`}, against a target of ${gbp(num(d.target))} or less.`);
     add('Deal', 'deal', `Profit: ${m(a.net)} a month, against a target of ${gbp(num(d.minNet))} or more.`);
     if (!isOwned(p) && !p.owned && c.maxOffer && c.meets) add('Deal', 'deal', c.over ? 'The price used is under the highest price that meets the targets.' : `Highest price that meets the targets: ${gbp(c.maxOffer)}.`);
     if (!c.plan && !isLetAt(p)) for (const w of whatIfs(d, price, c.works, c.held)) add('What if', 'deal', `What if: ${w.l}: ${VERDICT[w.rag]}, ${w.a.leftIn < 0 ? `${gbp(-w.a.leftIn)} cash out` : `${gbp(w.a.leftIn)} ${simple ? 'put in' : 'left in'}`}, ${m(w.a.net)} a month.`); }
   // the works
   const L = P.works.map(w => ({ w, v: lineCost(w, rb[w.roomId]) })).sort((x, y) => y.v - x.v), top = L.slice(0, 16), rest = L.slice(16);
-  if (L.length) add('Works', 'works', `Works list: ${L.length} line${L.length === 1 ? '' : 's'}, ${gbp(t.sub)} plus ${num(prefs.contingency)}% contingency, ${gbp(t.total)} in all.${t.done ? ` Done so far: ${gbp(t.done)}.` : ''}${num(p.budget) ? ` Works budget: ${gbp(num(p.budget))}.` : ''}`);
+  // v71: one works figure, the one the screens show and in their words. Said again only where the deal uses another
+  const wb = worksBig(t, M, prefs.contingency); if (wb >= 1 && (c.noWorks || Math.round(wb) !== Math.round(c.works))) add('Works', 'works', `Works in all: ${gbp(wb)} (${worksWhat(t, M, prefs.contingency, `with ${num(prefs.contingency)}% contingency`)}).`);
+  if (L.length) add('Works', 'works', `Works list: ${L.length} line${L.length === 1 ? '' : 's'}, ${M.live ? "at the app's own estimate, not the builder's price, " : ''}${gbp(t.sub)} plus ${num(prefs.contingency)}% contingency, ${gbp(t.total)} in all.${t.done ? ` Done so far: ${gbp(t.done)}.` : ''}${num(p.budget) ? ` Works budget: ${gbp(num(p.budget))}.` : ''}`);
   else add('Works', 'works', `No works are listed.${num(p.budget) ? ` Works budget: ${gbp(num(p.budget))}.` : ''}`);
-  if (spentW) add('Costs', 'costs', `Spent on the works so far: ${gbp(spentW)}.${M.chosen ? ` Forecast for the whole job: ${gbp(M.whole)}.` : ''}`);
+  if (spentW) add('Costs', 'costs', `Spent on the works so far: ${gbp(spentW)}.`);
   for (const { w, v } of top) add('Works', 'works', `Works line: ${printDesc(w)}, ${rb[w.roomId]?.name || 'whole house'}: ${needsSize(w, workQty(w, rb[w.roomId])) ? 'no size yet' : v ? gbp(v) : 'no price'}${w.status && w.status !== 'planned' ? `, ${w.status}` : ''}.`);
   if (rest.length) add('Works', 'works', `The other ${rest.length} works lines come to ${gbp(rest.reduce((s, x) => s + x.v, 0))}: ${[...new Set(rest.map(x => printDesc(x.w)))].join('; ')}`);
   (p.builders || []).forEach((b, i) => { const v = builderTotal(P, b); if (v > 0) add('Quotes', 'builders', `Builder ${i + 1} quoted ${gbp(v)}${b.id === p.contractor ? ' and is the chosen builder' : ''}.${b.notes ? ` Note on the quote: ${b.notes}` : ''}`); });
@@ -9701,14 +9866,19 @@ const factsMark = F => { let h = 5381; for (const ch of F.map(x => x.text).join(
 const figuresIn = s => [...String(s).matchAll(/(£?)\s?(\d[\d,]*(?:\.\d+)?)\s?(%?)/g)].map(([, l, n, r]) => ({ l, n: String(parseFloat(n.replace(/,/g, ''))), r }));
 // What an amount is said to be, in a point and in a fact: "the purchase price was £9,000" needs a fact about the price with £9,000 in it, not a builder's quote
 const MEANS = [[/\b(?:(?:purchase|asking|offer|agreed) price|price (?:used|paid|agreed|offered))\b/gi, /\bprice (?:used|paid)|\basking price|\bhighest price/i], [/\b(?:end value|gdv|valuation)\b/gi, /\b(?:end value|valuation)\b/i], [/\brent(?: used)?\b(?! comes)/gi, /\brent\b/i], [/\bprofit\b/gi, /\bprofit\b|\ba month\b/i],
-  [/\bbudget\b/gi, /\bbudget\b/i], [/\ball-in cost\b/gi, /\ball-in\b/i], [/\bquot(?:e|es|ed)\b/gi, /\bquot(?:e|es|ed)\b/i]];
+  [/\bbudget\b/gi, /\bbudget\b/i], [/\ball-in cost\b/gi, /\ball-in\b/i], [/\bquot(?:e|es|ed)\b/gi, /\bquot(?:e|es|ed)\b/i],
+  // v71: these have to be in the very sentence of the fact that holds the figure (true)
+  [/\b(?:stamp duty|sdlt|ltt|land transaction tax)\b/gi, /\bstamp duty\b/i, true], [/\bbridg(?:e|ing)\b/gi, /\bbridge loan\b/i, true], [/\b(?:loan|mortgage)\b/gi, /\b(?:loan|mortgage)\b/i, true], [/\bworks\b(?! out)/gi, /\bworks\b|\bpriced at\b|\bquoted\b/i, true],
+  [/\bleft in\b/gi, /\bleft in\b/i, true], [/\bcash (?:needed|required)\b/gi, /\bcash needed\b/i, true]];
+// v71: comfort nobody can give from these facts. A warning ("not guaranteed", "check it is safe") and the Gas Safe register stay
+const SOOTHES = s => /\b(?:safe|safely|bargain|guaranteed|risk[- ]free|go ahead)\b|\bno risks?\b(?! assess)/i.test(s.replace(/’/g, "'").replace(/\bgas safe\b/gi, '').replace(/(?:\b(?:not|never|cannot|whether|until|check|before|make sure)|n't)\b(?:\s+[\w']+){0,4}?\s+(?:safe|safely|guaranteed|go ahead|bargain)\b/gi, ''));
 function meansIt(text, facts) {
   const has = (f, x) => figuresIn(f.text).some(y => y.l && y.n === x);
   for (const m of text.matchAll(/£\s?(\d[\d,]*(?:\.\d+)?)/g)) {
-    const n = figuresIn(m[0])[0].n, before = text.slice(0, m.index).split(/[.;£](?:\s|\d|$)/).pop(), after = text.slice(m.index + m[0].length); let at = -1, need = null;
-    for (const [said, fact] of MEANS) { for (const s of before.matchAll(said)) if (s.index > at) { at = s.index; need = fact; } const s = after.matchAll(said).next().value; if (s && /^\s*$/.test(after.slice(0, s.index))) { at = Infinity; need = fact; } }
+    const n = figuresIn(m[0])[0].n, before = text.slice(0, m.index).split(/[.;£](?:\s|\d|$)/).pop(), after = text.slice(m.index + m[0].length); let at = -1, need = null, close = false; const near = f => close ? f.text.split(/(?<=\.)\s/).filter(x => has({ text: x }, n)).join(' ') : f.text;
+    for (const [said, fact, own] of MEANS) { for (const s of before.matchAll(said)) if (s.index > at) { at = s.index; need = fact; close = !!own; } const s = after.matchAll(said).next().value; if (s && /^\s*$/.test(after.slice(0, s.index))) { at = Infinity; need = fact; close = !!own; } }
     const who = before.match(/\bBuilder \d+\b/g)?.pop(), whoIs = who && new RegExp(`\\b${who}\\b`);
-    if ((need || whoIs) && !facts.some(f => has(f, n) && (!need || need.test(f.text)) && (!whoIs || whoIs.test(f.text)))) return false;
+    if ((need || whoIs) && !facts.some(f => has(f, n) && (!need || need.test(near(f))) && (!whoIs || whoIs.test(f.text)))) return false;
   }
   return true;
 }
@@ -9724,7 +9894,7 @@ function takeBrief(res, F, S) {
   const by = new Map(F.map(x => [x.id, x])), out = {}; let dropped = 0;
   for (const [k, from, max] of BRIEF) out[k] = (Array.isArray(res?.[from]) ? res[from] : []).flatMap(x => {
     const text = plainTxt(x?.text), facts = [...new Set(Array.isArray(x?.refs) ? x.refs : [])].map(id => by.get(id)).filter(Boolean);
-    if (!text || !facts.length || !backedUp(text, facts)) { dropped++; return []; }
+    if (!text || !facts.length || !backedUp(text, facts) || SOOTHES(text)) { dropped++; return []; }
     const refs = []; for (const f of facts) if (!refs.some(r => r.l === f.l && r.to === f.to && r.ph === f.ph)) refs.push({ l: f.l, to: f.to, ...(f.ph ? { ph: f.ph } : {}) });
     return [{ text: S.back(text), refs: refs.slice(0, 3) }];
   }).slice(0, max);
@@ -9738,13 +9908,17 @@ function readBrief(p) {
     return BRIEF.some(([k]) => o[k].length) ? o : null; } catch { return null; }
 }
 const lookN = n => `${n} likely gap${n === 1 ? '' : 's'} found`;
-function briefCard(P) {
-  const b = readBrief(P.p), n = lookSafe(P).length, first = b?.sum[0]?.text || '';
-  return `<a class="card rcard" id="briefcard" href="#/p/${P.p.id}/brief"><span class="rico">${ic('sparkles')}</span><div><b>House summary</b><div class="muted">${first ? esc(first.length > 110 ? first.slice(0, first.lastIndexOf(' ', 107)) + '…' : first) : 'The top risks, what is missing and what to do next'}</div>${n ? `<div class="bgaps">${ic('triangle-alert', 's')} ${lookN(n)}</div>` : ''}</div>${ic('chevron-right')}</a>`;
+async function briefCard(P) {
+  const b = readBrief(P.p), n = lookSafe(P).length;
+  // v71: a summary of a house that has changed since isn't today's: its first line, often a verdict, isn't shown. The same test as the summary's own page
+  let old = false; if (b) try { old = factsMark(houseFacts(P, await houseCalc(P)).F) !== b.mark; } catch (e) { console.error('House summary', e); old = true; }
+  const first = old ? '' : b?.sum[0]?.text || '';
+  return `<a class="card rcard" id="briefcard" href="#/p/${P.p.id}/brief"><span class="rico">${ic('sparkles')}</span><div><b>House summary</b><div class="muted">${old ? '<b>Out of date:</b> the house has changed since this was written. Open it to write a new one.' : first ? esc(first.length > 110 ? first.slice(0, first.lastIndexOf(' ', 107)) + '…' : first) : 'The top risks, what is missing and what to do next'}</div>${n ? `<div class="bgaps">${ic('triangle-alert', 's')} ${lookN(n)}</div>` : ''}</div>${ic('chevron-right')}</a>`;
 }
 async function renderBrief(P) {
   const H = await houseCalc(P), { c } = H, { F } = houseFacts(P, H), mark = factsMark(F), b = readBrief(P.p), look = lookSafe(P), id = P.p.id;
   const bare = !P.rooms.length && !P.works.length && !dealPrice(P.p) && !(P.p.quickNotes || P.p.notes), old = b && b.mark !== mark;
+  const nothing = bare && !openDefects(P).length && !Object.values(P.p.checks || {}).some(c => c?.s); // v71: no green tick for a house with nothing in it
   const ref = r => r.ph ? (x => x ? `<img class="bph" data-view="${esc(x.id)}" src="${photoUrl(x)}" alt="">` : '')(P.photos.find(x => x.id === r.ph))
     : r.to && (!r.to.startsWith('r/') || P.rooms.some(x => x.id === r.to.slice(2))) ? `<a class="bref" href="#/p/${id}/${esc(r.to)}">${esc(r.l || 'Open')}</a>` : '';
   const list = L => `<ul class="blist">${L.map(x => `<li><p>${esc(x.text)}</p><div class="brefs">${x.refs.map(ref).join('')}</div></li>`).join('')}</ul>`;
@@ -9755,7 +9929,7 @@ async function renderBrief(P) {
     ${bare ? '<p class="hint" id="bbare">Add a price, some rooms or a note first, so there is something to sum up.</p>' : `<button class="btn ${b && !old ? '' : 'primary'} block" id="bgo">${ic('sparkles')} ${b ? 'Write it again' : 'Write the summary'}</button>
     <p class="hint" id="bhint">${b ? `Written ${dmyt(b.at)}. ` : ''}Sends this house's figures and notes to the AI, which costs a few pence. The address, photos, and the names, phone numbers and emails the app knows are left out. A name typed in a note could still go.</p>`}
     <h3>Second opinion</h3>
-    ${look.length ? `<div class="todo-list" id="blook">${look.map(x => `<a class="todo-row" data-look="${x.k}" href="#/p/${id}/${x.to}"><b>${ic('triangle-alert')}</b><span>${esc(x.text)}</span>${ic('chevron-right')}</a>`).join('')}</div>` : `<div class="allgood" id="blook0">${ic('circle-check')}No likely gaps found in what is recorded.</div>`}
+    ${look.length ? `<div class="todo-list" id="blook">${look.map(x => `<a class="todo-row" data-look="${x.k}" href="#/p/${id}/${x.to}"><b>${ic('triangle-alert')}</b><span>${esc(x.text)}</span>${ic('chevron-right')}</a>`).join('')}</div>` : nothing ? '<p class="hint" id="blook0">Nothing recorded to check yet.</p>' : `<div class="allgood" id="blook0">${ic('circle-check')}No likely gaps found in what is recorded.</div>`}
     ${b?.gaps.length ? `<h3>The AI also noticed</h3><div id="bgaps">${list(b.gaps)}</div>` : ''}
     <p class="hint">The app works out the figures and the second opinion itself. The AI only puts what is recorded into words, and it can be wrong or miss something. It is no substitute for a survey.</p></main>`;
   pageTitle = `House summary · ${P.p.address || 'Property'}`;
@@ -9778,7 +9952,10 @@ async function writeBrief(P) {
 const PSDictate = () => window.Capacitor?.isNativePlatform?.() ? window.Capacitor.Plugins?.PSDictate || null : null;
 const TALK_MAX = 18000; // about 40 minutes of talk. The server takes 20,000
 const talksOf = p => (Array.isArray(p.talks) ? p.talks : []).filter(t => t && typeof t === 'object' && t.id && typeof t.text === 'string');
-const openTalk = p => talksOf(p).filter(t => !t.used).at(-1) || null;
+// v71: each phone has a random id of its own, and writes only to its own open talk (by), so two people can talk through one house. It is never sent anywhere by itself
+let phoneMem = '';
+const phoneId = () => { try { let v = localStorage.getItem('ps-phone'); if (!v) localStorage.setItem('ps-phone', v = phoneMem || uid()); return phoneMem = v; } catch { return phoneMem ||= uid(); } };
+const openTalk = p => talksOf(p).filter(t => !t.used && t.by === phoneId()).at(-1) || null;
 const HOUSE_SAID = 'The house';
 const headsOf = P => [...P.rooms.map(r => oneLine(r.name)).filter(Boolean), HOUSE_SAID].sort((a, b) => b.length - a.length);
 const oneLine = s => String(s || '').replace(/[\s:]+/g, ' ').trim();
@@ -9787,7 +9964,15 @@ const roomSaid = (P, rid) => oneLine(P.rooms.find(r => r.id === rid)?.name) || H
 // what was said, without the room names the app put in
 const spoken = (text, heads) => String(text || '').split('\n').map(l => { const h = headIn(l.trim(), heads); return h ? l.trim().slice(h.length + 1).trim() : l.trim(); }).filter(Boolean).join(' ');
 const nWords = s => (String(s).match(/[\p{L}\p{N}]+/gu) || []).length;
-const talkWords = P => { const t = openTalk(P.p); return t ? nWords(spoken(t.text, headsOf(P))) : 0; };
+// what is still to draft in one talk. upto: how much of it was drafted, so words another phone added while the list was open aren't lost. '' = nothing
+function talkRest(t, heads) {
+  if (!t.used) return nWords(spoken(t.text, heads)) ? t.text : ''; let i = num(t.upto); if (!i || i >= t.text.length) return '';
+  while (i > 0 && /[\p{L}\p{N}]/u.test(t.text[i]) && /[\p{L}\p{N}]/u.test(t.text[i - 1])) i--;
+  const line = t.text.slice(t.text.lastIndexOf('\n', i - 1) + 1, i), h = headIn(line.trim(), heads), rest = t.text.slice(i).replace(/^[ .,;:]+/, ''); return nWords(spoken(rest, heads)) ? (h && !rest.startsWith('\n') ? `${h}: ` : '') + rest.trim() : '';
+}
+// every talk with something still to draft, on whichever phone it was said, oldest first
+const openTalks = (p, heads) => talksOf(p).map(t => ({ t, text: talkRest(t, heads) })).filter(x => x.text).sort((a, b) => String(a.t.at).localeCompare(String(b.t.at)));
+const talkWords = P => { const heads = headsOf(P); return openTalks(P.p, heads).reduce((n, x) => n + nWords(spoken(x.text, heads)), 0); };
 // Start (or carry on) a room's line. A room name with nothing said after it is taken back out
 function inRoom(text, name, heads) {
   const L = String(text || '').trimEnd().split('\n'); while (L.length) { const l = L.at(-1).trim(), h = headIn(l, heads); if (l && !(h && !l.slice(h.length + 1).trim())) break; L.pop(); }
@@ -9797,34 +9982,41 @@ function inRoom(text, name, heads) {
 // The phone sends its best guess at what it is hearing over and over, and settles it at a pause. After a pause some iOS versions start again from nothing and others carry on from the
 // same words, and now and then the settled words never come: so what is kept is worked out here. take() is given each guess; text() is everything so far
 function hearing() {
-  let done = '', live = '', last = []; // last: the words already kept that the next guess may start with
+  let done = '', live = '', last = [], hid = [], mid = false; // last: the words already kept that the next guess may start with. hid: the ones it has repeated so far. mid: the room changed in the middle of a sentence
   const W = s => String(s || '').trim().split(/\s+/).filter(Boolean), n = w => w.toLowerCase().replace(/[^\p{L}\p{N}]/gu, '');
   const alike = (a, b, k) => { let same = 0; for (let i = 0; i < k; i++) if (n(a[i]) === n(b[i])) same++; return k ? same / k : 0; };
   const keep = (s, stop) => { s = s.trim(); if (!s) return; if (stop && !/[.?!,:]$/.test(s)) s += '.'; done += (done && !/\s$/.test(done) ? ' ' : '') + s; };
   return {
     take({ text = '', end = false, final = false }) {
       let w = W(text); const all = w;
-      if (last.length && w.length) { if (w.length >= last.length && alike(w, last, last.length) >= .75) w = w.slice(last.length); else if (w.length < last.length && alike(w, last, w.length) >= .75) w = []; else last = []; }
+      // v71: only the same words again are left out, every one of them. "The kitchen is damp" after "the kitchen is fine" is news. One that settles short of the last was said again
+      const was = hid; if (w.length) hid = [];
+      if (last.length && w.length) { if (w.length >= last.length && alike(w, last, last.length) === 1) w = w.slice(last.length); else if (w.length < last.length && alike(w, last, w.length) === 1) { if (mid || !(end || final)) { hid = w; w = []; } } else last = []; }
+      if (!live && !last.length) live = was.join(' '); // it wasn't a repeat after all
       const lw = W(live), k = Math.min(3, w.length, lw.length);
       if (lw.length >= 3 && w.length && w.length < lw.length * .6 && alike(w, lw, k) < .5) { keep(live, true); live = ''; } // it started again without settling the last words
       if (w.length) live = w.join(' ');
-      if (end || final) { keep(live, true); live = ''; last = final ? [] : all; }
+      if (end || final) { if (!live && !mid) live = hid.join(' '); hid = []; keep(live, true); live = ''; last = final || all.length < 2 ? [] : all; mid = false; } // one word is too little to tell a repeat by
     },
     // the room changes here: what has been heard so far stays on this side of it
-    cut() { if (live) { last = [...last, ...W(live)]; keep(live, true); live = ''; } },
+    cut() { if (hid.length) { live = hid.join(' '); last = []; hid = []; } if (live) { last = [...last, ...W(live)]; keep(live, true); live = ''; mid = true; } },
     text: () => done + (live ? (done ? ' ' : '') + live : ''), clear() { done = ''; },
   };
 }
 const talk = { on: false, busy: false, pid: null, tid: null, rid: undefined, base: '', ear: null, timer: 0, savedAt: 0, saved: '' };
 const talkText = () => { const h = talk.ear?.text() || ''; return talk.base + (h && talk.base && !/\s$/.test(talk.base) ? ' ' : '') + h; };
-async function saveTalk(pid, tid, text) {
+// was: what this phone last wrote. If the house holds something else, a phone on an older version wrote in this talk: its words are kept beside it. This phone's own talk goes
+// before the other open ones, because an older version writes in the last
+async function saveTalk(pid, tid, text, was, heads = []) {
   text = text.slice(0, TALK_MAX + 2000);
-  return db.update('properties', pid, cur => { if (!cur) return; const L = Array.isArray(cur.talks) ? cur.talks : [], i = L.findIndex(t => t?.id === tid); if (i >= 0 && L[i].text === text) return;
-    return { ...cur, talks: i >= 0 ? L.map((t, j) => j === i ? { ...t, text } : t) : [...L, { id: tid, at: new Date().toISOString(), text }] }; });
+  return db.update('properties', pid, cur => { if (!cur) return; const L = Array.isArray(cur.talks) ? cur.talks : [], i = L.findIndex(t => t?.id === tid), o = L[i], at = new Date().toISOString(); if (o?.text === text) return;
+    if (!o) { const j = L.findIndex(t => t?.id && !t.used), n = { id: tid, at, text, by: phoneId() }; return { ...cur, talks: j < 0 ? [...L, n] : [...L.slice(0, j), n, ...L.slice(j)] }; }
+    const old = String(o.text || ''), extra = typeof was !== 'string' || old === was ? '' : was && old.startsWith(was) ? talkRest({ text: old, used: 1, upto: was.length }, heads) : nWords(spoken(old, heads)) && !text.includes(old.trim()) ? old : '';
+    const mine = { ...o, text, ...(o.used && !o.upto ? { upto: old.length } : {}) }; return { ...cur, talks: L.flatMap((t, j) => j !== i ? [t] : extra ? [mine, { id: uid(), at, text: extra }] : [mine]) }; });
 }
 const talkNow = () => { const el = document.getElementById('vheard'); if (el && talk.on) { const s = talkText().split('\n').at(-1); el.textContent = s.length > 90 ? '…' + s.slice(-88) : s; el.scrollTop = el.scrollHeight; }
   const box = document.getElementById('tsaid'); if (box && talk.on && box.dataset.pid === talk.pid) { box.value = talkText(); box.scrollTop = box.scrollHeight; } };
-async function talkKeep(force) { const t = talkText(); if (t === talk.saved || !force && Date.now() - talk.savedAt < 3000) return; talk.savedAt = Date.now(); await saveTalk(talk.pid, talk.tid, t); talk.saved = t; }
+async function talkKeep(force) { const t = talkText(); if (t === talk.saved || !force && Date.now() - talk.savedAt < 3000) return; talk.savedAt = Date.now(); await saveTalk(talk.pid, talk.tid, t, talk.saved, talk.heads); talk.saved = t; }
 const talkTake = r => { for (const x of Array.isArray(r?.results) ? r.results : []) if (x && typeof x === 'object') talk.ear.take({ text: String(x.text || ''), end: !!x.end, final: !!x.final }); };
 async function talkStart(P, rid, room = () => rid) { // room: the one picked by the time it has started
   const D = PSDictate(); if (!D || talk.on || talk.busy) return false; talk.busy = true; let open = false;
@@ -9836,7 +10028,7 @@ async function talkStart(P, rid, room = () => rid) { // room: the one picked by 
     // it can take a while to start (the first time, the phone asks): they may have left, or be in another room by now
     const [, a, b, c, d] = location.hash.split('/'); if (!p || a !== 'p' || b !== P.p.id || !['view', 'talk'].includes(c)) { await off(); return false; }
     rid = c === 'view' && d ? P.rooms.some(r => r.id === d) ? d : null : room();
-    Object.assign(talk, { on: true, pid: P.p.id, tid: t?.id || uid(), rid, base: inRoom(t?.text || '', roomSaid(P, rid), headsOf(P)), ear: hearing(), savedAt: Date.now(), saved: t?.text || '' });
+    Object.assign(talk, { on: true, pid: P.p.id, tid: t?.id || uid(), rid, base: inRoom(t?.text || '', roomSaid(P, rid), headsOf(P)), ear: hearing(), savedAt: Date.now(), saved: t?.text || '', heads: headsOf(P) });
     haptic(); talkPoll(talk.tid); return true;
   } catch (e) { if (open) await off(); modal(`<h3>Couldn't start listening</h3><p>${esc(e?.message || 'The microphone could not be used.')}</p><p class="hint">You can still type it, or tap the microphone on the keyboard.</p><a class="btn primary block" id="talktype" href="#/p/${P.p.id}/talk${rid ? '/' + rid : ''}">Type it instead</a>`).querySelector('#talktype').addEventListener('click', e2 => e2.target.closest('dialog').close()); return false;
   } finally { talk.busy = false; }
@@ -9866,7 +10058,7 @@ function talkStop(why = '') {
   return talkEnding = (async () => {
     try { talkTake(await PSDictate()?.stop()); } catch { /* it had stopped already */ }
     talk.ear.cut(); const text = talkText().trimEnd(); talk.rid = undefined;
-    try { await saveTalk(pid, tid, text); } catch (e) { saveErr(e); }
+    try { await saveTalk(pid, tid, text, talk.saved, talk.heads); talk.saved = text; } catch (e) { saveErr(e); }
     haptic(); if (why) toast(`${why.replace(/\.?$/, '.')} What you said is kept`, undefined, undefined, 6000);
     const [, a, b, c] = location.hash.split('/'); if (a === 'p' && b === pid && ['view', 'talk'].includes(c)) render();
   })().finally(() => { talkEnding = null; });
@@ -9876,11 +10068,12 @@ async function renderTalk(P, rid) {
   await talkEnding; const id = P.p.id, heads = headsOf(P), D = PSDictate(), here = talk.on && talk.pid === id;
   if (talkEnding === null) { const f = await db.get('properties', id); if (f) P.p.talks = f.talks; }
   let t = openTalk(P.p), tid = here ? talk.tid : t?.id || uid(), now = here ? talk.rid : P.rooms.some(r => r.id === rid) ? rid : undefined;
-  const start = here ? talkText() : t?.text || '', old = talksOf(P.p).filter(x => x.used).reverse();
+  const start = here ? talkText() : t?.text || '', old = talksOf(P.p).filter(x => x.used).reverse(), others = openTalks(P.p, heads).filter(x => x.t.id !== tid), theirs = others.reduce((n, x) => n + nWords(spoken(x.text, heads)), 0);
   $app.innerHTML = topbar('Talk it through', `#/p/${id}`, syncBadge(), P.p.address) + `<main class="pad" id="talk">
     <p class="hint">Go round the house and say what you see. Tap the room you're in, then talk. The app then drafts the problems, works and notes for you to check. Nothing is added until you tick it.</p>
     <div class="chips" id="trooms" role="group" aria-label="Which room">${[...P.rooms.map(r => [r.id, r.name]), ['', HOUSE_SAID]].map(([k, n]) => `<button type="button" data-tr="${esc(k)}" aria-pressed="false">${esc(n)}</button>`).join('')}</div>
     ${D ? `<button type="button" class="btn vbig${here ? ' on' : ' primary'}" id="tmic" aria-pressed="${here}">${here ? '<i class="recdot"></i>' : ic('mic')}<span>${here ? 'Listening' : start ? 'Carry on talking' : 'Start talking'}<small>${here ? 'Tap to stop' : 'The phone turns it into text itself'}</small></span></button>` : ''}
+    ${others.length ? `<div id="tothers">${others.map(x => `<div class="card tother"><b>${x.t.by && x.t.by !== phoneId() ? 'Said on another phone' : 'Said earlier'}</b> <small class="muted">${dmyt(x.t.at)}</small><p>${esc(x.text).replace(/\n/g, '<br>')}</p></div>`).join('')}<p class="hint">Drafted together with your words below.</p></div>` : ''}
     <label class="form">What you said<textarea id="tsaid" data-pid="${esc(id)}" rows="9" maxlength="${TALK_MAX}" ${here ? 'readonly' : ''} placeholder="${D ? 'It appears here as you talk. You can correct it.' : 'Tap the microphone on your keyboard and talk. For example: Kitchen: damp under the window, two sockets loose, units are sound.'}">${esc(start)}</textarea></label>
     <button type="button" class="btn primary block" id="tgo">${ic('sparkles')} Draft the problems and works</button>
     <p class="hint" id="thint">Needs signal and cloud sync. Until then your words are kept with the house. Drafting sends the words above, the room names and what is already logged to the AI, which costs a few pence. The names, address, phone numbers and emails the app knows are left out, but a name you say could still go. No sound is kept or sent.</p>
@@ -9888,85 +10081,99 @@ async function renderTalk(P, rid) {
     ${old.length ? `<details class="card" id="told"><summary><b>Drafted before</b> <span class="muted">${old.length}</span></summary>${old.map(x => `<div class="tused"><small class="muted">${dmyt(x.at)}</small><p>${esc(x.text).replace(/\n/g, '<br>')}</p><button type="button" class="btn small" data-tdel="${esc(x.id)}">Delete these words</button></div>`).join('')}</details>` : ''}</main>`;
   pageTitle = `Talk it through · ${P.p.address || 'Property'}`;
   const box = document.getElementById('tsaid'), go = document.getElementById('tgo');
-  const mark = () => { document.querySelectorAll('[data-tr]').forEach(b => { const on = now !== undefined && b.dataset.tr === (now || ''); b.classList.toggle('on', on); b.setAttribute('aria-pressed', on); }); go.disabled = talk.on || nWords(spoken(box.value, heads)) < 2; };
+  const mark = () => { document.querySelectorAll('[data-tr]').forEach(b => { const on = now !== undefined && b.dataset.tr === (now || ''); b.classList.toggle('on', on); b.setAttribute('aria-pressed', on); }); go.disabled = talk.on || nWords(spoken(box.value, heads)) + theirs < 2; };
   let timer = 0, saving = Promise.resolve(), kept = start;
-  const save = () => { clearTimeout(timer); const v = box.value; if (talk.on || v === kept || !kept && !spoken(v, heads)) return saving; kept = v; return saving = saving.then(() => saveTalk(id, tid, v)).catch(e => { kept = null; saveErr(e); }); };
+  const save = () => { clearTimeout(timer); const v = box.value, was = kept; if (talk.on || v === kept || !kept && !spoken(v, heads)) return saving; kept = v; return saving = saving.then(() => saveTalk(id, tid, v, was ?? undefined, heads)).catch(e => { kept = null; saveErr(e); }); };
   box.oninput = () => { mark(); clearTimeout(timer); timer = setTimeout(save, 700); }; box.onchange = save; mark();
   if (now !== undefined && !here) box.value = inRoom(box.value, roomSaid(P, now), heads);
   document.getElementById('trooms').onclick = e => { const b = e.target.closest('[data-tr]'); if (!b) return; now = b.dataset.tr || null;
     if (talk.on) talkRoom(P, now); else { box.value = inRoom(box.value, roomSaid(P, now), heads); if (!D) box.focus(); box.setSelectionRange(box.value.length, box.value.length); } mark(); };
   document.getElementById('tmic')?.addEventListener('click', async e => { if (talk.on) return void talkStop(); e.currentTarget.disabled = true; await save(); await talkStart(P, now ?? null, () => now ?? null); render(); });
-  document.getElementById('tclear')?.addEventListener('click', async () => { const was = box.value; clearTimeout(timer); await saving; await saveTalk(id, tid, ''); render(); toast('Cleared', { label: 'Undo', fn: async () => { await saveTalk(id, tid, was); render(); } }); });
+  document.getElementById('tclear')?.addEventListener('click', async () => { const was = box.value; clearTimeout(timer); await saving; await saveTalk(id, tid, '', kept ?? undefined, heads); render(); toast('Cleared', { label: 'Undo', fn: async () => { await saveTalk(id, tid, was, '', heads); render(); } }); });
   document.querySelectorAll('[data-tdel]').forEach(b => b.onclick = async () => { if (!await sure({ title: 'Delete these words?', body: 'What was made from them stays.', ok: 'Delete' })) return; await db.update('properties', id, cur => cur && { ...cur, talks: (cur.talks || []).filter(x => x?.id !== b.dataset.tdel) }); render(); });
-  go.onclick = async () => { go.disabled = true; try { await save(); const F = await loadProp(id); if (F) await talkDraft(F, tid); } finally { if (go.isConnected) mark(); } };
+  go.onclick = async () => { go.disabled = true; try { await save(); const F = await loadProp(id); if (F) await talkDraft(F); } finally { if (go.isConnected) mark(); } };
 }
 // ---- the draft
 let talkGot = null; // the last answer, kept until the words change: closing the list by accident doesn't mean paying for it again
-async function talkDraft(P, tid) {
-  const t = talksOf(P.p).find(x => x.id === tid); if (!t) return;
-  const S = scrubber(P), said = t.text.split('\n').map(S.out).filter(Boolean).join('\n'), rooms = P.rooms.slice(0, 60).map((r, i) => ({ id: `R${i + 1}`, name: S.out(oneLine(r.name)), type: ROOM_TYPES[r.type]?.label || 'Other' })), rid = new Map(rooms.map((r, i) => [r.id, P.rooms[i].id])), code = new Map([...rid].map(([a, b]) => [b, a]));
+const SAID_MAX = 19500; // what goes in one draft: the server takes 20,000
+async function talkDraft(P) {
+  const heads = headsOf(P), all = openTalks(P.p, heads); if (!all.length) return;
+  const S = scrubber(P), clean = x => x.split('\n').map(S.out).filter(Boolean).join('\n'), took = []; let said = '';
+  // the talks go in one after another. Words with no room at their start don't belong to the last talk's room. What doesn't fit stays open for the next draft
+  for (const x of all) { const one = (took.length && !headIn(x.text.trim(), heads) ? HOUSE_SAID + ': ' : '') + clean(x.text); if (took.length && said.length + one.length + 1 > SAID_MAX) break; said += (said ? '\n' : '') + one; took.push({ id: x.t.id, upto: x.t.text.length }); }
+  const rooms = P.rooms.slice(0, 60).map((r, i) => ({ id: `R${i + 1}`, name: S.out(oneLine(r.name)), type: ROOM_TYPES[r.type]?.label || 'Other' })), rid = new Map(rooms.map((r, i) => [r.id, P.rooms[i].id])), code = new Map([...rid].map(([a, b]) => [b, a]));
   const have = [...openDefects(P).map(d => `${code.get(d.roomId) || 'house'}: problem: ${d.element}: ${d.desc || ''}`), ...P.works.filter(w => w.status !== 'done').map(w => `${code.get(w.roomId) || 'house'}: works: ${w.desc || ''}`)].slice(0, 160).map(x => S.out(x).slice(0, 160));
-  const ask = { said, rooms, parts: ELEMENTS, have, catalogue: WORK_ITEMS.filter(w => w.key !== 'custom').map(w => ({ key: w.key, desc: w.desc, unit: w.unit })) }, key = JSON.stringify([tid, said, rooms]);
-  const out = talkGot?.key === key ? talkGot.out : await aiRun('Drafting from what you said…', `${nWords(spoken(t.text, headsOf(P)))} words.`, 'talk', [], ask); if (!out) return;
-  talkGot = { key, out }; await reviewTalk(P, tid, takeTalk(out, said, P, rid, S));
+  const ask = { said, rooms, parts: ELEMENTS, have, catalogue: WORK_ITEMS.filter(w => w.key !== 'custom').map(w => ({ key: w.key, desc: w.desc, unit: w.unit })) }, key = JSON.stringify([took, said, rooms]);
+  const out = talkGot?.key === key ? talkGot.out : await aiRun('Drafting from what you said…', `${nWords(spoken(said, heads))} words.`, 'talk', [], ask); if (!out) return;
+  talkGot = { key, out }; await reviewTalk(P, took, { ...takeTalk(out, said, P, rid, S), more: all.length - took.length });
 }
 const NUM_WORDS = ['zero', 'one', 'two', 'three', 'four', 'five', 'six', 'seven', 'eight', 'nine', 'ten', 'eleven', 'twelve', 'thirteen', 'fourteen', 'fifteen', 'sixteen', 'seventeen', 'eighteen', 'nineteen', 'twenty'];
 // The AI's answer, checked against what was said: each point has to quote it, and a number that wasn't said isn't kept
 function takeTalk(res, said, P, rid, S) {
   const flat = s => ` ${String(s || '').toLowerCase().replace(/['’]/g, '').replace(/[^\p{L}\p{N}.]+/gu, ' ').replace(/\.(?!\d)/g, ' ').replace(/\s+/g, ' ').trim()} `, all = flat(said), nums = new Set(all.match(/\d+(?:\.\d+)?/g) || []); NUM_WORDS.forEach((w, i) => { if (all.includes(` ${w} `)) nums.add(String(i)); }); if (/ (?:a couple|a pair|both) /.test(all)) nums.add('2');
+  // v71: the same words, each with its place in what was said, so the words round a quote can be shown and a "no" just before it is noticed
+  const words = t => [...String(t || '').matchAll(/[\p{L}\p{N}'’]+(?:\.(?=\d)[\p{L}\p{N}'’]+)*/gu)].map(m => ({ w: m[0].toLowerCase().replace(/['’]/g, ''), a: m.index, b: m.index + m[0].length })).filter(x => x.w), W = words(said), gap = i => i > 0 && i < W.length ? said.slice(W[i - 1].b, W[i].a) : '\n';
+  const NOT = /^(?:no|not|never|without|nor|(?:is|was|are|were|does|did|do|has|have)nt)$/;
+  // doubt: every time it was said, a "no" came within the three words before it, in the same sentence (or right before it: the phone puts a stop at each pause)
+  const around = quote => { const q = words(quote).map(x => x.w), hits = []; for (let i = 0; q.length && i + q.length <= W.length; i++) if (q.every((w, j) => W[i + j].w === w)) hits.push(i); if (!hits.length) return { quote: S.back(plainTxt(quote, 300)) };
+    const no = i => { let stop = false; for (let k = i - 1; k >= 0 && k >= i - 3; k--) { const g = gap(k + 1); stop ||= /[.?!;]/.test(g); if (/[\n:]/.test(g) || stop && k < i - 1) return -1; if (NOT.test(W[k].w)) return k; } return -1; };
+    const ok = hits.find(i => no(i) < 0), i = ok ?? hits[0]; let a = i, b = i + q.length - 1; if (ok === undefined) a = no(i); else { while (a > 0 && i - a < 4 && !/[.?!;:\n]/.test(gap(a))) a--; const e = b; while (b < W.length - 1 && b - e < 4 && !/[.?!;:\n]/.test(gap(b + 1))) b++; }
+    return { quote: S.back(said.slice(W[a].a, W[b].b)), doubt: ok === undefined }; };
   let left = 0; const L = k => Array.isArray(res?.[k]) ? res[k].filter(x => x && typeof x === 'object') : [], quoted = x => { const q = plainTxt(x.quote, 300), f = flat(q); if (nWords(q) >= 2 && all.includes(f)) return S.back(q); left++; return ''; };
   const real = s => (s.match(/\d+(?:\.\d+)?/g) || []).every(n => nums.has(n)), qty = (k, q) => typeof q === 'number' && q > 0 && q <= 500 && nums.has(String(q)) && (ITEM[k].unit === 'each' ? q > 1 && q <= 20 && Number.isInteger(q) : typedSize(k)) ? q : 0, where = x => rid.get(x.room) || null;
-  const seen = new Set(), ext = P.rooms.find(r => r.type === 'external')?.id || null, job = (key, room, q, more) => { const t = ITEM[key]; if (!t || key === 'custom' || t.scope === 'room' && !room) return null; const at = t.scope === 'room' ? room : t.scope === 'ext' ? ext : null, k = `${key}|${at}`; if (seen.has(k)) return null; seen.add(k); return { key, qty: qty(key, q), ...more }; };
+  const seen = new Map(), ext = P.rooms.find(r => r.type === 'external')?.id || null, job = (key, room, q, more) => { const t = ITEM[key]; if (!t || key === 'custom' || t.scope === 'room' && !room) return null; const at = t.scope === 'room' ? room : t.scope === 'ext' ? ext : null, k = `${key}|${at}`; const was = seen.get(k); if (was) { if (more.quote && !was.quote) { const { room: _, ...m } = more; Object.assign(was, m, { said: true, qty: was.qty || qty(key, q) }); } return null; } const j = { key, room, qty: qty(key, q), ...more }; seen.set(k, j); return j; };
   const problems = L('problems').slice(0, 60).flatMap(x => { const quote = quoted(x); if (!quote) return []; const what = S.back(plainTxt(x.what, 160)), room = where(x), el = ELEMENTS.includes(x.part) ? x.part : 'Other', sev = { urgent: 3, repair: 2, monitor: 1 }[x.severity] || 2;
-    return [{ room, el, sev, quote, desc: what && real(what) ? what : cap1(quote), dup: openDefects(P).find(d => (d.roomId || null) === room && d.element === el) || null,
-      works: el === 'Damp' ? [] : (Array.isArray(x.works) ? x.works : []).slice(0, 3).map(w => w && job(w.key, room, w.qty, { said: w.said === true })).filter(Boolean) }]; });
-  const works = L('works').slice(0, 60).flatMap(x => { const quote = quoted(x), room = where(x), w = quote && job(x.key, room, x.qty, { room, quote, priority: PRIORITIES.some(p => p[0] === x.priority) ? x.priority : 'recommended' }); return w ? [w] : []; });
-  const notes = L('notes').slice(0, 15).flatMap(x => { const quote = quoted(x), text = S.back(plainTxt(x.text, 200)); return quote ? [{ room: where(x), quote, text: text && real(text) ? text : cap1(quote) }] : []; });
+    const near = around(quote); return [{ room, el, sev, quote: near.quote, doubt: near.doubt, desc: what && real(what) ? what : cap1(quote), dup: openDefects(P).find(d => (d.roomId || null) === room && d.element === el) || null,
+      works: (Array.isArray(x.works) ? x.works : []).slice(0, 3).map(w => w && (el !== 'Damp' || w.said === true) && job(w.key, room, w.qty, w.said === true ? { said: true, near } : {})).filter(Boolean) }]; });
+  const works = L('works').slice(0, 60).flatMap(x => { const quote = quoted(x), room = where(x), w = quote && job(x.key, room, x.qty, { ...around(quote), said: true, priority: PRIORITIES.some(p => p[0] === x.priority) ? x.priority : 'recommended' }); return w ? [w] : []; });
+  const notes = L('notes').slice(0, 15).flatMap(x => { const quote = quoted(x), text = S.back(plainTxt(x.text, 200)); return quote ? [{ room: where(x), ...around(quote), text: text && real(text) ? text : cap1(quote) }] : []; });
   return { problems, works, notes, left };
 }
 // where a job goes: the room, the outside, or the whole house
 const jobRoom = (P, key, room) => ITEM[key].scope === 'room' ? room : ITEM[key].scope === 'ext' ? P.rooms.find(r => r.type === 'external')?.id || null : null;
-async function reviewTalk(P, tid, got) {
-  const { problems: A, works: B, notes: N, left } = got, rates = await getRates(), name = id => P.rooms.find(r => r.id === id)?.name || 'The house', has = (key, room) => P.works.find(w => w.key === key && (w.roomId || null) === jobRoom(P, key, room) && w.status !== 'done');
-  const missed = left ? `<p class="hint" id="tleft">${left} point${left === 1 ? ' was' : 's were'} left out because ${left === 1 ? "it didn't" : "they didn't"} match your words.</p>` : '';
+async function reviewTalk(P, took, got) {
+  const { problems: A, notes: N, left, more } = got, rates = await getRates(), name = id => P.rooms.find(r => r.id === id)?.name || 'The house', has = (key, room) => P.works.find(w => w.key === key && (w.roomId || null) === jobRoom(P, key, room) && w.status !== 'done');
+  // v71: a job that was asked for is listed as that, whatever the problem's severity, and stays tied to its problem. One in the works already is linked there, as before
+  const B = [...got.works]; A.forEach((x, i) => { x.rest = x.works.filter(w => { const doubt = w.quote ? w.doubt : w.near?.doubt; if (!w.said || doubt || has(w.key, x.room)) return true; B.push({ ...w, quote: w.quote || w.near?.quote, doubt: false, of: i }); return false; }); });
+  const missed = (more ? '<p class="hint" id="tmore">That was a lot for one go. The rest stays with the house for the next draft.</p>' : '') + (left ? `<p class="hint" id="tleft">${left} point${left === 1 ? ' was' : 's were'} left out because ${left === 1 ? "it didn't" : "they didn't"} match your words.</p>` : '');
   if (!A.length && !B.length && !N.length) { modal(`<h3>Nothing to add</h3><p>No problems, works or notes stood out in what you said. Your words are still there to correct.</p>${missed}`); return; }
-  const said = q => `<small class="tq">You said: “${esc(q)}”</small>`, price = w => { const t = ITEM[w.key]; return `${gbp(rates[w.key])}/${esc(t.unit)}${w.qty ? ` × ${w.qty}` : ''}`; };
+  const said = (q, doubt) => doubt ? `<div class="aiwarn">${ic('triangle-alert')}Check this: you said “${esc(q)}”</div>` : `<small class="tq">You said: “${esc(q)}”</small>`, price = w => { const t = ITEM[w.key]; return `${gbp(rates[w.key])}/${esc(t.unit)}${w.qty ? ` × ${w.qty}` : ''}`; };
   const roomSel = (v, l) => `<select data-f="room" aria-label="${l}"><option value="">The house</option>${P.rooms.map(r => `<option value="${esc(r.id)}" ${r.id === v ? 'selected' : ''}>${esc(r.name)}</option>`).join('')}</select>`;
   const m = modal(`<h3>Check the draft</h3><p class="hint">Made from what you said. Untick or change anything that's wrong. Nothing is added until you tap Add. Prices are your guide rates.</p>${missed}
-    ${A.length ? `<h4>Problems</h4><div class="airows">${A.map((x, i) => `<div class="airow" data-tp="${i}"><label class="aichk"><input type="checkbox" data-f="on" ${x.dup ? '' : 'checked'} aria-label="Add this problem"></label><div class="aibody">
+    ${A.length ? `<h4>Problems</h4><div class="airows">${A.map((x, i) => `<div class="airow" data-tp="${i}"><label class="aichk"><input type="checkbox" data-f="on" ${x.dup || x.doubt ? '' : 'checked'} aria-label="Add this problem"></label><div class="aibody">
       <textarea data-f="desc" rows="2" maxlength="300" aria-label="What is wrong">${esc(x.desc)}</textarea><div class="row2">${roomSel(x.room, 'Room')}<select data-f="el" aria-label="Part">${ELEMENTS.map(e => `<option ${e === x.el ? 'selected' : ''}>${esc(e)}</option>`).join('')}</select></div>
-      <select data-f="sev" aria-label="How bad">${[3, 2, 1].map(k => `<option value="${k}" ${k === x.sev ? 'selected' : ''}>${SEV[k][0]}</option>`).join('')}</select>${said(x.quote)}
+      <select data-f="sev" aria-label="How bad">${[3, 2, 1].map(k => `<option value="${k}" ${k === x.sev ? 'selected' : ''}>${SEV[k][0]}</option>`).join('')}</select>${said(x.quote, x.doubt)}
       ${x.dup ? `<div class="aiwarn">${ic('triangle-alert')}Already logged here: ${esc(String(x.dup.desc || x.dup.element).slice(0, 80))}</div>` : ''}
-      ${x.works.length ? `<div class="aisug">${x.works.map((w, j) => { const h = has(w.key, x.room), big = BIG_WORKS.has(w.key) && !w.said; return `<label><input type="checkbox" data-pw="${j}" ${x.sev > 1 && !big || h ? 'checked' : ''}><span>${esc(ITEM[w.key].desc)}<small>${h ? 'Already in the works: linked, not added twice' : price(w)}${big && !h ? ". A big job, so it isn't ticked for you" : ''}</small></span></label>`; }).join('')}</div>` : x.el === 'Damp' ? '<small class="muted">Its works come once you choose the cause, on Problems.</small>' : '<small class="muted">No usual works for this. Price it later, on Problems.</small>'}</div></div>`).join('')}</div>` : ''}
-    ${B.length ? `<h4>Works you asked for</h4><div class="aisug">${B.map((w, i) => { const h = has(w.key, w.room); return `<label><input type="checkbox" data-tw="${i}" ${h ? 'disabled' : 'checked'}><span><b>${esc(ITEM[w.key].desc)}</b><small>${esc(name(jobRoom(P, w.key, w.room)))} · ${h ? '<b>already in the works</b>' : price(w)}</small>${said(w.quote)}</span></label>`; }).join('')}</div>` : ''}
-    ${N.length ? `<h4>Notes</h4><div class="aisug">${N.map((x, i) => `<label><input type="checkbox" data-tn="${i}" checked><span>${esc(x.text)}<small>${esc(name(x.room))}</small>${said(x.quote)}</span></label>`).join('')}</div>` : ''}
+      ${x.rest.length ? `<div class="aisug">${x.rest.map((w, j) => { const h = has(w.key, x.room), big = BIG_WORKS.has(w.key) && !w.said; return `<label><input type="checkbox" data-pw="${j}" ${(x.sev > 1 && !big || h) && !(w.said && !h) ? 'checked' : ''}><span>${esc(ITEM[w.key].desc)}<small>${h ? 'Already in the works: linked, not added twice' : price(w)}${big && !h ? ". A big job, so it isn't ticked for you" : ''}</small></span></label>`; }).join('')}</div>` : x.works.length ? '<small class="muted">The works you asked for are listed below.</small>' : x.el === 'Damp' ? '<small class="muted">Its works come once you choose the cause, on Problems.</small>' : '<small class="muted">No usual works for this. Price it later, on Problems.</small>'}</div></div>`).join('')}</div>` : ''}
+    ${B.length ? `<h4>Works you asked for</h4><div class="aisug" id="tasked">${B.map((w, i) => { const h = has(w.key, w.room); return `<label><input type="checkbox" data-tw="${i}" ${h ? 'disabled' : w.doubt ? '' : 'checked'}><span><b>${esc(ITEM[w.key].desc)}</b><small>${esc(name(jobRoom(P, w.key, w.room)))} · ${h ? '<b>already in the works</b>' : price(w)}</small>${said(w.quote, w.doubt)}</span></label>`; }).join('')}</div>` : ''}
+    ${N.length ? `<h4>Notes</h4><div class="aisug">${N.map((x, i) => `<label><input type="checkbox" data-tn="${i}" ${x.doubt ? '' : 'checked'}><span>${esc(x.text)}<small>${esc(name(x.room))}</small>${said(x.quote, x.doubt)}</span></label>`).join('')}</div>` : ''}
     <div class="btnrow grow aifoot"><button type="button" class="btn" id="aicancel">Not now</button><button type="button" class="btn primary" id="aiapply">${ic('check')} Add</button></div>`, true);
   m.id = 'treview'; m.querySelector('#aicancel').onclick = () => m.close();
   m.querySelector('#aiapply').onclick = async e => {
-    const btn = e.currentTarget, ps = [...m.querySelectorAll('[data-tp]')].filter(r => r.querySelector('[data-f=on]').checked).map(r => { const x = A[+r.dataset.tp], v = f => r.querySelector(`[data-f=${f}]`).value; return { el: v('el'), sev: +v('sev') || 2, room: v('room') || null, desc: v('desc').trim() || x.desc, works: v('el') === 'Damp' ? [] : [...r.querySelectorAll('[data-pw]:checked')].map(b => x.works[+b.dataset.pw]) }; });
-    const ws = [...m.querySelectorAll('[data-tw]:checked:not(:disabled)')].map(b => B[+b.dataset.tw]), ns = [...m.querySelectorAll('[data-tn]:checked')].map(b => N[+b.dataset.tn]);
+    const btn = e.currentTarget, ps = [...m.querySelectorAll('[data-tp]')].filter(r => r.querySelector('[data-f=on]').checked).map(r => { const x = A[+r.dataset.tp], v = f => r.querySelector(`[data-f=${f}]`).value; return { i: +r.dataset.tp, el: v('el'), sev: +v('sev') || 2, room: v('room') || null, desc: v('desc').trim() || x.desc, works: v('el') === 'Damp' ? [] : [...r.querySelectorAll('[data-pw]:checked')].map(b => x.rest[+b.dataset.pw]) }; });
+    const ws = [...m.querySelectorAll('[data-tw]:checked:not(:disabled)')].map(b => B[+b.dataset.tw]).filter(w => { const p = ps.find(x => x.i === w.of && x.el !== 'Damp'); if (p) p.works.push(w); return !p; }), ns = [...m.querySelectorAll('[data-tn]:checked')].map(b => N[+b.dataset.tn]);
     if (!ps.length && !ws.length && !ns.length) { toast('Tick something to add, or tap Not now'); return; }
-    btn.disabled = true; const r = await addTalk(P.p.id, tid, ps, ws, ns, rates); if (!r) { btn.disabled = false; return; }
+    btn.disabled = true; const r = await addTalk(P.p.id, took, ps, ws, ns, rates); if (!r) { btn.disabled = false; return; }
     m.close(); talkGot = null; scheduleSync(9000); const many = (n, w) => n && `${n} ${w}${n === 1 ? '' : 's'}`;
     location.hash = `#/p/${P.p.id}/${ps.length ? 'defects' : ws.length ? 'works' : 'overview'}`; if (location.hash.endsWith('/talk')) render();
     toast(`Added ${andList([many(ps.length, 'problem'), many(r.ids.length, 'works item'), many(ns.length, 'note')].filter(Boolean))}`, { label: 'Undo', fn: r.undo, ms: 12000, within: P.p.id });
   };
 }
 // Everything ticked goes in, or none of it. The house is read again first, as it may have changed while the list was open
-async function addTalk(pid, tid, ps, ws, ns, rates) {
+async function addTalk(pid, took, ps, ws, ns, rates) {
   const F = await loadProp(pid); if (!F) return null; const was = structuredClone(F.p), ids = [], rooms = [], at = new Date().toISOString();
   const back = async () => { for (const id of ids) await db.del('works', id); for (const [a, b] of rooms) await db.update('rooms', a.id, cur => cur && mergeInto(cur, b, a)); };
   const add = async (w, room, extra) => { const at = jobRoom(F, w.key, room); if (ITEM[w.key].scope === 'room' && !at) return null; const h = F.works.find(x => x.key === w.key && (x.roomId || null) === at && x.status !== 'done'); if (h) return h.id;
     const id = await addWork(F, w.key, at, rates, { ...extra, ...(w.qty ? { qty: w.qty } : {}) }); ids.push(id); F.works.push(await db.get('works', id)); return id; };
   try {
     const D = [];
-    for (const p of ps) { const d = { id: uid(), element: p.el, roomId: F.rooms.some(r => r.id === p.room) ? p.room : null, desc: p.desc, sev: p.sev, created: at }, l = []; for (const w of p.works) { const id = await add(w, d.roomId, { defectId: d.id }); if (id) l.push(id); } if (l.length) d.workIds = [...new Set(l)]; D.push(d); }
-    for (const w of ws) await add(w, w.room, { priority: w.priority });
+    for (const p of ps) { const d = { id: uid(), element: p.el, roomId: F.rooms.some(r => r.id === p.room) ? p.room : null, desc: p.desc, sev: p.sev, created: at }, l = []; for (const w of p.works) { const x = { defectId: d.id, ...(w.priority ? { priority: w.priority } : {}) }, id = await add(w, d.roomId, x) || w.said && await add(w, w.room, x); if (id) l.push(id); } if (l.length) d.workIds = [...new Set(l)]; D.push(d); }
+    for (const w of ws) await add(w, w.room, { priority: w.priority || 'recommended' });
     const by = new Map(); for (const n of ns) { const k = F.rooms.some(r => r.id === n.room) ? n.room : ''; by.set(k, [...(by.get(k) || []), n.text]); }
     const line = L => `${dmy(today())}: ${L.join('. ')}`;
     for (const [k, L] of by) if (k) { let a; const b = await db.update('rooms', k, cur => { if (!cur) return; a = structuredClone(cur); return { ...cur, notes: [cur.notes, line(L)].filter(Boolean).join('\n') }; }); if (b) rooms.push([a, b]); }
     if (D.length) F.p.defects = [...(F.p.defects || []), ...D]; if (by.has('')) F.p.quickNotes = [F.p.quickNotes, line(by.get(''))].filter(Boolean).join('\n');
-    F.p.talks = (F.p.talks || []).map(t => t?.id === tid ? { ...t, used: at } : t); await saveProp(F, ['defects', 'quickNotes', 'talks']);
+    F.p.talks = (F.p.talks || []).map(t => { const x = t && took.find(y => y.id === t.id); return x ? { ...t, used: at, upto: x.upto } : t; }); await saveProp(F, ['defects', 'quickNotes', 'talks']);
   } catch (e) { console.error(e); await back().catch(() => {}); toast("Couldn't save that. Check the phone has free space, then try again.", undefined, undefined, FAIL_MS); return null; }
   const now = structuredClone(F.p);
   return { ids, undo: async () => { await back(); await undoProp(was, now); } };

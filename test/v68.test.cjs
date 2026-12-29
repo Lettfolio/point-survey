@@ -98,7 +98,7 @@ const native = () => {
     ok('6 the choice is a number the iPhone knows', (await q.evaluate(() => window.__calls)).filter(x => x[0] === 'set').every(x => typeof (x[1].on ?? true) === 'boolean' && typeof (x[1].after ?? 0) === 'number'));
     ok('6 no page errors', !N.errs.length, N.errs); await N.ctx.close();
     const M = await phone(new Cloud(), 'M'); await M.ctx.addInitScript(native); await M.ctx.addInitScript(() => { window.__kind = 'none'; }); await M.load('settings'); await M.pg.reload(); await M.pg.waitForSelector('[data-fold=settings-lock]'); await openLock(M.pg); ok('6 no passcode on the iPhone: it says to set one', /no passcode/.test(await text(M.pg, '[data-fold=settings-lock]')) && !await M.pg.locator('#lockon').count());
-    await M.pg.locator('details.lost summary').click(); M.word = 'ERASE'; await M.pg.click('#erase'); await until(() => M.pg.evaluate(() => sessionStorage.wasReset === '1').catch(() => false)); ok('6 Erase this phone turns the lock off', await M.pg.evaluate(() => sessionStorage.wasReset === '1')); await M.ctx.close();
+    await M.pg.locator('details.lost summary').click(); M.word = 'ERASE'; await M.pg.click('#erase'); ok('6 Erase this phone turns the lock off', await until(() => M.pg.evaluate(() => sessionStorage.wasReset === '1').catch(() => false))); /* read once: the page is reloading by now */ await M.ctx.close();
     await A.load('settings'); await openLock(pg); ok('6 the website says where the lock is, and offers none', /In the iPhone app/.test(await text(pg, '[data-fold=settings-lock]')) && !await pg.locator('#lockon').count()); await shot(pg, '6-web');
   });
 

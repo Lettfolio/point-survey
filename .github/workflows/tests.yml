@@ -117,7 +117,7 @@ jobs:
           BROWSER: webkit
           SHARD: ${{ matrix.shard }}
           LOGS: ${{ runner.temp }}/test-logs
-        run: bash test/run-all.sh app sync sw-release v54 v55 v56 v57 v58 v59 v60 v61a v61b v62 v63 v65 v66 v68 v69 v70
+        run: bash test/run-all.sh app sync sw-release v54 v55 v56 v57 v58 v59 v60 v61a v61b v62 v63 v65 v66 v68 v69 v70 v71a v71b v71c
 
       - name: Save the Playwright browsers
         if: always() && steps.pwcache.outputs.cache-hit != 'true'

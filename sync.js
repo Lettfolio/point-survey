@@ -287,15 +287,38 @@ export function merge3(b, l, r, localWins) {
     if (LOCAL_ONLY.has(k)) continue;
     if (k in {}) { delete out[k]; continue; } // a name every object already has (__proto__, constructor): never one of ours
     // v61: the date a builder's price was first seen. Two phones can each put one on: the earlier stands, or a line added between the two would be taken as in the price
-    const v = k === 'priced' && isObj(l[k]) && isObj(r[k]) && l[k].by === r[k].by ? first(l[k], r[k]) : (k === 'inv' ? mergeInv : mergeVal)(b ? b[k] : undefined, l[k], r[k], !!b, localWins);
+    const v = k === 'priced' && isObj(l[k]) && isObj(r[k]) && l[k].by === r[k].by ? pricedOf(b, l, r) : (k === 'inv' ? mergeInv : mergeVal)(b ? b[k] : undefined, l[k], r[k], !!b, localWins);
     if (v === undefined) delete out[k]; else out[k] = v;
   }
+  // v71: two replies from one link, one taken on each phone: the whole price is the later one's, not one reply's figure with the other's date
+  const lf = l.priced?.from, rf = r.priced?.from; if (lf && rf && lf.id === rf.id && lf.n !== rf.n && out.priced && !(b && (same(b.priced, l.priced) || same(b.priced, r.priced)))) { const w = lf.n > rf.n ? l : r;
+    for (const k of ['lump', 'lines', 'quote', 'trades', 'vat', 'weeks']) if (w[k] !== undefined) out[k] = w[k]; else delete out[k];
+    if (l.link?.id === lf.id && r.link?.id === lf.id) out.link = l.link.n > r.link.n ? l.link : r.link; }
+  if (Array.isArray(out.talks) && Array.isArray(l.talks) && Array.isArray(r.talks)) out.talks = bothSaid(b?.talks, l.talks, r.talks, out.talks);
   return fileContracts(fileTen(out, b, l, r, localWins), b, l, r, localWins);
+}
+// v71: a phone writes only in its own talk, but one on an older version writes in the last open one. Words that two phones put in the same talk are both kept: the text that
+// didn't stand goes beside it, under an id worked out from its words, so it is the same on every phone and there once
+function bothSaid(b, l, r, out) {
+  const of = (a, id) => (Array.isArray(a) ? a : []).find(x => x?.id === id && typeof x.text === 'string'), more = [];
+  for (const t of out) { const L = of(l, t?.id), R = of(r, t?.id), B = of(b, t?.id)?.text; if (!L || !R || L.text === R.text || L.text === B || R.text === B) continue;
+    const o = t.text === L.text ? R : L; let text = o.text, i = B?.length || 0; if (t.text.includes(text.trim()) || o.used && !(o.upto < text.length)) continue;
+    if (i && text.startsWith(B)) { const line = text.slice(text.lastIndexOf('\n', i - 1) + 1, i), h = /^\s*([^:\n]{1,60}):/.exec(line); while (i > 0 && /\S/.test(text[i]) && /\S/.test(text[i - 1])) i--; text = (h && text[i] !== '\n' ? h[1] + ': ' : '') + text.slice(i).trim(); }
+    const id = 's' + alsoId('', `${t.id}|${text}`); if (text && !of(out, id)) more.push({ id, at: t.at, text }); }
+  return more.length ? [...out, ...more] : out;
 }
 // ---------- signed records in a merge ----------
 // A locked check-in and what a signed check-out was signed for are single documents. Merged field by field, two phones that each made one would
 // leave a third that nobody signed. So one is kept whole, and the other is kept beside it (inv.lockAlt, inv.out.recAlt) for the reports to mention
 const liveSigns = o => (Array.isArray(o?.signs) ? o.signs : []).filter(x => x?.id && !x.off), lockTime = inv => inv?.lock?.at || inv?.lockedAt || '';
+// v71: a price that came by link is dated by its reply (priced.from), and the date moves on with each one. So a side that hasn't touched it since the last agreed copy gives way, and of two replies from
+// one link the higher number stands. An older version keeps the earlier date and drops what the reply didn't cover (not): its link still says the reply was used, so the reply's own date stands
+function pricedOf(b, l, r) {
+  const L = l.priced, R = r.priced, lost = (x, y) => (f => isObj(f) && !(y.priced.from?.id === f.id && y.priced.from.n >= f.n) && y.link?.id === f.id && y.link.n >= f.n && !y.link.skip)(x.priced.from);
+  if (lost(l, r)) return L; if (lost(r, l)) return R; if (b?.priced && same(b.priced, L)) return R; if (b?.priced && same(b.priced, R)) return L;
+  if (isObj(L.from) && isObj(R.from) && L.from.id === R.from.id) return L.from.n !== R.from.n ? L.from.n > R.from.n ? L : R : { ...first(L, R), not: [...new Set([L.not, R.not].flatMap(x => Array.isArray(x) ? x : []))].sort() };
+  return first(L, R);
+}
 const first = (a, b) => String(a.at) <= String(b.at) ? a : b;
 const altId = x => 'at' + String(x.at).replace(/\W/g, ''); // an id the app accepts, the same on every phone
 const addAlt = (list, x) => { const { id, ...rest } = x; return [...(Array.isArray(list) ? list : []).filter(y => y?.id !== altId(x)), { id: altId(x), ...rest }]; };
@@ -768,8 +791,11 @@ export const signSaved = (p, l) => !!lockSpot(p, l.lock)?.lock?.signs?.some(x =>
 export const signLinks = linkKind({ key: 'signs', table: 'ps_signs', photos: 'ps_sign_photos', cols: 'id,token,property_id,lock,signer,mark,pack_at,created_at,expires_at,opened_at,signed_at', back: 'reply,signed_at,pack_at', dupes: 'ignore',
   news: (l, was) => !!l.signed_at && !was?.signed_at, off: "Signing links aren't switched on in the cloud yet.", dup: 'This tenant already has a link, made on another phone. It is shown now.', lost: 'That link has been turned off, or they have just signed. Look again.', sealed: l => !!l.signed_at,
   // its house or its check-in is gone. One nobody signed goes when that tenancy ends, or a month after it ran out; one that was signed, once it is saved and has run out. Signed and not
-  // saved yet, it stays for as long as there is a check-in to save it in
-  gone: async l => { const p = await linkHouse(l); if (!isObj(p)) return p || !l.signed_at && daysOver(l) > 30; const at = lockSpot(p, l.lock); return !at || (l.signed_at ? signSaved(p, l) && daysOver(l) > 0 : daysOver(l) > 30 || !!at.past || !!at.alt); } });
+  // saved yet, it stays for as long as there is a check-in to save it in. v71: with no check-in (an older backup was put back), one never seen saved here is kept until somebody turns it
+  // off or a month after it ran out, as it is the only copy
+  gone: async l => { const p = await linkHouse(l); if (!isObj(p)) return p || !l.signed_at && daysOver(l) > 30; const at = lockSpot(p, l.lock);
+    if (!l.signed_at) return !at || daysOver(l) > 30 || !!at.past || !!at.alt; const seen = (await db.get('settings', 'signsSaved'))?.ids || [], had = seen.includes(l.id); if (!at) return had || daysOver(l) > 30;
+    if (!signSaved(p, l)) return false; if (!had) await db.put('settings', { id: 'signsSaved', ids: [...seen, l.id].slice(-500) }); return daysOver(l) > 0; } });
 
 // ---------- orchestration ----------
 let again = false;
