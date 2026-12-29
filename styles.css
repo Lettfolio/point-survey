@@ -1457,3 +1457,4 @@ body:has(.vdock) .toast { bottom: auto; top: var(--under, calc(var(--safe-t) + 7
 #treview .aibody textarea { width: 100%; margin: 4px 0; min-height: 0; } #treview .aibody .aisug { margin: 8px 0 2px; } #treview .aibody .aisug label { font-size: .9rem; background: var(--bg); }
 /* v71c */
 .tother { padding: 10px 12px; margin: 10px 0; } .tother p { margin: 4px 0 0; overflow-wrap: anywhere; line-height: 1.45; }
+.tcin { margin: 8px 0; padding: 8px 10px; border-left: 3px solid var(--brand); overflow-wrap: anywhere; } small.tcin { display: inline-block; padding: 2px 8px; margin: 4px 0 0; } .print .tcin { border-left-color: #0f766e; } #sigwait { margin: 10px 14px; }

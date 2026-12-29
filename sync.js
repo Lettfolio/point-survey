@@ -779,8 +779,11 @@ export const signSaved = (p, l) => !!lockSpot(p, l.lock)?.lock?.signs?.some(x =>
 export const signLinks = linkKind({ key: 'signs', table: 'ps_signs', photos: 'ps_sign_photos', cols: 'id,token,property_id,lock,signer,mark,pack_at,created_at,expires_at,opened_at,signed_at', back: 'reply,signed_at,pack_at', dupes: 'ignore',
   news: (l, was) => !!l.signed_at && !was?.signed_at, off: "Signing links aren't switched on in the cloud yet.", dup: 'This tenant already has a link, made on another phone. It is shown now.', lost: 'That link has been turned off, or they have just signed. Look again.', sealed: l => !!l.signed_at,
   // its house or its check-in is gone. One nobody signed goes when that tenancy ends, or a month after it ran out; one that was signed, once it is saved and has run out. Signed and not
-  // saved yet, it stays for as long as there is a check-in to save it in
-  gone: async l => { const p = await linkHouse(l); if (!isObj(p)) return p || !l.signed_at && daysOver(l) > 30; const at = lockSpot(p, l.lock); return !at || (l.signed_at ? signSaved(p, l) && daysOver(l) > 0 : daysOver(l) > 30 || !!at.past || !!at.alt); } });
+  // saved yet, it stays for as long as there is a check-in to save it in. v71: with no check-in (an older backup was put back), one never seen saved here is kept until somebody turns it
+  // off or a month after it ran out, as it is the only copy
+  gone: async l => { const p = await linkHouse(l); if (!isObj(p)) return p || !l.signed_at && daysOver(l) > 30; const at = lockSpot(p, l.lock);
+    if (!l.signed_at) return !at || daysOver(l) > 30 || !!at.past || !!at.alt; const seen = (await db.get('settings', 'signsSaved'))?.ids || [], had = seen.includes(l.id); if (!at) return had || daysOver(l) > 30;
+    if (!signSaved(p, l)) return false; if (!had) await db.put('settings', { id: 'signsSaved', ids: [...seen, l.id].slice(-500) }); return daysOver(l) > 0; } });
 
 // ---------- orchestration ----------
 let again = false;
