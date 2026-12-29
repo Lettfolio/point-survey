@@ -9663,15 +9663,21 @@ function houseFacts(P, H) {
   if (!simple && num(d.gdv)) add('Deal', 'deal', `End value used: ${gbp(num(d.gdv))}. Comparable sales recorded: ${(p.comps || []).length}.`);
   if (c.hasRent) add('Deal', 'deal', `Rent used: ${gbp(num(d.rent))} a month.`);
   if (!c.noWorks) add('Deal', 'deal', `Works figure used in the deal: ${gbp(c.works)} (${worksIs(c)}).${c.gap ? ` It includes ${gbp(c.gap)} the builder hasn't priced.` : ''}`);
+  // v71: what the money is made up of, so a point about the bridge or the stamp duty has its own figure to be checked against
+  if (price && a && !isLetAt(p)) { add('Deal', 'deal', `Stamp duty (${isWales(d) ? 'LTT' : 'SDLT'}): ${gbp(a.sdlt)}${d.sdltOverride !== '' && d.sdltOverride != null ? ', typed by the owner' : ''}.`);
+    if (!simple && !noBridge(d) && a.bridgeLoan) add('Deal', 'deal', `Bridge loan: ${gbp(a.bridgeLoan)}.`);
+    if (!simple && rag) add('Deal', 'deal', `Cash needed before the refinance: ${gbp(a.peak)}.`); }
   if (rag) { add('Deal', 'deal', simple ? `Cash needed: ${gbp(a.leftIn)}. Return on that cash: ${pcR(a.roi)}, against a target of ${pcR(num(d.minRoi) / 100)}.` : `All-in cost: ${gbp(a.allIn)}. ${a.leftIn < 0 ? `Cash out after the refinance: ${gbp(-a.leftIn)}` : `Money left in after the refinance: ${gbp(a.leftIn)}`}, against a target of ${gbp(num(d.target))} or less.`);
     add('Deal', 'deal', `Profit: ${m(a.net)} a month, against a target of ${gbp(num(d.minNet))} or more.`);
     if (!isOwned(p) && !p.owned && c.maxOffer && c.meets) add('Deal', 'deal', c.over ? 'The price used is under the highest price that meets the targets.' : `Highest price that meets the targets: ${gbp(c.maxOffer)}.`);
     if (!c.plan && !isLetAt(p)) for (const w of whatIfs(d, price, c.works, c.held)) add('What if', 'deal', `What if: ${w.l}: ${VERDICT[w.rag]}, ${w.a.leftIn < 0 ? `${gbp(-w.a.leftIn)} cash out` : `${gbp(w.a.leftIn)} ${simple ? 'put in' : 'left in'}`}, ${m(w.a.net)} a month.`); }
   // the works
   const L = P.works.map(w => ({ w, v: lineCost(w, rb[w.roomId]) })).sort((x, y) => y.v - x.v), top = L.slice(0, 16), rest = L.slice(16);
-  if (L.length) add('Works', 'works', `Works list: ${L.length} line${L.length === 1 ? '' : 's'}, ${gbp(t.sub)} plus ${num(prefs.contingency)}% contingency, ${gbp(t.total)} in all.${t.done ? ` Done so far: ${gbp(t.done)}.` : ''}${num(p.budget) ? ` Works budget: ${gbp(num(p.budget))}.` : ''}`);
+  // v71: one works figure, the one the screens show and in their words. Said again only where the deal uses another
+  const wb = worksBig(t, M, prefs.contingency); if (wb >= 1 && (c.noWorks || Math.round(wb) !== Math.round(c.works))) add('Works', 'works', `Works in all: ${gbp(wb)} (${worksWhat(t, M, prefs.contingency, `with ${num(prefs.contingency)}% contingency`)}).`);
+  if (L.length) add('Works', 'works', `Works list: ${L.length} line${L.length === 1 ? '' : 's'}, ${M.live ? "at the app's own estimate, not the builder's price, " : ''}${gbp(t.sub)} plus ${num(prefs.contingency)}% contingency, ${gbp(t.total)} in all.${t.done ? ` Done so far: ${gbp(t.done)}.` : ''}${num(p.budget) ? ` Works budget: ${gbp(num(p.budget))}.` : ''}`);
   else add('Works', 'works', `No works are listed.${num(p.budget) ? ` Works budget: ${gbp(num(p.budget))}.` : ''}`);
-  if (spentW) add('Costs', 'costs', `Spent on the works so far: ${gbp(spentW)}.${M.chosen ? ` Forecast for the whole job: ${gbp(M.whole)}.` : ''}`);
+  if (spentW) add('Costs', 'costs', `Spent on the works so far: ${gbp(spentW)}.`);
   for (const { w, v } of top) add('Works', 'works', `Works line: ${printDesc(w)}, ${rb[w.roomId]?.name || 'whole house'}: ${needsSize(w, workQty(w, rb[w.roomId])) ? 'no size yet' : v ? gbp(v) : 'no price'}${w.status && w.status !== 'planned' ? `, ${w.status}` : ''}.`);
   if (rest.length) add('Works', 'works', `The other ${rest.length} works lines come to ${gbp(rest.reduce((s, x) => s + x.v, 0))}: ${[...new Set(rest.map(x => printDesc(x.w)))].join('; ')}`);
   (p.builders || []).forEach((b, i) => { const v = builderTotal(P, b); if (v > 0) add('Quotes', 'builders', `Builder ${i + 1} quoted ${gbp(v)}${b.id === p.contractor ? ' and is the chosen builder' : ''}.${b.notes ? ` Note on the quote: ${b.notes}` : ''}`); });
@@ -9701,14 +9707,19 @@ const factsMark = F => { let h = 5381; for (const ch of F.map(x => x.text).join(
 const figuresIn = s => [...String(s).matchAll(/(£?)\s?(\d[\d,]*(?:\.\d+)?)\s?(%?)/g)].map(([, l, n, r]) => ({ l, n: String(parseFloat(n.replace(/,/g, ''))), r }));
 // What an amount is said to be, in a point and in a fact: "the purchase price was £9,000" needs a fact about the price with £9,000 in it, not a builder's quote
 const MEANS = [[/\b(?:(?:purchase|asking|offer|agreed) price|price (?:used|paid|agreed|offered))\b/gi, /\bprice (?:used|paid)|\basking price|\bhighest price/i], [/\b(?:end value|gdv|valuation)\b/gi, /\b(?:end value|valuation)\b/i], [/\brent(?: used)?\b(?! comes)/gi, /\brent\b/i], [/\bprofit\b/gi, /\bprofit\b|\ba month\b/i],
-  [/\bbudget\b/gi, /\bbudget\b/i], [/\ball-in cost\b/gi, /\ball-in\b/i], [/\bquot(?:e|es|ed)\b/gi, /\bquot(?:e|es|ed)\b/i]];
+  [/\bbudget\b/gi, /\bbudget\b/i], [/\ball-in cost\b/gi, /\ball-in\b/i], [/\bquot(?:e|es|ed)\b/gi, /\bquot(?:e|es|ed)\b/i],
+  // v71: these have to be in the very sentence of the fact that holds the figure (true)
+  [/\b(?:stamp duty|sdlt|ltt|land transaction tax)\b/gi, /\bstamp duty\b/i, true], [/\bbridg(?:e|ing)\b/gi, /\bbridge loan\b/i, true], [/\b(?:loan|mortgage)\b/gi, /\b(?:loan|mortgage)\b/i, true], [/\bworks\b(?! out)/gi, /\bworks\b|\bpriced at\b|\bquoted\b/i, true],
+  [/\bleft in\b/gi, /\bleft in\b/i, true], [/\bcash (?:needed|required)\b/gi, /\bcash needed\b/i, true]];
+// v71: comfort nobody can give from these facts. A warning ("not guaranteed", "check it is safe") and the Gas Safe register stay
+const SOOTHES = s => /\b(?:safe|safely|bargain|guaranteed|risk[- ]free|go ahead)\b|\bno risks?\b(?! assess)/i.test(s.replace(/’/g, "'").replace(/\bgas safe\b/gi, '').replace(/(?:\b(?:not|never|cannot|whether|until|check|before|make sure)|n't)\b(?:\s+[\w']+){0,4}?\s+(?:safe|safely|guaranteed|go ahead|bargain)\b/gi, ''));
 function meansIt(text, facts) {
   const has = (f, x) => figuresIn(f.text).some(y => y.l && y.n === x);
   for (const m of text.matchAll(/£\s?(\d[\d,]*(?:\.\d+)?)/g)) {
-    const n = figuresIn(m[0])[0].n, before = text.slice(0, m.index).split(/[.;£](?:\s|\d|$)/).pop(), after = text.slice(m.index + m[0].length); let at = -1, need = null;
-    for (const [said, fact] of MEANS) { for (const s of before.matchAll(said)) if (s.index > at) { at = s.index; need = fact; } const s = after.matchAll(said).next().value; if (s && /^\s*$/.test(after.slice(0, s.index))) { at = Infinity; need = fact; } }
+    const n = figuresIn(m[0])[0].n, before = text.slice(0, m.index).split(/[.;£](?:\s|\d|$)/).pop(), after = text.slice(m.index + m[0].length); let at = -1, need = null, close = false; const near = f => close ? f.text.split(/(?<=\.)\s/).filter(x => has({ text: x }, n)).join(' ') : f.text;
+    for (const [said, fact, own] of MEANS) { for (const s of before.matchAll(said)) if (s.index > at) { at = s.index; need = fact; close = !!own; } const s = after.matchAll(said).next().value; if (s && /^\s*$/.test(after.slice(0, s.index))) { at = Infinity; need = fact; close = !!own; } }
     const who = before.match(/\bBuilder \d+\b/g)?.pop(), whoIs = who && new RegExp(`\\b${who}\\b`);
-    if ((need || whoIs) && !facts.some(f => has(f, n) && (!need || need.test(f.text)) && (!whoIs || whoIs.test(f.text)))) return false;
+    if ((need || whoIs) && !facts.some(f => has(f, n) && (!need || need.test(near(f))) && (!whoIs || whoIs.test(f.text)))) return false;
   }
   return true;
 }
@@ -9724,7 +9735,7 @@ function takeBrief(res, F, S) {
   const by = new Map(F.map(x => [x.id, x])), out = {}; let dropped = 0;
   for (const [k, from, max] of BRIEF) out[k] = (Array.isArray(res?.[from]) ? res[from] : []).flatMap(x => {
     const text = plainTxt(x?.text), facts = [...new Set(Array.isArray(x?.refs) ? x.refs : [])].map(id => by.get(id)).filter(Boolean);
-    if (!text || !facts.length || !backedUp(text, facts)) { dropped++; return []; }
+    if (!text || !facts.length || !backedUp(text, facts) || SOOTHES(text)) { dropped++; return []; }
     const refs = []; for (const f of facts) if (!refs.some(r => r.l === f.l && r.to === f.to && r.ph === f.ph)) refs.push({ l: f.l, to: f.to, ...(f.ph ? { ph: f.ph } : {}) });
     return [{ text: S.back(text), refs: refs.slice(0, 3) }];
   }).slice(0, max);
