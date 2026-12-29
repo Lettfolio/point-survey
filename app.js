@@ -70,7 +70,7 @@ const ICONS = {
 const ic = (name, cls = '') => `<svg class="ic ${cls}" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${ICONS[name] || ''}</svg>`;
 
 const $app = document.getElementById('app');
-const RELEASE = 'ps-v69'; // the same as VERSION in sw.js, which checks it: a release whose files don't all match is not installed. Bump both
+const RELEASE = 'ps-v70'; // the same as VERSION in sw.js, which checks it: a release whose files don't all match is not installed. Bump both
 const APP_VERSION = RELEASE.slice(4); // the version shown comes from sw.js; this is for when there is none
 // Ask the running service worker for its VERSION ('ps-v19' -> '19'); falls back when there is none
 function swVersion() {
@@ -993,7 +993,8 @@ const wrapTables = () => document.querySelectorAll('.print table').forEach(t => 
 async function route() {
   dispose3d();
   const parts = location.hash.replace(/^#\/?/, '').split('/').filter(Boolean);
-  keepAwake(parts[0] === 'p' && parts[2] === 'view');
+  keepAwake(parts[0] === 'p' && ['view', 'talk'].includes(parts[2]));
+  if (talk.on && !(parts[0] === 'p' && parts[1] === talk.pid && ['view', 'talk'].includes(parts[2]))) await talkStop(); // v70: it listens only on the screens that say so
   if (parts[2] !== 'print') hiFree(); // left the reports: let the 1000 px copies go
   try {
     if (!parts.length) return await renderHome();
@@ -1008,6 +1009,7 @@ async function route() {
       if (parts[2] === 'edit') return await renderPropForm(P.p);
       if (parts[2] === 'walk') return await renderWalk(P, parts[3], parts[4]);
       if (parts[2] === 'view') return await renderView(P, parts[3], parts[4]);
+      if (parts[2] === 'talk') return await renderTalk(P, parts[3]);
       if (parts[2] === 'brief') return await renderBrief(P);
       if (parts[2] === '3d') return await render3d(P);
       if (parts[2] === 'scan') return await render3d(P, parts[3]);
@@ -1664,6 +1666,7 @@ async function tabOverview(P, el) {
   if (planSized) go('walk', planSized, `room size${planSized > 1 ? 's' : ''} still from the agent's plan: confirm on site`);
   if (missing) go('rooms', missing, `${STAGE_WORD[pStage]} photo${missing > 1 ? 's' : ''} still to take`);
   }
+  if (talkWords(P)) go('talk', '', 'Draft problems and works from what you said', 'go', 'mic');
   if (allChecks - answered > 0 && !after) go('checks', allChecks - answered, 'viewing checks not answered');
   const unpriced = unpricedIssues(P);
   if (unpriced) go('checks', unpriced, `flagged issue${unpriced > 1 ? 's' : ''} not in the works yet`, 'bad');
@@ -6003,6 +6006,7 @@ async function tabDefects(P, el) {
       <div class="btnrow"><a class="btn small" href="#/p/${P.p.id}/print/repair/${d.id}">${ic('file-text', 's')} Repair report</a>${w ? '' : `<button class="btn small primary" data-dact="sched">${ic('plus', 's')} Add to schedule</button>`}${d.done ? `<span class="tag ok">${ic('check')}Dealt with ${dmy(d.doneAt)}</span><button class="btn small" data-dact="reopen">Reopen</button>` : `<button class="btn small" data-dact="done">Dealt with</button>`}<button class="x" data-dact="del" aria-label="Delete problem">${ic('trash-2')}</button></div></div></div>`; };
   const n3 = openDefects(P).filter(d => d.sev === 3).length;
   el.innerHTML = `<p class="hint">Log what's wrong with the building as you survey it, element by element. Urgent and repair problems go straight into the schedule of works and the estimate, at the cost you type or your usual rates. They print in the builder pack and owner report.</p>
+  <a class="btn block" id="dtalk" href="#/p/${P.p.id}/talk">${ic('mic')} Talk it through instead</a>
   ${D.length ? `<div class="stats"><div class="stat ${n3 ? 'bad' : ''}"><span>${n3}</span>urgent open</div><div class="stat"><span>${openDefects(P).length}</span>open in total</div><div class="stat"><span>${D.filter(d => defectWorks(P, d).length).length}</span>in the schedule</div></div>` : ''}
   <form id="dff" class="form inline">
     <div class="row2"><select name="element" aria-label="Element">${ELEMENTS.map(e => `<option ${routeState.lastEl === e ? 'selected' : ''}>${e}</option>`).join('')}</select>
@@ -9237,7 +9241,7 @@ const mmss = s => `${Math.floor(s / 60)}:${String(Math.round(s % 60)).padStart(2
 async function voiceHtml(P, roomId) {
   const vs = (await db.byProp('voice', P.p.id).catch(() => [])).filter(v => (v.roomId || null) === (roomId || null)).sort((a, b) => a.created.localeCompare(b.created));
   return `<div class="voice">${vs.map(v => `<div class="vnote"><audio controls preload="none" src="${voiceUrl(v)}"></audio><small>${dmy(v.created)} ${new Date(v.created).toLocaleTimeString('en-GB', { hour: '2-digit', minute: '2-digit' })} · ${mmss(v.dur || 0)}</small><button class="x" data-vdel="${v.id}" aria-label="Delete voice note">${ic('trash-2')}</button></div>`).join('')}
-    <button class="btn" data-vrec="${roomId || ''}">${ic('mic')} Record a voice note</button></div>`;
+    <button class="btn" data-vrec="${roomId || ''}">${ic('mic')} Record a voice note</button><a class="btn" data-talk href="#/p/${P.p.id}/talk${roomId ? '/' + roomId : ''}">${ic('sparkles')} Talk it through</a></div>`;
 }
 function bindVoice(P, root) {
   root.querySelectorAll('[data-vdel]').forEach(b => b.onclick = async () => { const v = await db.get('voice', b.dataset.vdel); if (v) delUndo('voice', v, 'Voice note'); });
@@ -9245,6 +9249,7 @@ function bindVoice(P, root) {
 }
 async function mountVoice(P, el, roomId) { if (!el) return; el.innerHTML = await voiceHtml(P, roomId); if (el.isConnected) bindVoice(P, el); }
 async function recordVoice(P, roomId) {
+  await talkStop(); // one thing at a time has the microphone
   if (!navigator.mediaDevices?.getUserMedia || !window.MediaRecorder) { alert('Voice recording needs iOS 14.5 or later.'); return; }
   let stream;
   try { stream = await navigator.mediaDevices.getUserMedia({ audio: true }); }
@@ -9473,8 +9478,11 @@ async function renderView(P, rid, arg) {
   const base = `#/p/${P.p.id}/view`, R = P.rooms, seen = R.filter(r => lookedAt(P, r)).length, checks = viewChecks(P), ans = k => P.p.checks?.[k]?.s || '', left = checks.filter(c => !ans(c.k)).length;
   const frame = (title, sub, pc, body, foot) => { $app.innerHTML = `<div class="walkfs vmode"><div class="whead"><a class="back" href="#/p/${P.p.id}" aria-label="Leave viewing mode">${ic('x')}</a><div><h2>${esc(title)}</h2><small>${esc(sub)}</small></div></div>
     <div class="wprog"><i style="width:${Math.round(pc * 100)}%"></i></div><main class="pad vtop">${body}</main><div class="vdock">${foot}</div></div>`;
-    pageTitle = `${title} · Viewing · ${P.p.address || 'Property'}`; const b = document.getElementById('vrooms'); if (b) b.onclick = () => roomSheet(); };
+    talkNow(); pageTitle = `${title} · Viewing · ${P.p.address || 'Property'}`; const b = document.getElementById('vrooms'); if (b) b.onclick = () => roomSheet(); };
   const big = (id, icon, label, sub = '', cls = '') => `<button type="button" class="btn vbig ${cls}" id="${id}">${ic(icon)}<span>${esc(label)}${sub ? `<small>${esc(sub)}</small>` : ''}</span></button>`;
+  // v70: in the iPhone app Say it listens, and goes on listening from room to room. Elsewhere it records a voice note
+  const say = (id, sub) => talk.on ? `<button type="button" class="btn vbig on" id="${id}" aria-pressed="true"><i class="recdot"></i><span>Listening<small>Tap to stop</small></span></button>` : big(id, 'mic', 'Say it', sub);
+  const heard = () => talk.on ? '<p class="vheard" id="vheard"></p>' : '', bindSay = (id, room) => { document.getElementById(id).onclick = async () => { if (talk.on) return void talkStop(); if (!PSDictate()) return void recordVoice(P, room); if (await talkStart(P, room)) render(); }; };
   const nav = (prev, mid, next) => `<div class="vnav">${prev ? `<a class="btn wback" href="${prev}" aria-label="Back">${ic('chevron-left')}</a>` : ''}<button type="button" class="btn" id="vrooms" aria-haspopup="dialog">${mid}</button>${next}</div>`;
   const roomSheet = () => { const m = modal(`<h3>Go to</h3><div class="todo-list" id="vlist">${R.map(r => `<a class="todo-row${lookedAt(P, r) ? ' go' : ''}" href="${base}/${r.id}"><b>${ic(lookedAt(P, r) ? 'check' : 'circle')}</b><span>${esc(r.name)}</span></a>`).join('')}
       <a class="todo-row" href="${base}/done"><b>${ic('house')}</b><span>The house: boiler, fuse box, checks</span></a><a class="todo-row" href="#/p/${P.p.id}"><b>${ic('log-out')}</b><span>Leave viewing mode</span></a></div>`);
@@ -9500,26 +9508,28 @@ async function renderView(P, rid, arg) {
   }
 
   if (rid === 'done') {
+    talkRoom(P, null);
+    const words = !talk.on && talkWords(P);
     const miss = R.filter(r => !lookedAt(P, r)), probs = openDefects(P).length, issues = checks.filter(c => ans(c.k) === 'issue').length, svc = k => svcDone(P, k), said = [`${P.photos.length} photo${P.photos.length === 1 ? '' : 's'}`, probs && `${probs} problem${probs === 1 ? '' : 's'}`, issues && `${issues} check${issues === 1 ? '' : 's'} flagged`].filter(Boolean).join(' · ');
-    frame('The house', `${seen} of ${R.length} rooms seen`, seen / R.length, `<p class="vsay">${said}</p>${miss.length ? `<h3>Not looked at yet</h3><div class="todo-list">${miss.map(r => `<a class="todo-row" href="${base}/${r.id}"><b>${ic('circle')}</b><span>${esc(r.name)}</span>${ic('chevron-right')}</a>`).join('')}</div>` : `<div class="allgood">${ic('circle-check')}Every room has been looked at.</div>`}`,
+    frame('The house', `${seen} of ${R.length} rooms seen`, seen / R.length, `${heard()}${words ? `<a class="todo-row go" id="vtalk" href="#/p/${P.p.id}/talk"><b>${ic('sparkles')}</b><span>Turn what you said into problems and works<br><small>${words} words so far</small></span>${ic('chevron-right')}</a>` : ''}<p class="vsay">${said}</p>${miss.length ? `<h3>Not looked at yet</h3><div class="todo-list">${miss.map(r => `<a class="todo-row" href="${base}/${r.id}"><b>${ic('circle')}</b><span>${esc(r.name)}</span>${ic('chevron-right')}</a>`).join('')}</div>` : `<div class="allgood">${ic('circle-check')}Every room has been looked at.</div>`}`,
       `<div class="vgrid">${['boiler', 'cu'].map(k => `<button type="button" class="btn vbig${svc(k) ? ' on' : ''}" data-vsvc="${k}">${ic(svc(k) ? 'check' : 'camera')}<span>${k === 'cu' ? 'Fuse box' : 'Boiler'}</span></button>`).join('')}</div>
-      ${left ? `<a class="btn vbig" id="vchecks" href="${base}/check">${ic('list-checks')}<span>Viewing checks<small>${left} left</small></span></a>` : ''}${big('vsayh', 'mic', 'Say it', 'A voice note about the house')}
+      ${left ? `<a class="btn vbig" id="vchecks" href="${base}/check">${ic('list-checks')}<span>Viewing checks<small>${left} left</small></span></a>` : ''}${say('vsayh', PSDictate() ? 'Talk, and it is written down' : 'A voice note about the house')}
       ${nav(`${base}/${R.at(-1).id}`, 'Rooms', `<a class="btn primary" id="vfin" href="#/p/${P.p.id}">Finish${ic('chevron-right', 's')}</a>`)}`);
     document.querySelectorAll('[data-vsvc]').forEach(b => b.onclick = async () => { const k = b.dataset.vsvc, label = UTILITY_TYPES.find(t => t.key === k).label, files = await pickPhotos({ title: label }); if (!files.length) return; toast('Saving…');
       if (await savePhotoFiles(files.slice(0, 1), { propertyId: P.p.id, roomId: null, utilityId: k, stage: 'utility', prompt: label })) toast(`${k === 'cu' ? 'Fuse box' : 'Boiler'} photo saved`); render(); });
-    document.getElementById('vsayh').onclick = () => recordVoice(P, null);
+    bindSay('vsayh', null);
     return;
   }
 
   const i = R.findIndex(r => r.id === rid), r = R[i]; if (!r) { location.replace(base); return; }
-  routeState.lastRoom = { pid: P.p.id, rid: r.id };
+  routeState.lastRoom = { pid: P.p.id, rid: r.id }; talkRoom(P, r.id);
   const stage = defaultStage(P) /* the house's own, not one picked for other photos */, survey = stage === 'viewing' || stage === 'before', ph = P.photos.filter(p => p.roomId === r.id && p.stage === stage), miss = missingPrompts(r, P.photos, stage), probs = openDefects(P).filter(d => d.roomId === r.id), voices = (await db.byProp('voice', P.p.id).catch(() => [])).filter(v => v.roomId === r.id).length;
   const els = condEls(r), rated = els.filter(k => r.cond?.[k]), bad = rated.filter(k => r.cond[k] !== 'ok').length, done = rated.length === els.length, next = R[i + 1], ready = ph.length && (!survey || done);
-  frame(r.name, `Room ${i + 1} of ${R.length}`, (i + 1) / R.length, `${ph.length ? `<div class="vstrip">${ph.slice().reverse().map(p => `<img src="${photoUrl(p)}" data-view="${p.id}" alt="${esc(p.prompt || 'Photo')}">`).join('')}</div>` : ''}
+  frame(r.name, `Room ${i + 1} of ${R.length}`, (i + 1) / R.length, `${heard()}${ph.length ? `<div class="vstrip">${ph.slice().reverse().map(p => `<img src="${photoUrl(p)}" data-view="${p.id}" alt="${esc(p.prompt || 'Photo')}">`).join('')}</div>` : ''}
     <div class="tags">${ph.length ? `<span class="tag ok">${ic('camera')}${ph.length} photo${ph.length === 1 ? '' : 's'}</span>` : ''}${voices ? `<span class="tag ok">${ic('mic')}${voices} voice note${voices === 1 ? '' : 's'}</span>` : ''}${probs.map(d => `<span class="tag warn">${ic('triangle-alert')}${esc(EL_SHORT[d.element] || d.element)}</span>`).join('')}</div>
-    ${ph.length || probs.length ? '' : `<p class="vsay">${esc(TIPS[miss[0]] || 'Take a wide photo first, then say how it looks.')}</p>`}`,
+    ${ph.length || probs.length || talk.on ? '' : `<p class="vsay">${esc(TIPS[miss[0]] || 'Take a wide photo first, then say how it looks.')}</p>`}`,
     `${big('vcam', 'camera', miss.length ? 'Take photo' : 'Another photo', miss[0] || '', ready ? '' : ph.length ? '' : 'primary')}
-    <div class="vgrid">${big('vprob', 'triangle-alert', 'Problem', '', 'warnb')}${big('vsay', 'mic', 'Say it')}</div>
+    <div class="vgrid">${big('vprob', 'triangle-alert', 'Problem', '', 'warnb')}${say('vsay', '')}</div>
     ${!survey ? '' : done ? `<button type="button" class="btn vbig on" id="vcond" aria-haspopup="dialog">${ic('check')}<span>${bad ? `${bad} part${bad === 1 ? '' : 's'} need${bad === 1 ? 's' : ''} work` : 'All OK'}<small>Tap to change</small></span></button>`
       : `<div class="vgrid">${big('vok', 'check', bad ? 'The rest is OK' : 'All OK', '', 'vok')}<button type="button" class="btn vbig" id="vcond" aria-haspopup="dialog">${ic('hammer')}<span>Needs work</span></button></div>`}
     ${nav(i ? `${base}/${R[i - 1].id}` : '', `${i + 1} of ${R.length}`, `<a class="btn${ready ? ' primary' : ''}" id="vnext" href="${base}/${next ? next.id : 'done'}"><span>${next ? esc(next.name) : 'The house'}</span>${ic('chevron-right', 's')}</a>`)}`);
@@ -9529,7 +9539,7 @@ async function renderView(P, rid, arg) {
     render();
   };
   document.getElementById('vprob').onclick = () => viewProblem(P, r, stage);
-  document.getElementById('vsay').onclick = () => recordVoice(P, r.id);
+  bindSay('vsay', r.id);
   document.getElementById('vok')?.addEventListener('click', async e => { const b = e.currentTarget; b.disabled = true; let was; try { was = await condAllOk(r); } catch (err) { b.disabled = false; throw err; } const now = structuredClone(r); haptic(); render(); toast('Marked OK', { label: 'Undo', fn: () => undoRec('rooms', was, now) }); });
   document.getElementById('vcond')?.addEventListener('click', () => { const m = modal(`<h3>What needs work?</h3>${condHtml(r)}<button type="button" class="btn primary block big" id="vcdone">Done</button>`); m.classList.add('qasheet', 'vsheet'); bindCond(P, m); m.querySelector('#vcdone').onclick = () => m.close(); m.addEventListener('close', () => render()); });
   bindViewer(P);
@@ -9761,6 +9771,207 @@ async function writeBrief(P) {
   await saveProp(P, ['brief']); scheduleSync(); render(); toast('Summary written');
 }
 
+// ---------- talk it through (v70) ----------
+// Say what you see, room by room, and have it drafted as problems, works and notes to tick. The words are kept on the house (talks: [{ id, at, text, used }]), so they sync,
+// wait for signal, and can be corrected before anything is sent. In the iPhone app the phone itself turns speech into text (DictatePlugin in CapacitorView.swift), and it goes on
+// listening from room to room in viewing mode. Elsewhere the keyboard's own microphone does it. The sound is never kept or sent.
+const PSDictate = () => window.Capacitor?.isNativePlatform?.() ? window.Capacitor.Plugins?.PSDictate || null : null;
+const TALK_MAX = 18000; // about 40 minutes of talk. The server takes 20,000
+const talksOf = p => (Array.isArray(p.talks) ? p.talks : []).filter(t => t && typeof t === 'object' && t.id && typeof t.text === 'string');
+const openTalk = p => talksOf(p).filter(t => !t.used).at(-1) || null;
+const HOUSE_SAID = 'The house';
+const headsOf = P => [...P.rooms.map(r => oneLine(r.name)).filter(Boolean), HOUSE_SAID].sort((a, b) => b.length - a.length);
+const oneLine = s => String(s || '').replace(/[\s:]+/g, ' ').trim();
+const headIn = (line, heads) => heads.find(h => line.toLowerCase().startsWith(h.toLowerCase() + ':')) || '';
+const roomSaid = (P, rid) => oneLine(P.rooms.find(r => r.id === rid)?.name) || HOUSE_SAID;
+// what was said, without the room names the app put in
+const spoken = (text, heads) => String(text || '').split('\n').map(l => { const h = headIn(l.trim(), heads); return h ? l.trim().slice(h.length + 1).trim() : l.trim(); }).filter(Boolean).join(' ');
+const nWords = s => (String(s).match(/[\p{L}\p{N}]+/gu) || []).length;
+const talkWords = P => { const t = openTalk(P.p); return t ? nWords(spoken(t.text, headsOf(P))) : 0; };
+// Start (or carry on) a room's line. A room name with nothing said after it is taken back out
+function inRoom(text, name, heads) {
+  const L = String(text || '').trimEnd().split('\n'); while (L.length) { const l = L.at(-1).trim(), h = headIn(l, heads); if (l && !(h && !l.slice(h.length + 1).trim())) break; L.pop(); }
+  const last = L.map(l => headIn(l.trim(), heads)).filter(Boolean).at(-1), t = L.join('\n');
+  return last && last.toLowerCase() === name.toLowerCase() ? t + ' ' : `${t}${t ? '\n' : ''}${name}: `;
+}
+// The phone sends its best guess at what it is hearing over and over, and settles it at a pause. After a pause some iOS versions start again from nothing and others carry on from the
+// same words, and now and then the settled words never come: so what is kept is worked out here. take() is given each guess; text() is everything so far
+function hearing() {
+  let done = '', live = '', last = []; // last: the words already kept that the next guess may start with
+  const W = s => String(s || '').trim().split(/\s+/).filter(Boolean), n = w => w.toLowerCase().replace(/[^\p{L}\p{N}]/gu, '');
+  const alike = (a, b, k) => { let same = 0; for (let i = 0; i < k; i++) if (n(a[i]) === n(b[i])) same++; return k ? same / k : 0; };
+  const keep = (s, stop) => { s = s.trim(); if (!s) return; if (stop && !/[.?!,:]$/.test(s)) s += '.'; done += (done && !/\s$/.test(done) ? ' ' : '') + s; };
+  return {
+    take({ text = '', end = false, final = false }) {
+      let w = W(text); const all = w;
+      if (last.length && w.length) { if (w.length >= last.length && alike(w, last, last.length) >= .75) w = w.slice(last.length); else if (w.length < last.length && alike(w, last, w.length) >= .75) w = []; else last = []; }
+      const lw = W(live), k = Math.min(3, w.length, lw.length);
+      if (lw.length >= 3 && w.length && w.length < lw.length * .6 && alike(w, lw, k) < .5) { keep(live, true); live = ''; } // it started again without settling the last words
+      if (w.length) live = w.join(' ');
+      if (end || final) { keep(live, true); live = ''; last = final ? [] : all; }
+    },
+    // the room changes here: what has been heard so far stays on this side of it
+    cut() { if (live) { last = [...last, ...W(live)]; keep(live, true); live = ''; } },
+    text: () => done + (live ? (done ? ' ' : '') + live : ''), clear() { done = ''; },
+  };
+}
+const talk = { on: false, busy: false, pid: null, tid: null, rid: undefined, base: '', ear: null, timer: 0, savedAt: 0, saved: '' };
+const talkText = () => { const h = talk.ear?.text() || ''; return talk.base + (h && talk.base && !/\s$/.test(talk.base) ? ' ' : '') + h; };
+async function saveTalk(pid, tid, text) {
+  text = text.slice(0, TALK_MAX + 2000);
+  return db.update('properties', pid, cur => { if (!cur) return; const L = Array.isArray(cur.talks) ? cur.talks : [], i = L.findIndex(t => t?.id === tid); if (i >= 0 && L[i].text === text) return;
+    return { ...cur, talks: i >= 0 ? L.map((t, j) => j === i ? { ...t, text } : t) : [...L, { id: tid, at: new Date().toISOString(), text }] }; });
+}
+const talkNow = () => { const el = document.getElementById('vheard'); if (el && talk.on) { const s = talkText().split('\n').at(-1); el.textContent = s.length > 90 ? '…' + s.slice(-88) : s; el.scrollTop = el.scrollHeight; }
+  const box = document.getElementById('tsaid'); if (box && talk.on && box.dataset.pid === talk.pid) { box.value = talkText(); box.scrollTop = box.scrollHeight; } };
+async function talkKeep(force) { const t = talkText(); if (t === talk.saved || !force && Date.now() - talk.savedAt < 3000) return; talk.savedAt = Date.now(); await saveTalk(talk.pid, talk.tid, t); talk.saved = t; }
+const talkTake = r => { for (const x of Array.isArray(r?.results) ? r.results : []) if (x && typeof x === 'object') talk.ear.take({ text: String(x.text || ''), end: !!x.end, final: !!x.final }); };
+async function talkStart(P, rid, room = () => rid) { // room: the one picked by the time it has started
+  const D = PSDictate(); if (!D || talk.on || talk.busy) return false; talk.busy = true; let open = false;
+  const off = async () => { open = false; try { await D.stop(); } catch { /* it had stopped already */ } };
+  try {
+    await talkEnding; // the last go is still settling its words
+    await D.start(); open = true;
+    const p = await db.get('properties', P.p.id), t = p && openTalk(p);
+    // it can take a while to start (the first time, the phone asks): they may have left, or be in another room by now
+    const [, a, b, c, d] = location.hash.split('/'); if (!p || a !== 'p' || b !== P.p.id || !['view', 'talk'].includes(c)) { await off(); return false; }
+    rid = c === 'view' && d ? P.rooms.some(r => r.id === d) ? d : null : room();
+    Object.assign(talk, { on: true, pid: P.p.id, tid: t?.id || uid(), rid, base: inRoom(t?.text || '', roomSaid(P, rid), headsOf(P)), ear: hearing(), savedAt: Date.now(), saved: t?.text || '' });
+    haptic(); talkPoll(talk.tid); return true;
+  } catch (e) { if (open) await off(); modal(`<h3>Couldn't start listening</h3><p>${esc(e?.message || 'The microphone could not be used.')}</p><p class="hint">You can still type it, or tap the microphone on the keyboard.</p><a class="btn primary block" id="talktype" href="#/p/${P.p.id}/talk${rid ? '/' + rid : ''}">Type it instead</a>`).querySelector('#talktype').addEventListener('click', e2 => e2.target.closest('dialog').close()); return false;
+  } finally { talk.busy = false; }
+}
+function talkPoll(tid) {
+  clearTimeout(talk.timer);
+  talk.timer = setTimeout(async () => {
+    if (!talk.on || talk.tid !== tid) return;
+    let r = null; try { r = await PSDictate().read(); } catch { r = { on: false, error: 'The microphone stopped.' }; }
+    if (!talk.on || talk.tid !== tid) return;
+    talkTake(r); talkNow();
+    if (r?.on === false) return void await talkStop(r.error || 'The microphone stopped.');
+    if (talkText().length > TALK_MAX) return void await talkStop('That is as much as one go can hold. Draft it, then carry on.');
+    try { await talkKeep(); } catch (e) { saveErr(e); return void await talkStop(); }
+    talkPoll(tid);
+  }, 350);
+}
+// Another room, still listening: what comes next goes under its name
+function talkRoom(P, rid) {
+  if (!talk.on || talk.pid !== P.p.id || talk.rid === rid) return;
+  talk.ear.cut(); talk.base = inRoom(talkText(), roomSaid(P, rid), headsOf(P)); talk.ear.clear(); talk.rid = rid; talkNow();
+}
+let talkEnding = null;
+function talkStop(why = '') {
+  if (!talk.on) return talkEnding || Promise.resolve();
+  talk.on = false; clearTimeout(talk.timer); const { pid, tid } = talk;
+  return talkEnding = (async () => {
+    try { talkTake(await PSDictate()?.stop()); } catch { /* it had stopped already */ }
+    talk.ear.cut(); const text = talkText().trimEnd(); talk.rid = undefined;
+    try { await saveTalk(pid, tid, text); } catch (e) { saveErr(e); }
+    haptic(); if (why) toast(`${why.replace(/\.?$/, '.')} What you said is kept`, undefined, undefined, 6000);
+    const [, a, b, c] = location.hash.split('/'); if (a === 'p' && b === pid && ['view', 'talk'].includes(c)) render();
+  })().finally(() => { talkEnding = null; });
+}
+// ---- the screen: the words, to read, type and correct
+async function renderTalk(P, rid) {
+  await talkEnding; const id = P.p.id, heads = headsOf(P), D = PSDictate(), here = talk.on && talk.pid === id;
+  if (talkEnding === null) { const f = await db.get('properties', id); if (f) P.p.talks = f.talks; }
+  let t = openTalk(P.p), tid = here ? talk.tid : t?.id || uid(), now = here ? talk.rid : P.rooms.some(r => r.id === rid) ? rid : undefined;
+  const start = here ? talkText() : t?.text || '', old = talksOf(P.p).filter(x => x.used).reverse();
+  $app.innerHTML = topbar('Talk it through', `#/p/${id}`, syncBadge(), P.p.address) + `<main class="pad" id="talk">
+    <p class="hint">Go round the house and say what you see. Tap the room you're in, then talk. The app then drafts the problems, works and notes for you to check. Nothing is added until you tick it.</p>
+    <div class="chips" id="trooms" role="group" aria-label="Which room">${[...P.rooms.map(r => [r.id, r.name]), ['', HOUSE_SAID]].map(([k, n]) => `<button type="button" data-tr="${esc(k)}" aria-pressed="false">${esc(n)}</button>`).join('')}</div>
+    ${D ? `<button type="button" class="btn vbig${here ? ' on' : ' primary'}" id="tmic" aria-pressed="${here}">${here ? '<i class="recdot"></i>' : ic('mic')}<span>${here ? 'Listening' : start ? 'Carry on talking' : 'Start talking'}<small>${here ? 'Tap to stop' : 'The phone turns it into text itself'}</small></span></button>` : ''}
+    <label class="form">What you said<textarea id="tsaid" data-pid="${esc(id)}" rows="9" maxlength="${TALK_MAX}" ${here ? 'readonly' : ''} placeholder="${D ? 'It appears here as you talk. You can correct it.' : 'Tap the microphone on your keyboard and talk. For example: Kitchen: damp under the window, two sockets loose, units are sound.'}">${esc(start)}</textarea></label>
+    <button type="button" class="btn primary block" id="tgo">${ic('sparkles')} Draft the problems and works</button>
+    <p class="hint" id="thint">Needs signal and cloud sync. Until then your words are kept with the house. Drafting sends the words above, the room names and what is already logged to the AI, which costs a few pence. The names, address, phone numbers and emails the app knows are left out, but a name you say could still go. No sound is kept or sent.</p>
+    ${start.trim() && !here ? `<button type="button" class="btn ghost block" id="tclear">Clear these words</button>` : ''}
+    ${old.length ? `<details class="card" id="told"><summary><b>Drafted before</b> <span class="muted">${old.length}</span></summary>${old.map(x => `<div class="tused"><small class="muted">${dmyt(x.at)}</small><p>${esc(x.text).replace(/\n/g, '<br>')}</p><button type="button" class="btn small" data-tdel="${esc(x.id)}">Delete these words</button></div>`).join('')}</details>` : ''}</main>`;
+  pageTitle = `Talk it through · ${P.p.address || 'Property'}`;
+  const box = document.getElementById('tsaid'), go = document.getElementById('tgo');
+  const mark = () => { document.querySelectorAll('[data-tr]').forEach(b => { const on = now !== undefined && b.dataset.tr === (now || ''); b.classList.toggle('on', on); b.setAttribute('aria-pressed', on); }); go.disabled = talk.on || nWords(spoken(box.value, heads)) < 2; };
+  let timer = 0, saving = Promise.resolve(), kept = start;
+  const save = () => { clearTimeout(timer); const v = box.value; if (talk.on || v === kept || !kept && !spoken(v, heads)) return saving; kept = v; return saving = saving.then(() => saveTalk(id, tid, v)).catch(e => { kept = null; saveErr(e); }); };
+  box.oninput = () => { mark(); clearTimeout(timer); timer = setTimeout(save, 700); }; box.onchange = save; mark();
+  if (now !== undefined && !here) box.value = inRoom(box.value, roomSaid(P, now), heads);
+  document.getElementById('trooms').onclick = e => { const b = e.target.closest('[data-tr]'); if (!b) return; now = b.dataset.tr || null;
+    if (talk.on) talkRoom(P, now); else { box.value = inRoom(box.value, roomSaid(P, now), heads); if (!D) box.focus(); box.setSelectionRange(box.value.length, box.value.length); } mark(); };
+  document.getElementById('tmic')?.addEventListener('click', async e => { if (talk.on) return void talkStop(); e.currentTarget.disabled = true; await save(); await talkStart(P, now ?? null, () => now ?? null); render(); });
+  document.getElementById('tclear')?.addEventListener('click', async () => { const was = box.value; clearTimeout(timer); await saving; await saveTalk(id, tid, ''); render(); toast('Cleared', { label: 'Undo', fn: async () => { await saveTalk(id, tid, was); render(); } }); });
+  document.querySelectorAll('[data-tdel]').forEach(b => b.onclick = async () => { if (!await sure({ title: 'Delete these words?', body: 'What was made from them stays.', ok: 'Delete' })) return; await db.update('properties', id, cur => cur && { ...cur, talks: (cur.talks || []).filter(x => x?.id !== b.dataset.tdel) }); render(); });
+  go.onclick = async () => { go.disabled = true; try { await save(); const F = await loadProp(id); if (F) await talkDraft(F, tid); } finally { if (go.isConnected) mark(); } };
+}
+// ---- the draft
+let talkGot = null; // the last answer, kept until the words change: closing the list by accident doesn't mean paying for it again
+async function talkDraft(P, tid) {
+  const t = talksOf(P.p).find(x => x.id === tid); if (!t) return;
+  const S = scrubber(P), said = t.text.split('\n').map(S.out).filter(Boolean).join('\n'), rooms = P.rooms.slice(0, 60).map((r, i) => ({ id: `R${i + 1}`, name: S.out(oneLine(r.name)), type: ROOM_TYPES[r.type]?.label || 'Other' })), rid = new Map(rooms.map((r, i) => [r.id, P.rooms[i].id])), code = new Map([...rid].map(([a, b]) => [b, a]));
+  const have = [...openDefects(P).map(d => `${code.get(d.roomId) || 'house'}: problem: ${d.element}: ${d.desc || ''}`), ...P.works.filter(w => w.status !== 'done').map(w => `${code.get(w.roomId) || 'house'}: works: ${w.desc || ''}`)].slice(0, 160).map(x => S.out(x).slice(0, 160));
+  const ask = { said, rooms, parts: ELEMENTS, have, catalogue: WORK_ITEMS.filter(w => w.key !== 'custom').map(w => ({ key: w.key, desc: w.desc, unit: w.unit })) }, key = JSON.stringify([tid, said, rooms]);
+  const out = talkGot?.key === key ? talkGot.out : await aiRun('Drafting from what you said…', `${nWords(spoken(t.text, headsOf(P)))} words.`, 'talk', [], ask); if (!out) return;
+  talkGot = { key, out }; await reviewTalk(P, tid, takeTalk(out, said, P, rid, S));
+}
+const NUM_WORDS = ['zero', 'one', 'two', 'three', 'four', 'five', 'six', 'seven', 'eight', 'nine', 'ten', 'eleven', 'twelve', 'thirteen', 'fourteen', 'fifteen', 'sixteen', 'seventeen', 'eighteen', 'nineteen', 'twenty'];
+// The AI's answer, checked against what was said: each point has to quote it, and a number that wasn't said isn't kept
+function takeTalk(res, said, P, rid, S) {
+  const flat = s => ` ${String(s || '').toLowerCase().replace(/['’]/g, '').replace(/[^\p{L}\p{N}.]+/gu, ' ').replace(/\.(?!\d)/g, ' ').replace(/\s+/g, ' ').trim()} `, all = flat(said), nums = new Set(all.match(/\d+(?:\.\d+)?/g) || []); NUM_WORDS.forEach((w, i) => { if (all.includes(` ${w} `)) nums.add(String(i)); }); if (/ (?:a couple|a pair|both) /.test(all)) nums.add('2');
+  let left = 0; const L = k => Array.isArray(res?.[k]) ? res[k].filter(x => x && typeof x === 'object') : [], quoted = x => { const q = plainTxt(x.quote, 300), f = flat(q); if (nWords(q) >= 2 && all.includes(f)) return S.back(q); left++; return ''; };
+  const real = s => (s.match(/\d+(?:\.\d+)?/g) || []).every(n => nums.has(n)), qty = (k, q) => typeof q === 'number' && q > 0 && q <= 500 && nums.has(String(q)) && (ITEM[k].unit === 'each' ? q > 1 && q <= 20 && Number.isInteger(q) : typedSize(k)) ? q : 0, where = x => rid.get(x.room) || null;
+  const seen = new Set(), ext = P.rooms.find(r => r.type === 'external')?.id || null, job = (key, room, q, more) => { const t = ITEM[key]; if (!t || key === 'custom' || t.scope === 'room' && !room) return null; const at = t.scope === 'room' ? room : t.scope === 'ext' ? ext : null, k = `${key}|${at}`; if (seen.has(k)) return null; seen.add(k); return { key, qty: qty(key, q), ...more }; };
+  const problems = L('problems').slice(0, 60).flatMap(x => { const quote = quoted(x); if (!quote) return []; const what = S.back(plainTxt(x.what, 160)), room = where(x), el = ELEMENTS.includes(x.part) ? x.part : 'Other', sev = { urgent: 3, repair: 2, monitor: 1 }[x.severity] || 2;
+    return [{ room, el, sev, quote, desc: what && real(what) ? what : cap1(quote), dup: openDefects(P).find(d => (d.roomId || null) === room && d.element === el) || null,
+      works: el === 'Damp' ? [] : (Array.isArray(x.works) ? x.works : []).slice(0, 3).map(w => w && job(w.key, room, w.qty, { said: w.said === true })).filter(Boolean) }]; });
+  const works = L('works').slice(0, 60).flatMap(x => { const quote = quoted(x), room = where(x), w = quote && job(x.key, room, x.qty, { room, quote, priority: PRIORITIES.some(p => p[0] === x.priority) ? x.priority : 'recommended' }); return w ? [w] : []; });
+  const notes = L('notes').slice(0, 15).flatMap(x => { const quote = quoted(x), text = S.back(plainTxt(x.text, 200)); return quote ? [{ room: where(x), quote, text: text && real(text) ? text : cap1(quote) }] : []; });
+  return { problems, works, notes, left };
+}
+// where a job goes: the room, the outside, or the whole house
+const jobRoom = (P, key, room) => ITEM[key].scope === 'room' ? room : ITEM[key].scope === 'ext' ? P.rooms.find(r => r.type === 'external')?.id || null : null;
+async function reviewTalk(P, tid, got) {
+  const { problems: A, works: B, notes: N, left } = got, rates = await getRates(), name = id => P.rooms.find(r => r.id === id)?.name || 'The house', has = (key, room) => P.works.find(w => w.key === key && (w.roomId || null) === jobRoom(P, key, room) && w.status !== 'done');
+  const missed = left ? `<p class="hint" id="tleft">${left} point${left === 1 ? ' was' : 's were'} left out because ${left === 1 ? "it didn't" : "they didn't"} match your words.</p>` : '';
+  if (!A.length && !B.length && !N.length) { modal(`<h3>Nothing to add</h3><p>No problems, works or notes stood out in what you said. Your words are still there to correct.</p>${missed}`); return; }
+  const said = q => `<small class="tq">You said: “${esc(q)}”</small>`, price = w => { const t = ITEM[w.key]; return `${gbp(rates[w.key])}/${esc(t.unit)}${w.qty ? ` × ${w.qty}` : ''}`; };
+  const roomSel = (v, l) => `<select data-f="room" aria-label="${l}"><option value="">The house</option>${P.rooms.map(r => `<option value="${esc(r.id)}" ${r.id === v ? 'selected' : ''}>${esc(r.name)}</option>`).join('')}</select>`;
+  const m = modal(`<h3>Check the draft</h3><p class="hint">Made from what you said. Untick or change anything that's wrong. Nothing is added until you tap Add. Prices are your guide rates.</p>${missed}
+    ${A.length ? `<h4>Problems</h4><div class="airows">${A.map((x, i) => `<div class="airow" data-tp="${i}"><label class="aichk"><input type="checkbox" data-f="on" ${x.dup ? '' : 'checked'} aria-label="Add this problem"></label><div class="aibody">
+      <textarea data-f="desc" rows="2" maxlength="300" aria-label="What is wrong">${esc(x.desc)}</textarea><div class="row2">${roomSel(x.room, 'Room')}<select data-f="el" aria-label="Part">${ELEMENTS.map(e => `<option ${e === x.el ? 'selected' : ''}>${esc(e)}</option>`).join('')}</select></div>
+      <select data-f="sev" aria-label="How bad">${[3, 2, 1].map(k => `<option value="${k}" ${k === x.sev ? 'selected' : ''}>${SEV[k][0]}</option>`).join('')}</select>${said(x.quote)}
+      ${x.dup ? `<div class="aiwarn">${ic('triangle-alert')}Already logged here: ${esc(String(x.dup.desc || x.dup.element).slice(0, 80))}</div>` : ''}
+      ${x.works.length ? `<div class="aisug">${x.works.map((w, j) => { const h = has(w.key, x.room), big = BIG_WORKS.has(w.key) && !w.said; return `<label><input type="checkbox" data-pw="${j}" ${x.sev > 1 && !big || h ? 'checked' : ''}><span>${esc(ITEM[w.key].desc)}<small>${h ? 'Already in the works: linked, not added twice' : price(w)}${big && !h ? ". A big job, so it isn't ticked for you" : ''}</small></span></label>`; }).join('')}</div>` : x.el === 'Damp' ? '<small class="muted">Its works come once you choose the cause, on Problems.</small>' : '<small class="muted">No usual works for this. Price it later, on Problems.</small>'}</div></div>`).join('')}</div>` : ''}
+    ${B.length ? `<h4>Works you asked for</h4><div class="aisug">${B.map((w, i) => { const h = has(w.key, w.room); return `<label><input type="checkbox" data-tw="${i}" ${h ? 'disabled' : 'checked'}><span><b>${esc(ITEM[w.key].desc)}</b><small>${esc(name(jobRoom(P, w.key, w.room)))} · ${h ? '<b>already in the works</b>' : price(w)}</small>${said(w.quote)}</span></label>`; }).join('')}</div>` : ''}
+    ${N.length ? `<h4>Notes</h4><div class="aisug">${N.map((x, i) => `<label><input type="checkbox" data-tn="${i}" checked><span>${esc(x.text)}<small>${esc(name(x.room))}</small>${said(x.quote)}</span></label>`).join('')}</div>` : ''}
+    <div class="btnrow grow aifoot"><button type="button" class="btn" id="aicancel">Not now</button><button type="button" class="btn primary" id="aiapply">${ic('check')} Add</button></div>`, true);
+  m.id = 'treview'; m.querySelector('#aicancel').onclick = () => m.close();
+  m.querySelector('#aiapply').onclick = async e => {
+    const btn = e.currentTarget, ps = [...m.querySelectorAll('[data-tp]')].filter(r => r.querySelector('[data-f=on]').checked).map(r => { const x = A[+r.dataset.tp], v = f => r.querySelector(`[data-f=${f}]`).value; return { el: v('el'), sev: +v('sev') || 2, room: v('room') || null, desc: v('desc').trim() || x.desc, works: v('el') === 'Damp' ? [] : [...r.querySelectorAll('[data-pw]:checked')].map(b => x.works[+b.dataset.pw]) }; });
+    const ws = [...m.querySelectorAll('[data-tw]:checked:not(:disabled)')].map(b => B[+b.dataset.tw]), ns = [...m.querySelectorAll('[data-tn]:checked')].map(b => N[+b.dataset.tn]);
+    if (!ps.length && !ws.length && !ns.length) { toast('Tick something to add, or tap Not now'); return; }
+    btn.disabled = true; const r = await addTalk(P.p.id, tid, ps, ws, ns, rates); if (!r) { btn.disabled = false; return; }
+    m.close(); talkGot = null; scheduleSync(9000); const many = (n, w) => n && `${n} ${w}${n === 1 ? '' : 's'}`;
+    location.hash = `#/p/${P.p.id}/${ps.length ? 'defects' : ws.length ? 'works' : 'overview'}`; if (location.hash.endsWith('/talk')) render();
+    toast(`Added ${andList([many(ps.length, 'problem'), many(r.ids.length, 'works item'), many(ns.length, 'note')].filter(Boolean))}`, { label: 'Undo', fn: r.undo, ms: 12000, within: P.p.id });
+  };
+}
+// Everything ticked goes in, or none of it. The house is read again first, as it may have changed while the list was open
+async function addTalk(pid, tid, ps, ws, ns, rates) {
+  const F = await loadProp(pid); if (!F) return null; const was = structuredClone(F.p), ids = [], rooms = [], at = new Date().toISOString();
+  const back = async () => { for (const id of ids) await db.del('works', id); for (const [a, b] of rooms) await db.update('rooms', a.id, cur => cur && mergeInto(cur, b, a)); };
+  const add = async (w, room, extra) => { const at = jobRoom(F, w.key, room); if (ITEM[w.key].scope === 'room' && !at) return null; const h = F.works.find(x => x.key === w.key && (x.roomId || null) === at && x.status !== 'done'); if (h) return h.id;
+    const id = await addWork(F, w.key, at, rates, { ...extra, ...(w.qty ? { qty: w.qty } : {}) }); ids.push(id); F.works.push(await db.get('works', id)); return id; };
+  try {
+    const D = [];
+    for (const p of ps) { const d = { id: uid(), element: p.el, roomId: F.rooms.some(r => r.id === p.room) ? p.room : null, desc: p.desc, sev: p.sev, created: at }, l = []; for (const w of p.works) { const id = await add(w, d.roomId, { defectId: d.id }); if (id) l.push(id); } if (l.length) d.workIds = [...new Set(l)]; D.push(d); }
+    for (const w of ws) await add(w, w.room, { priority: w.priority });
+    const by = new Map(); for (const n of ns) { const k = F.rooms.some(r => r.id === n.room) ? n.room : ''; by.set(k, [...(by.get(k) || []), n.text]); }
+    const line = L => `${dmy(today())}: ${L.join('. ')}`;
+    for (const [k, L] of by) if (k) { let a; const b = await db.update('rooms', k, cur => { if (!cur) return; a = structuredClone(cur); return { ...cur, notes: [cur.notes, line(L)].filter(Boolean).join('\n') }; }); if (b) rooms.push([a, b]); }
+    if (D.length) F.p.defects = [...(F.p.defects || []), ...D]; if (by.has('')) F.p.quickNotes = [F.p.quickNotes, line(by.get(''))].filter(Boolean).join('\n');
+    F.p.talks = (F.p.talks || []).map(t => t?.id === tid ? { ...t, used: at } : t); await saveProp(F, ['defects', 'quickNotes', 'talks']);
+  } catch (e) { console.error(e); await back().catch(() => {}); toast("Couldn't save that. Check the phone has free space, then try again.", undefined, undefined, FAIL_MS); return null; }
+  const now = structuredClone(F.p);
+  return { ids, undo: async () => { await back(); await undoProp(was, now); } };
+}
+
 // ---------- AI reading: floor plans -> rooms and sizes, photos -> condition notes and works ----------
 // The server function (supabase/functions/ps-ai) reads the images with Claude. Nothing is written
 // to the property until the user ticks the suggestions and taps Apply, and Apply can be undone.
@@ -9791,7 +10002,7 @@ async function aiRead(mode, blobs, extra = {}, signal) {
       headers: { apikey: CONFIG.supabaseKey, Authorization: `Bearer ${a.access}`, 'Content-Type': 'application/json' },
       body: JSON.stringify({ mode, images, ...extra }) });
     const j = await r.json().catch(() => ({}));
-    if (mode === 'brief' && r.status === 400 && j.error === 'Bad mode') throw new Error("The AI service hasn't been updated for summaries yet.");
+    if (['brief', 'talk'].includes(mode) && r.status === 400 && j.error === 'Bad mode') throw new Error(`The AI service hasn't been updated for ${mode === 'brief' ? 'summaries' : 'this'} yet.`);
     if (!r.ok) throw new Error(j.error || (r.status === 404 ? 'AI reading isn’t switched on on the server yet.' : `AI reading failed (${r.status}). Try again.`));
     return j.result;
   } catch (e) {
@@ -9809,7 +10020,7 @@ async function aiRun(title, sub, mode, blobs, extra) {
   const tick = setInterval(() => { const s = Math.round((Date.now() - t0) / 1000); sec.textContent = s + 's'; const k = s < 4 ? 0 : s < 30 ? 1 : 2; steps.forEach((x, i) => { x.classList.toggle('on', i === k); x.classList.toggle('done', i < k); }); bar.style.width = Math.min(92, 100 * (1 - Math.exp(-s / 25))) + '%'; }, 500);
   m.addEventListener('close', () => { clearInterval(tick); if (!finished) ac.abort(); });
   try { return await aiRead(mode, blobs, extra, ac.signal); }
-  catch (e) { if (ac.signal.aborted && e.name === 'AbortError') return null; finished = true; m.close(); modal(`<h3>Couldn't ${mode === 'brief' ? 'write the summary' : mode === 'plan' ? 'read the plan' : 'read the photos'}</h3><p>${esc(e.message)}</p>`); return null; }
+  catch (e) { if (ac.signal.aborted && e.name === 'AbortError') return null; finished = true; m.close(); modal(`<h3>Couldn't ${mode === 'talk' ? 'draft it' : mode === 'brief' ? 'write the summary' : mode === 'plan' ? 'read the plan' : 'read the photos'}</h3><p>${esc(e.message)}</p>${mode === 'talk' ? '<p class="hint">What you said is kept with the house, so you can draft it later.</p>' : ''}`); return null; }
   finally { if (!finished) { finished = true; m.close(); } }
 }
 const normName = s => String(s || '').toLowerCase().replace(/\b(room|the)\b/g, '').replace(/[^a-z0-9]/g, '');

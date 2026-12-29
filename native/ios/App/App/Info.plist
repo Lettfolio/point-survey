@@ -53,7 +53,9 @@
 	<key>NSFaceIDUsageDescription</key>
 	<string>Point Survey can ask for Face ID before it opens, if you turn on the app lock in Settings.</string>
 	<key>NSMicrophoneUsageDescription</key>
-	<string>Point Survey records voice notes during viewings.</string>
+	<string>Point Survey records voice notes during viewings, and listens while you talk a room through.</string>
+	<key>NSSpeechRecognitionUsageDescription</key>
+	<string>Point Survey can turn what you say on a viewing into text. This iPhone does it itself, and the sound is not sent anywhere.</string>
 	<key>ITSAppUsesNonExemptEncryption</key>
 	<false/>
 	<key>UIViewControllerBasedStatusBarAppearance</key>

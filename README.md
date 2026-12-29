@@ -12,13 +12,16 @@ No build step: plain ES modules. Serve the folder over HTTPS (GitHub Pages). Bum
 
 "House summary" (Overview, v63) sends no images. `houseFacts()` in `app.js` turns the house into numbered facts, with every figure already worked out by the app and known names and the address taken out. The function's `brief` mode returns short points that each name the facts behind them, and `takeBrief()` drops any point that names none or gives a number or verdict that isn't in them. The "Second opinion" list (`secondLook()`) is plain rules on the phone, with no AI.
 
-- Needs signal and a cloud sync sign-in. The function checks the caller with `ps_ai_take()` (`supabase/005_ai.sql`, latest version `008_ai_brief.sql`): allow-listed accounts only, 40 reads a day, each read logged in `ps_ai_log`.
+"Talk it through" (v70) sends no images and no sound: `talkDraft()` in `app.js` sends the words of `property.talks`, the rooms and what is already logged, and the `talk` mode returns draft problems, works and notes. Each has to quote what was said: `takeTalk()` drops any whose quote isn't there, and any number that wasn't said. Nothing is added until it is ticked, all in one go with one Undo.
+
+- Speech to text is the iPhone's own (`DictatePlugin` in `CapacitorView.swift`, on the phone only), and it keeps listening from room to room in viewing mode. `hearing()` joins up its guesses. On the website the keyboard's microphone is used.
+- Needs signal and a cloud sync sign-in. The function checks the caller with `ps_ai_take()` (`supabase/005_ai.sql`, latest version `011_ai_talk.sql`): allow-listed accounts only, 40 reads a day, each read logged in `ps_ai_log`.
 - The Anthropic key is the edge function secret `ANTHROPIC_API_KEY` (Supabase dashboard, Edge Functions, Secrets). It is never in this repo or the app.
 - Deploy the function with `verify_jwt` off (set in `supabase/config.toml`): it checks the user's token itself through `ps_ai_take()`.
 
 ## Viewing mode and the next step (v69)
 
-- Viewing mode (`#/p/<id>/view`, `renderView()` in `app.js`) is one screen per room for a viewing with one hand: photo, problem, voice note and condition as big buttons at the bottom, nothing to type. It took the place of the Quick walkthrough and saves the same records. Problems and damp checks logged there don't ask about works on the spot: they stay under "not in the works yet".
+- Viewing mode (`#/p/<id>/view`, `renderView()` in `app.js`) is one screen per room for a viewing with one hand: photo, problem, talking (a voice note on the website) and condition as big buttons at the bottom, nothing to type. It took the place of the Quick walkthrough and saves the same records. Problems and damp checks logged there don't ask about works on the spot: they stay under "not in the works yet".
 - `nextStep()` works out the one next thing to do for a house from what is recorded, by its status. Overview shows it as a card and Home as a line on each house. A to-do row that says the same thing is left out of "Still to do".
 
 ## Pricing links (v65)

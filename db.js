@@ -122,7 +122,7 @@ export const AUDIO_EXT = ['m4a', 'webm', 'ogg']; // what the app records in
 export const onPlan = v => v != null && v !== '' && Math.abs(+v) <= 200; // a sane place on the floor plan, in metres. Anything else counts as not placed
 const MAX_TEXT = 200000, MAX_LINE = 300; // far past anything typed or dictated; a line without end can hang the screen that draws it
 // The parts of a property every screen counts on being a list, or a set of fields. One that is something else would stop the screen, Home included
-const LISTS = ['builders', 'payments', 'defects', 'offers', 'comps', 'pastTen', 'scenarios', 'seals'], SETS = ['tenancy', 'refi', 'compliance', 'checks', 'deal', 'contract', 'oldContracts', 'owedTo', 'inv', 'purchase'], isSet = v => v && typeof v === 'object' && !Array.isArray(v);
+const LISTS = ['builders', 'payments', 'defects', 'offers', 'comps', 'pastTen', 'scenarios', 'seals', 'talks'], SETS = ['tenancy', 'refi', 'compliance', 'checks', 'deal', 'contract', 'oldContracts', 'owedTo', 'inv', 'purchase'], isSet = v => v && typeof v === 'object' && !Array.isArray(v);
 // v59 (round 2): whose contract p.contract is. It says so itself (builderId) once saved on v59. One that doesn't: a stage or the retention paid to another builder
 // says it was theirs. Otherwise the builder chosen now
 export function contractWho(p) {
@@ -216,7 +216,7 @@ const putIn = (t, s, obj, at) => { if (!obj) return; t.objectStore(s).put(obj); 
 // The last copy of a deleted property is kept for recovery, so the people in it come out first: the tenancy, past tenancies, the
 // inventories, the agent, the access note, builders' phone and email, and the contacts on the Purchase tab. Undo has its own full copy, and so does a phone that edited the property after the delete
 export function noPeople(p) {
-  const { tenancy, pastTen, inv, agent, access, brief, ...rest } = p; // brief (v63): the house summary can name a builder
+  const { tenancy, pastTen, inv, agent, access, brief, talks, ...rest } = p; // brief (v63): the house summary can name a builder. talks (v70): what was said on a viewing can name anybody
   if (rest.purchase?.contacts) { const { contacts, ...b } = rest.purchase; rest.purchase = b; }
   if (Array.isArray(rest.builders)) rest.builders = rest.builders.filter(b => b && typeof b === 'object').map(({ contact, ...b }) => b);
   return rest;

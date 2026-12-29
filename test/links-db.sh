@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Runs every migration in supabase/ on an empty throwaway Postgres, then checks the access rules of the builder links (test/db/links.sql) and the signing links (signs.sql).
+# Runs every migration in supabase/ on an empty throwaway Postgres, then checks the access rules of the builder links (test/db/links.sql) the signing links (signs.sql) and the AI's daily count (ai.sql).
 # Nothing here reaches Supabase. Needs Postgres 15 or later installed (GitHub's Linux runners have it). Postgres won't run as root: there it runs as nobody.
 set -euo pipefail
 cd "$(dirname "$0")/.."
@@ -12,5 +12,5 @@ as "$B/pg_ctl" -D "$D/data" -o "-p $P -k $D -c listen_addresses=" -l "$D/log" -w
 sql() { psql -h "$D" -p "$P" -U postgres -v ON_ERROR_STOP=1 -q "$@"; }
 export PGOPTIONS='-c client_min_messages=warning'
 sql -f test/db/supabase-stub.sql; for f in supabase/0*.sql; do sql -f "$f"; done
-out="$(sql -At -f test/db/links.sql -f test/db/signs.sql)"; echo "$out" | sed '/^$/d'
+out="$(sql -At -f test/db/links.sql -f test/db/signs.sql -f test/db/ai.sql)"; echo "$out" | sed '/^$/d'
 if grep -q '^FAIL' <<<"$out"; then exit 1; fi
