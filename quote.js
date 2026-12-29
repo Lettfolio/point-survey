@@ -19,7 +19,7 @@ function catchUp() {
   other = !!sentAt && Date.parse(D.sent) !== Date.parse(sentAt);
   // a line they wrote in themselves that has gone on the list since: its price goes there, or it would be counted twice
   const same = v => String(v ?? '').trim().toLowerCase(), was = D.extras.length;
-  D.extras = D.extras.filter(x => { const l = same(x.d) && J.lines.find(y => same(str(y.desc)) === same(x.d) && !D.ids?.includes(y.id)); if (!l) return true; const v = lineOf(l.id); if (!v.p && v.s !== 'exc' && x.p) D.lines[l.id] = { ...v, p: x.p }; D.ids?.push(l.id); return false; });
+  D.extras = D.extras.filter(x => { const l = same(x.d) && J.lines.find(y => same(str(y.desc)) === same(x.d) && !D.ids?.includes(y.id)); if (!l) return true; const v = lineOf(l.id); if (x.p && (v.p || v.s === 'exc')) return true; /* a second price of theirs is never dropped: it stays an extra */ if (x.p) D.lines[l.id] = { ...v, p: x.p }; D.ids?.push(l.id); return false; });
   if (D.ids) { const now = new Set(J.lines.map(l => l.id)), had = new Set(D.ids); fresh = new Set([...now].filter(x => !had.has(x))); gone = D.ids.filter(x => !now.has(x)).length; }
   if (was !== D.extras.length) keep();
 }
@@ -41,7 +41,7 @@ function lineCard(l) {
   const note = el('textarea', { rows: 2, maxlength: 300, 'aria-label': `Note on line ${l.no}`, placeholder: 'Your note on this line', value: v.n || '', oninput: () => setLine(l.id, { n: note.value }) }), add = el('button.link', { type: 'button', onclick: () => { note.hidden = false; add.hidden = true; note.focus(); } }, 'Add a note');
   note.hidden = !v.n; add.hidden = !!v.n;
   const c = el('div.line', { 'data-id': l.id }, el('div.what', el('span.no', str(l.no)), el('div', fresh.has(l.id) && el('span.new', 'New'), el('b', str(l.desc)), el('span.qty', `${str(l.qty)}${/^\d/.test(str(l.qty)) ? ' ' + str(l.unit) : ''}`), l.spec && el('p.spec', str(l.spec)))), el('div.give', i, st), per, err, add, note);
-  const show = () => { const x = lineOf(l.id).s === 'exc'; i.disabled = x || D.mode === 'lump'; i.hidden = D.mode === 'lump'; per.hidden = i.disabled; c.classList.toggle('out', x); st.options[0].textContent = D.mode === 'lump' ? 'In my price' : STATES[0][1]; st.options[1].hidden = st.options[1].disabled = D.mode === 'lump'; if (D.mode === 'lump' && st.value === 'ps') st.value = 'inc'; if (x) err.textContent = ''; };
+  const show = () => { const s = lineOf(l.id).s || 'inc', x = s === 'exc'; i.disabled = x || D.mode === 'lump'; i.hidden = D.mode === 'lump'; per.hidden = i.disabled; c.classList.toggle('out', x); st.options[0].textContent = D.mode === 'lump' ? 'In my price' : STATES[0][1]; st.options[1].hidden = st.options[1].disabled = D.mode === 'lump'; st.value = D.mode === 'lump' && s === 'ps' ? 'inc' : s; if (x) err.textContent = ''; };
   c.show = show; show(); rate(); return c;
 }
 const priced = () => J.lines.filter(l => lineOf(l.id).s !== 'exc' && money(lineOf(l.id).p) > 0);

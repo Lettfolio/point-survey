@@ -175,6 +175,13 @@ async function setup({ p = {}, works = JOB() } = {}) {
     await Q.openPage(); ok('A5 prices kept by the page before v71 are taken as sent from here', /Your prices were sent on/.test(await text(q, '#sent')) && await q.inputValue('[data-line=w1]') === '1000', await text(q, '#sent')); await Q.fill({ w2: '5' }); await Q.openPage(); ok('A5 and after typing on it', /Your prices were sent on/.test(await text(q, '#sent')) && !await q.locator('#listnew').count(), await text(q, '#sent')); await H.end('A5');
   });
 
+  await part('A5 a second price is never dropped, and the choice on the screen is the one sent', async () => {
+    const H = await setup(); await H.make(); const Q = await H.builder(), q = Q.pg, id = H.link().id, same = await q.evaluate(() => [...document.querySelectorAll('.line .what b')].map(x => x.textContent));
+    await q.evaluate(([k, d]) => localStorage.setItem(k, JSON.stringify({ mode: 'lines', lines: { w1: { p: '1000' }, w2: { s: 'exc' } }, extras: [{ d: d[0], p: '150' }, { d: d[1], p: '70' }, { d: d[2], p: '30' }], name: 'Harker', at: Date.now() })), ['psq:' + id, same]);
+    await Q.openPage(); ok('A5 extras named like a line that has a price, or is marked out, stay as extras', await q.inputValue('[aria-label="Extra 1: price"]') === '150' && await q.inputValue('[aria-label="Extra 2: price"]') === '70', await text(q, 'main')); ok('A5 one with no price yet takes its own', await q.inputValue('[data-line=w3]') === '30' && await q.locator('[aria-label="Extra 3: price"]').count() === 0 && await Q.total() === '£1,250', await Q.total());
+    const sel = q.locator('[data-id=w1] select'); await sel.selectOption('ps'); const modes = q.locator('input[type=radio]'); await modes.nth(1).check(); ok('A5 one price for the job: the line is in it', await sel.inputValue() === 'inc'); await modes.nth(0).check(); ok('A5 back to line prices: still a guess on the screen', await sel.inputValue() === 'ps', await sel.inputValue()); await nap(1100); await Q.send(); ok('A5 and sent as one', H.link().reply.lines.find(x => x.id === 'w1').s === 'ps', H.link().reply); await H.end('A5');
+  });
+
   // ---------- A6: removing a builder whose prices are waiting ----------
   await part('A6 Remove asks when prices are waiting', async () => {
     const H = await setup({ p: { builders: [{ id: 'b1', name: 'Bill', lines: {} }, { id: 'b2', name: 'Bob', lines: {} }] } }), { A, pg } = H; await H.make(); const Q = await H.builder(); await Q.fill({ w1: '250', w2: '1', w3: '1' }); await Q.name('Bill'); await Q.send(); await A.sync(); await A.open(); A.yes = false; const n = A.dialogs.length; await pg.click('details.bq[data-bid=b1] [data-bact=del]'); await until(async () => A.dialogs.length > n, 3000); await nap(300);

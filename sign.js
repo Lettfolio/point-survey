@@ -6,12 +6,12 @@ import { $job, token, el, str, list, day, call, shut as closed, page, photo, dia
 const SIGN_MAX = 16000; // as in app.js: a drawn signature is never larger
 let J, D, KEY, SEEN, pad = null;
 // Comments are kept on this phone; the signature itself never is. v71: once signed they stay, with the time (sent), until the link would have run out, so the tenant can see what
-// they said. t: the start of the link's token, to find them again when the link has closed. names: the rooms'. tried: it was sent, and no answer came
+// they said. Unsent ones stay a month longer, as nobody else has them. t: the start of the link's token, to find them again when the link has closed. names: the rooms'. tried: it was sent, and no answer came
 const save = () => { try { localStorage.setItem(KEY, JSON.stringify({ ...D, t: token.slice(0, 12), until: J.expires, names: Object.fromEntries(J.rooms.map(r => [r.id, str(r.name)])), at: Date.now() })); } catch { /* private browsing: it is only on the page */ } };
 const obj = v => v && typeof v === 'object' ? v : {};
 const read = k => { try { const x = JSON.parse(localStorage.getItem(k)); return x && typeof x === 'object' ? { name: str(x.name), all: str(x.all), rooms: obj(x.rooms), names: obj(x.names), t: str(x.t), until: str(x.until), sent: str(x.sent), tried: !!x.tried } : null; } catch { return null; } };
 const load = () => { const x = read(KEY); return x ? { ...x, name: x.name || str(J.signer) } : { name: str(J.signer), all: '', rooms: {} }; };
-const purge = () => { try { for (const k of Object.keys(localStorage)) if (k.startsWith('pss:')) { const x = read(k); if (x?.sent && !(Date.parse(x.until) > Date.now())) localStorage.removeItem(k); } } catch { /* no storage */ } };
+const purge = () => { try { for (const k of Object.keys(localStorage)) if (k.startsWith('pss:')) { const x = read(k), end = Date.parse(x?.until) + (x?.sent ? 0 : 30 * 864e5); if (x && (x.sent ? !(end > Date.now()) : end <= Date.now())) localStorage.removeItem(k); } } catch { /* no storage */ } };
 // everything typed, a line for each room
 const typed = x => [...Object.keys(x.rooms).map(k => [J?.rooms.find(r => r.id === k)?.name || x.names?.[k] || 'A room', x.rooms[k]]), ['Other comments', x.all]].map(([a, t]) => [str(a), str(t).trim()]).filter(y => y[1]);
 function typedBox(x) {
@@ -82,7 +82,7 @@ function draw(signedAt) {
       el('p', `I agree that this check-in inventory, as locked on ${at(p.locked)}, is a fair record of the property and its contents at the start of the ${str(W.t) || 'tenancy'}, subject to my comments on this page.`),
       lab('Your full name', name), el('div.pad', pad.cv, el('span', { 'aria-hidden': 'true' }, 'Sign above the line')), el('button.link', { type: 'button', onclick: () => pad.clear() }, 'Clear the signature'),
       el('p.err', { id: 'serr', role: 'alert' }), el('button.btn.go.wide', { type: 'button', id: 'send', onclick: send }, 'Sign and send'),
-      el('p.hint', `Your name, signature and comments, with the date and time, go to ${from || 'the person who sent you this'}, who keeps them with the inventory. What you type also stays on this phone until the link runs out. Your signature doesn’t. `, el('a', { href: 'privacy.html' }, 'Privacy')))));
+      el('p.hint', `Your name, signature and comments, with the date and time, go to ${from || 'the person who sent you this'}, who keeps them with the inventory. What you type also stays on this phone until the link runs out, or for a month after that if you never sent it. Your signature doesn’t. `, el('a', { href: 'privacy.html' }, 'Privacy')))));
   pad?.paint();
 }
 const fail = (msg, to) => { const e = document.getElementById('serr'); if (!e) return; e.textContent = msg; to?.scrollIntoView({ block: 'center' }); if (to?.tagName === 'INPUT') to.focus({ preventScroll: true }); };
