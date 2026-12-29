@@ -9822,11 +9822,11 @@ async function saveTalk(pid, tid, text) {
   return db.update('properties', pid, cur => { if (!cur) return; const L = Array.isArray(cur.talks) ? cur.talks : [], i = L.findIndex(t => t?.id === tid); if (i >= 0 && L[i].text === text) return;
     return { ...cur, talks: i >= 0 ? L.map((t, j) => j === i ? { ...t, text } : t) : [...L, { id: tid, at: new Date().toISOString(), text }] }; });
 }
-const talkNow = () => { const el = document.getElementById('vheard'); if (el && talk.on) { const s = talkText().split('\n').at(-1); el.textContent = s.length > 90 ? '…' + s.slice(-88) : s; }
+const talkNow = () => { const el = document.getElementById('vheard'); if (el && talk.on) { const s = talkText().split('\n').at(-1); el.textContent = s.length > 90 ? '…' + s.slice(-88) : s; el.scrollTop = el.scrollHeight; }
   const box = document.getElementById('tsaid'); if (box && talk.on && box.dataset.pid === talk.pid) { box.value = talkText(); box.scrollTop = box.scrollHeight; } };
 async function talkKeep(force) { const t = talkText(); if (t === talk.saved || !force && Date.now() - talk.savedAt < 3000) return; talk.savedAt = Date.now(); await saveTalk(talk.pid, talk.tid, t); talk.saved = t; }
 const talkTake = r => { for (const x of Array.isArray(r?.results) ? r.results : []) if (x && typeof x === 'object') talk.ear.take({ text: String(x.text || ''), end: !!x.end, final: !!x.final }); };
-async function talkStart(P, rid) {
+async function talkStart(P, rid, room = () => rid) { // room: the one picked by the time it has started
   const D = PSDictate(); if (!D || talk.on || talk.busy) return false; talk.busy = true; let open = false;
   const off = async () => { open = false; try { await D.stop(); } catch { /* it had stopped already */ } };
   try {
@@ -9835,7 +9835,7 @@ async function talkStart(P, rid) {
     const p = await db.get('properties', P.p.id), t = p && openTalk(p);
     // it can take a while to start (the first time, the phone asks): they may have left, or be in another room by now
     const [, a, b, c, d] = location.hash.split('/'); if (!p || a !== 'p' || b !== P.p.id || !['view', 'talk'].includes(c)) { await off(); return false; }
-    if (c === 'view' && d) rid = P.rooms.some(r => r.id === d) ? d : null;
+    rid = c === 'view' && d ? P.rooms.some(r => r.id === d) ? d : null : room();
     Object.assign(talk, { on: true, pid: P.p.id, tid: t?.id || uid(), rid, base: inRoom(t?.text || '', roomSaid(P, rid), headsOf(P)), ear: hearing(), savedAt: Date.now(), saved: t?.text || '' });
     haptic(); talkPoll(talk.tid); return true;
   } catch (e) { if (open) await off(); modal(`<h3>Couldn't start listening</h3><p>${esc(e?.message || 'The microphone could not be used.')}</p><p class="hint">You can still type it, or tap the microphone on the keyboard.</p><a class="btn primary block" id="talktype" href="#/p/${P.p.id}/talk${rid ? '/' + rid : ''}">Type it instead</a>`).querySelector('#talktype').addEventListener('click', e2 => e2.target.closest('dialog').close()); return false;
@@ -9895,7 +9895,7 @@ async function renderTalk(P, rid) {
   if (now !== undefined && !here) box.value = inRoom(box.value, roomSaid(P, now), heads);
   document.getElementById('trooms').onclick = e => { const b = e.target.closest('[data-tr]'); if (!b) return; now = b.dataset.tr || null;
     if (talk.on) talkRoom(P, now); else { box.value = inRoom(box.value, roomSaid(P, now), heads); if (!D) box.focus(); box.setSelectionRange(box.value.length, box.value.length); } mark(); };
-  document.getElementById('tmic')?.addEventListener('click', async e => { if (talk.on) return void talkStop(); e.currentTarget.disabled = true; await save(); await talkStart(P, now ?? null); render(); });
+  document.getElementById('tmic')?.addEventListener('click', async e => { if (talk.on) return void talkStop(); e.currentTarget.disabled = true; await save(); await talkStart(P, now ?? null, () => now ?? null); render(); });
   document.getElementById('tclear')?.addEventListener('click', async () => { const was = box.value; clearTimeout(timer); await saving; await saveTalk(id, tid, ''); render(); toast('Cleared', { label: 'Undo', fn: async () => { await saveTalk(id, tid, was); render(); } }); });
   document.querySelectorAll('[data-tdel]').forEach(b => b.onclick = async () => { if (!await sure({ title: 'Delete these words?', body: 'What was made from them stays.', ok: 'Delete' })) return; await db.update('properties', id, cur => cur && { ...cur, talks: (cur.talks || []).filter(x => x?.id !== b.dataset.tdel) }); render(); });
   go.onclick = async () => { go.disabled = true; try { await save(); const F = await loadProp(id); if (F) await talkDraft(F, tid); } finally { if (go.isConnected) mark(); } };
