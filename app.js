@@ -9778,7 +9778,10 @@ async function writeBrief(P) {
 const PSDictate = () => window.Capacitor?.isNativePlatform?.() ? window.Capacitor.Plugins?.PSDictate || null : null;
 const TALK_MAX = 18000; // about 40 minutes of talk. The server takes 20,000
 const talksOf = p => (Array.isArray(p.talks) ? p.talks : []).filter(t => t && typeof t === 'object' && t.id && typeof t.text === 'string');
-const openTalk = p => talksOf(p).filter(t => !t.used).at(-1) || null;
+// v71: each phone has a random id of its own, and writes only to its own open talk (by), so two people can talk through one house. It is never sent anywhere by itself
+let phoneMem = '';
+const phoneId = () => { try { let v = localStorage.getItem('ps-phone'); if (!v) localStorage.setItem('ps-phone', v = phoneMem || uid()); return phoneMem = v; } catch { return phoneMem ||= uid(); } };
+const openTalk = p => talksOf(p).filter(t => !t.used && t.by === phoneId()).at(-1) || null;
 const HOUSE_SAID = 'The house';
 const headsOf = P => [...P.rooms.map(r => oneLine(r.name)).filter(Boolean), HOUSE_SAID].sort((a, b) => b.length - a.length);
 const oneLine = s => String(s || '').replace(/[\s:]+/g, ' ').trim();
@@ -9787,7 +9790,15 @@ const roomSaid = (P, rid) => oneLine(P.rooms.find(r => r.id === rid)?.name) || H
 // what was said, without the room names the app put in
 const spoken = (text, heads) => String(text || '').split('\n').map(l => { const h = headIn(l.trim(), heads); return h ? l.trim().slice(h.length + 1).trim() : l.trim(); }).filter(Boolean).join(' ');
 const nWords = s => (String(s).match(/[\p{L}\p{N}]+/gu) || []).length;
-const talkWords = P => { const t = openTalk(P.p); return t ? nWords(spoken(t.text, headsOf(P))) : 0; };
+// what is still to draft in one talk. upto: how much of it was drafted, so words another phone added while the list was open aren't lost. '' = nothing
+function talkRest(t, heads) {
+  if (!t.used) return nWords(spoken(t.text, heads)) ? t.text : ''; let i = num(t.upto); if (!i || i >= t.text.length) return '';
+  while (i > 0 && /[\p{L}\p{N}]/u.test(t.text[i]) && /[\p{L}\p{N}]/u.test(t.text[i - 1])) i--;
+  const line = t.text.slice(t.text.lastIndexOf('\n', i - 1) + 1, i), h = headIn(line.trim(), heads), rest = t.text.slice(i).replace(/^[ .,;:]+/, ''); return nWords(spoken(rest, heads)) ? (h && !rest.startsWith('\n') ? `${h}: ` : '') + rest.trim() : '';
+}
+// every talk with something still to draft, on whichever phone it was said, oldest first
+const openTalks = (p, heads) => talksOf(p).map(t => ({ t, text: talkRest(t, heads) })).filter(x => x.text).sort((a, b) => String(a.t.at).localeCompare(String(b.t.at)));
+const talkWords = P => { const heads = headsOf(P); return openTalks(P.p, heads).reduce((n, x) => n + nWords(spoken(x.text, heads)), 0); };
 // Start (or carry on) a room's line. A room name with nothing said after it is taken back out
 function inRoom(text, name, heads) {
   const L = String(text || '').trimEnd().split('\n'); while (L.length) { const l = L.at(-1).trim(), h = headIn(l, heads); if (l && !(h && !l.slice(h.length + 1).trim())) break; L.pop(); }
@@ -9797,34 +9808,41 @@ function inRoom(text, name, heads) {
 // The phone sends its best guess at what it is hearing over and over, and settles it at a pause. After a pause some iOS versions start again from nothing and others carry on from the
 // same words, and now and then the settled words never come: so what is kept is worked out here. take() is given each guess; text() is everything so far
 function hearing() {
-  let done = '', live = '', last = []; // last: the words already kept that the next guess may start with
+  let done = '', live = '', last = [], hid = [], mid = false; // last: the words already kept that the next guess may start with. hid: the ones it has repeated so far. mid: the room changed in the middle of a sentence
   const W = s => String(s || '').trim().split(/\s+/).filter(Boolean), n = w => w.toLowerCase().replace(/[^\p{L}\p{N}]/gu, '');
   const alike = (a, b, k) => { let same = 0; for (let i = 0; i < k; i++) if (n(a[i]) === n(b[i])) same++; return k ? same / k : 0; };
   const keep = (s, stop) => { s = s.trim(); if (!s) return; if (stop && !/[.?!,:]$/.test(s)) s += '.'; done += (done && !/\s$/.test(done) ? ' ' : '') + s; };
   return {
     take({ text = '', end = false, final = false }) {
       let w = W(text); const all = w;
-      if (last.length && w.length) { if (w.length >= last.length && alike(w, last, last.length) >= .75) w = w.slice(last.length); else if (w.length < last.length && alike(w, last, w.length) >= .75) w = []; else last = []; }
+      // v71: only the same words again are left out, every one of them. "The kitchen is damp" after "the kitchen is fine" is news. One that settles short of the last was said again
+      const was = hid; if (w.length) hid = [];
+      if (last.length && w.length) { if (w.length >= last.length && alike(w, last, last.length) === 1) w = w.slice(last.length); else if (w.length < last.length && alike(w, last, w.length) === 1) { if (mid || !(end || final)) { hid = w; w = []; } } else last = []; }
+      if (!live && !last.length) live = was.join(' '); // it wasn't a repeat after all
       const lw = W(live), k = Math.min(3, w.length, lw.length);
       if (lw.length >= 3 && w.length && w.length < lw.length * .6 && alike(w, lw, k) < .5) { keep(live, true); live = ''; } // it started again without settling the last words
       if (w.length) live = w.join(' ');
-      if (end || final) { keep(live, true); live = ''; last = final ? [] : all; }
+      if (end || final) { if (!live && !mid) live = hid.join(' '); hid = []; keep(live, true); live = ''; last = final || all.length < 2 ? [] : all; mid = false; } // one word is too little to tell a repeat by
     },
     // the room changes here: what has been heard so far stays on this side of it
-    cut() { if (live) { last = [...last, ...W(live)]; keep(live, true); live = ''; } },
+    cut() { if (hid.length) { live = hid.join(' '); last = []; hid = []; } if (live) { last = [...last, ...W(live)]; keep(live, true); live = ''; mid = true; } },
     text: () => done + (live ? (done ? ' ' : '') + live : ''), clear() { done = ''; },
   };
 }
 const talk = { on: false, busy: false, pid: null, tid: null, rid: undefined, base: '', ear: null, timer: 0, savedAt: 0, saved: '' };
 const talkText = () => { const h = talk.ear?.text() || ''; return talk.base + (h && talk.base && !/\s$/.test(talk.base) ? ' ' : '') + h; };
-async function saveTalk(pid, tid, text) {
+// was: what this phone last wrote. If the house holds something else, a phone on an older version wrote in this talk: its words are kept beside it. This phone's own talk goes
+// before the other open ones, because an older version writes in the last
+async function saveTalk(pid, tid, text, was, heads = []) {
   text = text.slice(0, TALK_MAX + 2000);
-  return db.update('properties', pid, cur => { if (!cur) return; const L = Array.isArray(cur.talks) ? cur.talks : [], i = L.findIndex(t => t?.id === tid); if (i >= 0 && L[i].text === text) return;
-    return { ...cur, talks: i >= 0 ? L.map((t, j) => j === i ? { ...t, text } : t) : [...L, { id: tid, at: new Date().toISOString(), text }] }; });
+  return db.update('properties', pid, cur => { if (!cur) return; const L = Array.isArray(cur.talks) ? cur.talks : [], i = L.findIndex(t => t?.id === tid), o = L[i], at = new Date().toISOString(); if (o?.text === text) return;
+    if (!o) { const j = L.findIndex(t => t?.id && !t.used), n = { id: tid, at, text, by: phoneId() }; return { ...cur, talks: j < 0 ? [...L, n] : [...L.slice(0, j), n, ...L.slice(j)] }; }
+    const old = String(o.text || ''), extra = typeof was !== 'string' || old === was ? '' : was && old.startsWith(was) ? talkRest({ text: old, used: 1, upto: was.length }, heads) : nWords(spoken(old, heads)) && !text.includes(old.trim()) ? old : '';
+    const mine = { ...o, text, ...(o.used && !o.upto ? { upto: old.length } : {}) }; return { ...cur, talks: L.flatMap((t, j) => j !== i ? [t] : extra ? [mine, { id: uid(), at, text: extra }] : [mine]) }; });
 }
 const talkNow = () => { const el = document.getElementById('vheard'); if (el && talk.on) { const s = talkText().split('\n').at(-1); el.textContent = s.length > 90 ? '…' + s.slice(-88) : s; el.scrollTop = el.scrollHeight; }
   const box = document.getElementById('tsaid'); if (box && talk.on && box.dataset.pid === talk.pid) { box.value = talkText(); box.scrollTop = box.scrollHeight; } };
-async function talkKeep(force) { const t = talkText(); if (t === talk.saved || !force && Date.now() - talk.savedAt < 3000) return; talk.savedAt = Date.now(); await saveTalk(talk.pid, talk.tid, t); talk.saved = t; }
+async function talkKeep(force) { const t = talkText(); if (t === talk.saved || !force && Date.now() - talk.savedAt < 3000) return; talk.savedAt = Date.now(); await saveTalk(talk.pid, talk.tid, t, talk.saved, talk.heads); talk.saved = t; }
 const talkTake = r => { for (const x of Array.isArray(r?.results) ? r.results : []) if (x && typeof x === 'object') talk.ear.take({ text: String(x.text || ''), end: !!x.end, final: !!x.final }); };
 async function talkStart(P, rid, room = () => rid) { // room: the one picked by the time it has started
   const D = PSDictate(); if (!D || talk.on || talk.busy) return false; talk.busy = true; let open = false;
@@ -9836,7 +9854,7 @@ async function talkStart(P, rid, room = () => rid) { // room: the one picked by 
     // it can take a while to start (the first time, the phone asks): they may have left, or be in another room by now
     const [, a, b, c, d] = location.hash.split('/'); if (!p || a !== 'p' || b !== P.p.id || !['view', 'talk'].includes(c)) { await off(); return false; }
     rid = c === 'view' && d ? P.rooms.some(r => r.id === d) ? d : null : room();
-    Object.assign(talk, { on: true, pid: P.p.id, tid: t?.id || uid(), rid, base: inRoom(t?.text || '', roomSaid(P, rid), headsOf(P)), ear: hearing(), savedAt: Date.now(), saved: t?.text || '' });
+    Object.assign(talk, { on: true, pid: P.p.id, tid: t?.id || uid(), rid, base: inRoom(t?.text || '', roomSaid(P, rid), headsOf(P)), ear: hearing(), savedAt: Date.now(), saved: t?.text || '', heads: headsOf(P) });
     haptic(); talkPoll(talk.tid); return true;
   } catch (e) { if (open) await off(); modal(`<h3>Couldn't start listening</h3><p>${esc(e?.message || 'The microphone could not be used.')}</p><p class="hint">You can still type it, or tap the microphone on the keyboard.</p><a class="btn primary block" id="talktype" href="#/p/${P.p.id}/talk${rid ? '/' + rid : ''}">Type it instead</a>`).querySelector('#talktype').addEventListener('click', e2 => e2.target.closest('dialog').close()); return false;
   } finally { talk.busy = false; }
@@ -9866,7 +9884,7 @@ function talkStop(why = '') {
   return talkEnding = (async () => {
     try { talkTake(await PSDictate()?.stop()); } catch { /* it had stopped already */ }
     talk.ear.cut(); const text = talkText().trimEnd(); talk.rid = undefined;
-    try { await saveTalk(pid, tid, text); } catch (e) { saveErr(e); }
+    try { await saveTalk(pid, tid, text, talk.saved, talk.heads); talk.saved = text; } catch (e) { saveErr(e); }
     haptic(); if (why) toast(`${why.replace(/\.?$/, '.')} What you said is kept`, undefined, undefined, 6000);
     const [, a, b, c] = location.hash.split('/'); if (a === 'p' && b === pid && ['view', 'talk'].includes(c)) render();
   })().finally(() => { talkEnding = null; });
@@ -9876,11 +9894,12 @@ async function renderTalk(P, rid) {
   await talkEnding; const id = P.p.id, heads = headsOf(P), D = PSDictate(), here = talk.on && talk.pid === id;
   if (talkEnding === null) { const f = await db.get('properties', id); if (f) P.p.talks = f.talks; }
   let t = openTalk(P.p), tid = here ? talk.tid : t?.id || uid(), now = here ? talk.rid : P.rooms.some(r => r.id === rid) ? rid : undefined;
-  const start = here ? talkText() : t?.text || '', old = talksOf(P.p).filter(x => x.used).reverse();
+  const start = here ? talkText() : t?.text || '', old = talksOf(P.p).filter(x => x.used).reverse(), others = openTalks(P.p, heads).filter(x => x.t.id !== tid), theirs = others.reduce((n, x) => n + nWords(spoken(x.text, heads)), 0);
   $app.innerHTML = topbar('Talk it through', `#/p/${id}`, syncBadge(), P.p.address) + `<main class="pad" id="talk">
     <p class="hint">Go round the house and say what you see. Tap the room you're in, then talk. The app then drafts the problems, works and notes for you to check. Nothing is added until you tick it.</p>
     <div class="chips" id="trooms" role="group" aria-label="Which room">${[...P.rooms.map(r => [r.id, r.name]), ['', HOUSE_SAID]].map(([k, n]) => `<button type="button" data-tr="${esc(k)}" aria-pressed="false">${esc(n)}</button>`).join('')}</div>
     ${D ? `<button type="button" class="btn vbig${here ? ' on' : ' primary'}" id="tmic" aria-pressed="${here}">${here ? '<i class="recdot"></i>' : ic('mic')}<span>${here ? 'Listening' : start ? 'Carry on talking' : 'Start talking'}<small>${here ? 'Tap to stop' : 'The phone turns it into text itself'}</small></span></button>` : ''}
+    ${others.length ? `<div id="tothers">${others.map(x => `<div class="card tother"><b>${x.t.by && x.t.by !== phoneId() ? 'Said on another phone' : 'Said earlier'}</b> <small class="muted">${dmyt(x.t.at)}</small><p>${esc(x.text).replace(/\n/g, '<br>')}</p></div>`).join('')}<p class="hint">Drafted together with your words below.</p></div>` : ''}
     <label class="form">What you said<textarea id="tsaid" data-pid="${esc(id)}" rows="9" maxlength="${TALK_MAX}" ${here ? 'readonly' : ''} placeholder="${D ? 'It appears here as you talk. You can correct it.' : 'Tap the microphone on your keyboard and talk. For example: Kitchen: damp under the window, two sockets loose, units are sound.'}">${esc(start)}</textarea></label>
     <button type="button" class="btn primary block" id="tgo">${ic('sparkles')} Draft the problems and works</button>
     <p class="hint" id="thint">Needs signal and cloud sync. Until then your words are kept with the house. Drafting sends the words above, the room names and what is already logged to the AI, which costs a few pence. The names, address, phone numbers and emails the app knows are left out, but a name you say could still go. No sound is kept or sent.</p>
@@ -9888,85 +9907,99 @@ async function renderTalk(P, rid) {
     ${old.length ? `<details class="card" id="told"><summary><b>Drafted before</b> <span class="muted">${old.length}</span></summary>${old.map(x => `<div class="tused"><small class="muted">${dmyt(x.at)}</small><p>${esc(x.text).replace(/\n/g, '<br>')}</p><button type="button" class="btn small" data-tdel="${esc(x.id)}">Delete these words</button></div>`).join('')}</details>` : ''}</main>`;
   pageTitle = `Talk it through · ${P.p.address || 'Property'}`;
   const box = document.getElementById('tsaid'), go = document.getElementById('tgo');
-  const mark = () => { document.querySelectorAll('[data-tr]').forEach(b => { const on = now !== undefined && b.dataset.tr === (now || ''); b.classList.toggle('on', on); b.setAttribute('aria-pressed', on); }); go.disabled = talk.on || nWords(spoken(box.value, heads)) < 2; };
+  const mark = () => { document.querySelectorAll('[data-tr]').forEach(b => { const on = now !== undefined && b.dataset.tr === (now || ''); b.classList.toggle('on', on); b.setAttribute('aria-pressed', on); }); go.disabled = talk.on || nWords(spoken(box.value, heads)) + theirs < 2; };
   let timer = 0, saving = Promise.resolve(), kept = start;
-  const save = () => { clearTimeout(timer); const v = box.value; if (talk.on || v === kept || !kept && !spoken(v, heads)) return saving; kept = v; return saving = saving.then(() => saveTalk(id, tid, v)).catch(e => { kept = null; saveErr(e); }); };
+  const save = () => { clearTimeout(timer); const v = box.value, was = kept; if (talk.on || v === kept || !kept && !spoken(v, heads)) return saving; kept = v; return saving = saving.then(() => saveTalk(id, tid, v, was ?? undefined, heads)).catch(e => { kept = null; saveErr(e); }); };
   box.oninput = () => { mark(); clearTimeout(timer); timer = setTimeout(save, 700); }; box.onchange = save; mark();
   if (now !== undefined && !here) box.value = inRoom(box.value, roomSaid(P, now), heads);
   document.getElementById('trooms').onclick = e => { const b = e.target.closest('[data-tr]'); if (!b) return; now = b.dataset.tr || null;
     if (talk.on) talkRoom(P, now); else { box.value = inRoom(box.value, roomSaid(P, now), heads); if (!D) box.focus(); box.setSelectionRange(box.value.length, box.value.length); } mark(); };
   document.getElementById('tmic')?.addEventListener('click', async e => { if (talk.on) return void talkStop(); e.currentTarget.disabled = true; await save(); await talkStart(P, now ?? null, () => now ?? null); render(); });
-  document.getElementById('tclear')?.addEventListener('click', async () => { const was = box.value; clearTimeout(timer); await saving; await saveTalk(id, tid, ''); render(); toast('Cleared', { label: 'Undo', fn: async () => { await saveTalk(id, tid, was); render(); } }); });
+  document.getElementById('tclear')?.addEventListener('click', async () => { const was = box.value; clearTimeout(timer); await saving; await saveTalk(id, tid, '', kept ?? undefined, heads); render(); toast('Cleared', { label: 'Undo', fn: async () => { await saveTalk(id, tid, was, '', heads); render(); } }); });
   document.querySelectorAll('[data-tdel]').forEach(b => b.onclick = async () => { if (!await sure({ title: 'Delete these words?', body: 'What was made from them stays.', ok: 'Delete' })) return; await db.update('properties', id, cur => cur && { ...cur, talks: (cur.talks || []).filter(x => x?.id !== b.dataset.tdel) }); render(); });
-  go.onclick = async () => { go.disabled = true; try { await save(); const F = await loadProp(id); if (F) await talkDraft(F, tid); } finally { if (go.isConnected) mark(); } };
+  go.onclick = async () => { go.disabled = true; try { await save(); const F = await loadProp(id); if (F) await talkDraft(F); } finally { if (go.isConnected) mark(); } };
 }
 // ---- the draft
 let talkGot = null; // the last answer, kept until the words change: closing the list by accident doesn't mean paying for it again
-async function talkDraft(P, tid) {
-  const t = talksOf(P.p).find(x => x.id === tid); if (!t) return;
-  const S = scrubber(P), said = t.text.split('\n').map(S.out).filter(Boolean).join('\n'), rooms = P.rooms.slice(0, 60).map((r, i) => ({ id: `R${i + 1}`, name: S.out(oneLine(r.name)), type: ROOM_TYPES[r.type]?.label || 'Other' })), rid = new Map(rooms.map((r, i) => [r.id, P.rooms[i].id])), code = new Map([...rid].map(([a, b]) => [b, a]));
+const SAID_MAX = 19500; // what goes in one draft: the server takes 20,000
+async function talkDraft(P) {
+  const heads = headsOf(P), all = openTalks(P.p, heads); if (!all.length) return;
+  const S = scrubber(P), clean = x => x.split('\n').map(S.out).filter(Boolean).join('\n'), took = []; let said = '';
+  // the talks go in one after another. Words with no room at their start don't belong to the last talk's room. What doesn't fit stays open for the next draft
+  for (const x of all) { const one = (took.length && !headIn(x.text.trim(), heads) ? HOUSE_SAID + ': ' : '') + clean(x.text); if (took.length && said.length + one.length + 1 > SAID_MAX) break; said += (said ? '\n' : '') + one; took.push({ id: x.t.id, upto: x.t.text.length }); }
+  const rooms = P.rooms.slice(0, 60).map((r, i) => ({ id: `R${i + 1}`, name: S.out(oneLine(r.name)), type: ROOM_TYPES[r.type]?.label || 'Other' })), rid = new Map(rooms.map((r, i) => [r.id, P.rooms[i].id])), code = new Map([...rid].map(([a, b]) => [b, a]));
   const have = [...openDefects(P).map(d => `${code.get(d.roomId) || 'house'}: problem: ${d.element}: ${d.desc || ''}`), ...P.works.filter(w => w.status !== 'done').map(w => `${code.get(w.roomId) || 'house'}: works: ${w.desc || ''}`)].slice(0, 160).map(x => S.out(x).slice(0, 160));
-  const ask = { said, rooms, parts: ELEMENTS, have, catalogue: WORK_ITEMS.filter(w => w.key !== 'custom').map(w => ({ key: w.key, desc: w.desc, unit: w.unit })) }, key = JSON.stringify([tid, said, rooms]);
-  const out = talkGot?.key === key ? talkGot.out : await aiRun('Drafting from what you said…', `${nWords(spoken(t.text, headsOf(P)))} words.`, 'talk', [], ask); if (!out) return;
-  talkGot = { key, out }; await reviewTalk(P, tid, takeTalk(out, said, P, rid, S));
+  const ask = { said, rooms, parts: ELEMENTS, have, catalogue: WORK_ITEMS.filter(w => w.key !== 'custom').map(w => ({ key: w.key, desc: w.desc, unit: w.unit })) }, key = JSON.stringify([took, said, rooms]);
+  const out = talkGot?.key === key ? talkGot.out : await aiRun('Drafting from what you said…', `${nWords(spoken(said, heads))} words.`, 'talk', [], ask); if (!out) return;
+  talkGot = { key, out }; await reviewTalk(P, took, { ...takeTalk(out, said, P, rid, S), more: all.length - took.length });
 }
 const NUM_WORDS = ['zero', 'one', 'two', 'three', 'four', 'five', 'six', 'seven', 'eight', 'nine', 'ten', 'eleven', 'twelve', 'thirteen', 'fourteen', 'fifteen', 'sixteen', 'seventeen', 'eighteen', 'nineteen', 'twenty'];
 // The AI's answer, checked against what was said: each point has to quote it, and a number that wasn't said isn't kept
 function takeTalk(res, said, P, rid, S) {
   const flat = s => ` ${String(s || '').toLowerCase().replace(/['’]/g, '').replace(/[^\p{L}\p{N}.]+/gu, ' ').replace(/\.(?!\d)/g, ' ').replace(/\s+/g, ' ').trim()} `, all = flat(said), nums = new Set(all.match(/\d+(?:\.\d+)?/g) || []); NUM_WORDS.forEach((w, i) => { if (all.includes(` ${w} `)) nums.add(String(i)); }); if (/ (?:a couple|a pair|both) /.test(all)) nums.add('2');
+  // v71: the same words, each with its place in what was said, so the words round a quote can be shown and a "no" just before it is noticed
+  const words = t => [...String(t || '').matchAll(/[\p{L}\p{N}'’]+(?:\.(?=\d)[\p{L}\p{N}'’]+)*/gu)].map(m => ({ w: m[0].toLowerCase().replace(/['’]/g, ''), a: m.index, b: m.index + m[0].length })).filter(x => x.w), W = words(said), gap = i => i > 0 && i < W.length ? said.slice(W[i - 1].b, W[i].a) : '\n';
+  const NOT = /^(?:no|not|never|without|nor|(?:is|was|are|were|does|did|do|has|have)nt)$/;
+  // doubt: every time it was said, a "no" came within the three words before it, in the same sentence (or right before it: the phone puts a stop at each pause)
+  const around = quote => { const q = words(quote).map(x => x.w), hits = []; for (let i = 0; q.length && i + q.length <= W.length; i++) if (q.every((w, j) => W[i + j].w === w)) hits.push(i); if (!hits.length) return { quote: S.back(plainTxt(quote, 300)) };
+    const no = i => { let stop = false; for (let k = i - 1; k >= 0 && k >= i - 3; k--) { const g = gap(k + 1); stop ||= /[.?!;]/.test(g); if (/[\n:]/.test(g) || stop && k < i - 1) return -1; if (NOT.test(W[k].w)) return k; } return -1; };
+    const ok = hits.find(i => no(i) < 0), i = ok ?? hits[0]; let a = i, b = i + q.length - 1; if (ok === undefined) a = no(i); else { while (a > 0 && i - a < 4 && !/[.?!;:\n]/.test(gap(a))) a--; const e = b; while (b < W.length - 1 && b - e < 4 && !/[.?!;:\n]/.test(gap(b + 1))) b++; }
+    return { quote: S.back(said.slice(W[a].a, W[b].b)), doubt: ok === undefined }; };
   let left = 0; const L = k => Array.isArray(res?.[k]) ? res[k].filter(x => x && typeof x === 'object') : [], quoted = x => { const q = plainTxt(x.quote, 300), f = flat(q); if (nWords(q) >= 2 && all.includes(f)) return S.back(q); left++; return ''; };
   const real = s => (s.match(/\d+(?:\.\d+)?/g) || []).every(n => nums.has(n)), qty = (k, q) => typeof q === 'number' && q > 0 && q <= 500 && nums.has(String(q)) && (ITEM[k].unit === 'each' ? q > 1 && q <= 20 && Number.isInteger(q) : typedSize(k)) ? q : 0, where = x => rid.get(x.room) || null;
-  const seen = new Set(), ext = P.rooms.find(r => r.type === 'external')?.id || null, job = (key, room, q, more) => { const t = ITEM[key]; if (!t || key === 'custom' || t.scope === 'room' && !room) return null; const at = t.scope === 'room' ? room : t.scope === 'ext' ? ext : null, k = `${key}|${at}`; if (seen.has(k)) return null; seen.add(k); return { key, qty: qty(key, q), ...more }; };
+  const seen = new Map(), ext = P.rooms.find(r => r.type === 'external')?.id || null, job = (key, room, q, more) => { const t = ITEM[key]; if (!t || key === 'custom' || t.scope === 'room' && !room) return null; const at = t.scope === 'room' ? room : t.scope === 'ext' ? ext : null, k = `${key}|${at}`; const was = seen.get(k); if (was) { if (more.quote && !was.quote) { const { room: _, ...m } = more; Object.assign(was, m, { said: true, qty: was.qty || qty(key, q) }); } return null; } const j = { key, room, qty: qty(key, q), ...more }; seen.set(k, j); return j; };
   const problems = L('problems').slice(0, 60).flatMap(x => { const quote = quoted(x); if (!quote) return []; const what = S.back(plainTxt(x.what, 160)), room = where(x), el = ELEMENTS.includes(x.part) ? x.part : 'Other', sev = { urgent: 3, repair: 2, monitor: 1 }[x.severity] || 2;
-    return [{ room, el, sev, quote, desc: what && real(what) ? what : cap1(quote), dup: openDefects(P).find(d => (d.roomId || null) === room && d.element === el) || null,
-      works: el === 'Damp' ? [] : (Array.isArray(x.works) ? x.works : []).slice(0, 3).map(w => w && job(w.key, room, w.qty, { said: w.said === true })).filter(Boolean) }]; });
-  const works = L('works').slice(0, 60).flatMap(x => { const quote = quoted(x), room = where(x), w = quote && job(x.key, room, x.qty, { room, quote, priority: PRIORITIES.some(p => p[0] === x.priority) ? x.priority : 'recommended' }); return w ? [w] : []; });
-  const notes = L('notes').slice(0, 15).flatMap(x => { const quote = quoted(x), text = S.back(plainTxt(x.text, 200)); return quote ? [{ room: where(x), quote, text: text && real(text) ? text : cap1(quote) }] : []; });
+    const near = around(quote); return [{ room, el, sev, quote: near.quote, doubt: near.doubt, desc: what && real(what) ? what : cap1(quote), dup: openDefects(P).find(d => (d.roomId || null) === room && d.element === el) || null,
+      works: (Array.isArray(x.works) ? x.works : []).slice(0, 3).map(w => w && (el !== 'Damp' || w.said === true) && job(w.key, room, w.qty, w.said === true ? { said: true, near } : {})).filter(Boolean) }]; });
+  const works = L('works').slice(0, 60).flatMap(x => { const quote = quoted(x), room = where(x), w = quote && job(x.key, room, x.qty, { ...around(quote), said: true, priority: PRIORITIES.some(p => p[0] === x.priority) ? x.priority : 'recommended' }); return w ? [w] : []; });
+  const notes = L('notes').slice(0, 15).flatMap(x => { const quote = quoted(x), text = S.back(plainTxt(x.text, 200)); return quote ? [{ room: where(x), ...around(quote), text: text && real(text) ? text : cap1(quote) }] : []; });
   return { problems, works, notes, left };
 }
 // where a job goes: the room, the outside, or the whole house
 const jobRoom = (P, key, room) => ITEM[key].scope === 'room' ? room : ITEM[key].scope === 'ext' ? P.rooms.find(r => r.type === 'external')?.id || null : null;
-async function reviewTalk(P, tid, got) {
-  const { problems: A, works: B, notes: N, left } = got, rates = await getRates(), name = id => P.rooms.find(r => r.id === id)?.name || 'The house', has = (key, room) => P.works.find(w => w.key === key && (w.roomId || null) === jobRoom(P, key, room) && w.status !== 'done');
-  const missed = left ? `<p class="hint" id="tleft">${left} point${left === 1 ? ' was' : 's were'} left out because ${left === 1 ? "it didn't" : "they didn't"} match your words.</p>` : '';
+async function reviewTalk(P, took, got) {
+  const { problems: A, notes: N, left, more } = got, rates = await getRates(), name = id => P.rooms.find(r => r.id === id)?.name || 'The house', has = (key, room) => P.works.find(w => w.key === key && (w.roomId || null) === jobRoom(P, key, room) && w.status !== 'done');
+  // v71: a job that was asked for is listed as that, whatever the problem's severity, and stays tied to its problem. One in the works already is linked there, as before
+  const B = [...got.works]; A.forEach((x, i) => { x.rest = x.works.filter(w => { const doubt = w.quote ? w.doubt : w.near?.doubt; if (!w.said || doubt || has(w.key, x.room)) return true; B.push({ ...w, quote: w.quote || w.near?.quote, doubt: false, of: i }); return false; }); });
+  const missed = (more ? '<p class="hint" id="tmore">That was a lot for one go. The rest stays with the house for the next draft.</p>' : '') + (left ? `<p class="hint" id="tleft">${left} point${left === 1 ? ' was' : 's were'} left out because ${left === 1 ? "it didn't" : "they didn't"} match your words.</p>` : '');
   if (!A.length && !B.length && !N.length) { modal(`<h3>Nothing to add</h3><p>No problems, works or notes stood out in what you said. Your words are still there to correct.</p>${missed}`); return; }
-  const said = q => `<small class="tq">You said: “${esc(q)}”</small>`, price = w => { const t = ITEM[w.key]; return `${gbp(rates[w.key])}/${esc(t.unit)}${w.qty ? ` × ${w.qty}` : ''}`; };
+  const said = (q, doubt) => doubt ? `<div class="aiwarn">${ic('triangle-alert')}Check this: you said “${esc(q)}”</div>` : `<small class="tq">You said: “${esc(q)}”</small>`, price = w => { const t = ITEM[w.key]; return `${gbp(rates[w.key])}/${esc(t.unit)}${w.qty ? ` × ${w.qty}` : ''}`; };
   const roomSel = (v, l) => `<select data-f="room" aria-label="${l}"><option value="">The house</option>${P.rooms.map(r => `<option value="${esc(r.id)}" ${r.id === v ? 'selected' : ''}>${esc(r.name)}</option>`).join('')}</select>`;
   const m = modal(`<h3>Check the draft</h3><p class="hint">Made from what you said. Untick or change anything that's wrong. Nothing is added until you tap Add. Prices are your guide rates.</p>${missed}
-    ${A.length ? `<h4>Problems</h4><div class="airows">${A.map((x, i) => `<div class="airow" data-tp="${i}"><label class="aichk"><input type="checkbox" data-f="on" ${x.dup ? '' : 'checked'} aria-label="Add this problem"></label><div class="aibody">
+    ${A.length ? `<h4>Problems</h4><div class="airows">${A.map((x, i) => `<div class="airow" data-tp="${i}"><label class="aichk"><input type="checkbox" data-f="on" ${x.dup || x.doubt ? '' : 'checked'} aria-label="Add this problem"></label><div class="aibody">
       <textarea data-f="desc" rows="2" maxlength="300" aria-label="What is wrong">${esc(x.desc)}</textarea><div class="row2">${roomSel(x.room, 'Room')}<select data-f="el" aria-label="Part">${ELEMENTS.map(e => `<option ${e === x.el ? 'selected' : ''}>${esc(e)}</option>`).join('')}</select></div>
-      <select data-f="sev" aria-label="How bad">${[3, 2, 1].map(k => `<option value="${k}" ${k === x.sev ? 'selected' : ''}>${SEV[k][0]}</option>`).join('')}</select>${said(x.quote)}
+      <select data-f="sev" aria-label="How bad">${[3, 2, 1].map(k => `<option value="${k}" ${k === x.sev ? 'selected' : ''}>${SEV[k][0]}</option>`).join('')}</select>${said(x.quote, x.doubt)}
       ${x.dup ? `<div class="aiwarn">${ic('triangle-alert')}Already logged here: ${esc(String(x.dup.desc || x.dup.element).slice(0, 80))}</div>` : ''}
-      ${x.works.length ? `<div class="aisug">${x.works.map((w, j) => { const h = has(w.key, x.room), big = BIG_WORKS.has(w.key) && !w.said; return `<label><input type="checkbox" data-pw="${j}" ${x.sev > 1 && !big || h ? 'checked' : ''}><span>${esc(ITEM[w.key].desc)}<small>${h ? 'Already in the works: linked, not added twice' : price(w)}${big && !h ? ". A big job, so it isn't ticked for you" : ''}</small></span></label>`; }).join('')}</div>` : x.el === 'Damp' ? '<small class="muted">Its works come once you choose the cause, on Problems.</small>' : '<small class="muted">No usual works for this. Price it later, on Problems.</small>'}</div></div>`).join('')}</div>` : ''}
-    ${B.length ? `<h4>Works you asked for</h4><div class="aisug">${B.map((w, i) => { const h = has(w.key, w.room); return `<label><input type="checkbox" data-tw="${i}" ${h ? 'disabled' : 'checked'}><span><b>${esc(ITEM[w.key].desc)}</b><small>${esc(name(jobRoom(P, w.key, w.room)))} · ${h ? '<b>already in the works</b>' : price(w)}</small>${said(w.quote)}</span></label>`; }).join('')}</div>` : ''}
-    ${N.length ? `<h4>Notes</h4><div class="aisug">${N.map((x, i) => `<label><input type="checkbox" data-tn="${i}" checked><span>${esc(x.text)}<small>${esc(name(x.room))}</small>${said(x.quote)}</span></label>`).join('')}</div>` : ''}
+      ${x.rest.length ? `<div class="aisug">${x.rest.map((w, j) => { const h = has(w.key, x.room), big = BIG_WORKS.has(w.key) && !w.said; return `<label><input type="checkbox" data-pw="${j}" ${(x.sev > 1 && !big || h) && !(w.said && !h) ? 'checked' : ''}><span>${esc(ITEM[w.key].desc)}<small>${h ? 'Already in the works: linked, not added twice' : price(w)}${big && !h ? ". A big job, so it isn't ticked for you" : ''}</small></span></label>`; }).join('')}</div>` : x.works.length ? '<small class="muted">The works you asked for are listed below.</small>' : x.el === 'Damp' ? '<small class="muted">Its works come once you choose the cause, on Problems.</small>' : '<small class="muted">No usual works for this. Price it later, on Problems.</small>'}</div></div>`).join('')}</div>` : ''}
+    ${B.length ? `<h4>Works you asked for</h4><div class="aisug" id="tasked">${B.map((w, i) => { const h = has(w.key, w.room); return `<label><input type="checkbox" data-tw="${i}" ${h ? 'disabled' : w.doubt ? '' : 'checked'}><span><b>${esc(ITEM[w.key].desc)}</b><small>${esc(name(jobRoom(P, w.key, w.room)))} · ${h ? '<b>already in the works</b>' : price(w)}</small>${said(w.quote, w.doubt)}</span></label>`; }).join('')}</div>` : ''}
+    ${N.length ? `<h4>Notes</h4><div class="aisug">${N.map((x, i) => `<label><input type="checkbox" data-tn="${i}" ${x.doubt ? '' : 'checked'}><span>${esc(x.text)}<small>${esc(name(x.room))}</small>${said(x.quote, x.doubt)}</span></label>`).join('')}</div>` : ''}
     <div class="btnrow grow aifoot"><button type="button" class="btn" id="aicancel">Not now</button><button type="button" class="btn primary" id="aiapply">${ic('check')} Add</button></div>`, true);
   m.id = 'treview'; m.querySelector('#aicancel').onclick = () => m.close();
   m.querySelector('#aiapply').onclick = async e => {
-    const btn = e.currentTarget, ps = [...m.querySelectorAll('[data-tp]')].filter(r => r.querySelector('[data-f=on]').checked).map(r => { const x = A[+r.dataset.tp], v = f => r.querySelector(`[data-f=${f}]`).value; return { el: v('el'), sev: +v('sev') || 2, room: v('room') || null, desc: v('desc').trim() || x.desc, works: v('el') === 'Damp' ? [] : [...r.querySelectorAll('[data-pw]:checked')].map(b => x.works[+b.dataset.pw]) }; });
-    const ws = [...m.querySelectorAll('[data-tw]:checked:not(:disabled)')].map(b => B[+b.dataset.tw]), ns = [...m.querySelectorAll('[data-tn]:checked')].map(b => N[+b.dataset.tn]);
+    const btn = e.currentTarget, ps = [...m.querySelectorAll('[data-tp]')].filter(r => r.querySelector('[data-f=on]').checked).map(r => { const x = A[+r.dataset.tp], v = f => r.querySelector(`[data-f=${f}]`).value; return { i: +r.dataset.tp, el: v('el'), sev: +v('sev') || 2, room: v('room') || null, desc: v('desc').trim() || x.desc, works: v('el') === 'Damp' ? [] : [...r.querySelectorAll('[data-pw]:checked')].map(b => x.rest[+b.dataset.pw]) }; });
+    const ws = [...m.querySelectorAll('[data-tw]:checked:not(:disabled)')].map(b => B[+b.dataset.tw]).filter(w => { const p = ps.find(x => x.i === w.of && x.el !== 'Damp'); if (p) p.works.push(w); return !p; }), ns = [...m.querySelectorAll('[data-tn]:checked')].map(b => N[+b.dataset.tn]);
     if (!ps.length && !ws.length && !ns.length) { toast('Tick something to add, or tap Not now'); return; }
-    btn.disabled = true; const r = await addTalk(P.p.id, tid, ps, ws, ns, rates); if (!r) { btn.disabled = false; return; }
+    btn.disabled = true; const r = await addTalk(P.p.id, took, ps, ws, ns, rates); if (!r) { btn.disabled = false; return; }
     m.close(); talkGot = null; scheduleSync(9000); const many = (n, w) => n && `${n} ${w}${n === 1 ? '' : 's'}`;
     location.hash = `#/p/${P.p.id}/${ps.length ? 'defects' : ws.length ? 'works' : 'overview'}`; if (location.hash.endsWith('/talk')) render();
     toast(`Added ${andList([many(ps.length, 'problem'), many(r.ids.length, 'works item'), many(ns.length, 'note')].filter(Boolean))}`, { label: 'Undo', fn: r.undo, ms: 12000, within: P.p.id });
   };
 }
 // Everything ticked goes in, or none of it. The house is read again first, as it may have changed while the list was open
-async function addTalk(pid, tid, ps, ws, ns, rates) {
+async function addTalk(pid, took, ps, ws, ns, rates) {
   const F = await loadProp(pid); if (!F) return null; const was = structuredClone(F.p), ids = [], rooms = [], at = new Date().toISOString();
   const back = async () => { for (const id of ids) await db.del('works', id); for (const [a, b] of rooms) await db.update('rooms', a.id, cur => cur && mergeInto(cur, b, a)); };
   const add = async (w, room, extra) => { const at = jobRoom(F, w.key, room); if (ITEM[w.key].scope === 'room' && !at) return null; const h = F.works.find(x => x.key === w.key && (x.roomId || null) === at && x.status !== 'done'); if (h) return h.id;
     const id = await addWork(F, w.key, at, rates, { ...extra, ...(w.qty ? { qty: w.qty } : {}) }); ids.push(id); F.works.push(await db.get('works', id)); return id; };
   try {
     const D = [];
-    for (const p of ps) { const d = { id: uid(), element: p.el, roomId: F.rooms.some(r => r.id === p.room) ? p.room : null, desc: p.desc, sev: p.sev, created: at }, l = []; for (const w of p.works) { const id = await add(w, d.roomId, { defectId: d.id }); if (id) l.push(id); } if (l.length) d.workIds = [...new Set(l)]; D.push(d); }
-    for (const w of ws) await add(w, w.room, { priority: w.priority });
+    for (const p of ps) { const d = { id: uid(), element: p.el, roomId: F.rooms.some(r => r.id === p.room) ? p.room : null, desc: p.desc, sev: p.sev, created: at }, l = []; for (const w of p.works) { const x = { defectId: d.id, ...(w.priority ? { priority: w.priority } : {}) }, id = await add(w, d.roomId, x) || w.said && await add(w, w.room, x); if (id) l.push(id); } if (l.length) d.workIds = [...new Set(l)]; D.push(d); }
+    for (const w of ws) await add(w, w.room, { priority: w.priority || 'recommended' });
     const by = new Map(); for (const n of ns) { const k = F.rooms.some(r => r.id === n.room) ? n.room : ''; by.set(k, [...(by.get(k) || []), n.text]); }
     const line = L => `${dmy(today())}: ${L.join('. ')}`;
     for (const [k, L] of by) if (k) { let a; const b = await db.update('rooms', k, cur => { if (!cur) return; a = structuredClone(cur); return { ...cur, notes: [cur.notes, line(L)].filter(Boolean).join('\n') }; }); if (b) rooms.push([a, b]); }
     if (D.length) F.p.defects = [...(F.p.defects || []), ...D]; if (by.has('')) F.p.quickNotes = [F.p.quickNotes, line(by.get(''))].filter(Boolean).join('\n');
-    F.p.talks = (F.p.talks || []).map(t => t?.id === tid ? { ...t, used: at } : t); await saveProp(F, ['defects', 'quickNotes', 'talks']);
+    F.p.talks = (F.p.talks || []).map(t => { const x = t && took.find(y => y.id === t.id); return x ? { ...t, used: at, upto: x.upto } : t; }); await saveProp(F, ['defects', 'quickNotes', 'talks']);
   } catch (e) { console.error(e); await back().catch(() => {}); toast("Couldn't save that. Check the phone has free space, then try again.", undefined, undefined, FAIL_MS); return null; }
   const now = structuredClone(F.p);
   return { ids, undo: async () => { await back(); await undoProp(was, now); } };

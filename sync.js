@@ -290,7 +290,18 @@ export function merge3(b, l, r, localWins) {
     const v = k === 'priced' && isObj(l[k]) && isObj(r[k]) && l[k].by === r[k].by ? first(l[k], r[k]) : (k === 'inv' ? mergeInv : mergeVal)(b ? b[k] : undefined, l[k], r[k], !!b, localWins);
     if (v === undefined) delete out[k]; else out[k] = v;
   }
+  if (Array.isArray(out.talks) && Array.isArray(l.talks) && Array.isArray(r.talks)) out.talks = bothSaid(b?.talks, l.talks, r.talks, out.talks);
   return fileContracts(fileTen(out, b, l, r, localWins), b, l, r, localWins);
+}
+// v71: a phone writes only in its own talk, but one on an older version writes in the last open one. Words that two phones put in the same talk are both kept: the text that
+// didn't stand goes beside it, under an id worked out from its words, so it is the same on every phone and there once
+function bothSaid(b, l, r, out) {
+  const of = (a, id) => (Array.isArray(a) ? a : []).find(x => x?.id === id && typeof x.text === 'string'), more = [];
+  for (const t of out) { const L = of(l, t?.id), R = of(r, t?.id), B = of(b, t?.id)?.text; if (!L || !R || L.text === R.text || L.text === B || R.text === B) continue;
+    const o = t.text === L.text ? R : L; let text = o.text, i = B?.length || 0; if (t.text.includes(text.trim()) || o.used && !(o.upto < text.length)) continue;
+    if (i && text.startsWith(B)) { const line = text.slice(text.lastIndexOf('\n', i - 1) + 1, i), h = /^\s*([^:\n]{1,60}):/.exec(line); while (i > 0 && /\S/.test(text[i]) && /\S/.test(text[i - 1])) i--; text = (h && text[i] !== '\n' ? h[1] + ': ' : '') + text.slice(i).trim(); }
+    const id = 's' + alsoId('', `${t.id}|${text}`); if (text && !of(out, id)) more.push({ id, at: t.at, text }); }
+  return more.length ? [...out, ...more] : out;
 }
 // ---------- signed records in a merge ----------
 // A locked check-in and what a signed check-out was signed for are single documents. Merged field by field, two phones that each made one would
